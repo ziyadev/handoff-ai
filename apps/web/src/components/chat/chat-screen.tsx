@@ -14,6 +14,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
+import { BusinessManagerOffer } from "#/components/chat/business-manager-offer.tsx";
 import { ChatConversation } from "#/components/chat/chat-conversation.tsx";
 import type { FlightSnapshot } from "#/components/chat/chat-flight.ts";
 import { playFlight, snapshotFlight } from "#/components/chat/chat-flight.ts";
@@ -21,7 +22,10 @@ import { ChatHeader } from "#/components/chat/chat-header.tsx";
 import { ChatHero } from "#/components/chat/chat-hero.tsx";
 import { ChatHomeBoard } from "#/components/chat/chat-home-board.tsx";
 import type { ChatSettings } from "#/components/chat/chat-input.tsx";
-import { ChatInput } from "#/components/chat/chat-input.tsx";
+import {
+  ChatInput,
+  composerDefaultsQuery,
+} from "#/components/chat/chat-input.tsx";
 import { useNewChatShortcut } from "#/components/chat/chat-list.tsx";
 import type {
   Talkable,
@@ -296,7 +300,19 @@ const useTalkTo = (
       : undefined;
     return item ? targetOf(item) : undefined;
   }, [initialWith, items]);
-  const newChatTarget = picked === undefined ? (fromUrl ?? null) : picked;
+  // A workspace with a business manager talks to it by default.
+  const { data: defaults } = useQuery(composerDefaultsQuery);
+  const managerTarget: TalkTarget | null = defaults?.managerId
+    ? { kind: "orchestrator", orchestratorId: defaults.managerId }
+    : null;
+  const newChatTarget =
+    picked === undefined ? (fromUrl ?? managerTarget) : picked;
+  // Picking Handoff over the manager has to say so (omitted = the manager).
+  const leadId = items.find((item) => item.isLead)?.id;
+  const sentTarget: TalkTarget | null =
+    newChatTarget === null && managerTarget && leadId
+      ? { kind: "orchestrator", orchestratorId: leadId }
+      : newChatTarget;
   const target = chat ? (chat.chatWith as TalkTarget | null) : newChatTarget;
   const value = talkableFor(items, target);
   const answering = chat ? answeringTalkable(items, chat.answering) : value;
@@ -324,7 +340,20 @@ const useTalkTo = (
     },
     [chatId, setOrchestrator]
   );
-  return { answering, items, newChatTarget, pick, thinkingAs, value };
+  /** A manager just created from the offer: the new chat talks to it. */
+  const talkToManager = useCallback((id: string) => {
+    setPicked({ kind: "orchestrator", orchestratorId: id });
+  }, []);
+  return {
+    answering,
+    hasManager: managerTarget !== null,
+    items,
+    newChatTarget: sentTarget,
+    talkToManager,
+    pick,
+    thinkingAs,
+    value,
+  };
 };
 
 const ChatSurface = ({
@@ -626,6 +655,13 @@ const ChatSurface = ({
           text={text}
           textareaRef={textareaRef}
         />
+        {docked || talk.hasManager ? null : (
+          <BusinessManagerOffer
+            className="mt-3"
+            onCreated={talk.talkToManager}
+            text={text}
+          />
+        )}
         {docked ? (
           <p className="text-fg-4 mt-1.5 text-center text-xs max-sm:hidden">
             {answeringName} can start tasks for your agents. Each one opens

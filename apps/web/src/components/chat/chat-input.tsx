@@ -192,7 +192,10 @@ const NO_REPOSITORIES: readonly Repository[] = [];
 const PLACEHOLDER_MS = 4000;
 const NO_SETTINGS: ChatSettings = {};
 
-const composerDefaultsQuery = convexQuery(api.chats.composerDefaults, {});
+export const composerDefaultsQuery = convexQuery(
+  api.chats.composerDefaults,
+  {}
+);
 
 const commandIcon: Record<SlashCommandId, ReactNode> = {
   task: <Icon className="size-4" icon={TaskAdd01Icon} />,

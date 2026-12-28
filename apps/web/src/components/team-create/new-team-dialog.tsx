@@ -9,6 +9,7 @@ import { useAction, useMutation } from "convex/react";
 import type { ChangeEvent, FormEvent, KeyboardEvent, ReactNode } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
+import { BusinessManagerOffer } from "#/components/chat/business-manager-offer.tsx";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import type { EditableDraft } from "#/components/team-create/team-draft-preview.tsx";
 import {
@@ -84,11 +85,13 @@ const DescribeStep = ({
   drafting,
   onDescription,
   onDraft,
+  onManagerCreated,
 }: {
   description: string;
   drafting: boolean;
   onDescription: (value: string) => void;
   onDraft: () => void;
+  onManagerCreated: () => void;
 }) => {
   const id = useId();
   const change = useCallback(
@@ -122,6 +125,7 @@ const DescribeStep = ({
         placeholder="One or two sentences about the job, in your own words"
         value={description}
       />
+      <BusinessManagerOffer onCreated={onManagerCreated} text={description} />
       <span className="text-fg-3 text-xs">For example:</span>
       <ul className="-mx-2 flex flex-col">
         {EXAMPLES.map((text) => (
@@ -191,6 +195,11 @@ const NewTeamForm = ({
     },
     [navigate, onClose]
   );
+  // The manager's own toast says it's ready; Home then talks to it.
+  const managerCreated = useCallback(() => {
+    onClose();
+    navigate({ to: "/dashboard" }).catch(() => undefined);
+  }, [navigate, onClose]);
 
   const runDraft = useCallback(async () => {
     const description = flow.description.trim();
@@ -348,6 +357,7 @@ const NewTeamForm = ({
         drafting={team.drafting}
         onDescription={onDescription}
         onDraft={draftNow}
+        onManagerCreated={managerCreated}
       />
     );
     footer = (

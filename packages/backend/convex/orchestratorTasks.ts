@@ -243,12 +243,7 @@ export const createTaskFromChat = internalMutation({
       : null;
     const parked = args.status === "backlog";
     const lead = await leadKey(ctx, chat);
-    // A chat with a business manager: the manager leads the task itself
-    // (it runs its departments there); any other chat's task is Handoff's.
-    const chatLead = chat.chatRoleId
-      ? null
-      : await ctx.db.get("orchestrators", chat.leadOrchestratorId);
-    const manager = chatLead?.manager === true ? chatLead : null;
+    const manager = await chatManager(ctx, chat);
     const leadAgent = await ctx.db
       .query("threadAgents")
       .withIndex("by_threadId_and_key", (q) =>
@@ -273,7 +268,10 @@ export const createTaskFromChat = internalMutation({
         // Now: handed to the specialist at once; backlog: when it leaves.
         ...(specialist && !parked ? { orchestratorId: specialist._id } : {}),
         ...(manager
-          ? { onCreated: (task: Doc<"threads">) => ledByManager(ctx, task, manager) }
+          ? {
+              onCreated: (fresh: Doc<"threads">) =>
+                ledByManager(ctx, fresh, manager),
+            }
           : {}),
       },
       { key: lead, name: leadAgent?.name ?? "The orchestrator" }
@@ -303,6 +301,22 @@ export const createTaskFromChat = internalMutation({
     };
   },
 });
+
+/**
+ * The business manager a chat talks to, if it does: it leads the tasks the
+ * chat starts itself (it runs its departments there); any other chat's
+ * task is Handoff's.
+ */
+const chatManager = async (
+  ctx: MutationCtx,
+  chat: Doc<"threads">
+): Promise<Doc<"orchestrators"> | null> => {
+  if (chat.chatRoleId) {
+    return null;
+  }
+  const lead = await ctx.db.get("orchestrators", chat.leadOrchestratorId);
+  return lead?.manager === true ? lead : null;
+};
 
 /**
  * Makes `manager` the task's lead (its lead row too), before anyone wakes:
