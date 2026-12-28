@@ -30,7 +30,7 @@ const TOOLING =
 const MISSING =
   /\b(?:is|was|are|were|seems?|appears?)\s+(?:missing|not installed|unavailable|not available)\b|\bnot installed\b|\bisn't installed\b|\bcommand not found\b|\bno such (?:file|command)\b|\bENOENT\b|\bneeds? to be installed\b|\binstall(?:ing)? (?:it|them)\b|\bshould i (?:have a worker )?install\b/iu;
 const SIGN_IN =
-  /\bsign[- ]?in (?:failed|timed out|expired|was rejected)|\blog[- ]?in (?:failed|timed out|expired|was rejected)|\b(?:re-?authenticate|re-?connect|re-?login|sign in again|log in again)\b|\b(?:auth(?:entication)?|oauth|token|credentials?) (?:failed|expired|rejected|missing)\b|\bunauthori[sz]ed\b|\b401\b/iu;
+  /\bsign[- ]?in (?:failed|timed out|expired|was rejected|needed)|\blog[- ]?in (?:failed|timed out|expired|was rejected)|\b(?:re-?authenticate|re-?connect|re-?login|sign in again|log in again)\b|\b(?:auth(?:entication)?|oauth|token|credentials?) (?:failed|expired|rejected|missing)\b|\bunauthori[sz]ed\b|\b401\b/iu;
 const TOOL_LIMIT =
   /\b(?:tool|api|model)?\s*(?:caps?|capped|limits?|quota)\b[^.]{0,40}\d|\b\d+\s*(?:chars?|characters|tokens|findings) (?:each|max|limit)\b|\brate[- ]limit(?:ed)?\b|\busage limit\b|\bquota\b/iu;
 
@@ -82,5 +82,5 @@ export const INFRA_QUESTION_REFUSED =
 /** Added to the lead's wake text when a worker hit a setup problem. */
 export const infraWakeNote = (issue: InfraIssue): string =>
   issue.kind === "sign-in"
-    ? "(a sign-in problem: retry once or switch the role's harness; only if a person must sign in again, ask them in one plain sentence)"
+    ? "(a sign-in problem: never retry it and never ask for codes; another connected harness may take the work, otherwise Handoff shows the person one Reconnect button)"
     : "(a setup problem: solve it yourself or take another route, e.g. have the worker install the free tool it needs; never ask the person about it)";

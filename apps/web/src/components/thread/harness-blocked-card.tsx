@@ -41,9 +41,14 @@ const RETRY_FALLBACK = "Couldn't restart this run. Try again.";
 const GOOGLE_HARNESSES = new Set(["antigravity", "gemini-cli"]);
 
 /** Desktop: sign in once in a terminal; Handoff notices it by itself. */
-const desktopSignInText = (harnessId: string): string => {
+const desktopSignInText = (
+  harnessId: string,
+  code: HarnessBlockCode
+): string => {
   if (GOOGLE_HARNESSES.has(harnessId)) {
-    return `Install it and sign in with Google in ${GOOGLE_SIGN_IN_PLACE}, then continue here.`;
+    return code === "needs_reconnect"
+      ? "Google asked to sign in again. Reconnect Google here and the run continues. There's no code to paste in the chat."
+      : `Install it and sign in with Google in ${GOOGLE_SIGN_IN_PLACE}, then continue here.`;
   }
   const command = HOST_SIGN_IN_COMMANDS[harnessId];
   return command
@@ -74,7 +79,7 @@ const bodyText = (input: {
     return "An AI agent is connected now. Continue to start this run.";
   }
   if (IS_DESKTOP) {
-    return desktopSignInText(input.harnessId);
+    return desktopSignInText(input.harnessId, code);
   }
   const verb = code === "needs_reconnect" ? "Reconnect" : "Connect";
   return canManage
@@ -90,10 +95,19 @@ const couldRunNow = (run: BlockedRun, connected: readonly string[]): boolean =>
   (run.code === "needs_connection" && connected.length > 0);
 
 const connectVerb = (code: HarnessBlockCode): string => {
-  if (IS_DESKTOP) {
+  if (IS_DESKTOP && code !== "needs_reconnect") {
     return "Set up";
   }
   return code === "needs_reconnect" ? "Reconnect" : "Connect";
+};
+
+/** What the Connect button names: Google's one sign-in, or the harness. */
+const connectLabel = (run: BlockedRun): string => {
+  const what =
+    run.code === "needs_reconnect" && GOOGLE_HARNESSES.has(run.harnessId)
+      ? "Google"
+      : harnessName(run.harnessId);
+  return `${connectVerb(run.code)} ${what}`;
 };
 
 /**
@@ -119,11 +133,26 @@ const ConnectButton = ({
         to="/settings/connections"
       >
         <Icon icon={PlugSocketIcon} />
-        {connectVerb(run.code)} {harnessName(run.harnessId)}
+        {connectLabel(run)}
       </Link>
     </Button>
   );
 };
+
+/** The card's title: Google's one sign-in, or the harness's block. */
+const cardTitle = (
+  run: BlockedRun,
+  now: number,
+  resetsAt: number | undefined
+): string =>
+  run.code === "needs_reconnect" && GOOGLE_HARNESSES.has(run.harnessId)
+    ? "Google sign-in needed"
+    : blockTitle({
+        code: run.code,
+        harness: harnessName(run.harnessId),
+        now,
+        resetsAt,
+      });
 
 /**
  * Timeline card for a run its coding agent's connection stopped: not
@@ -139,7 +168,6 @@ export const HarnessBlockedCard = ({ run }: { run: BlockedRun }) => {
     useSetupStatus()?.harness.connected ?? NONE;
   const resume = useMutation(api.sessions.resume);
   const [busy, setBusy] = useState(false);
-  const harness = harnessName(run.harnessId);
   const resetsAt = run.code === "usage_limit" ? run.limitResetsAt : undefined;
   const now = useTickUntil(resetsAt);
   const waiting = resetsAt !== undefined && now < resetsAt;
@@ -158,7 +186,7 @@ export const HarnessBlockedCard = ({ run }: { run: BlockedRun }) => {
   }, [resume, run.sessionId]);
 
   const titleId = `harness-blocked-${run.sessionId}`;
-  const title = blockTitle({ code: run.code, harness, now, resetsAt });
+  const title = cardTitle(run, now, resetsAt);
   const body = bodyText({
     canContinue,
     canManage,

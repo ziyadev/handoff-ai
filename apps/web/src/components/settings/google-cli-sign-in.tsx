@@ -1,12 +1,13 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import {
   Alert02Icon,
+  CheckmarkCircle02Icon,
   Download04Icon,
   LinkSquare02Icon,
 } from "@hugeicons/core-free-icons";
 import { useAction } from "convex/react";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import type {
@@ -100,6 +101,9 @@ const cliLoginOf = (id: GoogleCliProviderId): CliLogin =>
 
 /** What a Google CLI row says under its name. */
 const cliDescription = (login: CliLogin, provider: GatewayProvider): string => {
+  if (provider.cli?.problem && !provider.signedIn) {
+    return provider.cli.problem;
+  }
   if (!provider.cli?.installed) {
     return provider.cli?.appInstalled && login.missingWithApp
       ? login.missingWithApp
@@ -116,6 +120,43 @@ const cliDescription = (login: CliLogin, provider: GatewayProvider): string => {
 
 const ANTIGRAVITY = "google-antigravity";
 
+/** The check after a sign-in: a real request, as an agent makes it. */
+type CliCheck =
+  | { status: "checking" }
+  | { message: string; status: "ok" | "error" };
+
+/**
+ * The last check per CLI, shared by every place that shows its row (the
+ * Settings list and the agent panel over it), so they never disagree.
+ */
+const checks = new Map<GoogleCliProviderId, CliCheck | null>();
+const checkListeners = new Set<() => void>();
+const setSharedCheck = (id: GoogleCliProviderId, next: CliCheck | null) => {
+  checks.set(id, next);
+  for (const listener of checkListeners) {
+    listener();
+  }
+};
+const subscribeChecks = (listener: () => void) => {
+  checkListeners.add(listener);
+  return () => {
+    checkListeners.delete(listener);
+  };
+};
+
+const useSharedCheck = (id: GoogleCliProviderId) => {
+  const check = useSyncExternalStore(
+    subscribeChecks,
+    () => checks.get(id) ?? null,
+    () => null
+  );
+  const setCheck = useCallback(
+    (next: CliCheck | null) => setSharedCheck(id, next),
+    [id]
+  );
+  return [check, setCheck] as const;
+};
+
 /** Starting, running and finishing a Google CLI's install and sign-in. */
 const useGoogleCli = (
   id: GoogleCliProviderId,
@@ -125,9 +166,11 @@ const useGoogleCli = (
   const startLogin = useAction(api.llmGateway.login);
   const startInstall = useAction(api.llmGateway.installCli);
   const logout = useAction(api.llmGateway.logout);
+  const verifyCli = useAction(api.llmGateway.verifyCli);
   const [run, setRun] = useState<LoginView | null>(null);
   const [starting, setStarting] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
+  const [check, setCheck] = useSharedCheck(id);
   const { refresh } = gateway;
 
   const changed = useCallback(async () => {
@@ -135,6 +178,28 @@ const useGoogleCli = (
     onChange?.();
     return next?.providers.find((provider) => provider.id === id);
   }, [id, onChange, refresh]);
+
+  /**
+   * One real request through the CLI, exactly as an agent runs it: only a
+   * reply shows "Connected · verified".
+   */
+  const verify = useCallback(async () => {
+    setCheck({ status: "checking" });
+    try {
+      const result = await verifyCli({ provider: id });
+      setCheck(
+        result.ok
+          ? { status: "ok", message: result.message }
+          : { status: "error", message: result.message }
+      );
+    } catch (error) {
+      setCheck({
+        status: "error",
+        message: errorMessage(error, "Couldn't check the sign-in."),
+      });
+    }
+    await changed();
+  }, [changed, id, setCheck, verifyCli]);
 
   const signIn = useCallback(async () => {
     setStarting(true);
@@ -147,6 +212,7 @@ const useGoogleCli = (
       if (view.status === "done") {
         toast.success("Signed in");
         await changed();
+        await verify();
         return;
       }
       // The CLI opens the browser itself.
@@ -156,7 +222,7 @@ const useGoogleCli = (
     } finally {
       setStarting(false);
     }
-  }, [changed, id, startLogin]);
+  }, [changed, id, startLogin, verify]);
 
   const install = useCallback(async () => {
     if (id !== ANTIGRAVITY) {
@@ -182,7 +248,7 @@ const useGoogleCli = (
     onDone: (view) => {
       if (view.task !== "install") {
         toast.success("Signed in");
-        changed().catch(() => undefined);
+        verify().catch(() => undefined);
         return;
       }
       toast.success("Antigravity CLI installed");
@@ -205,12 +271,13 @@ const useGoogleCli = (
   const signOut = useCallback(async () => {
     try {
       await logout({ provider: id });
+      setCheck(null);
       toast.success("Signed out");
       await changed();
     } catch (error) {
       toast.error(errorMessage(error, "Couldn't sign out."));
     }
-  }, [changed, id, logout]);
+  }, [changed, id, logout, setCheck]);
 
   const saveKey = useCallback(
     async (apiKey: string) => {
@@ -229,10 +296,14 @@ const useGoogleCli = (
 
   const cancel = useCallback(() => setRun(null), []);
   const dismissError = useCallback(() => setInstallError(null), []);
+  const dismissCheck = useCallback(() => setCheck(null), [setCheck]);
 
   return {
-    busy: starting || run !== null,
+    busy: starting || run !== null || check?.status === "checking",
     cancel,
+    check,
+    dismissCheck,
+    verify,
     dismissError,
     install,
     installError,
@@ -316,12 +387,13 @@ const GoogleCliActions = ({
       </>
     );
   }
+  const reconnect = !provider.signedIn && Boolean(provider.cli?.problem);
   let action: ReactNode = null;
   if (!provider.signedIn) {
     action = (
       <Button disabled={cli.busy} onClick={cli.signIn} size="sm">
         {cli.busy ? <Spinner /> : null}
-        Sign in
+        {reconnect ? "Reconnect" : "Sign in"}
       </Button>
     );
   } else if (provider.kind !== "api_key") {
@@ -334,12 +406,48 @@ const GoogleCliActions = ({
       />
     );
   }
+  const check =
+    provider.signedIn && cli.check?.status !== "checking" ? (
+      <Button
+        disabled={cli.busy}
+        onClick={cli.verify}
+        size="sm"
+        variant="ghost"
+      >
+        Check
+      </Button>
+    ) : null;
   return (
     <>
-      <StatusBadge provider={provider} />
+      <CliBadge check={cli.check} provider={provider} reconnect={reconnect} />
+      {canManage ? check : null}
       {canManage ? action : null}
     </>
   );
+};
+
+/** Signed in, verified by a real request, or waiting to be reconnected. */
+const CliBadge = ({
+  check,
+  provider,
+  reconnect,
+}: {
+  check: CliCheck | null;
+  provider: GatewayProvider;
+  reconnect: boolean;
+}) => {
+  if (reconnect) {
+    return <Badge variant="amber">Needs reconnect</Badge>;
+  }
+  if (provider.signedIn && check?.status === "ok") {
+    return (
+      <Badge variant="green">
+        <Icon icon={CheckmarkCircle02Icon} />
+        Connected · verified
+      </Badge>
+    );
+  }
+  return <StatusBadge provider={provider} />;
 };
 
 /** The installer at work: its last line. */
@@ -398,6 +506,39 @@ const InstallErrorPanel = ({
   </div>
 );
 
+/** The check after signing in failed: why, and Sign in again. */
+const CheckErrorPanel = ({
+  message,
+  onDismiss,
+  onRetry,
+}: {
+  message: string;
+  onDismiss: () => void;
+  onRetry: () => void;
+}) => (
+  <div className="bg-sunken mt-2 rounded-md border p-3.5" role="alert">
+    <div className="flex items-start gap-2">
+      <Icon className="text-amber mt-0.5 size-4 shrink-0" icon={Alert02Icon} />
+      <div className="min-w-0">
+        <p className="text-base font-medium">
+          Your agents can't use this sign-in yet
+        </p>
+        <p className="text-fg-2 mt-0.5 text-sm break-words" data-selectable="">
+          {message}
+        </p>
+      </div>
+    </div>
+    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+      <Button onClick={onRetry} size="sm" variant="secondary">
+        Sign in again
+      </Button>
+      <Button onClick={onDismiss} size="sm" variant="ghost">
+        Dismiss
+      </Button>
+    </div>
+  </div>
+);
+
 /** Under a Google CLI: the install or sign-in at work, or why it failed. */
 const GoogleCliPanels = ({
   cli,
@@ -411,6 +552,28 @@ const GoogleCliPanels = ({
       <InstallPanel onCancel={cli.cancel} view={cli.run} />
     ) : (
       <LoginPanel codeWhenAsked login={cli.run} onCancel={cli.cancel} />
+    );
+  }
+  if (cli.check?.status === "checking") {
+    return (
+      <div className="bg-sunken mt-2 rounded-md border p-3.5" role="status">
+        <div className="flex items-center gap-2 text-base font-medium">
+          <Spinner />
+          Checking that your agents can use it…
+        </div>
+        <p className="text-fg-2 mt-1 text-sm">
+          Handoff asks Google one tiny question, the way an agent does.
+        </p>
+      </div>
+    );
+  }
+  if (cli.check?.status === "error") {
+    return (
+      <CheckErrorPanel
+        message={cli.check.message}
+        onDismiss={cli.dismissCheck}
+        onRetry={cli.signIn}
+      />
     );
   }
   if (cli.installError) {

@@ -14,6 +14,8 @@ import {
 const lines = (events: unknown[]): string =>
   `${events.map((event) => JSON.stringify(event)).join("\n")}\n`;
 
+const PASTE_CODE = /paste (?:the|your) code/iu;
+
 const CONVERSATION = "c3b66b04-872b-4fbe-a3a4-058a026ef20a";
 
 /** Antigravity CLI headless stream-json (antigravity.google/docs/cli/headless). */
@@ -415,6 +417,8 @@ describe("google turn commands", () => {
     expect(command.cmd).not.toContain("hi");
     expect(command.stdin).toBe("hi");
     expect(command.env.GEMINI_CLI_TRUST_WORKSPACE).toBe("true");
+    // A dead login prints a link instead of opening a browser from a run.
+    expect(command.env.NO_BROWSER).toBe("true");
     const plan = turnCommand({
       harnessId: "gemini-cli",
       prompt: "hi",
@@ -434,7 +438,22 @@ describe("google turn commands", () => {
       });
       expect(file?.path).toBe(".gemini/GEMINI.md");
       expect(file?.content).toContain("report_result");
+      // Never a sign-in from inside a run; no codes asked for.
+      expect(file?.content).toContain("Never start a Google sign-in");
+      expect(file?.content).not.toMatch(PASTE_CODE);
     }
+    const [agy] = googleContextFiles({
+      harnessId: "antigravity",
+      plan: false,
+      scratch: false,
+    });
+    expect(agy?.content).toContain("generate_image");
+    const [gemini] = googleContextFiles({
+      harnessId: "gemini-cli",
+      plan: false,
+      scratch: false,
+    });
+    expect(gemini?.content).toContain("no image-generation tool");
     expect(
       googleContextFiles({ harnessId: "codex", plan: false, scratch: false })
     ).toEqual([]);

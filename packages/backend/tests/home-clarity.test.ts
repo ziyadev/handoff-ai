@@ -34,6 +34,8 @@ const SHOP_REPORT = [
   "Your stock and repairs now add up by themselves every day.",
 ].join(" ");
 
+const PASTE_CODE = /paste|authori[sz]ation code/iu;
+
 describe("plainText", () => {
   test("keeps the plain sentences and drops every technical one", () => {
     const plain = plainText(SHOP_REPORT, 400);
@@ -250,6 +252,22 @@ describe("the task card", () => {
     });
   });
 
+  test("a run blocked on Google's sign-in: the same one Reconnect button", () => {
+    // The typed auth failure's error line (sessions.blockFailedSession).
+    const card = buildTaskCard({
+      ...BASE,
+      signIn:
+        "Google sign-in needed. Reconnect Google in Settings > AI subscription, then continue.",
+    });
+    expect(card.status).toBe("needs-you");
+    expect(card.action).toEqual({
+      kind: "fix",
+      label: "Reconnect Google",
+      href: "/settings/ai-subscription",
+    });
+    expect(card.next).not.toMatch(PASTE_CODE);
+  });
+
   test("a team it made: Meet button that opens the team's peek", () => {
     const card = buildTaskCard({
       ...BASE,
@@ -316,6 +334,23 @@ describe("setup problems", () => {
     expect(
       classifyInfraIssue("Should we post in Arabic and French?")
     ).toBeNull();
+  });
+
+  test("the runtime's typed sign-in failure is a sign-in, and is never retried", () => {
+    const issue = classifyInfraIssue(
+      "Google sign-in needed: the agent's Google CLI isn't signed in for Handoff's agents."
+    );
+    expect(issue?.fix?.label).toBe("Reconnect Google");
+    const text = reportWakeText(
+      "designer",
+      {
+        status: "blocked",
+        summary: "Google sign-in expired while making the poster.",
+        findings: [],
+      },
+      []
+    );
+    expect(text).toContain("never retry it and never ask for codes");
   });
 
   test("the lead's wake text tells it to solve a setup problem itself", () => {

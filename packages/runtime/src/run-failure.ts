@@ -86,7 +86,47 @@ const AUTH_TEXT = [
   /\bprovided API key is invalid\b/iu,
   /\bauthentication required\b/iu,
   /\bplease set an auth method\b/iu,
+  /\binvalid authentication credentials\b/iu,
+  /\bnot signed in\b/iu,
+  /\bGoogle sign-in needed\b/iu,
 ];
+
+/**
+ * A CLI that started its own interactive Google sign-in (a sign-in link, a
+ * prompt for the authorization code) instead of running: it can never
+ * finish inside an agent run (no one is at its stdin), so the run fails as
+ * `auth` at once and the person reconnects in Handoff, never in the chat.
+ * Matched on the CLI's own plain-text output (stderr, non-JSON stdout
+ * lines), never on what the agent wrote.
+ */
+const SIGN_IN_PROMPT = [
+  /https:\/\/accounts\.google\.com\/o\/oauth2\//iu,
+  /\b(?:enter|paste) (?:the |your )?authori[sz]ation code\b/iu,
+  /\bauthori[sz]ation code:/iu,
+  /\bwaiting for (?:authentication|sign-?in|you to sign in)\b/iu,
+  /\bplease (?:sign|log) ?in (?:with|to) (?:your )?google\b/iu,
+  /\bopen(?:ing)? (?:this|the following) (?:url|link) in your browser\b/iu,
+];
+
+const LINE_BREAK = /\r?\n/u;
+
+/**
+ * A CLI's own plain-text lines: its JSON event lines (which carry what the
+ * agent wrote) dropped.
+ */
+export const plainLines = (text: string): string =>
+  text
+    .split(LINE_BREAK)
+    .filter((line) => !line.trimStart().startsWith("{"))
+    .join("\n");
+
+/** Whether a CLI's own output shows it waiting for an interactive sign-in. */
+export const isSignInPrompt = (text: string): boolean =>
+  SIGN_IN_PROMPT.some((pattern) => pattern.test(text));
+
+/** What a run that wanted an interactive Google sign-in fails with. */
+export const GOOGLE_SIGN_IN_NEEDED =
+  "Google sign-in needed: the agent's Google CLI isn't signed in for Handoff's agents. Reconnect Google in Handoff (Settings > AI subscription), then continue. Never paste sign-in codes into the chat.";
 
 /** A server throttle that says outright it isn't the plan's limit. */
 const NOT_A_LIMIT = /not your usage limit/iu;
@@ -266,7 +306,7 @@ export const parseResetTime = (
 };
 
 const isAuthText = (text: string): boolean =>
-  AUTH_TEXT.some((pattern) => pattern.test(text));
+  AUTH_TEXT.some((pattern) => pattern.test(text)) || isSignInPrompt(text);
 
 const isUsageText = (text: string): boolean =>
   !NOT_A_LIMIT.test(text) && USAGE_TEXT.some((pattern) => pattern.test(text));
