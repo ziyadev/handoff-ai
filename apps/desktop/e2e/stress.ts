@@ -1330,6 +1330,11 @@ const finishOnboarding = async (page: Page) => {
   await name.fill("Stress");
   await page.getByLabel("Email").fill("stress@example.com");
   await name.press("Enter");
+  // The kind of work (a starter team): not needed here.
+  await page
+    .getByRole("heading", { name: "What will your agents help with?" })
+    .waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Skip" }).click();
   await page
     .getByRole("button", { name: "Use Claude Code" })
     .click({ timeout: 60_000 });
