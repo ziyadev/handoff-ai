@@ -110,6 +110,9 @@ const roleFields = async (
   if (patch.containerSize !== undefined) {
     fields.containerSize = patch.containerSize;
   }
+  if (patch.browser !== undefined) {
+    fields.browser = patch.browser;
+  }
   return fields;
 };
 

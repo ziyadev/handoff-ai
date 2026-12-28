@@ -26,6 +26,7 @@ import {
   parseDraft,
   teamDraftValidator,
   templateDraft,
+  wantsBrowser,
 } from "./teamDraftModel";
 import { activeRoles, findLead } from "./teamModel";
 import { createTeam, templateRoles, workspaceRunner } from "./teamTemplates";
@@ -194,6 +195,7 @@ export const create = mutation({
         ),
         permission: agent.makesFiles ? "edit-code" : "read-only",
         askFirst: [...DEFAULT_ASK_FIRST],
+        browser: wantsBrowser(`${agent.purpose} ${agent.instructions}`),
       })),
     });
   },
@@ -238,6 +240,9 @@ export const addAgent = mutation({
       permission: "edit-code",
       askFirst: [...DEFAULT_ASK_FIRST],
       containerSize: "standard-1",
+      ...(wantsBrowser(`${args.name} ${instructions}`)
+        ? { browser: true }
+        : {}),
       ...runner,
     });
   },

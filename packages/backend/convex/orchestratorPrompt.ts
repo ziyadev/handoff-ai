@@ -34,6 +34,8 @@ import { threadMemoryAllowed } from "./threadSearch";
 export interface ContextRole {
   /** What its workers stop and ask about first (plain words). */
   askFirst: readonly string[];
+  /** Its workers can use a web browser (desktop app, browserModel.ts). */
+  browser?: boolean;
   harnessId: string;
   /** The role's standing instructions (clipped in the context). */
   instructions?: string;
@@ -519,7 +521,8 @@ const roleLine = (role: ContextRole, bypass: boolean) => {
   const instructions = role.instructions?.trim()
     ? ` Works by: "${clipLine(role.instructions, INSTRUCTIONS_MAX)}"`
     : "";
-  return `- ${role.slug} (${role.name}) [${role.permission}; ${role.harnessId}/${role.modelId}${askFirst}]${newMark(role.newInChat)}: ${clipLine(role.purpose, PURPOSE_MAX)}${instructions}`;
+  const browser = role.browser ? "; web browser" : "";
+  return `- ${role.slug} (${role.name}) [${role.permission}; ${role.harnessId}/${role.modelId}${browser}${askFirst}]${newMark(role.newInChat)}: ${clipLine(role.purpose, PURPOSE_MAX)}${instructions}`;
 };
 
 const scopeText = (scope: readonly string[] | undefined): string => {

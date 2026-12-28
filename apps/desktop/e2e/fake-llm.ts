@@ -223,6 +223,14 @@ export const RESEARCH_REPLY =
 export const RESEARCH_ANSWER =
   "Answer: a lead orchestrator plans and delegates to role agents, then checks their reports.";
 
+/** A thread asking to look at a web page (e2e/browser-use.ts). */
+export const BROWSER_ASK = "Check the spring menu on our website";
+/** The worker's brief: stub-claude.mjs opens this URL with the browser. */
+export const BROWSER_VISIT_MARK = "BROWSER-VISIT:";
+export const BROWSER_REPLY =
+  "Checked the spring menu on the website: it lists the new drinks.";
+const PAGE_URL = /https?:\/\/127\.0\.0\.1:\d+\/\S*/u;
+
 export const QUEUE_ASK = "Queue test: add QUEUE.md slowly";
 /** The cue file (next to the stub CLI) that lets the queue task's turn end. */
 export const QUEUE_RELEASE = "queue-release";
@@ -601,6 +609,34 @@ const needsYouScript = (request: ChatRequest): ToolCall => {
   return toolCall("wait", { on: "person", reason: "your next ask" });
 };
 
+/** "Check the spring menu on our website <url>": a browsing agent goes. */
+const browserScript = (
+  request: ChatRequest,
+  options: FakeLlmOptions
+): ToolCall => {
+  const all = calledTools(request.messages);
+  const turn = turnTools(request.messages);
+  if (!all.includes("delegate")) {
+    const url = PAGE_URL.exec(conversationText(request.messages))?.[0] ?? "";
+    return toolCall("delegate", {
+      role: options.role,
+      summary: "Check the spring menu on the website",
+      task: `Open the website and check the spring menu. ${BROWSER_VISIT_MARK}${url}`,
+    });
+  }
+  if (turn.includes("delegate")) {
+    return toolCall("wait", {
+      on: "worker",
+      agent: `@${options.role}`,
+      reason: `@${options.role} to report`,
+    });
+  }
+  if (!all.includes("post_message")) {
+    return toolCall("post_message", { text: BROWSER_REPLY });
+  }
+  return toolCall("wait", { on: "person", reason: "your next ask" });
+};
+
 /** The script: what the orchestrator does next. */
 const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const asked = conversationText(request.messages);
@@ -622,6 +658,9 @@ const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   }
   if (asked.includes(QUEUE_ASK)) {
     return queueScript(request, options);
+  }
+  if (asked.includes(BROWSER_ASK)) {
+    return browserScript(request, options);
   }
   if (asked.includes(SELF_UPDATE_ASK)) {
     return selfUpdateScript(request, options);
