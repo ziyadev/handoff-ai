@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { NeedsInputItem } from "../src/lib/home-cards.ts";
-import { toNeedsYou } from "../src/lib/home-cards.ts";
 import { inboxBadgeOf } from "../src/lib/nav-counts.ts";
+import type { NeedsInputItem } from "../src/lib/needs-you.ts";
+import { toNeedsYou } from "../src/lib/needs-you.ts";
 
 // "Needs you" is one set (api.inbox.needsInput): Home lists it, answers it
 // in place, and the Inbox badge counts it.

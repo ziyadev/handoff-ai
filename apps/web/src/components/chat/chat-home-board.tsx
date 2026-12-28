@@ -37,8 +37,9 @@ import {
 import { chatLabel } from "#/lib/chats.ts";
 import type { ChatSummary } from "#/lib/chats-api.ts";
 import { chatListQuery } from "#/lib/chats-api.ts";
-import type { LiveSession, NeedsYouItem } from "#/lib/home-cards.ts";
+import type { LiveSession } from "#/lib/home-cards.ts";
 import { useLiveSessions, useNeedsYou } from "#/lib/home-cards.ts";
+import type { NeedsYouItem } from "#/lib/needs-you.ts";
 import { folderTail } from "#/lib/repo-label.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { formatAgo, repositoriesOverviewQuery } from "#/lib/repositories.ts";

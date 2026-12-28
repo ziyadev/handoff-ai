@@ -28,6 +28,8 @@ const SETTLE_MS = 500;
 const SAID_WORD = "Marisol";
 const RESULT_NAMES = ["preview.png", "clip.mp4", "notes.md"];
 const INBOX_ROW = /^Inbox/u;
+const PALETTE_INPUT = /^Find a task/u;
+const TEAM_HEADING = /^Team$/u;
 const APPROVE = /Approve/u;
 
 interface HomeTruthInput {
@@ -41,11 +43,12 @@ interface HomeTruthInput {
   web: string;
 }
 
+/** Opens the command palette from the sidebar's Search button. */
 const openPalette = async (page: Page) => {
-  await page.keyboard.press("Control+k");
-  await page.getByRole("dialog").getByRole("combobox").waitFor({
-    timeout: UI_TIMEOUT_MS,
-  });
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page
+    .getByPlaceholder(PALETTE_INPUT)
+    .waitFor({ timeout: UI_TIMEOUT_MS });
 };
 
 /** The palette finds a task by what was said in it, and an agent by name. */
@@ -64,7 +67,9 @@ const paletteChecks = async (input: HomeTruthInput, view: Page) => {
   step("search: the palette finds an agent by its name");
   await openPalette(view);
   await view.keyboard.type("fixer");
-  const team = view.getByRole("group", { name: "Team" });
+  const team = view.locator("[cmdk-group]").filter({
+    has: view.locator("[cmdk-group-heading]", { hasText: TEAM_HEADING }),
+  });
   await team
     .getByRole("option")
     .filter({ hasText: "Fixer" })

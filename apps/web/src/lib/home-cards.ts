@@ -1,12 +1,13 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
-import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { SignalView } from "@handoff/backend/convex/signalModel";
 import { useQuery } from "@tanstack/react-query";
 import type { FunctionReturnType } from "convex/server";
 import { useMemo } from "react";
 import type { PipTone } from "#/components/thread/thread-parts.tsx";
-import { actorParticipant, recentInboxQuery } from "#/lib/inbox.ts";
+import { recentInboxQuery } from "#/lib/inbox.ts";
+import type { NeedsYouItem } from "#/lib/needs-you.ts";
+import { toNeedsYou } from "#/lib/needs-you.ts";
 import { colorFor } from "#/lib/person-color.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import type { PageQuery } from "#/lib/route-data.ts";
@@ -22,6 +23,7 @@ import type {
   ParticipantColor,
 } from "#/lib/thread-types.ts";
 import type { ThreadListItem, ThreadSource } from "#/lib/threads.ts";
+
 import {
   formatAgoAt,
   formatClock,
@@ -71,67 +73,6 @@ export const HOME_QUERIES: readonly PageQuery[] = [
 ];
 
 // ---- Needs you ---------------------------------------------------------------------
-
-export type NeedsYouKind =
-  | "approval"
-  | "request"
-  | "mention"
-  | "pr"
-  | "failure"
-  | "assignment"
-  | "connection";
-
-export interface NeedsYouItem {
-  /** Pending approval: the approval's timeline row (Approve / Deny act on it). */
-  approvalId?: string;
-  /** A workspace-change approval: the capability approving it needs. */
-  capability?: string;
-  /** An ask's quick replies (one click answers it). */
-  choices?: readonly string[];
-  from: Participant;
-  fromName: string;
-  id: string;
-  kind: NeedsYouKind;
-  link: { hash?: string; threadId: string };
-  pr?: { additions: number; deletions: number; number: number };
-  text: string;
-  /** The thread's Convex id (a reply goes there). */
-  threadDocId: Id<"threads">;
-  threadKey: string;
-  threadTitle: string;
-  time: string;
-  /** Not seen yet. */
-  unread: boolean;
-}
-
-export type NeedsInputItem = FunctionReturnType<
-  typeof api.inbox.needsInput
->[number];
-
-export const toNeedsYou = (
-  item: NeedsInputItem,
-  now: number
-): NeedsYouItem => ({
-  id: item._id,
-  kind: item.kind,
-  from: actorParticipant(item.actor),
-  fromName: item.actor.name,
-  text: item.title,
-  threadKey: item.threadKey,
-  threadTitle: item.threadTitle,
-  threadDocId: item.threadId,
-  link: {
-    threadId: threadParam(item.threadKey),
-    hash: item.activityId ? `activity-${item.activityId}` : undefined,
-  },
-  ...(item.kind === "approval" && item.activityId
-    ? { approvalId: item.activityId }
-    : {}),
-  ...(item.capability ? { capability: item.capability } : {}),
-  ...(item.choices ? { choices: item.choices } : {}),
-  time: formatAgoAt(item.createdAt, now),
-  unread: item.unread,
-});
 
 /**
  * What waits on the viewer: open asks and pending approvals, read or not
