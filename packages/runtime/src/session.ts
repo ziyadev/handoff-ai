@@ -28,6 +28,7 @@
  * and repo env are sealed there with `CRED_KEY`. The harness token is read
  * from `UserVault` on every turn and only ever lives in the exec's env.
  */
+
 import { sendRunCallback } from "./callback.ts";
 import {
   ACCESS_FLOOR_MS,
@@ -336,6 +337,8 @@ interface SuspendSnapshot {
 }
 
 interface SessionState {
+  /** The role may use the web browser (`env.BROWSER`, docs/browser.md). */
+  browser?: boolean;
   /**
    * The CLI's cumulative `total_cost_usd` after the last turn of the
    * current CLI conversation (Claude Code carries it across `--resume`).
@@ -1013,6 +1016,7 @@ export class RunSession {
       ...(input.model ? { model: input.model } : {}),
       ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
       ...(input.readOnly ? { readOnly: true } : {}),
+      ...(input.browser ? { browser: true } : {}),
       ...(input.snapshotKey ? { snapshotKey: input.snapshotKey } : {}),
       ...(input.threadId ? { threadId: input.threadId } : {}),
     });
@@ -1044,6 +1048,13 @@ export class RunSession {
       this.update((current) => {
         const { readOnly: _old, ...rest } = current;
         return readOnly ? { ...rest, readOnly: true } : rest;
+      });
+    }
+    if (input.browser !== undefined) {
+      const { browser } = input;
+      this.update((current) => {
+        const { browser: _old, ...rest } = current;
+        return browser ? { ...rest, browser: true } : rest;
       });
     }
     if (input.fetchRefs) {
@@ -3179,6 +3190,27 @@ export class RunSession {
     return true;
   }
 
+  /**
+   * The Handoff browser for this turn (desktop runtime, docs/browser.md):
+   * nothing when the role may not browse. Its token joins the redaction list.
+   */
+  private browserTurn(
+    state: SessionState,
+    plan: boolean,
+    secretList: string[]
+  ): { args: string[]; servers: McpServer[] } {
+    const binding = this.env.BROWSER;
+    if (!(state.browser && binding)) {
+      return { args: [], servers: [] };
+    }
+    // A read-only role's agents may only look.
+    const turn = binding.turn(state.harnessId, plan || state.readOnly === true);
+    if (turn.server) {
+      secretList.push(binding.secret);
+    }
+    return { args: turn.args, servers: turn.server ? [turn.server] : [] };
+  }
+
   /** Runs the CLI, streaming items to Convex as they come. */
   private async runCli(
     prompt: string,
@@ -3252,12 +3284,16 @@ export class RunSession {
       }
     };
     await writeSkills(container, state.harnessId, this.loadSkills());
+    const plan = state.permissionMode === "plan";
+    // The Handoff browser (desktop): one more MCP server, or Claude in
+    // Chrome's flag. A read-only role's agents may only look.
+    const browser = this.browserTurn(state, plan, secretList);
     const mcp = await writeMcpConfig(
       container,
       state.harnessId,
-      secrets.mcpServers ?? [],
+      [...(secrets.mcpServers ?? []), ...browser.servers],
       secretList,
-      state.permissionMode === "plan",
+      plan,
       turnFiles(state, credential)
     );
     // A conversation that had to start over gets the session's history.
@@ -3274,7 +3310,7 @@ export class RunSession {
       credentialEnv: { ...mcp.env, ...credential.env },
       cleanEnv: !hostLoginsOf(this.env),
       repoEnv: secrets.env,
-      extraArgs: mcp.args,
+      extraArgs: [...mcp.args, ...browser.args],
       ...(state.model ? { model: state.model } : {}),
       permissionMode: state.permissionMode ?? "bypassPermissions",
       ...(presetId ? { cliSessionId: presetId } : {}),

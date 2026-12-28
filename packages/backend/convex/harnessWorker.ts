@@ -423,6 +423,8 @@ export const deleteRepoPrep = async (
 // transcript items come back through POST /harness/callback (`kind: "run"`).
 
 export interface RunStart {
+  /** The role may use the web browser (desktop runtime, docs/browser.md). */
+  browser?: boolean;
   env: Record<string, string>;
   /** Installation token scoped to the repository (never stored). */
   gitToken: string;
@@ -518,6 +520,8 @@ export const requirePlanModeSupport = async (
 export const messageRunRequest = async (
   identity: WorkerIdentity,
   run: {
+    /** The role may use the web browser (replaces the stored flag). */
+    browser?: boolean;
     /** Extra refs the runtime fetches before the turn. */
     fetchRefs?: string[];
     /** Fresh installation token (they expire); absent = keep the session's. */
@@ -1012,4 +1016,28 @@ export const readLocalRepoRequest = async (
     }
   }
   return { ok: true, data: json };
+};
+
+/** How long a browser route may take (Chromium's download is the slowest). */
+const BROWSER_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * The Handoff browser's routes on the desktop runtime (`/browser/status`,
+ * `open`, `settings`, `install`; packages/runtime/src/local/browser.ts).
+ * Answers the runtime's JSON (`ok`, the status fields or `message`).
+ */
+export const browserRequest = async (
+  route: "install" | "open" | "settings" | "status",
+  body: Record<string, unknown> = {}
+): Promise<Record<string, unknown>> => {
+  const json = await callWorker(
+    "POST",
+    `/browser/${route}`,
+    body,
+    BROWSER_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  return json;
 };
