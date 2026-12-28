@@ -42,7 +42,9 @@ export interface GoogleCheck {
 }
 
 const THEME_SETTLE_MS = 300;
-const SAVED_TOAST = /^Saved /u;
+const SAVED_TEXT = /^Saved$/u;
+const HOW_IT_RUNS = /^How it runs/u;
+const RUNS_ON_GEMINI = /^How it runs.*Gemini 3\.1 Pro/u;
 const MODEL_BUTTON = /^Model: /u;
 const GEMINI_PRO_ITEM = /^Gemini 3\.1 Pro/u;
 
@@ -202,8 +204,9 @@ const switchRoleToGemini = async (page: Page, check: GoogleCheck) => {
     dualShot(page, check.out, name, check.shotsDir);
   check.step(`Google: @${check.role} runs on Gemini CLI from now on`);
   await page.goto(`${WEB}/agents/${check.role}`);
-  await page.getByRole("button", { name: "Edit role" }).click();
-  await page.getByLabel("Coding agent").click();
+  // "How it runs" on the agent's profile: changes save themselves.
+  await page.getByRole("button", { name: HOW_IT_RUNS }).click();
+  await page.getByLabel("AI app").click();
   await page.getByRole("option", { name: "Gemini CLI" }).click();
   await page.getByLabel("Model").click();
   await page
@@ -212,10 +215,10 @@ const switchRoleToGemini = async (page: Page, check: GoogleCheck) => {
   await shot("g03-role-gemini-models");
   await page.getByRole("option", { name: "Gemini 3.1 Pro" }).click();
   await shot("g04-role-set-to-gemini");
-  await page.getByRole("button", { name: "Save changes" }).click();
-  await page.getByText(SAVED_TOAST).first().waitFor({ timeout: 30_000 });
-  await page.keyboard.press("Escape");
-  await page.getByText("Gemini 3.1 Pro").first().waitFor({ timeout: 30_000 });
+  await page.getByText(SAVED_TEXT).first().waitFor({ timeout: 30_000 });
+  await page
+    .getByRole("button", { name: RUNS_ON_GEMINI })
+    .waitFor({ timeout: 30_000 });
 };
 
 const fillTask = async (

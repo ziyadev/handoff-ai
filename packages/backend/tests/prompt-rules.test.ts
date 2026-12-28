@@ -13,8 +13,11 @@ import { buildInspectTools } from "../convex/orchestratorInspectTools";
 import { buildMergeTools } from "../convex/orchestratorMerge";
 import {
   baseInstructions,
+  CODE_WORK_GUIDANCE,
   DESKTOP_GUIDANCE,
   LOCAL_REPOSITORIES_GUIDANCE,
+  PLAIN_FOLDERS_GUIDANCE,
+  SPECIALIST_CODE_GUIDANCE,
 } from "../convex/orchestratorPrompt";
 import { buildReviewTools } from "../convex/orchestratorReviewTools";
 import {
@@ -91,14 +94,24 @@ const snakeWords = (text: string): string[] => [
   ...new Set(text.match(SNAKE_WORD) ?? []),
 ];
 
-const LEAD_VARIANTS = [
+/** The general rules (any kind of work). */
+const GENERAL_LEAD_VARIANTS = [
   baseInstructions(false, false),
   baseInstructions(false, true),
 ];
-const SPECIALIST_VARIANTS = [
+const GENERAL_SPECIALIST_VARIANTS = [
   baseInstructions(true, false),
   baseInstructions(true, true),
 ];
+/** Code work: the general rules plus the git / PR / CI block. */
+const LEAD_VARIANTS = GENERAL_LEAD_VARIANTS.map(
+  (text) => `${text}\n\n---\n${CODE_WORK_GUIDANCE}`
+);
+const SPECIALIST_VARIANTS = GENERAL_SPECIALIST_VARIANTS.map(
+  (text) => `${text}\n\n---\n${SPECIALIST_CODE_GUIDANCE}`
+);
+const DEV_WORDS =
+  /pull request|\bPRs?\b|\bCI\b|merge|branch|rebase|lockfile|GitHub|\bgit\b/iu;
 
 const workerPrompt = buildHarnessPrompt({
   branch: "handoff/hnd-7-fixer",
@@ -142,8 +155,9 @@ describe("lead prompt rules", () => {
         "dependencies, lockfiles, CI workflows, root config files or database migrations",
         "before any role edits code ask the person one concrete question with request_human",
         "never add a requirement the people didn't write and never drop one",
-        'delegate with base set to that worker (base: "fixer")',
-        "Never run two editing workers on the same files at once",
+        'delegate with base set to that worker (base: "writer")',
+        "continue_branch: true (only while the first worker is idle)",
+        "Never run two workers that change the same files at once",
         "a worker's summary is a claim, not a fact",
         'say "no CI" only when the state says none is configured',
         "Never tell a worker to rebase, amend, force-push, push or run gh",
@@ -156,8 +170,10 @@ describe("lead prompt rules", () => {
         "Never ask mode included",
         "If a tool refused twice, stop calling it",
         "Handoff restarts the run itself when the limit resets",
-        "Nothing wakes you for a sandbox rebuild, another thread or the base branch's CI",
-        "stall-check, wait-timeout, turn-interrupted, worker-timeout, ci-timeout",
+        "Nothing wakes you for a sandbox rebuild or another thread",
+        "Nothing wakes you for the base branch's CI",
+        "stall-check, wait-timeout, turn-interrupted, worker-timeout)",
+        "Handle a ci-timeout event like the other problem events.",
       ]) {
         expect(text).toContain(phrase);
       }
@@ -191,9 +207,48 @@ describe("lead prompt rules", () => {
     }
   });
 
-  test("stays within its size budget", () => {
-    const { length } = baseInstructions(false, false);
-    expect(length - LEAD_LENGTH_BEFORE).toBeLessThan(LEAD_GROWTH_MAX);
+  test("stays within its size budget, code rules included", () => {
+    const [codeWork] = LEAD_VARIANTS;
+    expect((codeWork?.length ?? 0) - LEAD_LENGTH_BEFORE).toBeLessThan(
+      LEAD_GROWTH_MAX
+    );
+    // Work without a git repository carries less than it used to.
+    expect(baseInstructions(false, false).length).toBeLessThan(
+      LEAD_LENGTH_BEFORE
+    );
+  });
+
+  test("the general rules carry no software-development rules", () => {
+    for (const text of [
+      ...GENERAL_LEAD_VARIANTS,
+      ...GENERAL_SPECIALIST_VARIANTS,
+      PLAIN_FOLDERS_GUIDANCE,
+    ]) {
+      expect(text).not.toMatch(DEV_WORDS);
+    }
+    for (const text of GENERAL_LEAD_VARIANTS) {
+      for (const phrase of [
+        "- Scope: do only what the people asked.",
+        "before any role changes, sends or publishes anything ask the person one concrete question with request_human",
+        "never add a requirement the people didn't write and never drop one",
+        "a worker's summary is a claim, not a fact",
+        "If a tool refused twice, stop calling it",
+        "Handoff restarts the run itself when the limit resets",
+      ]) {
+        expect(text).toContain(phrase);
+      }
+    }
+  });
+
+  test("the plain-folder and code blocks name only tools that exist", () => {
+    for (const text of [PLAIN_FOLDERS_GUIDANCE, CODE_WORK_GUIDANCE]) {
+      for (const word of snakeWords(text)) {
+        expect([
+          word,
+          LEAD_TOOLS.has(word) || NOT_ORCHESTRATOR_TOOLS.has(word),
+        ]).toEqual([word, true]);
+      }
+    }
   });
 });
 
@@ -202,7 +257,7 @@ describe("specialist prompt rules", () => {
     for (const text of SPECIALIST_VARIANTS) {
       for (const phrase of [
         "is not yours to fix: put it in your findings",
-        "check it with read_worker_report and read_diff before you report",
+        "Check a worker's change with read_worker_report and read_diff before you report",
         "never tell a worker to rebase, amend, force-push, push or run gh",
         "don't wait on the same thing again: report blocked",
       ]) {

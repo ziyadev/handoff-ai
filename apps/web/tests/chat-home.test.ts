@@ -7,26 +7,68 @@ import {
 } from "../src/lib/chat-home.ts";
 import { folderTail } from "../src/lib/repo-label.ts";
 
+const DEV_IDEAS = /bug|feature|code|test/iu;
+
 describe("homeSuggestions", () => {
-  test("a new workspace gets the general ideas", () => {
+  test("a new workspace is offered a team, then the general ideas", () => {
     const picks = homeSuggestions({ folders: [], needsYou: 0, running: 0 });
     expect(picks.map((pick) => pick.title)).toEqual([
-      "Explain a folder",
-      "Fix a bug",
-      "Plan a feature",
-      "What's running?",
+      "Set up a team for your work",
+      "Research a topic",
+      "Draft something",
+      "Plan a project",
     ]);
+    expect(picks[0]?.action).toBe("new-team");
     expect(picks.every((pick) => pick.repositoryId === undefined)).toBe(true);
   });
 
-  test("folders, waiting items and running agents come first", () => {
+  test("no idea speaks of bugs, features or code", () => {
+    const picks = homeSuggestions({ folders: [], needsYou: 0, running: 0 });
+    for (const pick of picks) {
+      expect(`${pick.title} ${pick.detail} ${pick.text}`).not.toMatch(
+        DEV_IDEAS
+      );
+    }
+  });
+
+  test("each picked kind of work brings its own ideas", () => {
+    const picks = homeSuggestions({
+      folders: [],
+      needsYou: 0,
+      running: 0,
+      works: ["support", "video"],
+    });
+    expect(picks.slice(0, 2).map((pick) => pick.template)).toEqual([
+      "support",
+      "video",
+    ]);
+    expect(picks[0]?.title).toBe("Draft replies to new questions");
+    expect(picks.some((pick) => pick.action === "new-team")).toBe(false);
+  });
+
+  test("Something else offers to set up a team for it", () => {
+    const picks = homeSuggestions({
+      folders: [],
+      needsYou: 0,
+      running: 0,
+      otherWork: "Plan our events and book the venues",
+    });
+    expect(picks[0]).toMatchObject({
+      action: "new-team",
+      title: "Set up a team for it",
+      text: "Plan our events and book the venues",
+    });
+  });
+
+  test("git folders, waiting items and running agents come first", () => {
     const picks = homeSuggestions({
       folders: [
-        { _id: "r1", name: "web" },
-        { _id: "r2", name: "api" },
+        { _id: "r1", name: "web", code: true },
+        { _id: "r2", name: "api", code: true },
       ],
       needsYou: 2,
       running: 1,
+      works: ["software"],
     });
     expect(picks).toHaveLength(4);
     expect(picks[0]?.kind).toBe("needs");
@@ -37,22 +79,24 @@ describe("homeSuggestions", () => {
       title: "Summarize what changed in web",
     });
     expect(picks[2]).toMatchObject({ kind: "tests", repositoryId: "r1" });
-    expect(picks[3]).toMatchObject({ kind: "explain", repositoryId: "r2" });
+    // The person's own work keeps a place.
+    expect(picks[3]?.template).toBe("software");
   });
 
-  test("one folder is topped up with ideas it doesn't repeat", () => {
+  test("a plain folder gets no history or tests ideas", () => {
     const picks = homeSuggestions({
-      folders: [{ _id: "r1", name: "notes" }],
+      folders: [{ _id: "r1", name: "notes", code: false }],
       needsYou: 0,
       running: 0,
+      works: ["marketing"],
     });
-    expect(picks.map((pick) => pick.kind)).toEqual([
-      "changes",
-      "tests",
-      "idea",
-      "idea",
-    ]);
-    expect(picks.some((pick) => pick.title === "Explain a folder")).toBe(false);
+    expect(picks[0]).toMatchObject({
+      kind: "explain",
+      title: "Summarize what's in notes",
+    });
+    expect(picks.some((pick) => pick.kind === "tests")).toBe(false);
+    expect(picks.some((pick) => pick.kind === "changes")).toBe(false);
+    expect(picks.slice(1).every((pick) => pick.kind === "idea")).toBe(true);
   });
 });
 

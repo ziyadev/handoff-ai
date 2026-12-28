@@ -12,6 +12,8 @@ import {
   FolderOpenIcon,
   SlashIcon,
   TaskAdd01Icon,
+  UserAdd01Icon,
+  UserGroupIcon,
 } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -92,6 +94,7 @@ import { chatQuery } from "#/lib/chats-api.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import { openNewAgent, openNewTeam } from "#/lib/team-create.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 import { useViewer } from "#/lib/viewer.ts";
 
@@ -198,6 +201,31 @@ const commandIcon: Record<SlashCommandId, ReactNode> = {
   attach: <Icon className="size-4" icon={Attachment01Icon} />,
   clear: <Icon className="size-4" icon={Delete02Icon} />,
   "new-chat": <Icon className="size-4" icon={BubbleChatAddIcon} />,
+  "new-team": <Icon className="size-4" icon={UserGroupIcon} />,
+  "new-agent": <Icon className="size-4" icon={UserAdd01Icon} />,
+};
+
+/** The text without the `/name` being typed (when there is one). */
+const withoutToken = (
+  text: string,
+  token: { query: string; start: number } | null
+): string =>
+  token && token.start >= 0
+    ? spliceText(text, token.start, token.start + token.query.length + 1, "")
+        .text
+    : text;
+
+/** `/team` and `/agent`: the create dialogs (what follows `/team` describes it). */
+const openCreateDialog = (id: SlashCommandId, rest: string): boolean => {
+  if (id === "new-team") {
+    openNewTeam(rest.trim() ? { description: rest } : {});
+    return true;
+  }
+  if (id === "new-agent") {
+    openNewAgent();
+    return true;
+  }
+  return false;
 };
 
 const commandItem = (command: SlashCommand): ComposerMenuItem => ({
@@ -560,17 +588,11 @@ export const ChatInput = ({
 
   const runCommand = useCallback(
     (id: SlashCommandId) => {
-      const token = menu?.kind === "slash" ? menu.token : null;
       // Drop the typed `/name` first (if the command was typed).
-      const rest =
-        token && token.start >= 0
-          ? spliceText(
-              text,
-              token.start,
-              token.start + token.query.length + 1,
-              ""
-            ).text
-          : text;
+      const rest = withoutToken(
+        text,
+        menu?.kind === "slash" ? menu.token : null
+      );
       setMenu(null);
       if (id === "task") {
         const body = rest.startsWith(TASK_PREFIX)
@@ -595,6 +617,9 @@ export const ChatInput = ({
       }
       if (id === "new-chat") {
         navigate({ to: "/dashboard" }).catch(() => undefined);
+        return;
+      }
+      if (openCreateDialog(id, rest)) {
         return;
       }
       if (!onRepositoryChange) {

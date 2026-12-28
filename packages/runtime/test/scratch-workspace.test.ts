@@ -13,10 +13,14 @@ import { HostContainer } from "../src/local/platform/host-container.ts";
 import { scratchCommand } from "../src/repo-prep-spec.ts";
 import { isGitlessRepo, parseRunStart, SCRATCH_REPO } from "../src/run-spec.ts";
 import {
+  googleContextFiles,
+  RUN_FOLDER_SYSTEM_PROMPT,
   RUN_SCRATCH_SYSTEM_PROMPT,
   RUN_SYSTEM_PROMPT,
   turnCommand,
 } from "../src/run-stream.ts";
+
+const DEV_WORDS = /pull request|\bPRs?\b|\bCI\b|branch|rebase|merge/iu;
 
 // A session without a repository (a research task): `repo: { scratch: true }`
 // runs in an empty scratch work tree, with no clone, branch, commit or push,
@@ -76,7 +80,38 @@ describe("scratch repo", () => {
     const plain = turnCommand(base);
     expect(plain.cmd).toContain(RUN_SYSTEM_PROMPT);
     const codex = turnCommand({ ...base, harnessId: "codex", scratch: true });
-    expect(codex.cmd.join(" ")).toContain("research or discussion task");
+    expect(codex.cmd.join(" ")).toContain("has no project folder");
+  });
+
+  test("work without git never hears about branches, pull requests or CI", () => {
+    expect(RUN_SCRATCH_SYSTEM_PROMPT).not.toMatch(DEV_WORDS);
+    expect(RUN_FOLDER_SYSTEM_PROMPT).not.toMatch(DEV_WORDS);
+    // Files it makes are deliverables (a video, a document), linked by path.
+    expect(RUN_SCRATCH_SYSTEM_PROMPT).toContain("[name](/absolute/path)");
+    expect(RUN_SCRATCH_SYSTEM_PROMPT).not.toContain(
+      "nothing in it is delivered"
+    );
+  });
+
+  test("a plain folder turn runs with the folder prompt, not the git one", () => {
+    const base = {
+      harnessId: "claude-code" as const,
+      prompt: "Tidy the invoices.",
+      repoEnv: {},
+      token: "sk-ant-oat01-x",
+    };
+    const folder = turnCommand({ ...base, folder: true });
+    expect(folder.cmd).toContain(RUN_FOLDER_SYSTEM_PROMPT);
+    expect(folder.cmd).not.toContain(RUN_SYSTEM_PROMPT);
+    const codex = turnCommand({ ...base, harnessId: "codex", folder: true });
+    expect(codex.cmd.join(" ")).toContain("working directly in a folder");
+    const [gemini] = googleContextFiles({
+      harnessId: "gemini-cli",
+      plan: false,
+      scratch: false,
+      folder: true,
+    });
+    expect(gemini?.content).toContain(RUN_FOLDER_SYSTEM_PROMPT);
   });
 });
 

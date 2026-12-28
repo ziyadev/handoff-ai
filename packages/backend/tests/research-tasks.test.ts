@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { getFunctionName } from "convex/server";
 import { FakeDb, setLeadTurnRow } from "./fake-db";
 
+const PR_WORDS = /pull request|\bPRs?\b|\bCI\b/u;
+
 // Research tasks (taskResearch.ts): a task without a folder or repository.
 // create_task never falls back to the person's default folder, delegating
 // without a repository starts a scratch session (no branch, no PR), the
@@ -352,10 +354,13 @@ describe("delegating without a repository", () => {
       threadKey: "HND-4",
       threadTitle: "Research",
     });
-    expect(prompt).toContain("no repository");
+    expect(prompt).toContain("no project folder");
     expect(prompt).toContain("report_result");
     expect(prompt).not.toContain("work branch");
     expect(prompt).not.toContain("git merge");
+    // Any kind of work: no pull requests or CI, and files it makes are linked.
+    expect(prompt).not.toMatch(PR_WORDS);
+    expect(prompt).toContain("[name](/absolute/path)");
   });
 });
 

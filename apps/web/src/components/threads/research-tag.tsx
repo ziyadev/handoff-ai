@@ -5,7 +5,7 @@ import { RESEARCH_TAG } from "#/lib/thread-kind.ts";
 
 /**
  * Where a folder or repository chip would go on a task with neither: a quiet
- * "Research" tag (research / discussion, no code to ship).
+ * "No folder" tag (research, writing and other work with no code to ship).
  */
 export const ResearchTag = ({
   className,
@@ -19,7 +19,7 @@ export const ResearchTag = ({
       "text-fg-3 inline-flex min-w-0 items-center gap-1.5 text-xs",
       className
     )}
-    title="Research or discussion: no folder or repository"
+    title="Works in its own space: no folder or repository"
   >
     <Icon
       className="text-fg-3 shrink-0"

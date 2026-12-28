@@ -1,10 +1,15 @@
+import type { TeamTemplateId } from "@handoff/backend/convex/teamTemplateModel";
+import { TEAM_TEMPLATES } from "@handoff/backend/convex/teamTemplateModel";
 import type { SpecialistIcon } from "#/lib/team-types.ts";
 
-// Starting points for "New orchestrator". `roleSlugs` are the default team's
-// role slugs (teamSeed.ts); only the ones the workspace still has are
-// preselected for copying.
+// Starting points for "New orchestrator": the job-based starter teams
+// (backend teamTemplateModel.ts) plus Blank. `roleSlugs` are the starter
+// team's agents; only the ones the workspace already has are preselected
+// for copying. ("New team" in components/team-create/ creates the agents
+// too.)
 
-export type OrchestratorTemplate = "security" | "release" | "qa" | "blank";
+type JobTemplate = Exclude<TeamTemplateId, "software">;
+export type OrchestratorTemplate = JobTemplate | "blank";
 
 export interface TemplateDefaults {
   charter: string;
@@ -16,37 +21,48 @@ export interface TemplateDefaults {
   scope: string[];
 }
 
+/** Short labels for the "Start from" toggle. */
+const SHORT_LABELS: Readonly<Record<JobTemplate, string>> = {
+  support: "Support",
+  marketing: "Marketing",
+  sales: "Sales",
+  operations: "Operations",
+  finance: "Finance",
+  research: "Research",
+  video: "Video",
+};
+
+const ICONS: Readonly<Record<JobTemplate, SpecialistIcon>> = {
+  support: "radar",
+  marketing: "rocket",
+  sales: "radar",
+  operations: "wrench",
+  finance: "database",
+  research: "flask",
+  video: "rocket",
+};
+
+const JOB_TEMPLATES = Object.keys(SHORT_LABELS) as JobTemplate[];
+
+const fromStarter = (id: JobTemplate): TemplateDefaults => {
+  const template = TEAM_TEMPLATES[id];
+  return {
+    label: SHORT_LABELS[id],
+    name: template.label,
+    icon: ICONS[id],
+    charter: template.lead.charter,
+    scope: template.lead.scope,
+    roleSlugs: template.roles.map((role) => role.slug),
+  };
+};
+
 export const orchestratorTemplates: Record<
   OrchestratorTemplate,
   TemplateDefaults
 > = {
-  security: {
-    label: "Security",
-    name: "AppSec",
-    icon: "shield",
-    charter:
-      "Audits risky changes before they merge: vulnerabilities, CVEs in dependencies, leaked secrets and anything touching auth or payments. Reports findings with severity and a file reference. Never merges, never rotates keys without a human.",
-    scope: ["Vulnerabilities", "CVEs", "Secrets", "Auth and payments diffs"],
-    roleSlugs: ["vuln-scanner", "secret-scanner"],
-  },
-  release: {
-    label: "Release",
-    name: "Release train",
-    icon: "rocket",
-    charter:
-      "Owns the path to production: deploy checklists, changelogs and rollbacks. Watches error rates after every deploy and proposes a rollback with evidence when a release goes bad. Rollbacks always wait for a human yes.",
-    scope: ["Deploys", "Rollbacks", "Changelogs", "Feature flags"],
-    roleSlugs: ["release-captain"],
-  },
-  qa: {
-    label: "QA",
-    name: "Test health",
-    icon: "flask",
-    charter:
-      "Keeps the test suite honest: investigates flaky tests, catches regressions on preview builds and runs end-to-end smoke tests. Adds regression tests for fixed bugs. Never edits production code.",
-    scope: ["Flaky tests", "Regressions", "End-to-end", "Coverage"],
-    roleSlugs: ["smoke-tester", "test-writer"],
-  },
+  ...(Object.fromEntries(
+    JOB_TEMPLATES.map((id) => [id, fromStarter(id)])
+  ) as Record<JobTemplate, TemplateDefaults>),
   blank: {
     label: "Blank",
     name: "",
@@ -57,6 +73,7 @@ export const orchestratorTemplates: Record<
   },
 };
 
-export const orchestratorTemplateIds = Object.keys(
-  orchestratorTemplates
-) as OrchestratorTemplate[];
+export const orchestratorTemplateIds: OrchestratorTemplate[] = [
+  ...JOB_TEMPLATES,
+  "blank",
+];

@@ -40,6 +40,7 @@ import { Route as AppRepositoriesRouteImport } from './routes/_app/repositories'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppSignalsRouteImport } from './routes/_app/signals'
 import { Route as AppSkillsRouteImport } from './routes/_app/skills'
+import { Route as AppTeamsRouteImport } from './routes/_app/teams'
 import { Route as InviteInvitationIdRouteImport } from './routes/invite.$invitationId'
 import { Route as AppChatDashboardRouteImport } from './routes/_app/_chat/dashboard'
 import { Route as AppAgentsIndexRouteImport } from './routes/_app/agents.index'
@@ -227,6 +228,11 @@ const AppSignalsRoute = AppSignalsRouteImport.update({
 const AppSkillsRoute = AppSkillsRouteImport.update({
   id: '/skills',
   path: '/skills',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTeamsRoute = AppTeamsRouteImport.update({
+  id: '/teams',
+  path: '/teams',
   getParentRoute: () => AppRoute,
 } as any)
 const InviteInvitationIdRoute = InviteInvitationIdRouteImport.update({
@@ -438,6 +444,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AppSettingsRouteWithChildren
   '/signals': typeof AppSignalsRoute
   '/skills': typeof AppSkillsRoute
+  '/teams': typeof AppTeamsRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/dashboard': typeof AppChatDashboardRoute
   '/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
@@ -503,6 +510,7 @@ export interface FileRoutesByTo {
   '/repositories': typeof AppRepositoriesRoute
   '/signals': typeof AppSignalsRoute
   '/skills': typeof AppSkillsRoute
+  '/teams': typeof AppTeamsRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/dashboard': typeof AppChatDashboardRoute
   '/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
@@ -572,6 +580,7 @@ export interface FileRoutesById {
   '/_app/settings': typeof AppSettingsRouteWithChildren
   '/_app/signals': typeof AppSignalsRoute
   '/_app/skills': typeof AppSkillsRoute
+  '/_app/teams': typeof AppTeamsRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/_app/_chat/dashboard': typeof AppChatDashboardRoute
   '/_app/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
@@ -640,6 +649,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/signals'
     | '/skills'
+    | '/teams'
     | '/invite/$invitationId'
     | '/dashboard'
     | '/agents/$roleSlug'
@@ -705,6 +715,7 @@ export interface FileRouteTypes {
     | '/repositories'
     | '/signals'
     | '/skills'
+    | '/teams'
     | '/invite/$invitationId'
     | '/dashboard'
     | '/agents/$roleSlug'
@@ -773,6 +784,7 @@ export interface FileRouteTypes {
     | '/_app/settings'
     | '/_app/signals'
     | '/_app/skills'
+    | '/_app/teams'
     | '/invite/$invitationId'
     | '/_app/_chat/dashboard'
     | '/_app/agents/$roleSlug'
@@ -1053,6 +1065,13 @@ declare module '@tanstack/react-router' {
       path: '/skills'
       fullPath: '/skills'
       preLoaderRoute: typeof AppSkillsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/teams': {
+      id: '/_app/teams'
+      path: '/teams'
+      fullPath: '/teams'
+      preLoaderRoute: typeof AppTeamsRouteImport
       parentRoute: typeof AppRoute
     }
     '/invite/$invitationId': {
@@ -1374,6 +1393,7 @@ interface AppRouteChildren {
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
   AppSignalsRoute: typeof AppSignalsRoute
   AppSkillsRoute: typeof AppSkillsRoute
+  AppTeamsRoute: typeof AppTeamsRoute
   AppAgentsRoleSlugRoute: typeof AppAgentsRoleSlugRoute
   AppOrchestratorsOrchestratorIdRoute: typeof AppOrchestratorsOrchestratorIdRoute
   AppRoutinesRoutineIdRoute: typeof AppRoutinesRoutineIdRoute
@@ -1400,6 +1420,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppSettingsRoute: AppSettingsRouteWithChildren,
   AppSignalsRoute: AppSignalsRoute,
   AppSkillsRoute: AppSkillsRoute,
+  AppTeamsRoute: AppTeamsRoute,
   AppAgentsRoleSlugRoute: AppAgentsRoleSlugRoute,
   AppOrchestratorsOrchestratorIdRoute: AppOrchestratorsOrchestratorIdRoute,
   AppRoutinesRoutineIdRoute: AppRoutinesRoutineIdRoute,

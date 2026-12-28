@@ -93,13 +93,23 @@ export const greetingFor = (hour: number, name?: string): string => {
 /** Starters under the empty composer: a label, and the text it fills in. */
 export const CHAT_SUGGESTIONS = [
   {
-    label: "Explain a folder",
-    text: "Take a look at my project folder and tell me how it's put together.",
+    label: "Research a topic",
+    detail: "Key points with sources",
+    text: "Research this and give me the key points with sources: ",
   },
-  { label: "Fix a bug", text: "There's a bug I want fixed: " },
-  { label: "Plan a feature", text: "Help me plan a feature: " },
+  {
+    label: "Draft something",
+    detail: "A post, an email, a report",
+    text: "Help me write ",
+  },
+  {
+    label: "Plan a project",
+    detail: "Think it through together",
+    text: "Help me plan ",
+  },
   {
     label: "What's running?",
+    detail: "Ask about your agents",
     text: "What are my agents working on right now?",
   },
 ] as const;

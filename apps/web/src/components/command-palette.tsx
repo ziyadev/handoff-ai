@@ -45,7 +45,6 @@ import {
   useSetOrchestratorStatus,
 } from "#/lib/team.ts";
 import type { AgentRoleView, OrchestratorView } from "#/lib/team-types.ts";
-import { NEW_ROLE_ID } from "#/lib/team-types.ts";
 import { useThemePreference } from "#/lib/theme.ts";
 import { THEME_PRESETS, THEMES } from "#/lib/themes.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
@@ -320,28 +319,26 @@ export const usePaletteGroups = ({
                 },
               ]
             : []),
-          {
-            id: "create-orchestrator",
-            label: "New team",
-            icon: Add01Icon,
-            search: "orchestrator lead create",
-            run: () =>
-              navigate({
-                to: "/settings/orchestrators",
-                search: { new: true },
-              }),
-          },
-          {
-            id: "create-agent-role",
-            label: "New agent",
-            icon: Add01Icon,
-            search: "role create",
-            run: () =>
-              navigate({
-                to: "/settings/agent-roles",
-                search: { role: NEW_ROLE_ID },
-              }),
-          },
+          ...(canManageTeam
+            ? [
+                {
+                  id: "create-team",
+                  label: "New team",
+                  icon: Add01Icon,
+                  search: "create orchestrator lead",
+                  run: () =>
+                    navigate({ to: "/teams", search: { new: "team" } }),
+                },
+                {
+                  id: "create-agent",
+                  label: "New agent",
+                  icon: Add01Icon,
+                  search: "create agent role",
+                  run: () =>
+                    navigate({ to: "/teams", search: { new: "agent" } }),
+                },
+              ]
+            : []),
           {
             id: "connect",
             label: IS_DESKTOP

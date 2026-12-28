@@ -6,21 +6,11 @@ import {
   WorkflowCircle03Icon,
 } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
-import {
-  createFileRoute,
-  Link,
-  useLocation,
-  useNavigate,
-} from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useState } from "react";
-import { toast } from "sonner";
+import { useCallback, useEffect } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { DecisionLog } from "#/components/orchestrator/decision-log.tsx";
-import {
-  ORCHESTRATOR_SECTION_IDS,
-  OrchestratorSheet,
-} from "#/components/orchestrator/orchestrator-sheet.tsx";
 import { OrchestratorMemory } from "#/components/orchestrator/page/orchestrator-memory.tsx";
 import {
   OrchestratorPageHeader,
@@ -31,14 +21,15 @@ import {
   OrchestratorTabs,
   OrchestratorTabsSkeleton,
 } from "#/components/orchestrator/page/orchestrator-tabs.tsx";
-import { OrchestratorTeam } from "#/components/orchestrator/page/orchestrator-team.tsx";
 import {
   OrchestratorThreads,
   useOpenThreadCount,
 } from "#/components/orchestrator/page/orchestrator-threads.tsx";
-import { useOrchestratorDraft } from "#/components/orchestrator/use-orchestrator-draft.ts";
 import { PageData } from "#/components/page-data.tsx";
+import { TeamSections } from "#/components/team/profile/team-profile.tsx";
+import { TeamSettingsCards } from "#/components/team/profile/team-settings-cards.tsx";
 import { OrchestratorActivity } from "#/components/teammates/orchestrator-activity.tsx";
+import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import type { ThreadsViewMode } from "#/components/threads/board/view-preference.ts";
 import { useThreadsViewPreference } from "#/components/threads/board/view-preference.ts";
 import { ThreadTableSkeleton } from "#/components/threads/table/thread-table-skeleton.tsx";
@@ -58,10 +49,11 @@ import {
   orchestratorBySlugQuery,
   orchestratorsQuery,
   toastTeamError,
-  useArchiveOrchestrator,
+  useAgentRoles,
   useCanManageTeam,
   useOrchestratorBySlug,
   useOrchestrators,
+  useSetOrchestratorStatus,
 } from "#/lib/team.ts";
 import type { OrchestratorDetail, OrchestratorId } from "#/lib/team-types.ts";
 import { activeWorkspaceQuery } from "#/lib/workspace.ts";
@@ -74,19 +66,26 @@ const pageQueries = (slug: string) => [
 ];
 
 const searchSchema = searchParams({
-  tab: choiceParam(["board", "list", "activity", "team", "memory", "settings"]),
+  tab: choiceParam([
+    "profile",
+    "board",
+    "list",
+    "activity",
+    "team",
+    "memory",
+    "settings",
+  ]),
 });
 
-// An orchestrator's page, laid out like a project: a header (avatar, badges,
-// team, actions) over view tabs, Board and List (the workspace threads view
-// scoped to it), Activity (what it is working on and decided), Team (its
-// roles) and Memory (the facts, lessons and skills it keeps). "Edit" opens
-// every setting in a right-side sheet (orchestrator-sheet.tsx); edits stay
-// in a local draft (use-orchestrator-draft.ts) until saved to Convex.
+// A team's page (its lead is an orchestrator), laid out like a project: a
+// header (avatar and name, both editable in place) over view tabs. Profile
+// (the default) is what the team owns, its topics, agents and skills; Board
+// and List are its tasks; Activity what it is doing and decided; Memory the
+// facts and lessons it keeps; Settings short self-saving cards. There is no
+// Edit mode: every field saves itself.
 export const Route = createFileRoute("/_app/orchestrators/$orchestratorId")({
-  // `?tab=` picks the view; without it, the viewer's last threads view.
-  // `?tab=settings` (the old Settings tab) and `#<section>` (e.g. `#autonomy`)
-  // open the editor; both are dropped from the URL once it is open.
+  // `?tab=` picks the view; without it, Profile. The old `?tab=team` opens
+  // Profile (where the agents are now).
   validateSearch: searchSchema,
   loader: ({ context: { queryClient }, params }) => {
     const bySlug = orchestratorBySlugQuery(params.orchestratorId);
@@ -107,7 +106,7 @@ export const Route = createFileRoute("/_app/orchestrators/$orchestratorId")({
     };
   },
   head: ({ loaderData }) => ({
-    meta: seo({ title: loaderData?.name ?? "Orchestrator" }),
+    meta: seo({ title: loaderData?.name ?? "Team" }),
   }),
   component: OrchestratorDetailRoute,
 });
@@ -121,7 +120,8 @@ const FlushPage = ({ children }: { children: ReactNode }) => (
 const THREADS_BODY = "max-nav:px-4 max-nav:pb-24 px-6 pt-3 pb-18";
 const ACTIVITY_BODY =
   "max-nav:px-4 max-nav:pb-24 mx-auto w-full max-w-[1240px] px-6 pt-5 pb-18";
-const TEAM_BODY = "max-nav:px-4 max-nav:pb-24 px-6 pt-5 pb-18";
+const PROFILE_BODY =
+  "max-nav:px-4 max-nav:pb-24 mx-auto w-full max-w-[1240px] px-6 pt-6 pb-18";
 
 const DECISION_SKELETON_ROWS = 4;
 
@@ -161,8 +161,8 @@ const DecisionsBody = ({
         />
         <h3 className="text-md font-semibold">Couldn't load decisions</h3>
         <p className="text-fg-2 max-w-[340px] text-sm">
-          Something went wrong reading this orchestrator's activity. Reload the
-          page to try again.
+          Something went wrong reading this team's activity. Reload the page to
+          try again.
         </p>
       </div>
     );
@@ -181,7 +181,7 @@ const DecisionsBody = ({
         <h3 className="text-md font-semibold">No decisions yet</h3>
         <p className="text-fg-2 max-w-[340px] text-sm">
           Routing, delegations, hand-offs and approvals show up here once this
-          orchestrator starts working.
+          team starts working.
         </p>
       </div>
     );
@@ -240,42 +240,8 @@ const PausedAlert = ({
 );
 
 /**
- * Whether the page opened on a link into the editor: the old `?tab=settings`
- * or a `#<section>` hash. Strips both from the URL once read (other tabs
- * stay).
- */
-const useEditorDeepLink = () => {
-  const navigate = useNavigate();
-  const { tab } = Route.useSearch();
-  const hash = useLocation({ select: (location) => location.hash });
-  const section = ORCHESTRATOR_SECTION_IDS.has(hash) ? hash : undefined;
-  const [initial] = useState(() => ({
-    open: tab === "settings" || section !== undefined,
-    section,
-  }));
-  const stale = tab === "settings" || section !== undefined;
-  useEffect(() => {
-    if (!stale) {
-      return;
-    }
-    navigate({
-      to: ".",
-      search: (prev) => ({
-        ...prev,
-        tab: prev.tab === "settings" ? undefined : prev.tab,
-      }),
-      hash: "",
-      replace: true,
-      resetScroll: false,
-    });
-  }, [navigate, stale]);
-  return initial;
-};
-
-/**
- * The tab to show: `?tab=` when it names a view, else the viewer's last
- * threads view. Visiting Board or List also stores it, so /threads and every
- * orchestrator page open on the same view.
+ * The tab to show: `?tab=` when it names a view, else Profile. Visiting
+ * Board or List also stores it, so /threads opens on the same view.
  */
 const useOrchestratorTab = () => {
   const { tab: linked } = Route.useSearch();
@@ -288,30 +254,53 @@ const useOrchestratorTab = () => {
     }
   }, [linkedView, setStored, stored]);
   const tab: OrchestratorTab =
-    linked === undefined || linked === "settings" ? stored : linked;
+    linked === undefined || linked === "team" ? "profile" : linked;
   return tab;
+};
+
+/** The team's Profile tab: the same sections as its peek, full width. */
+const TeamProfileTab = ({
+  canManage,
+  team,
+}: {
+  canManage: boolean;
+  team: OrchestratorDetail;
+}) => {
+  const { roles } = useAgentRoles();
+  const { byRole } = useWorkingNow();
+  return (
+    <div className={PROFILE_BODY}>
+      <div className="max-w-[760px]">
+        <TeamSections
+          byRole={byRole}
+          canManage={canManage}
+          roles={roles}
+          team={team}
+        />
+      </div>
+    </div>
+  );
+};
+
+/** Pause / Resume from the paused banner. */
+const useToggleStatus = (team: OrchestratorDetail) => {
+  const setStatus = useSetOrchestratorStatus();
+  return useCallback(async () => {
+    const status = team.status === "paused" ? "online" : "paused";
+    try {
+      await setStatus({ id: team._id, status });
+    } catch (error) {
+      toastTeamError(error, "Couldn't change the status. Try again.");
+    }
+  }, [setStatus, team._id, team.status]);
 };
 
 function OrchestratorTeammate({ saved }: { saved: OrchestratorDetail }) {
   const navigate = useNavigate();
   const canManage = useCanManageTeam();
-  const archive = useArchiveOrchestrator();
-  const { draft, dirty, saving, set, save, discard, toggleRule, toggleStatus } =
-    useOrchestratorDraft(saved);
-  const deepLink = useEditorDeepLink();
-  const [editing, setEditing] = useState(deepLink.open);
-  const [focusSection, setFocusSection] = useState(deepLink.section);
   const tab = useOrchestratorTab();
   const openCount = useOpenThreadCount(saved);
-
-  // Each visit to the editor starts from the latest saved copy; closing
-  // without saving drops the edits.
-  const openEditor = useCallback(() => {
-    discard();
-    setFocusSection(undefined);
-    setEditing(true);
-  }, [discard]);
-  const closeEditor = useCallback(() => setEditing(false), []);
+  const toggleStatus = useToggleStatus(saved);
 
   const changeView = useCallback(
     (view: ThreadsViewMode) => {
@@ -325,42 +314,16 @@ function OrchestratorTeammate({ saved }: { saved: OrchestratorDetail }) {
     [navigate]
   );
 
-  const onSave = useCallback(async () => {
-    if (await save()) {
-      setEditing(false);
-      toast.success(`${draft.name.trim()} saved`, {
-        description: saved.isLead
-          ? "New signals use these settings right away."
-          : "The next hand-off uses these settings.",
-      });
-    }
-  }, [draft.name, save, saved.isLead]);
-
-  const onArchive = useCallback(async () => {
-    const { _id: id, name } = saved;
-    await navigate({ to: "/settings/orchestrators" });
-    try {
-      await archive({ id });
-      toast.success(`Archived ${name}`, {
-        description: "Its roles moved to Handoff's team.",
-      });
-    } catch (error) {
-      toastTeamError(error, `Couldn't archive ${name}. Try again.`);
-    }
-    return true;
-  }, [archive, navigate, saved]);
-
   const threadsTab = tab === "board" || tab === "list";
 
   return (
     <FlushPage>
       <OrchestratorPageHeader
         canManage={canManage}
-        onEdit={openEditor}
         orchestrator={saved}
         tabs={
           <OrchestratorTabs
-            counts={{ board: openCount, team: saved.roleCount }}
+            counts={{ board: openCount }}
             slug={saved.slug}
             tab={tab}
           />
@@ -372,6 +335,9 @@ function OrchestratorTeammate({ saved }: { saved: OrchestratorDetail }) {
           onResume={toggleStatus}
           orchestrator={saved}
         />
+      ) : null}
+      {tab === "profile" ? (
+        <TeamProfileTab canManage={canManage} team={saved} />
       ) : null}
       {/* One ThreadsView for Board and List (not keyed by tab), so its
           toolbar and filters stay put when the view changes. */}
@@ -392,31 +358,16 @@ function OrchestratorTeammate({ saved }: { saved: OrchestratorDetail }) {
           />
         </div>
       ) : null}
-      {tab === "team" ? (
-        <div className={TEAM_BODY}>
-          <OrchestratorTeam canManage={canManage} orchestrator={saved} />
-        </div>
-      ) : null}
       {tab === "memory" ? (
         <div className={ACTIVITY_BODY}>
           <OrchestratorMemory canManage={canManage} orchestrator={saved} />
         </div>
       ) : null}
-      <OrchestratorSheet
-        canManage={canManage}
-        dirty={dirty}
-        draft={draft}
-        focusSection={focusSection}
-        onArchive={onArchive}
-        onClose={closeEditor}
-        onSave={onSave}
-        onTogglePause={toggleStatus}
-        open={editing}
-        orchestrator={saved}
-        saving={saving}
-        set={set}
-        toggleRule={toggleRule}
-      />
+      {tab === "settings" ? (
+        <div className={PROFILE_BODY}>
+          <TeamSettingsCards canManage={canManage} team={saved} />
+        </div>
+      ) : null}
     </FlushPage>
   );
 }
@@ -458,10 +409,10 @@ function OrchestratorDetailPage() {
       <EmptyState
         description="It may have been archived, or the link is from another workspace."
         icon={WorkflowCircle03Icon}
-        title="Orchestrator not found"
+        title="Team not found"
       >
         <Button asChild size="sm" variant="secondary">
-          <Link to="/settings/orchestrators">Back to orchestrators</Link>
+          <Link to="/teams">See the team</Link>
         </Button>
       </EmptyState>
     );

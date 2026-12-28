@@ -1,13 +1,14 @@
-// What kind of task a thread is. Most run on a folder or repository (code:
-// branches, PRs, merges). A thread with none is research or discussion: the
-// agents look into something, post what they found and the task closes. The
-// UI hides everything code-shaped for those. Pure.
+// What kind of task a thread is. Some run on a folder or repository (code:
+// branches, PRs, merges). A thread with none is any other work (research,
+// writing, replies, a video): the agents do it in their own workspace, post
+// the result and the task closes. The UI hides everything code-shaped for
+// those. Pure.
 
 /** `repo` of a thread or list row that has no folder or repository. */
 export const NO_REPO = "No repository";
 
 /** Tag shown on folderless tasks in lists, cards and the thread header. */
-export const RESEARCH_TAG = "Research";
+export const RESEARCH_TAG = "No folder";
 
 /** The composer's "no folder" choice (research / discussion). */
 export const NO_FOLDER_LABEL = "No folder";
@@ -29,14 +30,14 @@ const CLOSED = new Set(["done", "failed", "cancelled"]);
 export const isClosedStatus = (status: string): boolean => CLOSED.has(status);
 
 /**
- * A list status's label. Folderless tasks never wait on a PR or a merge, so
- * "In review" reads as findings to look at.
+ * A list status's label: one wording for every task ("Ready for you" reads
+ * the same with or without a folder), so it is the label itself.
  */
 export const statusLabelFor = (
-  status: string,
+  _status: string,
   label: string,
-  folderless: boolean
-): string => (folderless && status === "review" ? "Findings ready" : label);
+  _folderless: boolean
+): string => label;
 
 interface TimelineEntry {
   authorId?: string;

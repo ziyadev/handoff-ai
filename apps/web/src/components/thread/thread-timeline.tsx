@@ -754,7 +754,7 @@ const extrasOf = (
 const FindingsLabel = () => (
   <div className="text-fg-3 flex items-center gap-1.5 pt-2 pl-[34px] text-xs font-medium">
     <Icon className="text-brand size-3.5" icon={BubbleChatSearchIcon} />
-    Findings
+    Result
   </div>
 );
 

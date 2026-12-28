@@ -26,14 +26,13 @@ import type { AgentRoleId } from "#/lib/team-types.ts";
 // worker's current step from teamActivity.workingNow), its ended sessions,
 // and 7 / 30-day stats.
 
-export const RoleActivity = ({
-  roleId,
-  working,
-}: {
-  roleId: AgentRoleId;
-  /** This role's working agents (teamActivity.workingNow). */
-  working: readonly WorkingAgent[] | undefined;
-}) => {
+/** A role's open and ended sessions as Now / Recent rows, and its stats. */
+export const useRoleWork = (
+  roleId: AgentRoleId,
+  working: readonly WorkingAgent[] | undefined,
+  /** The peek shows no stats: skip their query. */
+  withStats = true
+) => {
   const now = useNow();
   const statsNow = roundToHour(now);
   const activity = useQuery({
@@ -42,6 +41,7 @@ export const RoleActivity = ({
   });
   const stats = useQuery({
     ...roleStatsQuery(roleId, statsNow),
+    enabled: withStats,
     placeholderData: keepPreviousData,
   });
 
@@ -93,14 +93,33 @@ export const RoleActivity = ({
   );
 
   const state = listState(activity.isPending, activity.isError);
+  return { now, nowItems, recentItems, state, stats };
+};
 
+/** The role's work: Now and Recent work, with the stats beside (or under) them. */
+export const RoleActivity = ({
+  layout = "split",
+  roleId,
+  working,
+}: {
+  /** `stack`: one column (a profile's side column). */
+  layout?: "split" | "stack";
+  roleId: AgentRoleId;
+  /** This role's working agents (teamActivity.workingNow). */
+  working: readonly WorkingAgent[] | undefined;
+}) => {
+  const { now, nowItems, recentItems, state, stats } = useRoleWork(
+    roleId,
+    working
+  );
+  const stack = layout === "stack";
   return (
     <TeammateLayout
       aside={<StatsPanel isError={stats.isError} stats={stats.data} />}
       main={
         <>
           <NowPanel
-            idleText="No sessions running. Its orchestrator starts one when it delegates work to this role."
+            idleText="Idle. It starts when its team lead hands it work."
             items={nowItems}
             now={now}
             state={state}
@@ -113,6 +132,7 @@ export const RoleActivity = ({
           />
         </>
       }
+      stack={stack}
     />
   );
 };

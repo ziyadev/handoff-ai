@@ -8,12 +8,14 @@ import { HARNESS_DEFAULT_MODEL, isHarnessModel } from "./harnessModels";
 import { GATEWAY_DEFAULT_MODEL, isGatewayMode } from "./llmGateway";
 import { hasCapability, WORKSPACE_NAME_MAX } from "./permissions";
 import { activeRoles, findLead } from "./teamModel";
+import { teamTemplateIdValidator } from "./teamTemplateModel";
+import { applyTeamTemplate, createTemplateTeam } from "./teamTemplates";
 import { followedWorkspaceName } from "./workspaceNames";
 import { resolveActive } from "./workspaces";
 
 // First run of the desktop app (apps/web/src/routes/onboarding.tsx): the
-// person's name, an optional email for their profile, their favourite coding
-// agent. Folders come later, from the chat. One `userOnboarding` row per user
+// person's name, an optional email for their profile, the kind of work they
+// do (a starter team: teamTemplates.ts), their favourite AI agent. Folders come later, from the chat. One `userOnboarding` row per user
 // marks it done. Installs from before onboarding (any thread or chat in the
 // workspace) count as done, so nobody who already works in Handoff sees it.
 
@@ -90,6 +92,9 @@ export const saved = query({
     v.object({
       email: v.optional(v.string()),
       harnessId: v.optional(onboardingHarnessValidator),
+      work: v.optional(teamTemplateIdValidator),
+      moreWork: v.optional(v.array(teamTemplateIdValidator)),
+      otherWork: v.optional(v.string()),
     })
   ),
   handler: async (ctx) => {
@@ -107,9 +112,15 @@ export const saved = query({
     return {
       ...(row.email ? { email: row.email } : {}),
       ...(row.harnessId ? { harnessId: row.harnessId } : {}),
+      ...(row.work ? { work: row.work } : {}),
+      ...(row.moreWork?.length ? { moreWork: row.moreWork } : {}),
+      ...(row.otherWork ? { otherWork: row.otherWork } : {}),
     };
   },
 });
+
+/** "Something else" is a sentence for New team's "Describe it". */
+const OTHER_WORK_MAX = 600;
 
 const checkName = (value: string): string => {
   const name = value.trim().replace(/\s+/gu, " ");
@@ -212,14 +223,19 @@ const followWorkspaceName = async (
 /**
  * Finishes onboarding: the name goes on the account (what the app greets
  * and signs with), the email on the onboarding row (the profile only: the
- * desktop account keeps its own sign-in address), the favourite agent
- * becomes every role's harness (`agent:manage` only), and it's marked done.
+ * desktop account keeps its own sign-in address), the kind of work sets up
+ * its starter team, the favourite agent becomes every role's harness (`agent:manage` only), and it's marked done.
  */
 export const complete = mutation({
   args: {
     name: v.string(),
     email: v.optional(v.string()),
     harness: v.optional(onboardingHarnessValidator),
+    work: v.optional(teamTemplateIdValidator),
+    /** More kinds of work picked: each becomes a team of its own. */
+    moreWork: v.optional(v.array(teamTemplateIdValidator)),
+    /** "Something else": Home offers to draft a team for it. */
+    otherWork: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -243,6 +259,19 @@ export const complete = mutation({
     });
     await followWorkspaceName(ctx, current, account?.name ?? "", name);
     const canManageAgents = hasCapability(current.permissions, "agent:manage");
+    // The starter team first, so the favourite agent covers its roles too.
+    const actor = { organizationId: current.access.organization.id, userId };
+    const moreWork = [...new Set(args.moreWork ?? [])].filter(
+      (id) => id !== args.work
+    );
+    if (args.work && canManageAgents) {
+      await applyTeamTemplate(ctx, actor, args.work);
+      // Sequential: each team takes the next free slugs and position.
+      for (const id of moreWork) {
+        // biome-ignore lint/performance/noAwaitInLoops: slugs and positions depend on the team before
+        await createTemplateTeam(ctx, actor, id);
+      }
+    }
     if (args.harness && canManageAgents) {
       await useHarnessByDefault(
         ctx,
@@ -255,6 +284,9 @@ export const complete = mutation({
       completedAt: Date.now(),
       email,
       harnessId: args.harness,
+      work: args.work,
+      moreWork: args.work && moreWork.length > 0 ? moreWork : undefined,
+      otherWork: args.otherWork?.trim().slice(0, OTHER_WORK_MAX) || undefined,
     };
     const row = await findRow(ctx, userId);
     if (row) {

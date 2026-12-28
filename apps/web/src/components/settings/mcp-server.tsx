@@ -381,7 +381,7 @@ const AREA_LABELS: Record<string, string> = {
   signals: "Signals",
   threads: "Threads",
   sessions: "Sessions",
-  harnesses: "Coding agents",
+  harnesses: "AI agents",
   mcps: "MCPs",
 };
 
