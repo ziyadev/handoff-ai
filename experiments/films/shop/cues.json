@@ -1,0 +1,1877 @@
+[
+ {
+  "t": 0.04,
+  "kind": "stamp",
+  "strength": 0.7,
+  "x": 0.1
+ },
+ {
+  "t": 0.22,
+  "kind": "key",
+  "strength": 0.543,
+  "x": 0.4,
+  "char": "ج"
+ },
+ {
+  "t": 0.2555,
+  "kind": "key",
+  "strength": 0.731,
+  "x": 0.4,
+  "char": "م"
+ },
+ {
+  "t": 0.3081,
+  "kind": "key",
+  "strength": 0.681,
+  "x": 0.4,
+  "char": "ل"
+ },
+ {
+  "t": 0.3473,
+  "kind": "key",
+  "strength": 0.576,
+  "x": 0.4,
+  "char": "ة"
+ },
+ {
+  "t": 0.3917,
+  "kind": "key",
+  "strength": 0.9,
+  "x": 0.4,
+  "char": " "
+ },
+ {
+  "t": 0.4494,
+  "kind": "key",
+  "strength": 0.664,
+  "x": 0.4,
+  "char": "و"
+ },
+ {
+  "t": 0.515,
+  "kind": "key",
+  "strength": 0.496,
+  "x": 0.4,
+  "char": "ا"
+ },
+ {
+  "t": 0.5609,
+  "kind": "key",
+  "strength": 0.56,
+  "x": 0.4,
+  "char": "ح"
+ },
+ {
+  "t": 0.6053,
+  "kind": "key",
+  "strength": 0.667,
+  "x": 0.4,
+  "char": "د"
+ },
+ {
+  "t": 0.6598,
+  "kind": "key",
+  "strength": 0.45,
+  "x": 0.4,
+  "char": "ة"
+ },
+ {
+  "t": 0.92,
+  "kind": "key",
+  "strength": 0.453,
+  "x": 0.4,
+  "char": "."
+ },
+ {
+  "t": 1.3,
+  "kind": "whoosh",
+  "strength": 0.7,
+  "x": 0.5,
+  "dur": 0.4
+ },
+ {
+  "t": 1.72,
+  "kind": "land",
+  "strength": 0.6,
+  "x": 0.5
+ },
+ {
+  "t": 1.75,
+  "kind": "key",
+  "strength": 0.498,
+  "x": 0.45,
+  "char": "ج"
+ },
+ {
+  "t": 1.8016,
+  "kind": "key",
+  "strength": 0.486,
+  "x": 0.45,
+  "char": "ه"
+ },
+ {
+  "t": 1.8623,
+  "kind": "key",
+  "strength": 0.639,
+  "x": 0.45,
+  "char": "ز"
+ },
+ {
+  "t": 1.8878,
+  "kind": "key",
+  "strength": 0.9,
+  "x": 0.45,
+  "char": " "
+ },
+ {
+  "t": 1.9639,
+  "kind": "key",
+  "strength": 0.637,
+  "x": 0.45,
+  "char": "م"
+ },
+ {
+  "t": 2.0243,
+  "kind": "key",
+  "strength": 0.488,
+  "x": 0.45,
+  "char": "ت"
+ },
+ {
+  "t": 2.0782,
+  "kind": "key",
+  "strength": 0.561,
+  "x": 0.45,
+  "char": "ج"
+ },
+ {
+  "t": 2.1131,
+  "kind": "key",
+  "strength": 0.563,
+  "x": 0.45,
+  "char": "ر"
+ },
+ {
+  "t": 2.1524,
+  "kind": "key",
+  "strength": 0.731,
+  "x": 0.45,
+  "char": "ي"
+ },
+ {
+  "t": 2.1868,
+  "kind": "key",
+  "strength": 0.9,
+  "x": 0.45,
+  "char": " "
+ },
+ {
+  "t": 2.1868,
+  "kind": "pop",
+  "strength": 0.4,
+  "x": 0.3
+ },
+ {
+  "t": 2.2389,
+  "kind": "key",
+  "strength": 0.706,
+  "x": 0.45,
+  "char": "ل"
+ },
+ {
+  "t": 2.2834,
+  "kind": "key",
+  "strength": 0.639,
+  "x": 0.45,
+  "char": "ت"
+ },
+ {
+  "t": 2.3424,
+  "kind": "key",
+  "strength": 0.573,
+  "x": 0.45,
+  "char": "خ"
+ },
+ {
+  "t": 2.3832,
+  "kind": "key",
+  "strength": 0.726,
+  "x": 0.45,
+  "char": "ف"
+ },
+ {
+  "t": 2.549,
+  "kind": "key",
+  "strength": 0.626,
+  "x": 0.45,
+  "char": "ي"
+ },
+ {
+  "t": 2.6144,
+  "kind": "key",
+  "strength": 0.58,
+  "x": 0.45,
+  "char": "ض"
+ },
+ {
+  "t": 2.6488,
+  "kind": "key",
+  "strength": 0.542,
+  "x": 0.45,
+  "char": "ا"
+ },
+ {
+  "t": 2.6906,
+  "kind": "key",
+  "strength": 0.604,
+  "x": 0.45,
+  "char": "ت"
+ },
+ {
+  "t": 2.731,
+  "kind": "key",
+  "strength": 0.9,
+  "x": 0.45,
+  "char": " "
+ },
+ {
+  "t": 2.731,
+  "kind": "pop",
+  "strength": 0.4,
+  "x": 0.3
+ },
+ {
+  "t": 2.7884,
+  "kind": "key",
+  "strength": 0.453,
+  "x": 0.45,
+  "char": "ن"
+ },
+ {
+  "t": 2.9034,
+  "kind": "key",
+  "strength": 0.714,
+  "x": 0.45,
+  "char": "ه"
+ },
+ {
+  "t": 2.9637,
+  "kind": "key",
+  "strength": 0.54,
+  "x": 0.45,
+  "char": "ا"
+ },
+ {
+  "t": 3.0122,
+  "kind": "key",
+  "strength": 0.572,
+  "x": 0.45,
+  "char": "ي"
+ },
+ {
+  "t": 3.0599,
+  "kind": "key",
+  "strength": 0.487,
+  "x": 0.45,
+  "char": "ة"
+ },
+ {
+  "t": 3.0857,
+  "kind": "key",
+  "strength": 0.9,
+  "x": 0.45,
+  "char": " "
+ },
+ {
+  "t": 3.1307,
+  "kind": "key",
+  "strength": 0.474,
+  "x": 0.45,
+  "char": "ا"
+ },
+ {
+  "t": 3.1964,
+  "kind": "key",
+  "strength": 0.674,
+  "x": 0.45,
+  "char": "ل"
+ },
+ {
+  "t": 3.2427,
+  "kind": "key",
+  "strength": 0.613,
+  "x": 0.45,
+  "char": "أ"
+ },
+ {
+  "t": 3.2734,
+  "kind": "key",
+  "strength": 0.604,
+  "x": 0.45,
+  "char": "س"
+ },
+ {
+  "t": 3.318,
+  "kind": "key",
+  "strength": 0.481,
+  "x": 0.45,
+  "char": "ب"
+ },
+ {
+  "t": 3.3581,
+  "kind": "key",
+  "strength": 0.618,
+  "x": 0.45,
+  "char": "و"
+ },
+ {
+  "t": 3.4,
+  "kind": "key",
+  "strength": 0.637,
+  "x": 0.45,
+  "char": "ع"
+ },
+ {
+  "t": 3.6,
+  "kind": "key",
+  "strength": 0.8,
+  "x": 0.6,
+  "char": "."
+ },
+ {
+  "t": 3.62,
+  "kind": "pop",
+  "strength": 0.6,
+  "x": 0.6
+ },
+ {
+  "t": 4.2,
+  "kind": "tick",
+  "strength": 0.6,
+  "x": 0.688
+ },
+ {
+  "t": 4.5,
+  "kind": "tick",
+  "strength": 0.6,
+  "x": 0.782
+ },
+ {
+  "t": 4.8,
+  "kind": "swell",
+  "strength": 0.9,
+  "x": 0.8,
+  "dur": 1.3
+ },
+ {
+  "t": 4.8,
+  "kind": "click",
+  "strength": 1,
+  "x": 0.85
+ },
+ {
+  "t": 4.8,
+  "kind": "press",
+  "strength": 0.9,
+  "x": 0.85
+ },
+ {
+  "t": 4.82,
+  "kind": "sub",
+  "strength": 1,
+  "x": 0.5
+ },
+ {
+  "t": 4.96,
+  "kind": "land",
+  "strength": 0.6,
+  "x": 0.5
+ },
+ {
+  "t": 5.6,
+  "kind": "pop",
+  "strength": 0.7,
+  "x": 0.5
+ },
+ {
+  "t": 6,
+  "kind": "dab_catch",
+  "strength": 0.9,
+  "x": 0.5
+ },
+ {
+  "t": 6.55,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.5,
+  "agent": "Handoff",
+  "state": "working"
+ },
+ {
+  "t": 7.29,
+  "kind": "dab_throw",
+  "strength": 0.6,
+  "x": 0.2
+ },
+ {
+  "t": 7.35,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.5,
+  "agent": "Handoff",
+  "state": "idle"
+ },
+ {
+  "t": 7.59,
+  "kind": "dab_throw",
+  "strength": 0.6,
+  "x": 0.2
+ },
+ {
+  "t": 7.65,
+  "kind": "dab_land",
+  "strength": 0.7,
+  "x": 0.727
+ },
+ {
+  "t": 7.89,
+  "kind": "dab_throw",
+  "strength": 0.6,
+  "x": 0.2
+ },
+ {
+  "t": 7.95,
+  "kind": "dab_land",
+  "strength": 0.7,
+  "x": 0.576
+ },
+ {
+  "t": 8.19,
+  "kind": "dab_throw",
+  "strength": 0.6,
+  "x": 0.2
+ },
+ {
+  "t": 8.25,
+  "kind": "dab_land",
+  "strength": 0.7,
+  "x": 0.424
+ },
+ {
+  "t": 8.49,
+  "kind": "dab_throw",
+  "strength": 0.6,
+  "x": 0.2
+ },
+ {
+  "t": 8.55,
+  "kind": "dab_land",
+  "strength": 0.7,
+  "x": 0.273
+ },
+ {
+  "t": 8.85,
+  "kind": "dab_land",
+  "strength": 0.7,
+  "x": 0.122
+ },
+ {
+  "t": 9.3,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.727,
+  "agent": "Chart",
+  "state": "working"
+ },
+ {
+  "t": 9.3,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.576,
+  "agent": "Coins",
+  "state": "working"
+ },
+ {
+  "t": 9.3,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.424,
+  "agent": "Camera",
+  "state": "working"
+ },
+ {
+  "t": 9.3,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.273,
+  "agent": "Headset",
+  "state": "working"
+ },
+ {
+  "t": 9.3,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.122,
+  "agent": "Megaphone",
+  "state": "working"
+ },
+ {
+  "t": 9.6,
+  "kind": "whoosh",
+  "strength": 0.6,
+  "x": 0.5,
+  "dur": 0.3
+ },
+ {
+  "t": 9.8,
+  "kind": "stamp",
+  "strength": 0.8,
+  "x": 0.3
+ },
+ {
+  "t": 10.2,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.75,
+  "agent": "Chart",
+  "state": "working"
+ },
+ {
+  "t": 10.8,
+  "kind": "whoosh",
+  "strength": 0.6,
+  "x": 0.5,
+  "dur": 0.3
+ },
+ {
+  "t": 11,
+  "kind": "stamp",
+  "strength": 0.8,
+  "x": 0.7
+ },
+ {
+  "t": 11.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.25,
+  "agent": "Coins",
+  "state": "working"
+ },
+ {
+  "t": 12,
+  "kind": "whoosh",
+  "strength": 0.6,
+  "x": 0.5,
+  "dur": 0.3
+ },
+ {
+  "t": 12.2,
+  "kind": "stamp",
+  "strength": 0.8,
+  "x": 0.3
+ },
+ {
+  "t": 12.6,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.75,
+  "agent": "Camera",
+  "state": "working"
+ },
+ {
+  "t": 13.2,
+  "kind": "whoosh",
+  "strength": 0.6,
+  "x": 0.5,
+  "dur": 0.3
+ },
+ {
+  "t": 13.4,
+  "kind": "stamp",
+  "strength": 0.8,
+  "x": 0.7
+ },
+ {
+  "t": 13.8,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.25,
+  "agent": "Headset",
+  "state": "working"
+ },
+ {
+  "t": 14.4,
+  "kind": "whoosh",
+  "strength": 0.6,
+  "x": 0.5,
+  "dur": 0.3
+ },
+ {
+  "t": 14.6,
+  "kind": "stamp",
+  "strength": 0.8,
+  "x": 0.3
+ },
+ {
+  "t": 15,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.75,
+  "agent": "Megaphone",
+  "state": "working"
+ },
+ {
+  "t": 15.7,
+  "kind": "stamp",
+  "strength": 0.7,
+  "x": 0.3
+ },
+ {
+  "t": 16.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.25,
+  "agent": "Chart",
+  "state": "working"
+ },
+ {
+  "t": 18.8,
+  "kind": "swell",
+  "strength": 0.6,
+  "x": 0.5,
+  "dur": 0.6
+ },
+ {
+  "t": 18.84,
+  "kind": "whoosh",
+  "strength": 0.9,
+  "x": 0.5,
+  "dur": 0.45
+ },
+ {
+  "t": 18.86,
+  "kind": "sub",
+  "strength": 0.6,
+  "x": 0.5
+ },
+ {
+  "t": 19.32,
+  "kind": "pop",
+  "strength": 0.6,
+  "x": 0.1
+ },
+ {
+  "t": 19.5,
+  "kind": "pop",
+  "strength": 0.6,
+  "x": 0.2
+ },
+ {
+  "t": 19.68,
+  "kind": "pop",
+  "strength": 0.6,
+  "x": 0.3
+ },
+ {
+  "t": 19.86,
+  "kind": "pop",
+  "strength": 0.6,
+  "x": 0.4
+ },
+ {
+  "t": 20.04,
+  "kind": "pop",
+  "strength": 0.6,
+  "x": 0.5
+ },
+ {
+  "t": 20.4,
+  "kind": "impact",
+  "strength": 0.8,
+  "x": 0.3
+ },
+ {
+  "t": 20.4,
+  "kind": "dab_throw",
+  "strength": 0.9,
+  "x": 0.3
+ },
+ {
+  "t": 20.9,
+  "kind": "land",
+  "strength": 0.8,
+  "x": 0.3
+ },
+ {
+  "t": 22.2,
+  "kind": "whoosh",
+  "strength": 0.9,
+  "x": 0.5,
+  "dur": 0.45
+ },
+ {
+  "t": 22.22,
+  "kind": "sub",
+  "strength": 0.6,
+  "x": 0.5
+ },
+ {
+  "t": 22.5,
+  "kind": "land",
+  "strength": 0.7,
+  "x": 0.4
+ },
+ {
+  "t": 22.8,
+  "kind": "tick",
+  "strength": 1,
+  "x": 0.4
+ },
+ {
+  "t": 22.8,
+  "kind": "dab_land",
+  "strength": 0.7,
+  "x": 0.7
+ },
+ {
+  "t": 22.95,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.781,
+  "agent": "Coins",
+  "state": "working"
+ },
+ {
+  "t": 23.4,
+  "kind": "tick",
+  "strength": 1,
+  "x": 0.4
+ },
+ {
+  "t": 23.4,
+  "kind": "dab_land",
+  "strength": 0.7,
+  "x": 0.7
+ },
+ {
+  "t": 24,
+  "kind": "tick",
+  "strength": 1,
+  "x": 0.4
+ },
+ {
+  "t": 24,
+  "kind": "dab_land",
+  "strength": 0.7,
+  "x": 0.7
+ },
+ {
+  "t": 24.45,
+  "kind": "press",
+  "strength": 1,
+  "x": 0.4
+ },
+ {
+  "t": 24.49,
+  "kind": "sub",
+  "strength": 0.6,
+  "x": 0.4
+ },
+ {
+  "t": 24.85,
+  "kind": "stamp",
+  "strength": 1,
+  "x": 0.4
+ },
+ {
+  "t": 25.26,
+  "kind": "whoosh",
+  "strength": 0.7,
+  "x": 0.5,
+  "dur": 0.34
+ },
+ {
+  "t": 25.5,
+  "kind": "stamp",
+  "strength": 0.7,
+  "x": 0.6
+ },
+ {
+  "t": 26.36,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.224,
+  "agent": "Camera",
+  "state": "working"
+ },
+ {
+  "t": 26.4,
+  "kind": "click",
+  "strength": 1,
+  "x": 0.5
+ },
+ {
+  "t": 26.4,
+  "kind": "whoosh",
+  "strength": 0.35,
+  "x": 0.5,
+  "dur": 0.25
+ },
+ {
+  "t": 26.45,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 27,
+  "kind": "click",
+  "strength": 1,
+  "x": 0.5
+ },
+ {
+  "t": 27,
+  "kind": "whoosh",
+  "strength": 0.35,
+  "x": 0.5,
+  "dur": 0.25
+ },
+ {
+  "t": 27.05,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 27.6,
+  "kind": "click",
+  "strength": 1,
+  "x": 0.5
+ },
+ {
+  "t": 27.6,
+  "kind": "whoosh",
+  "strength": 0.35,
+  "x": 0.5,
+  "dur": 0.25
+ },
+ {
+  "t": 27.65,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 28.2,
+  "kind": "click",
+  "strength": 1,
+  "x": 0.5
+ },
+ {
+  "t": 28.2,
+  "kind": "whoosh",
+  "strength": 0.35,
+  "x": 0.5,
+  "dur": 0.25
+ },
+ {
+  "t": 28.25,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 28.36,
+  "kind": "stroke",
+  "strength": 0.8,
+  "x": 0.7,
+  "dur": 0.16
+ },
+ {
+  "t": 28.86,
+  "kind": "whoosh",
+  "strength": 0.7,
+  "x": 0.5,
+  "dur": 0.34
+ },
+ {
+  "t": 29.02,
+  "kind": "pop",
+  "strength": 0.5,
+  "x": 0.7
+ },
+ {
+  "t": 29.17,
+  "kind": "pop",
+  "strength": 0.5,
+  "x": 0.1
+ },
+ {
+  "t": 29.32,
+  "kind": "pop",
+  "strength": 0.5,
+  "x": 0.9
+ },
+ {
+  "t": 29.47,
+  "kind": "pop",
+  "strength": 0.5,
+  "x": 0.3
+ },
+ {
+  "t": 29.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.5,
+  "agent": "Headset",
+  "state": "working"
+ },
+ {
+  "t": 29.62,
+  "kind": "pop",
+  "strength": 0.5,
+  "x": 0.9
+ },
+ {
+  "t": 29.7,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.7
+ },
+ {
+  "t": 29.77,
+  "kind": "pop",
+  "strength": 0.5,
+  "x": 0.5
+ },
+ {
+  "t": 29.85,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.1
+ },
+ {
+  "t": 29.92,
+  "kind": "pop",
+  "strength": 0.5,
+  "x": 0.9
+ },
+ {
+  "t": 30,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.1
+ },
+ {
+  "t": 30.15,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.7
+ },
+ {
+  "t": 30.3,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.9
+ },
+ {
+  "t": 30.45,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.1
+ },
+ {
+  "t": 30.6,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.3
+ },
+ {
+  "t": 30.6,
+  "kind": "sub",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 30.64,
+  "kind": "stamp",
+  "strength": 0.7,
+  "x": 0.5
+ },
+ {
+  "t": 30.75,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.3
+ },
+ {
+  "t": 30.9,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.9
+ },
+ {
+  "t": 31.05,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.1
+ },
+ {
+  "t": 31.2,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.5
+ },
+ {
+  "t": 31.35,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.5
+ },
+ {
+  "t": 31.5,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.9
+ },
+ {
+  "t": 31.65,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.9
+ },
+ {
+  "t": 32.4,
+  "kind": "impact",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 32.43,
+  "kind": "stamp",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 33.6,
+  "kind": "swell",
+  "strength": 1,
+  "x": 0.5,
+  "dur": 1.1
+ },
+ {
+  "t": 33.6,
+  "kind": "impact",
+  "strength": 1,
+  "x": 0.5
+ },
+ {
+  "t": 33.72,
+  "kind": "stamp",
+  "strength": 0.6,
+  "x": 0.3
+ },
+ {
+  "t": 34,
+  "kind": "land",
+  "strength": 0.6,
+  "x": 0.5
+ },
+ {
+  "t": 34.2,
+  "kind": "stamp",
+  "strength": 0.5,
+  "x": 0.5
+ },
+ {
+  "t": 34.34,
+  "kind": "pop",
+  "strength": 0.5,
+  "x": 0.4
+ },
+ {
+  "t": 34.75,
+  "kind": "tick",
+  "strength": 0.3,
+  "x": 0.5
+ },
+ {
+  "t": 36,
+  "kind": "click",
+  "strength": 1,
+  "x": 0.4
+ },
+ {
+  "t": 36.02,
+  "kind": "sub",
+  "strength": 1,
+  "x": 0.5
+ },
+ {
+  "t": 36.02,
+  "kind": "press",
+  "strength": 1,
+  "x": 0.4
+ },
+ {
+  "t": 36.6,
+  "kind": "whoosh",
+  "strength": 1,
+  "x": 0.35,
+  "dur": 0.5
+ },
+ {
+  "t": 36.66,
+  "kind": "wrench",
+  "strength": 0.7,
+  "x": 0.35,
+  "dur": 0.3
+ },
+ {
+  "t": 36.75,
+  "kind": "dab_throw",
+  "strength": 0.5,
+  "x": 0.75
+ },
+ {
+  "t": 36.8,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.813,
+  "agent": "Megaphone",
+  "state": "working"
+ },
+ {
+  "t": 36.9,
+  "kind": "stamp",
+  "strength": 1,
+  "x": 0.35
+ },
+ {
+  "t": 36.94,
+  "kind": "pop",
+  "strength": 0.5,
+  "x": 0.75
+ },
+ {
+  "t": 37.07,
+  "kind": "dab_land",
+  "strength": 0.4,
+  "x": 0.6
+ },
+ {
+  "t": 37.13,
+  "kind": "dab_throw",
+  "strength": 0.5,
+  "x": 0.75
+ },
+ {
+  "t": 37.26,
+  "kind": "dab_land",
+  "strength": 0.4,
+  "x": 0.6
+ },
+ {
+  "t": 37.32,
+  "kind": "pop",
+  "strength": 0.5,
+  "x": 0.75
+ },
+ {
+  "t": 37.45,
+  "kind": "dab_land",
+  "strength": 0.4,
+  "x": 0.6
+ },
+ {
+  "t": 37.51,
+  "kind": "dab_throw",
+  "strength": 0.5,
+  "x": 0.75
+ },
+ {
+  "t": 37.64,
+  "kind": "dab_land",
+  "strength": 0.4,
+  "x": 0.6
+ },
+ {
+  "t": 37.7,
+  "kind": "pop",
+  "strength": 0.5,
+  "x": 0.75
+ },
+ {
+  "t": 37.83,
+  "kind": "dab_land",
+  "strength": 0.4,
+  "x": 0.6
+ },
+ {
+  "t": 37.89,
+  "kind": "dab_throw",
+  "strength": 0.5,
+  "x": 0.75
+ },
+ {
+  "t": 38.02,
+  "kind": "dab_land",
+  "strength": 0.4,
+  "x": 0.6
+ },
+ {
+  "t": 38.08,
+  "kind": "pop",
+  "strength": 0.5,
+  "x": 0.75
+ },
+ {
+  "t": 38.21,
+  "kind": "dab_land",
+  "strength": 0.4,
+  "x": 0.6
+ },
+ {
+  "t": 38.27,
+  "kind": "dab_throw",
+  "strength": 0.5,
+  "x": 0.75
+ },
+ {
+  "t": 38.4,
+  "kind": "dab_land",
+  "strength": 0.4,
+  "x": 0.6
+ },
+ {
+  "t": 38.4,
+  "kind": "whoosh",
+  "strength": 0.7,
+  "x": 0.2,
+  "dur": 0.4
+ },
+ {
+  "t": 38.59,
+  "kind": "dab_land",
+  "strength": 0.4,
+  "x": 0.6
+ },
+ {
+  "t": 38.65,
+  "kind": "land",
+  "strength": 0.7,
+  "x": 0.2
+ },
+ {
+  "t": 39.9,
+  "kind": "dab_throw",
+  "strength": 0.6,
+  "x": 0.5
+ },
+ {
+  "t": 40.25,
+  "kind": "dab_land",
+  "strength": 0.8,
+  "x": 0.2
+ },
+ {
+  "t": 40.8,
+  "kind": "press",
+  "strength": 1,
+  "x": 0.2
+ },
+ {
+  "t": 40.82,
+  "kind": "impact",
+  "strength": 0.5,
+  "x": 0.2
+ },
+ {
+  "t": 40.9,
+  "kind": "tick",
+  "strength": 0.8,
+  "x": 0.2
+ },
+ {
+  "t": 41.58,
+  "kind": "key",
+  "strength": 0.456,
+  "x": 0.5,
+  "char": "ج"
+ },
+ {
+  "t": 41.627,
+  "kind": "key",
+  "strength": 0.688,
+  "x": 0.5,
+  "char": "م"
+ },
+ {
+  "t": 41.6676,
+  "kind": "key",
+  "strength": 0.512,
+  "x": 0.5,
+  "char": "ل"
+ },
+ {
+  "t": 41.7383,
+  "kind": "key",
+  "strength": 0.532,
+  "x": 0.5,
+  "char": "ة"
+ },
+ {
+  "t": 41.8018,
+  "kind": "key",
+  "strength": 0.9,
+  "x": 0.5,
+  "char": " "
+ },
+ {
+  "t": 41.9209,
+  "kind": "key",
+  "strength": 0.487,
+  "x": 0.5,
+  "char": "و"
+ },
+ {
+  "t": 41.9581,
+  "kind": "key",
+  "strength": 0.591,
+  "x": 0.5,
+  "char": "ا"
+ },
+ {
+  "t": 42.009,
+  "kind": "key",
+  "strength": 0.747,
+  "x": 0.5,
+  "char": "ح"
+ },
+ {
+  "t": 42.0592,
+  "kind": "key",
+  "strength": 0.524,
+  "x": 0.5,
+  "char": "د"
+ },
+ {
+  "t": 42.13,
+  "kind": "key",
+  "strength": 0.474,
+  "x": 0.5,
+  "char": "ة"
+ },
+ {
+  "t": 42.78,
+  "kind": "tick",
+  "strength": 0.5,
+  "x": 0.7
+ },
+ {
+  "t": 43.2,
+  "kind": "swell",
+  "strength": 1,
+  "x": 0.5,
+  "dur": 1.3
+ },
+ {
+  "t": 43.2,
+  "kind": "impact",
+  "strength": 0.9,
+  "x": 0.5
+ },
+ {
+  "t": 43.22,
+  "kind": "sub",
+  "strength": 1,
+  "x": 0.5
+ },
+ {
+  "t": 43.46,
+  "kind": "stamp",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 45.6,
+  "kind": "pop",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 45.9,
+  "kind": "stamp",
+  "strength": 0.6,
+  "x": 0.5
+ },
+ {
+  "t": 46.02,
+  "kind": "dab_throw",
+  "strength": 0.6,
+  "x": 0.5
+ },
+ {
+  "t": 46.35,
+  "kind": "dab_land",
+  "strength": 0.45,
+  "x": 0.651
+ },
+ {
+  "t": 46.6792,
+  "kind": "dab_land",
+  "strength": 0.45,
+  "x": 0.576
+ },
+ {
+  "t": 46.9231,
+  "kind": "dab_land",
+  "strength": 0.45,
+  "x": 0.424
+ },
+ {
+  "t": 47.1427,
+  "kind": "dab_land",
+  "strength": 0.45,
+  "x": 0.727
+ },
+ {
+  "t": 47.3479,
+  "kind": "dab_land",
+  "strength": 0.45,
+  "x": 0.273
+ },
+ {
+  "t": 47.5429,
+  "kind": "dab_land",
+  "strength": 0.45,
+  "x": 0.802
+ },
+ {
+  "t": 47.7302,
+  "kind": "dab_land",
+  "strength": 0.45,
+  "x": 0.878
+ },
+ {
+  "t": 47.9114,
+  "kind": "dab_land",
+  "strength": 0.45,
+  "x": 0.122
+ },
+ {
+  "t": 48,
+  "kind": "impact",
+  "strength": 0.7,
+  "x": 0.5
+ },
+ {
+  "t": 48.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.651,
+  "agent": "Megaphone",
+  "state": "working"
+ },
+ {
+  "t": 48.43,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.349,
+  "agent": "Investigator",
+  "state": "working"
+ },
+ {
+  "t": 48.46,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.576,
+  "agent": "Pen",
+  "state": "working"
+ },
+ {
+  "t": 48.49,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.576,
+  "agent": "Heart",
+  "state": "working"
+ },
+ {
+  "t": 48.52,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.424,
+  "agent": "Fixer",
+  "state": "working"
+ },
+ {
+  "t": 48.55,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.424,
+  "agent": "Calendar",
+  "state": "working"
+ },
+ {
+  "t": 48.58,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.727,
+  "agent": "Coins",
+  "state": "working"
+ },
+ {
+  "t": 48.61,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.727,
+  "agent": "QA",
+  "state": "working"
+ },
+ {
+  "t": 48.64,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.273,
+  "agent": "Envelope",
+  "state": "working"
+ },
+ {
+  "t": 48.67,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.273,
+  "agent": "Chart",
+  "state": "working"
+ },
+ {
+  "t": 48.7,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.802,
+  "agent": "Release",
+  "state": "working"
+ },
+ {
+  "t": 48.73,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.198,
+  "agent": "Book",
+  "state": "working"
+ },
+ {
+  "t": 48.76,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.878,
+  "agent": "Headset",
+  "state": "working"
+ },
+ {
+  "t": 48.79,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.878,
+  "agent": "Scissors",
+  "state": "working"
+ },
+ {
+  "t": 48.82,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.122,
+  "agent": "Suitcase",
+  "state": "working"
+ },
+ {
+  "t": 48.85,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.122,
+  "agent": "Camera",
+  "state": "working"
+ },
+ {
+  "t": 49.2,
+  "kind": "stamp",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.651,
+  "agent": "Megaphone",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.349,
+  "agent": "Investigator",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.576,
+  "agent": "Pen",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.576,
+  "agent": "Heart",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.424,
+  "agent": "Fixer",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.424,
+  "agent": "Calendar",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.727,
+  "agent": "Coins",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.727,
+  "agent": "QA",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.273,
+  "agent": "Envelope",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.273,
+  "agent": "Chart",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.802,
+  "agent": "Release",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.198,
+  "agent": "Book",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.878,
+  "agent": "Headset",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.878,
+  "agent": "Scissors",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.122,
+  "agent": "Suitcase",
+  "state": "idle"
+ },
+ {
+  "t": 49.4,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.122,
+  "agent": "Camera",
+  "state": "idle"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.651,
+  "agent": "Megaphone",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.349,
+  "agent": "Investigator",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.576,
+  "agent": "Pen",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.576,
+  "agent": "Heart",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.424,
+  "agent": "Fixer",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.424,
+  "agent": "Calendar",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.727,
+  "agent": "Coins",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.727,
+  "agent": "QA",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.273,
+  "agent": "Envelope",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.273,
+  "agent": "Chart",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.802,
+  "agent": "Release",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.198,
+  "agent": "Book",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.878,
+  "agent": "Headset",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.878,
+  "agent": "Scissors",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.122,
+  "agent": "Suitcase",
+  "state": "working"
+ },
+ {
+  "t": 49.5,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.122,
+  "agent": "Camera",
+  "state": "working"
+ },
+ {
+  "t": 49.68,
+  "kind": "whoosh",
+  "strength": 0.9,
+  "x": 0.5,
+  "dur": 0.45
+ },
+ {
+  "t": 50.08,
+  "kind": "dab_catch",
+  "strength": 0.9,
+  "x": 0.5
+ },
+ {
+  "t": 50.4,
+  "kind": "land",
+  "strength": 0.8,
+  "x": 0.5
+ }
+]
