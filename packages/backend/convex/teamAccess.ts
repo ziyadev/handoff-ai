@@ -1,4 +1,5 @@
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { isDesktop } from "./harnessFallback";
 import type { PermissionMap } from "./permissions";
 import { rateLimiter } from "./ratelimits";
 import { teamError } from "./teamModel";
@@ -7,7 +8,7 @@ import { requireActive, requirePermission, resolveActive } from "./workspaces";
 // Who may read and write the team (kept out of teamModel.ts so schema.ts,
 // which imports the validators there, doesn't pull in Better Auth).
 // Reads: any member of the active workspace. Writes: `agent:manage`, rate
-// limited per member (`teamWrite`).
+// limited per member (`teamWrite`, not on the desktop app).
 
 const AGENT_MANAGE: PermissionMap = { agent: ["manage"] };
 
@@ -36,6 +37,12 @@ const enforceTeamLimit = async (
   limit: "markGenerate" | "teamWrite",
   what: string
 ) => {
+  // The desktop app is one person on their own computer: setting up a
+  // company's orchestrators and roles (or agents updating them) is never
+  // throttled. Avatars keep their limit (each one is a model call).
+  if (limit === "teamWrite" && isDesktop()) {
+    return;
+  }
   const status = await rateLimiter.limit(ctx, limit, {
     key: `${actor.organizationId}:${actor.userId}`,
   });

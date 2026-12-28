@@ -100,6 +100,21 @@ export const needsYourInput = (row: {
 /** Kinds a member viewing the thread still gets (pre-read) instead of skipping. */
 export const KEPT_WHILE_VIEWING: readonly InboxKind[] = STANDING_KINDS;
 
+/**
+ * An agent actor as it was when the row was written (name, tile, lead or
+ * not), so reading the inbox never touches the agent's row, which changes
+ * at every step it takes.
+ */
+export const storedActorValidator = v.object({
+  kind: v.union(v.literal("orchestrator"), v.literal("worker")),
+  key: v.string(),
+  name: v.string(),
+  harnessId: v.optional(v.string()),
+  icon: v.optional(orchestratorIconValidator),
+  isLead: v.optional(v.boolean()),
+});
+export type StoredActor = Infer<typeof storedActorValidator>;
+
 export const inboxItemFields = {
   organizationId: v.string(),
   /** Recipient (Better Auth user id). */
@@ -122,6 +137,15 @@ export const inboxItemFields = {
   archivedAt: v.optional(v.number()),
   /** Approval answered (by anyone) or failure recovered. */
   resolvedAt: v.optional(v.number()),
+  /**
+   * The thread's number and title when the row was written (the title is
+   * kept in step on rename): reading the inbox never reads the thread, which
+   * changes at every agent step. Absent on older rows (read live).
+   */
+  threadNumber: v.optional(v.number()),
+  threadTitle: v.optional(v.string()),
+  /** `actorKey`'s agent as it was (absent for people, the system, older rows). */
+  actorView: v.optional(storedActorValidator),
 };
 
 /**
@@ -434,7 +458,8 @@ export const inboxViewValidator = v.object({
       _id: v.id("threads"),
       key: v.string(),
       title: v.string(),
-      status: v.string(),
+      /** Unset on rows read without the live thread. */
+      status: v.optional(v.string()),
     })
   ),
   /** `routine` rows: the routine (links to /routines/<id>). */

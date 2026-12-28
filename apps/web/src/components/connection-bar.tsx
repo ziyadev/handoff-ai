@@ -4,15 +4,12 @@ import { useEffect, useState } from "react";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
+import { reloadUnlessSending } from "#/lib/pending-sends.ts";
 
 /** How long the first connection may take before the app says so. */
 const STALL_MS = 15_000;
 /** A connection that was up and dropped: long enough to hide a short blip. */
 const DROPPED_MS = 4000;
-
-const reload = () => {
-  window.location.reload();
-};
 
 /**
  * Whether the Convex WebSocket is open. Read only on the client, in an effect:
@@ -22,13 +19,27 @@ const reload = () => {
 const useSocketConnected = () => {
   const convex = useConvex();
   const [connected, setConnected] = useState(true);
+  const [waiting, setWaiting] = useState(0);
   useEffect(() => {
-    const update = () =>
-      setConnected(convex.connectionState().isWebSocketConnected);
+    const update = () => {
+      const state = convex.connectionState();
+      setConnected(state.isWebSocketConnected);
+      setWaiting(state.inflightMutations);
+    };
     update();
     return convex.subscribeToConnectionState(update);
   }, [convex]);
-  return connected;
+  return { connected, waiting };
+};
+
+/** "2 messages waiting to send." once something is queued. */
+const waitingNote = (waiting: number): string => {
+  if (waiting === 0) {
+    return "";
+  }
+  return waiting === 1
+    ? " 1 message or change is waiting to send."
+    : ` ${waiting} messages or changes are waiting to send.`;
 };
 
 /**
@@ -60,7 +71,8 @@ const barMessage = (connected: boolean, wasHealthy: boolean): string => {
  */
 export const ConnectionBar = () => {
   const { isLoading, isAuthenticated } = useConvexAuth();
-  const isWebSocketConnected = useSocketConnected();
+  const convex = useConvex();
+  const { connected: isWebSocketConnected, waiting } = useSocketConnected();
   const healthy = isWebSocketConnected && isAuthenticated && !isLoading;
   const [stalled, setStalled] = useState(false);
   const [wasHealthy, setWasHealthy] = useState(false);
@@ -81,7 +93,9 @@ export const ConnectionBar = () => {
   if (!stalled) {
     return null;
   }
-  const message = barMessage(isWebSocketConnected, wasHealthy);
+  const message = `${barMessage(isWebSocketConnected, wasHealthy)}${waitingNote(waiting)}`;
+  // A reload drops what is waiting to send: it asks first.
+  const retry = () => reloadUnlessSending(convex);
   return (
     <div
       className="flex items-center gap-2.5 border-b bg-[color-mix(in_srgb,var(--amber)_12%,transparent)] px-3.5 py-[7px] text-sm"
@@ -93,7 +107,7 @@ export const ConnectionBar = () => {
         icon={Alert02Icon}
       />
       <span className="min-w-0 flex-1">{message}</span>
-      <Button onClick={reload} size="xs" variant="secondary">
+      <Button onClick={retry} size="xs" variant="secondary">
         Retry
       </Button>
     </div>

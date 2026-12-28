@@ -15,5 +15,6 @@
   "include": [
     "src",
     "../../../packages/runtime/src/local/platform/bun-sqlite.d.ts"
-  ]
+  ],
+  "exclude": ["src/**/*.test.ts"]
 }

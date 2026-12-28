@@ -1,4 +1,3 @@
-import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import { orchestratorDefaultMode } from "@handoff/backend/convex/threadPermissions";
@@ -8,7 +7,6 @@ import {
 } from "@hugeicons/core-free-icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { useMutation } from "convex/react";
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -62,6 +60,7 @@ import {
 } from "#/components/ui/sheet.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { takeComposerDraft } from "#/lib/composer-draft.ts";
+import { useCreateThread } from "#/lib/create-thread.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
@@ -448,7 +447,7 @@ export const HandoffComposer = ({ handle, preset }: HandoffComposerProps) => {
   const navigate = useNavigate();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const create = useMutation(api.threads.create);
+  const create = useCreateThread();
   const { targets } = useTargets();
   const attachments = useAttachments();
   const [text, setText] = useState("");

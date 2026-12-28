@@ -15,7 +15,8 @@
 // session-queue e2e watches them group), and `STUB-HOLD:<name>` then keeps
 // the turn open until a file of that name appears next to this script (the
 // e2e's cue, so a busy machine can't end the turn before it has looked).
-// Every prompt is logged (`prompt:`).
+// Every prompt is logged (`prompt:`). A research prompt (no folder) honours
+// STRESS-SLOW and STUB-TOOLS too.
 // `TODO-PLAN:<total>:<done,done,...>:<ms>` (todo-progress.ts) keeps a to-do
 // list with TodoWrite first, the way Claude Code 2.1.358 does (the tool_use,
 // then its result with `tool_use_result.oldTodos/newTodos`): one call per
@@ -675,6 +676,12 @@ const main = async () => {
   const research = prompt.includes(RESEARCH_PROMPT);
   note(`research: ${research}`);
   if (research) {
+    // A task with no folder (most non-code work) can still take a while:
+    // STRESS-SLOW / STUB-TOOLS apply here too (stress-company.ts).
+    await runTools(
+      Number(STUB_TOOLS.exec(prompt)?.groups?.count ?? 0),
+      Number(STRESS_SLOW.exec(prompt)?.groups?.ms ?? 0)
+    );
     await reportResearch(prompt);
     return;
   }

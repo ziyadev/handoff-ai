@@ -8,6 +8,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { errorMessage, memberPermissions } from "./handoffTools/actor";
+import { isDesktop } from "./harnessFallback";
 import type { PermissionMap } from "./permissions";
 import { hasCapability } from "./permissions";
 import { rateLimiter } from "./ratelimits";
@@ -301,6 +302,11 @@ const enforce = async (
   name: "routineRunNow" | "routineWrite",
   key: string
 ) => {
+  // Edits on the desktop app (one person, their own computer) aren't
+  // throttled; "Run now" keeps its per-routine limit (each run is a thread).
+  if (name === "routineWrite" && isDesktop()) {
+    return;
+  }
   const status = await rateLimiter.limit(ctx, name, { key });
   if (!status.ok) {
     const seconds = Math.max(1, Math.ceil(status.retryAfter / 1000));

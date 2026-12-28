@@ -39,6 +39,7 @@ import {
   threadKey,
   userIdOfKey,
 } from "./threadModel";
+import { nextThreadNumber, takeReservedNumber } from "./threadNumbers";
 import type { ThreadPermission } from "./threadPermissions";
 import { threadPermission } from "./threadPermissions";
 
@@ -227,26 +228,6 @@ export const postEvent = async (
 
 // ---- Threads ----------------------------------------------------------------------
 
-const nextThreadNumber = async (
-  ctx: MutationCtx,
-  organizationId: string
-): Promise<number> => {
-  const counter = await ctx.db
-    .query("threadCounters")
-    .withIndex("by_organizationId", (q) =>
-      q.eq("organizationId", organizationId)
-    )
-    .unique();
-  if (!counter) {
-    await ctx.db.insert("threadCounters", { organizationId, next: 2 });
-    return 1;
-  }
-  await ctx.db.patch("threadCounters", counter._id, {
-    next: counter.next + 1,
-  });
-  return counter.next;
-};
-
 /** The workspace's lead orchestrator, seeding the default team if needed. */
 export const requireLead = async (
   ctx: MutationCtx,
@@ -283,6 +264,8 @@ export interface NewThread {
   /** Unset = `none`. */
   priority?: StoredPriority;
   repository: Doc<"repositories"> | null;
+  /** A number `createdBy` reserved for it (threadNumbers.reserve). */
+  reservedNumber?: number;
   source: ThreadSource;
   status: ThreadStatus;
   title: string;
@@ -340,7 +323,12 @@ export const createThread = async (
   const isChat = input.kind === "chat";
   const number = isChat
     ? CHAT_THREAD_NUMBER
-    : await nextThreadNumber(ctx, input.organizationId);
+    : ((await takeReservedNumber(
+        ctx,
+        input.organizationId,
+        input.createdBy,
+        input.reservedNumber
+      )) ?? (await nextThreadNumber(ctx, input.organizationId)));
   const actingUserId = await firstActingUser(ctx, input);
   const now = Date.now();
   const threadId = await ctx.db.insert("threads", {

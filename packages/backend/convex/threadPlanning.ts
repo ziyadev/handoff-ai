@@ -3,6 +3,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { memberPermissions } from "./handoffTools/actor";
+import { renameInboxRows } from "./inboxActor";
 import { hasCapability } from "./permissions";
 import { isTimeZone } from "./routineSchedule";
 import { leadKey, postEvent } from "./threadCore";
@@ -292,6 +293,7 @@ export const renameThread = async (
     return false;
   }
   await ctx.db.patch("threads", thread._id, { title: next });
+  await renameInboxRows(ctx, thread._id, next);
   await postEvent(ctx, thread, {
     actorId: actorKey,
     kind: "status",

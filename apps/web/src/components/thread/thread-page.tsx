@@ -1,6 +1,7 @@
 import { runErrorSummary } from "@handoff/backend/convex/harnessModels";
 import { Alert02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
+import { useConvex } from "convex/react";
 import type { ComponentProps, ReactNode } from "react";
 import {
   lazy,
@@ -79,6 +80,7 @@ import {
   useStickToBottom,
 } from "#/hooks/use-stick-to-bottom.ts";
 import { pinnedChecklists, planChecklistSessions } from "#/lib/agent-todos.ts";
+import { reloadUnlessSending } from "#/lib/pending-sends.ts";
 import {
   remoteTargetOf,
   sessionControl,
@@ -901,20 +903,23 @@ export const ThreadPage = ({
   );
 };
 
-const reloadPage = () => window.location.reload();
-
-const ThreadFailed = () => (
-  <EmptyState
-    description="Something went wrong on our side. It opens by itself once it loads."
-    icon={Alert02Icon}
-    title="Couldn't load this task"
-    tone="error"
-  >
-    <Button onClick={reloadPage} size="sm" variant="secondary">
-      Try again
-    </Button>
-  </EmptyState>
-);
+const ThreadFailed = () => {
+  const convex = useConvex();
+  // A reload drops messages still waiting to send: it asks first.
+  const reloadPage = () => reloadUnlessSending(convex);
+  return (
+    <EmptyState
+      description="Something went wrong on our side. It opens by itself once it loads."
+      icon={Alert02Icon}
+      title="Couldn't load this task"
+      tone="error"
+    >
+      <Button onClick={reloadPage} size="sm" variant="secondary">
+        Try again
+      </Button>
+    </EmptyState>
+  );
+};
 
 /** Loads the thread by key and renders it, its skeleton or "not found". */
 export const ThreadView = ({

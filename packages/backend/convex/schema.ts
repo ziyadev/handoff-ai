@@ -74,6 +74,7 @@ import {
   threadCounterFields,
   threadFields,
   threadLinkFields,
+  threadNumberReservationFields,
 } from "./threadModel";
 import { threadRoleOverrideFields } from "./threadRoleOverrides";
 import { threadPlanFields, threadTodoFields } from "./threadTodoModel";
@@ -167,6 +168,13 @@ export default defineSchema({
   threadCounters: defineTable(threadCounterFields).index("by_organizationId", [
     "organizationId",
   ]),
+  threadNumberReservations: defineTable(threadNumberReservationFields)
+    .index("by_organizationId_and_number", ["organizationId", "number"])
+    .index("by_organizationId_and_userId_and_reservedAt", [
+      "organizationId",
+      "userId",
+      "reservedAt",
+    ]),
   threadAgents: defineTable(threadAgentFields)
     .index("by_threadId_and_key", ["threadId", "key"])
     // Threads an orchestrator joined, newest first (orchestratorDecisions.ts).

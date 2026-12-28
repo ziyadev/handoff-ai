@@ -165,27 +165,100 @@ const SYSTEM_ACTOR: InboxActor = {
   image: null,
 };
 
+/**
+ * What one inbox read shares across its rows: the members, and each
+ * person's avatar and each thread looked up once.
+ */
+interface ReadScope {
+  avatars: Map<string, Promise<string | null>>;
+  members: readonly MemberInfo[];
+  threads: Map<Id<"threads">, Promise<Doc<"threads"> | null>>;
+}
+
+const readScope = (members: readonly MemberInfo[]): ReadScope => ({
+  avatars: new Map(),
+  members,
+  threads: new Map(),
+});
+
+const avatarOf = (ctx: QueryCtx, scope: ReadScope, userId: string) => {
+  const known = scope.avatars.get(userId);
+  if (known) {
+    return known;
+  }
+  const url = getAvatarUrl(ctx, userId);
+  scope.avatars.set(userId, url);
+  return url;
+};
+
+/** The live thread doc (older rows, assignments), read once per inbox read. */
+const threadDoc = (
+  ctx: QueryCtx,
+  scope: ReadScope,
+  threadId: Id<"threads">
+) => {
+  const known = scope.threads.get(threadId);
+  if (known) {
+    return known;
+  }
+  const doc = ctx.db.get("threads", threadId);
+  scope.threads.set(threadId, doc);
+  return doc;
+};
+
+/**
+ * A row's thread as the inbox shows it: from the row itself (written with
+ * it), else (older rows) the live thread. Null when the thread is gone.
+ */
+const threadRefOf = async (
+  ctx: QueryCtx,
+  scope: ReadScope,
+  row: Doc<"inboxItems">,
+  threadId: Id<"threads">
+): Promise<{ _id: Id<"threads">; key: string; title: string } | null> => {
+  if (row.threadNumber !== undefined && row.threadTitle !== undefined) {
+    return {
+      _id: threadId,
+      key: threadKey(row.threadNumber),
+      title: row.threadTitle,
+    };
+  }
+  const thread = await threadDoc(ctx, scope, threadId);
+  return thread
+    ? { _id: thread._id, key: threadKey(thread.number), title: thread.title }
+    : null;
+};
+
 const actorOf = async (
   ctx: QueryCtx,
-  thread: Doc<"threads">,
-  actorKey: string | undefined,
-  members: readonly MemberInfo[],
+  scope: ReadScope,
+  row: Doc<"inboxItems">,
+  threadId: Id<"threads">,
   viewerId: string
 ): Promise<InboxActor> => {
+  const { actorKey } = row;
   if (!actorKey) {
     return SYSTEM_ACTOR;
   }
   const userId = userIdOfKey(actorKey);
   if (userId) {
-    const member = members.find((row) => row.userId === userId);
+    const member = scope.members.find((item) => item.userId === userId);
     return {
       kind: "human",
       key: actorKey,
       userId,
       isYou: userId === viewerId,
       name: member?.name ?? "Former member",
-      image: (await getAvatarUrl(ctx, userId)) ?? member?.image ?? null,
+      image: (await avatarOf(ctx, scope, userId)) ?? member?.image ?? null,
     };
+  }
+  if (row.actorView?.key === actorKey) {
+    return { ...row.actorView, image: null };
+  }
+  // An older row: the agent as it is now.
+  const thread = await threadDoc(ctx, scope, threadId);
+  if (!thread) {
+    return { kind: "system", key: actorKey, name: `@${actorKey}`, image: null };
   }
   const agent = await ctx.db
     .query("threadAgents")
@@ -373,12 +446,14 @@ const answerOf = async (
 
 const detailOf = async (
   ctx: QueryCtx,
+  scope: ReadScope,
   row: Doc<"inboxItems">,
-  thread: Doc<"threads">,
-  members: readonly MemberInfo[]
+  threadId: Id<"threads">
 ): Promise<InboxDetail | null> => {
   if (row.kind === "assignment") {
-    return assignmentDetail(row, thread);
+    // Whether it is still theirs: the live assignee.
+    const thread = await threadDoc(ctx, scope, threadId);
+    return thread ? assignmentDetail(row, thread) : null;
   }
   if (row.kind === "connection") {
     return await connectionDetail(ctx, row);
@@ -393,7 +468,7 @@ const detailOf = async (
       ...(choices ? { choices } : {}),
     };
   }
-  return await activityDetailOf(ctx, row, members);
+  return await activityDetailOf(ctx, row, scope.members);
 };
 
 /** Fields every view shares. */
@@ -433,21 +508,21 @@ const routineView = async (
 
 const toView = async (
   ctx: QueryCtx,
-  row: Doc<"inboxItems">,
-  members: readonly MemberInfo[]
+  scope: ReadScope,
+  row: Doc<"inboxItems">
 ): Promise<InboxView | null> => {
-  if (!row.threadId) {
+  const { threadId } = row;
+  if (!threadId) {
     return await routineView(ctx, row);
   }
-  const viewerId = row.userId;
-  const thread = await ctx.db.get("threads", row.threadId);
+  const [thread, actor, detail] = await Promise.all([
+    threadRefOf(ctx, scope, row, threadId),
+    actorOf(ctx, scope, row, threadId, row.userId),
+    detailOf(ctx, scope, row, threadId),
+  ]);
   if (!thread) {
     return null;
   }
-  const [actor, detail] = await Promise.all([
-    actorOf(ctx, thread, row.actorKey, members, viewerId),
-    detailOf(ctx, row, thread, members),
-  ]);
   return {
     ...baseView(row),
     resolvedAt:
@@ -455,12 +530,7 @@ const toView = async (
       (detail?.kind === "approval" && detail.state !== "pending"
         ? (detail.resolvedAt ?? row.createdAt)
         : undefined),
-    thread: {
-      _id: thread._id,
-      key: threadKey(thread.number),
-      title: thread.title,
-      status: thread.status,
-    },
+    thread,
     actor,
     detail,
   };
@@ -503,9 +573,9 @@ export const list = query({
             INBOX_PAGE_MAX
           ),
         });
-    const members = await workspaceMembers(ctx, actor.organizationId);
+    const scope = readScope(await workspaceMembers(ctx, actor.organizationId));
     const views = await Promise.all(
-      result.page.map((row) => toView(ctx, row, members))
+      result.page.map((row) => toView(ctx, scope, row))
     );
     return {
       ...result,
@@ -594,19 +664,21 @@ export const needsInput = query({
       return [];
     }
     const rows = await needsInputRows(ctx, actor);
-    const members = await workspaceMembers(ctx, actor.organizationId);
+    const scope = readScope(await workspaceMembers(ctx, actor.organizationId));
     const items = await Promise.all(
       rows.map(async (row) => {
-        const thread = row.threadId
-          ? await ctx.db.get("threads", row.threadId)
-          : null;
-        if (!thread || (row.kind !== "request" && row.kind !== "approval")) {
+        const { threadId } = row;
+        if (!threadId || (row.kind !== "request" && row.kind !== "approval")) {
           return null;
         }
-        const [from, answer] = await Promise.all([
-          actorOf(ctx, thread, row.actorKey, members, actor.userId),
+        const [thread, from, answer] = await Promise.all([
+          threadRefOf(ctx, scope, row, threadId),
+          actorOf(ctx, scope, row, threadId, actor.userId),
           answerOf(ctx, row),
         ]);
+        if (!thread) {
+          return null;
+        }
         return {
           _id: row._id,
           kind: row.kind,
@@ -614,7 +686,7 @@ export const needsInput = query({
           createdAt: row.createdAt,
           unread: row.readAt === undefined,
           threadId: thread._id,
-          threadKey: threadKey(thread.number),
+          threadKey: thread.key,
           threadTitle: thread.title,
           ...(row.activityId ? { activityId: row.activityId } : {}),
           actor: from,

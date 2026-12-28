@@ -245,6 +245,24 @@ export const deleteWorkspaceBatch = internalMutation({
       if (counter) {
         await ctx.db.delete("threadCounters", counter._id);
       }
+      const reservations = await ctx.db
+        .query("threadNumberReservations")
+        .withIndex("by_organizationId_and_number", (q) =>
+          q.eq("organizationId", organizationId)
+        )
+        .take(BATCH);
+      await Promise.all(
+        reservations.map((row) =>
+          ctx.db.delete("threadNumberReservations", row._id)
+        )
+      );
+      if (reservations.length === BATCH) {
+        await ctx.scheduler.runAfter(
+          0,
+          internal.threadCleanup.deleteWorkspaceBatch,
+          { organizationId }
+        );
+      }
       return null;
     }
     const deleted = await deleteThreadChildren(ctx, thread._id, BATCH);
