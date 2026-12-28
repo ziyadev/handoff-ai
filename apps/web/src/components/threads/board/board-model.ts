@@ -127,6 +127,8 @@ export interface BoardFilters {
   repositoryId?: Id<"repositories">;
   /** Free-text search on key, title and repository. */
   search: string;
+  /** Keys the full-text search found by what was said in them. */
+  searchKeys?: ReadonlySet<string>;
   source?: ThreadSource;
 }
 
@@ -159,7 +161,10 @@ export const cardMatchesFilters = (card: BoardCard, filters: BoardFilters) => {
   if (!search) {
     return true;
   }
-  return `${card.key} ${card.title} ${repo}`.toLowerCase().includes(search);
+  return (
+    `${card.key} ${card.title} ${repo}`.toLowerCase().includes(search) ||
+    filters.searchKeys?.has(card.key) === true
+  );
 };
 
 /** Whether a card belongs in a column query with these server-side args. */

@@ -220,14 +220,30 @@ export default defineSchema({
   ]),
   threadActivities: defineTable(threadActivityValidator)
     .index("by_threadId_and_at", ["threadId", "at"])
-    .index("by_threadId_and_type_and_at", ["threadId", "type", "at"]),
+    .index("by_threadId_and_type_and_at", ["threadId", "type", "at"])
+    // Full-text search over what was said and found (threadSearch.ts
+    // findActivityHits): messages by `body`; updates, reports and hand-offs
+    // by `summary`. Only rows with the field are indexed.
+    .searchIndex("search_body", {
+      searchField: "body",
+      filterFields: ["organizationId"],
+    })
+    .searchIndex("search_summary", {
+      searchField: "summary",
+      filterFields: ["organizationId"],
+    }),
   // Every path a message, update or report presented (presentedFiles.ts):
-  // `presentedFiles.urls` signs only these (and what is inside them).
+  // `presentedFiles.urls` signs only these (and what is inside them), and
+  // newest first they are the Results tab (`presentedFiles.results`).
   presentedPaths: defineTable({
     organizationId: v.string(),
     threadId: v.id("threads"),
     path: v.string(),
-  }).index("by_organizationId_and_path", ["organizationId", "path"]),
+    /** The message, update or report that presented it (unset on old rows). */
+    activityId: v.optional(v.id("threadActivities")),
+  })
+    .index("by_organizationId_and_path", ["organizationId", "path"])
+    .index("by_organizationId", ["organizationId"]),
   // The PR head a PR-scoped approval request (open_pr, mark_ready, merge)
   // was filed for: threadOps.requestApproval keeps one pending card per
   // thread, purpose and head.

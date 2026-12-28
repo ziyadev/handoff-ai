@@ -244,4 +244,113 @@ describe("nav.searchThreads", () => {
     expect(await search("hnd-3")).toEqual([]);
     expect(await search("  ")).toEqual([]);
   });
+
+  const say = async (
+    threadId: string,
+    row: Record<string, unknown>,
+    organizationId = ORG
+  ) =>
+    await db.insert("threadActivities", {
+      organizationId,
+      threadId,
+      at: 1,
+      ...row,
+    });
+
+  test("finds what was said: messages, then reports, with the matching line", async () => {
+    const help = await addThread("Update the help center");
+    const refund = await addThread("Customer email from Lee");
+    const report = await addThread("Weekly numbers");
+    const chat = await addThread("My chat", { kind: "chat" });
+    const other = await addThread("Elsewhere", { organizationId: OTHER_ORG });
+    await say(refund, {
+      type: "message",
+      authorKey: "triage",
+      authorId: "triage",
+      body: "Lee wants their money back.\nApprove the **$340 refund**?",
+    });
+    await say(help, {
+      type: "message",
+      authorKey: "user:dana",
+      authorId: "user:dana",
+      body: "Add the refund policy page",
+    });
+    await say(report, {
+      type: "report",
+      authorKey: "analyst",
+      authorId: "analyst",
+      toId: "handoff",
+      cost: 0,
+      findings: [],
+      verdict: "clear",
+      summary: "Refunds went down 12% this week",
+    });
+    await say(chat, {
+      type: "message",
+      authorKey: "handoff",
+      authorId: "handoff",
+      body: "refund talk in a private chat",
+    });
+    await say(
+      other,
+      {
+        type: "message",
+        authorKey: "x",
+        authorId: "x",
+        body: "refund in another workspace",
+      },
+      OTHER_ORG
+    );
+    const hits = await call<{ key: string; line?: string; title: string }[]>(
+      nav.searchThreads,
+      { text: "refund" }
+    );
+    expect(hits).toEqual([
+      {
+        key: "HND-2",
+        title: "Customer email from Lee",
+        status: "progress",
+        line: "Approve the $340 refund?",
+      },
+      {
+        key: "HND-1",
+        title: "Update the help center",
+        status: "progress",
+        line: "Add the refund policy page",
+      },
+      {
+        key: "HND-3",
+        title: "Weekly numbers",
+        status: "progress",
+        line: "Refunds went down 12% this week",
+      },
+    ]);
+  });
+
+  test("a title hit comes first, once, without a line", async () => {
+    const id = await addThread("Refund for Lee");
+    await say(id, {
+      type: "message",
+      authorKey: "triage",
+      authorId: "triage",
+      body: "the refund is approved",
+    });
+    expect(
+      await call<unknown[]>(nav.searchThreads, { text: "refund" })
+    ).toEqual([{ key: "HND-1", title: "Refund for Lee", status: "progress" }]);
+  });
+});
+
+describe("matchingLine", () => {
+  test("the line with the word, cut around it", async () => {
+    const { matchingLine } = await import("../convex/threadSearch");
+    expect(matchingLine("one\ntwo refund\nthree", "refund")).toBe("two refund");
+    expect(matchingLine("no match here", "refund")).toBe("no match here");
+    const long = `${"a ".repeat(100)}the refund ${"b ".repeat(100)}`;
+    const line = matchingLine(long, "refund");
+    expect(line.startsWith("…")).toBe(true);
+    expect(line.endsWith("…")).toBe(true);
+    expect(line).toContain("the refund");
+    expect(line.length).toBeLessThanOrEqual(142);
+  });
 });

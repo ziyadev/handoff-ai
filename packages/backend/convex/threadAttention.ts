@@ -41,6 +41,37 @@ import {
 // requests; Done/Cancelled settles everything (threadOps.setThreadStatus and
 // inboxNotify.notifyThreadStatus run in the same transaction as the close).
 
+/** Quick replies a yes/no question gets when the agent offers none. */
+export const YES_NO_CHOICES = ["Approve", "Decline"] as const;
+/** A question a yes or a no answers: "Should I…?", "OK to send it?". */
+const YES_NO_START =
+  /^(?:should|shall|can|could|may|do|does|did|is|are|will|would|want|ok|okay|approve|confirm|proceed|go ahead)\b/iu;
+const APPROVE_WORDS = /\b(?:approve|ok|okay|go ahead|proceed|confirm)\b/iu;
+const SENTENCE_BREAK = /(?<=[.!?])\s+/u;
+/** "A or B?" is a choice, not a yes/no. */
+const HAS_OR = /\bor\b/iu;
+
+/**
+ * The quick replies an ask gets when the agent gave none: Approve /
+ * Decline for a one-line yes/no question (its last sentence ends in "?",
+ * starts like "Should I…" or asks to approve, and offers no "A or B"),
+ * else none (a free reply).
+ */
+export const defaultChoices = (question: string): string[] | undefined => {
+  const text = question.trim();
+  if (!text.endsWith("?")) {
+    return;
+  }
+  const sentences = text.split(SENTENCE_BREAK);
+  const last = sentences.at(-1) ?? text;
+  if (HAS_OR.test(last)) {
+    return;
+  }
+  return YES_NO_START.test(last) || APPROVE_WORDS.test(last)
+    ? [...YES_NO_CHOICES]
+    : undefined;
+};
+
 /** Statuses that end the work: nothing on the thread waits for anyone. */
 export const FINISHED_THREAD: ReadonlySet<string> = new Set([
   "done",
@@ -238,7 +269,7 @@ export const requestHuman = internalMutation({
       state: "superseded",
       authorKey: author,
     });
-    const quickReplies = cleanChoices(choices);
+    const quickReplies = cleanChoices(choices) ?? defaultChoices(checked);
     const activityId = await insertActivity(ctx, thread, {
       type: "message",
       authorKey: author,

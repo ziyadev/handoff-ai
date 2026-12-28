@@ -432,3 +432,113 @@ export const threadDigest = async (
   };
   return fitDigest(digest);
 };
+
+// ---- What was said (command palette, Tasks search) ---------------------------------
+
+/** Hits read from each activity search index per query. */
+const ACTIVITY_HITS = 16;
+/** Longest matching line returned with a hit. */
+const LINE_MAX = 140;
+/** Characters kept before the match when a line is cut. */
+const LINE_LEAD = 40;
+const LINE_BREAK = /\r?\n/u;
+const MARKDOWN_NOISE = /[*_`>#]+/gu;
+const SPACES = /\s+/gu;
+
+/** Which words of `query` to look for in a text (lowercase, >= 2 chars). */
+const lineTokens = (query: string): string[] =>
+  (query.toLowerCase().match(WORD) ?? []).filter((word) => word.length >= 2);
+
+/**
+ * The line of `text` that matches `query` (the first line holding one of its
+ * words, else the first line), without Markdown marks, cut to about
+ * LINE_MAX around the match.
+ */
+export const matchingLine = (text: string, query: string): string => {
+  const tokens = lineTokens(query);
+  const lines = text
+    .split(LINE_BREAK)
+    .map((line) => line.replace(MARKDOWN_NOISE, "").replace(SPACES, " ").trim())
+    .filter(Boolean);
+  const lower = (line: string) => line.toLowerCase();
+  const hit =
+    lines.find((line) => tokens.some((token) => lower(line).includes(token))) ??
+    lines[0] ??
+    "";
+  if (hit.length <= LINE_MAX) {
+    return hit;
+  }
+  const at = Math.min(
+    ...tokens.map((token) => lower(hit).indexOf(token)).filter((i) => i >= 0),
+    hit.length
+  );
+  const start = at === hit.length ? 0 : Math.max(0, at - LINE_LEAD);
+  const cut = hit.slice(start, start + LINE_MAX).trim();
+  return `${start > 0 ? "…" : ""}${cut}${start + LINE_MAX < hit.length ? "…" : ""}`;
+};
+
+export interface ActivityHit {
+  /** The matching line (a message, update or report). */
+  line: string;
+  thread: Doc<"threads">;
+}
+
+const textOfActivity = (row: Doc<"threadActivities">): string => {
+  if (row.type === "message") {
+    return row.body;
+  }
+  if ("summary" in row && typeof row.summary === "string") {
+    return row.summary;
+  }
+  return "";
+};
+
+/**
+ * Task threads whose messages, updates or reports match `query` (the
+ * `search_body` and `search_summary` full-text indexes), most relevant
+ * first, one hit per thread with its matching line. Chats are left out.
+ */
+export const findActivityHits = async (
+  ctx: QueryCtx,
+  organizationId: string,
+  query: string,
+  limit: number
+): Promise<ActivityHit[]> => {
+  const search = query.trim();
+  if (search.length === 0) {
+    return [];
+  }
+  const [bodies, summaries] = await Promise.all([
+    ctx.db
+      .query("threadActivities")
+      .withSearchIndex("search_body", (q) =>
+        q.search("body", search).eq("organizationId", organizationId)
+      )
+      .take(ACTIVITY_HITS),
+    ctx.db
+      .query("threadActivities")
+      .withSearchIndex("search_summary", (q) =>
+        q.search("summary", search).eq("organizationId", organizationId)
+      )
+      .take(ACTIVITY_HITS),
+  ]);
+  // Messages first (what people and agents said), then reports and updates.
+  const byThread = new Map<Id<"threads">, Doc<"threadActivities">>();
+  for (const row of [...bodies, ...summaries]) {
+    if (!byThread.has(row.threadId)) {
+      byThread.set(row.threadId, row);
+    }
+  }
+  const picked = [...byThread.values()].slice(0, limit * 2);
+  const threads = await Promise.all(
+    picked.map((row) => ctx.db.get("threads", row.threadId))
+  );
+  const hits: ActivityHit[] = [];
+  for (const [index, row] of picked.entries()) {
+    const thread = threads[index];
+    if (thread && !isChatThread(thread)) {
+      hits.push({ thread, line: matchingLine(textOfActivity(row), search) });
+    }
+  }
+  return hits.slice(0, limit);
+};

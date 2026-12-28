@@ -18,7 +18,6 @@ import {
   settingsNav,
   workspaceNav,
 } from "#/components/nav-items.ts";
-import { useRecentThreads } from "#/components/sidebar/recent-context.tsx";
 import { SidebarChats } from "#/components/sidebar/sidebar-chats.tsx";
 import { UpdateReadyEntry } from "#/components/sidebar/update-ready-entry.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -61,7 +60,7 @@ import { WorkspaceSwitcher } from "#/components/workspace-switcher.tsx";
 import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
 import { badgeText } from "#/lib/inbox.ts";
 import type { NavCounts } from "#/lib/nav-counts.ts";
-import { useNavCounts } from "#/lib/nav-counts.ts";
+import { inboxBadgeOf, useNavCounts } from "#/lib/nav-counts.ts";
 
 interface AppSidebarProps extends UserMenuProps {
   onNewThread: () => void;
@@ -87,22 +86,19 @@ const badgeOf = (
 ) => (value > 0 ? { kind, value } : undefined);
 
 /**
- * The rows' badges: the inbox, the tasks waiting on you, open signals,
- * running sessions, and an alert on Settings only when the Claude login is
- * dead and runs need a new sign-in.
+ * The rows' badges: Inbox counts what waits on you (open asks and
+ * approvals: the same set as Home's "Needs you"), else its unread rows,
+ * quietly; open signals; agents working right now; and an alert on
+ * Settings only when the Claude login is dead and runs need a new sign-in.
  */
-const toBadges = (
-  counts: NavCounts | undefined,
-  tasksNeedingYou: number
-): Badges => {
+const toBadges = (counts: NavCounts | undefined): Badges => {
   if (!counts) {
-    return { "/threads": badgeOf("needsYou", tasksNeedingYou) };
+    return {};
   }
   return {
-    "/inbox": badgeOf("unread", counts.inboxUnread),
-    "/threads": badgeOf("needsYou", tasksNeedingYou),
+    "/inbox": inboxBadgeOf(counts),
     "/signals": badgeOf("count", counts.openSignals),
-    "/sessions": badgeOf("live", counts.liveSessions),
+    "/sessions": badgeOf("live", counts.workingNow),
     "/settings": counts.needsReconnect
       ? { kind: "alert", label: CLAUDE_ATTENTION }
       : undefined,
@@ -121,7 +117,7 @@ const NavBadge = ({ badge }: { badge: Badge }) => {
         <span className={PILL}>
           {badgeText(badge.value)}
           <span className="sr-only">
-            {badge.value === 1 ? " task needs you" : " tasks need you"}
+            {badge.value === 1 ? " thing needs you" : " things need you"}
           </span>
         </span>
       );
@@ -480,9 +476,10 @@ const NewThreadButton = ({ onNewThread }: { onNewThread: () => void }) => {
 
 // DESIGN.md 8.3: header (workspace, search; web: new thread), the primary rows, then the
 // viewer's chats. Chats and tasks are different things: the sidebar lists
-// only chats; tasks live on Tasks (its badge counts the ones waiting on you)
-// and in the chat that started them. The footer holds the user menu (8.4)
-// and Settings, and on desktop the "Agents & tools" menu above them.
+// only chats; tasks live on Tasks and in the chat that started them. What
+// waits on you is counted on Inbox (nav.counts.needsYou). The footer holds
+// the user menu (8.4) and Settings, and on desktop the "Agents & tools"
+// menu above them.
 export const AppSidebar = ({
   user,
   onSignOut,
@@ -492,11 +489,7 @@ export const AppSidebar = ({
   const { isMobile, setOpenMobile } = useSidebar();
   const { pathname } = useLocation();
   const counts = useNavCounts();
-  const tasksNeedingYou = useRecentThreads().sections?.needsYou.length ?? 0;
-  const badges = useMemo(
-    () => toBadges(counts, tasksNeedingYou),
-    [counts, tasksNeedingYou]
-  );
+  const badges = useMemo(() => toBadges(counts), [counts]);
 
   // The mobile drawer covers the page it just opened.
   // biome-ignore lint/correctness/useExhaustiveDependencies: closes on every page change.
