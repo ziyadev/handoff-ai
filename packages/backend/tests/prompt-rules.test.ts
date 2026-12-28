@@ -6,6 +6,7 @@ import {
 } from "../convex/agentFileModel";
 import { FILE_TOOL_DESCRIPTIONS } from "../convex/agentFileToolKit";
 import { buildFileTools } from "../convex/agentFileTools";
+import { buildArtifactTools } from "../convex/artifactTools";
 import { DEFAULT_ASK_FIRST } from "../convex/askFirst";
 import { WORKER_TOOL_NAMES } from "../convex/handoffTools/worker";
 import { buildCiTools } from "../convex/orchestratorCiTools";
@@ -66,6 +67,7 @@ const builtNames = (bridge: never): string[] =>
     buildGitTools(ctx, bridge),
     buildInspectTools(ctx, bridge),
     buildFileTools(ctx, bridge),
+    buildArtifactTools(ctx, { ...(bridge as object), turn: {} } as never),
   ].flatMap((tools) => Object.keys(tools));
 
 const LEAD_TOOLS = new Set<string>([

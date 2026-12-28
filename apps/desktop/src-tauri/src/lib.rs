@@ -7,6 +7,7 @@
 //! Everything else (Convex, the runtime, the web server) lives in the host; see
 //! docs/desktop-local-design.md.
 
+mod actions;
 mod files;
 mod notify;
 mod quick;
@@ -424,7 +425,10 @@ pub fn run() {
             startup::onboarding_window_ready,
             quick::quick_prompt_ready,
             files::open_path,
-            files::reveal_path
+            files::reveal_path,
+            actions::open_url,
+            actions::open_app,
+            actions::system_power
         ])
         .setup(|app| {
             let handle = app.handle().clone();
