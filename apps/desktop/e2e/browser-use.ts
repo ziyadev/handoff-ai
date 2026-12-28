@@ -1,7 +1,7 @@
 /**
  * Agents use the web browser (docs/browser.md, run.ts): Settings >
- * Connections shows the Handoff browser; the fixer's peek turns "Can use the
- * web browser" on; a thread asking to check a (local) web page delegates,
+ * Connections shows the browser Handoff picked (nothing to choose); the
+ * fixer's peek has no browser switch, since every agent has it; a thread asking to check a (local) web page delegates,
  * and the stub Claude Code drives the browser through its `browser` MCP
  * server — the real Playwright MCP from the bundle, on the computer's
  * Chrome. The thread shows "used the browser · opened 127.0.0.1:…", the
@@ -95,32 +95,38 @@ const checkConnections = async (
   await page.goto(`${check.web}/settings/connections#browser`);
   const section = page.locator("#browser");
   await section
-    .getByRole("button", { name: "Open Handoff browser" })
+    .getByRole("button", { name: "Open browser" })
     .waitFor({ timeout: 60_000 });
   await section.getByText("Google Chrome").first().waitFor({ timeout: 30_000 });
+  // Nothing to pick: Handoff chooses the browser.
+  if ((await section.getByRole("radio").count()) > 0) {
+    throw new Error("Settings still asks which browser agents use");
+  }
   await section.scrollIntoViewIfNeeded();
   await section.screenshot({ path: join(shots, "connections-browser.png") });
 };
 
-const turnOnBrowser = async (
+const noBrowserSwitch = async (
   check: BrowserCheck,
   page: Page,
   shots: string
 ) => {
-  check.step("the fixer's peek: Can use the web browser");
+  check.step("the fixer's peek: no browser switch, no access picker");
   await page.goto(`${check.web}/teams?peek=role:${check.role}`);
   const panel = page.locator(PEEK_PANEL);
-  const toggle = panel.getByRole("switch", {
-    name: "Can use the web browser",
-  });
-  await toggle.waitFor({ timeout: 30_000 });
-  if ((await toggle.getAttribute("aria-checked")) !== "false") {
-    throw new Error("a coding agent can use the browser by default");
+  await panel.getByText("How it runs").first().waitFor({ timeout: 30_000 });
+  const leftovers = [
+    panel.getByRole("switch", { name: "Can use the web browser" }),
+    panel.getByText("Looks only"),
+    panel.getByText("Can change files"),
+  ];
+  for (const leftover of leftovers) {
+    // biome-ignore lint/performance/noAwaitInLoops: a few checks.
+    if ((await leftover.count()) > 0) {
+      throw new Error("the agent's profile still shows a technical choice");
+    }
   }
-  await toggle.click();
-  await panel.getByText("in the Handoff browser").waitFor({ timeout: 30_000 });
-  await toggle.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(shots, "agent-browser-toggle.png") });
+  await page.screenshot({ path: join(shots, "agent-profile.png") });
 };
 
 const checkThread = async (
@@ -222,7 +228,7 @@ export const runBrowserChecks = async (check: BrowserCheck) => {
   const page = await darkWindow(check);
   try {
     await checkConnections(check, page, shots);
-    await turnOnBrowser(check, page, shots);
+    await noBrowserSwitch(check, page, shots);
     await checkThread(check, page, shots, site);
     check.step("the Chrome window it drove shows the page");
     await shootDrivenBrowser(shots, site.site);
@@ -235,16 +241,6 @@ export const runBrowserChecks = async (check: BrowserCheck) => {
     await page
       .locator("#browser")
       .screenshot({ path: join(shots, "connections-browser-open.png") });
-    // Back off, so the rest of the run's agents work as before.
-    await page.goto(`${check.web}/teams?peek=role:${check.role}`);
-    const toggle = page
-      .locator(PEEK_PANEL)
-      .getByRole("switch", { name: "Can use the web browser" });
-    await toggle.click();
-    await page
-      .locator(`${PEEK_PANEL} [aria-checked="false"][role="switch"]`)
-      .first()
-      .waitFor({ timeout: 30_000 });
   } catch (error) {
     process.stdout.write(`\n${browserDiagnostics(check.dataDir)}\n`);
     await page.screenshot({ path: join(check.out, "browser-failure.png") });

@@ -1023,11 +1023,11 @@ const BROWSER_TIMEOUT_MS = 10 * 60_000;
 
 /**
  * The Handoff browser's routes on the desktop runtime (`/browser/status`,
- * `open`, `settings`, `install`; packages/runtime/src/local/browser.ts).
+ * `open`, `install`; packages/runtime/src/local/browser.ts).
  * Answers the runtime's JSON (`ok`, the status fields or `message`).
  */
 export const browserRequest = async (
-  route: "install" | "open" | "settings" | "status",
+  route: "install" | "open" | "status",
   body: Record<string, unknown> = {}
 ): Promise<Record<string, unknown>> => {
   const json = await callWorker(
@@ -1035,6 +1035,33 @@ export const browserRequest = async (
     `/browser/${route}`,
     body,
     BROWSER_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  return json;
+};
+
+/** Room past a command's own timeout for starting and stopping it. */
+const COMPUTER_SLACK_MS = 15_000;
+
+/**
+ * Runs a "do this on my computer" command on the desktop runtime
+ * (`/computer/run`, packages/runtime/src/local/computer.ts): the runtime
+ * checks it again, runs it in its shell with the timeout and answers what
+ * came out.
+ */
+export const computerRequest = async (input: {
+  command: string;
+  confirmedDestructive: boolean;
+  shell: string;
+  timeoutSeconds: number;
+}): Promise<Record<string, unknown>> => {
+  const json = await callWorker(
+    "POST",
+    "/computer/run",
+    input,
+    input.timeoutSeconds * 1000 + COMPUTER_SLACK_MS
   );
   if (!isRecordValue(json)) {
     throw malformed();

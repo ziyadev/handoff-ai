@@ -44,6 +44,8 @@ import type * as chatTargets from "../chatTargets.js";
 import type * as chatTitles from "../chatTitles.js";
 import type * as chats from "../chats.js";
 import type * as ciRules from "../ciRules.js";
+import type * as computerActions from "../computerActions.js";
+import type * as computerCommandModel from "../computerCommandModel.js";
 import type * as containerSizes from "../containerSizes.js";
 import type * as crons from "../crons.js";
 import type * as desktopNotify from "../desktopNotify.js";
@@ -325,6 +327,8 @@ declare const fullApi: ApiFromModules<{
   chatTitles: typeof chatTitles;
   chats: typeof chats;
   ciRules: typeof ciRules;
+  computerActions: typeof computerActions;
+  computerCommandModel: typeof computerCommandModel;
   containerSizes: typeof containerSizes;
   crons: typeof crons;
   desktopNotify: typeof desktopNotify;

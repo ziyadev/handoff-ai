@@ -9,22 +9,17 @@ import {
   workerConfigured,
 } from "./harnessWorker";
 
-// Settings > Connections > Browser (desktop app, docs/browser.md): the
-// Handoff browser's status, "Open Handoff browser" (log into sites once),
-// which browser agents drive, and Chromium's download when the computer has
-// no Chrome or Edge. Every call goes to the local runtime (browser.ts there).
-
-const modeValidator = v.union(
-  v.literal("handoff"),
-  v.literal("my-chrome"),
-  v.literal("claude-chrome")
-);
-type BrowserMode = typeof modeValidator.type;
+// Settings > Connections > Browser (desktop app, docs/browser.md): which
+// browser agents use now (Handoff picks it: the person's own Chrome when it
+// allows remote debugging, else the Handoff window), "Open Handoff browser"
+// (log into sites once), and Chromium's download when the computer has no
+// Chrome or Edge. Every call goes to the local runtime (browser.ts there).
 
 const statusValidator = v.object({
   /** False: the runtime isn't reachable or this isn't the desktop app. */
   available: v.boolean(),
-  mode: modeValidator,
+  /** The person's own browser agents use now ("Google Chrome"), or null. */
+  yours: v.union(v.string(), v.null()),
   /** "Google Chrome", "Microsoft Edge", "Chromium"; null: none found. */
   browserName: v.union(v.string(), v.null()),
   running: v.boolean(),
@@ -35,11 +30,9 @@ const statusValidator = v.object({
 });
 type BrowserStatusView = typeof statusValidator.type;
 
-const MODES = new Set<string>(["handoff", "my-chrome", "claude-chrome"]);
-
 const unavailable = (error?: string): BrowserStatusView => ({
   available: false,
-  mode: "handoff",
+  yours: null,
   browserName: null,
   running: false,
   installing: false,
@@ -52,10 +45,6 @@ const statusOf = (json: Record<string, unknown>): BrowserStatusView => {
     typeof json.browser === "object" && json.browser !== null
       ? (json.browser as { name?: unknown })
       : null;
-  const mode =
-    typeof json.mode === "string" && MODES.has(json.mode)
-      ? (json.mode as BrowserMode)
-      : "handoff";
   const refused =
     json.ok === false && typeof json.message === "string"
       ? json.message
@@ -65,7 +54,7 @@ const statusOf = (json: Record<string, unknown>): BrowserStatusView => {
     (typeof json.lastError === "string" ? json.lastError : undefined);
   return {
     available: true,
-    mode,
+    yours: typeof json.yours === "string" ? json.yours : null,
     browserName: typeof browser?.name === "string" ? browser.name : null,
     running: json.running === true,
     installing: json.installing === true,
@@ -137,16 +126,6 @@ export const open = action({
   handler: async (ctx, args) => {
     await requireMember(ctx, false);
     return await call("open", args.url ? { url: args.url } : {});
-  },
-});
-
-/** Which browser agents drive (Handoff's, the user's Chrome, Claude in Chrome). */
-export const setMode = action({
-  args: { mode: modeValidator },
-  returns: statusValidator,
-  handler: async (ctx, args) => {
-    await requireMember(ctx, true);
-    return await call("settings", { mode: args.mode });
   },
 });
 

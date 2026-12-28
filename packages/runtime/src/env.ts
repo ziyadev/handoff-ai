@@ -2,7 +2,7 @@ import type { BrowserTurn } from "./browser-spec.ts";
 import type { LoginSession } from "./login-session.ts";
 import type { RepoPrep } from "./repo-prep.ts";
 import type { TaskRunner } from "./runner.ts";
-import type { HostLogins, RunHarnessId } from "./types.ts";
+import type { HostLogins } from "./types.ts";
 import type { UserVault } from "./vault.ts";
 
 /**
@@ -14,12 +14,12 @@ import type { UserVault } from "./vault.ts";
 export interface BrowserBinding {
   /** The bearer token in `turn`'s server (redacted from transcripts). */
   readonly secret: string;
-  turn: (harnessId: RunHarnessId, plan: boolean) => BrowserTurn;
+  turn: (plan: boolean) => BrowserTurn;
 }
 
 export interface Env {
   /**
-   * Local runtime only: the Handoff browser runs of a role that may use it
+   * Local runtime only: the web browser every agent's runs
    * get (docs/browser.md). The Cloudflare Worker has none.
    */
   BROWSER?: BrowserBinding;

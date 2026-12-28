@@ -1,51 +1,31 @@
 import { describe, expect, test } from "bun:test";
 import {
+  BROWSER_PROMPT_LINE,
   browserEventText,
-  browserPromptLine,
   browserToolOf,
   openedSite,
 } from "../convex/browserModel";
-import { wantsBrowser } from "../convex/teamDraftModel";
 import { TEAM_TEMPLATES } from "../convex/teamTemplateModel";
 
-// The web browser capability (browserModel.ts): which roles get it by
-// default, the prompt line, and the thread line's site.
+// The web browser capability (browserModel.ts): every agent has it, the
+// prompt line, and the thread line's site.
 
-describe("who gets the browser by default", () => {
-  test("research and marketing starter teams browse; the others don't", () => {
-    for (const role of TEAM_TEMPLATES.research.roles) {
-      expect(role.browser).toBe(true);
-    }
-    for (const role of TEAM_TEMPLATES.marketing.roles) {
-      expect(role.browser).toBe(true);
-    }
-    for (const id of ["support", "finance", "operations", "video"] as const) {
-      for (const role of TEAM_TEMPLATES[id].roles) {
-        expect(role.browser).toBeUndefined();
+describe("who gets the browser", () => {
+  test("no starter team or agent carries a browser switch: every agent has it", () => {
+    for (const template of Object.values(TEAM_TEMPLATES)) {
+      for (const role of template.roles) {
+        expect("browser" in role).toBe(false);
       }
     }
-  });
-
-  test("a described agent browses when its work is on the web", () => {
-    expect(wantsBrowser("Checks our Instagram and drafts posts")).toBe(true);
-    expect(wantsBrowser("Researches competitors' pricing")).toBe(true);
-    expect(wantsBrowser("Looks up suppliers online")).toBe(true);
-    expect(wantsBrowser("Categorizes expenses in the spreadsheet")).toBe(false);
-    expect(wantsBrowser("Edits the video and adds captions")).toBe(false);
   });
 });
 
 describe("prompt and thread line", () => {
-  test("the prompt says stop and ask before sending, paying or publishing", () => {
-    const line = browserPromptLine(true);
-    expect(line).toContain("browser_navigate");
-    expect(line).toContain("stop and ask first");
-    expect(line).toContain("Publish");
-    expect(line).toContain("log in");
-    // Never ask mode: no ask, but still only when the task asks for it.
-    const never = browserPromptLine(false);
-    expect(never).not.toContain("stop and ask first");
-    expect(never).toContain("clearly asks for it");
+  test("the prompt is one short line: the tools, and logins are the person's", () => {
+    expect(BROWSER_PROMPT_LINE).toContain("browser_");
+    expect(BROWSER_PROMPT_LINE).toContain("password");
+    expect(BROWSER_PROMPT_LINE).not.toContain("\n");
+    expect(BROWSER_PROMPT_LINE.length).toBeLessThan(220);
   });
 
   test("the site comes from navigate calls of any CLI", () => {

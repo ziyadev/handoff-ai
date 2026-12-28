@@ -184,6 +184,15 @@ export default defineSchema({
     .index("by_routineId_and_eventKey", ["routineId", "eventKey"])
     // Retention (routines.sweep deletes runs older than 90 days).
     .index("by_firedAt", ["firedAt"]),
+  // "Do this on my computer" sentences + commands a person said yes to
+  // once (computerActions.ts): later clicks run without asking again.
+  computerApprovals: defineTable({
+    userId: v.string(),
+    organizationId: v.string(),
+    /** SHA-256 of computerCommandModel.approvalText. */
+    key: v.string(),
+    approvedAt: v.number(),
+  }).index("by_userId_and_key", ["userId", "key"]),
   // Moves and renames agents made in folder routines (routineFiles.ts).
   routineFileActions: defineTable(routineFileActionFields)
     .index("by_routineId_and_createdAt", ["routineId", "createdAt"])
