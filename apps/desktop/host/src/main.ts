@@ -12,7 +12,8 @@
  * `HANDOFF_READY <url>` (after `HANDOFF_ONBOARDING <url>` when the first-run
  * onboarding still has to run: the shell opens that URL in a small window
  * first). Progress goes to stdout as `HANDOFF_STATUS <text>`,
- * a fatal error as `HANDOFF_ERROR <text>`; logs go to stderr and
+ * a fatal error as `HANDOFF_ERROR <text>`, a desktop notification as
+ * `HANDOFF_NOTIFY <json>` (notifications.ts); logs go to stderr and
  * `<dataDir>/logs/host.log`.
  */
 import { mkdirSync } from "node:fs";
@@ -39,6 +40,7 @@ import type { DesktopSignIn } from "./local-account.ts";
 import { DESKTOP_SIGN_IN_GLOBAL, ensureLocalAccount } from "./local-account.ts";
 import { errorMessage, log, openLog, status } from "./log.ts";
 import { isPortFree } from "./net.ts";
+import { watchNotifications } from "./notifications.ts";
 import { onboardingNeeded } from "./onboarding.ts";
 import type { LocalRuntime } from "./runtime.ts";
 import { startLocalRuntime } from "./runtime.ts";
@@ -56,6 +58,7 @@ const SHUTDOWN_COMMAND = "shutdown";
 let backend: ConvexBackend | undefined;
 let runtime: LocalRuntime | undefined;
 let shuttingDown = false;
+let stopNotifications: (() => void) | undefined;
 
 /** In-process servers (runtime, web) log through console: keep it in host.log. */
 const routeConsoleToLog = (): void => {
@@ -79,6 +82,7 @@ let shutdownDone: Promise<never> | undefined;
 const shutdown = (code: number, reason: string): Promise<never> => {
   shutdownDone ??= (async () => {
     shuttingDown = true;
+    stopNotifications?.();
     log("host", `shutting down (${reason})`);
     // Side by side: the backend is the one process that would outlive us.
     const results = await Promise.allSettled([
@@ -273,6 +277,8 @@ const start = async (): Promise<void> => {
   process.stdout.write(`${READY_PREFIX} ${signInUrl()}\n`);
   log("host", `ready: ${WEB_URL}`);
   watchHealth();
+  // Desktop notifications agents and the inbox queue (notifications.ts).
+  stopNotifications = watchNotifications(backend.adminKey);
 };
 
 start().catch((error: unknown) => {

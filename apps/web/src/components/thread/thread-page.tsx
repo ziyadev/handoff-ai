@@ -113,11 +113,7 @@ const FINE_POINTER_QUERY = "(hover: hover) and (pointer: fine)";
 
 /** Whether nothing the person is using (a dialog, a field) would lose focus. */
 const canTakeFocus = () =>
-  !(
-    isTypingTarget(document.activeElement) ||
-    document.activeElement?.matches("[data-thread-row]") ||
-    window.location.hash
-  );
+  !(isTypingTarget(document.activeElement) || window.location.hash);
 
 const authorOf = (item: Activity) => ("authorId" in item ? item.authorId : "");
 

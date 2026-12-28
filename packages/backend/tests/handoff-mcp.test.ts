@@ -424,6 +424,7 @@ describe("/mcp endpoint", () => {
       "get_pr_feedback",
       "get_ci_failures",
       "submit_review",
+      "notify_user",
       "threads_search",
       "threads_read",
     ]);

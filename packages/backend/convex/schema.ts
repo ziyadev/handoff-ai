@@ -7,6 +7,7 @@ import {
 } from "./attachmentModel";
 import { auditLogFields } from "./auditModel";
 import { memberSpendFields, orchestratorSpendFields } from "./budgetModel";
+import { desktopNotificationFields } from "./desktopNotifyModel";
 import {
   githubInstallationFields,
   githubSetupRequestFields,
@@ -456,6 +457,21 @@ export default defineSchema({
     ])
     .index("by_threadId", ["threadId"]),
   // Inbox rows per recipient (inboxModel.ts / inboxNotify.ts / inbox.ts).
+  // Native OS notifications queued for the desktop host or a browser tab
+  // (desktopNotify.ts).
+  desktopNotifications: defineTable(desktopNotificationFields)
+    .index("by_deliveredAt_and_createdAt", ["deliveredAt", "createdAt"])
+    .index("by_userId_and_deliveredAt_and_createdAt", [
+      "userId",
+      "deliveredAt",
+      "createdAt",
+    ])
+    .index("by_userId_and_threadId_and_createdAt", [
+      "userId",
+      "threadId",
+      "createdAt",
+    ])
+    .index("by_userId_and_createdAt", ["userId", "createdAt"]),
   inboxItems: defineTable(inboxItemFields)
     .index("by_organizationId_and_userId_and_archivedAt_and_createdAt", [
       "organizationId",

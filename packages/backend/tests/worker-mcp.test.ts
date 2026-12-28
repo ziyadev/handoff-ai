@@ -269,3 +269,57 @@ describe("PR feedback worker tools", () => {
     }
   });
 });
+
+describe("notify_user", () => {
+  const tool = WORKER_TOOLS.find((item) => item.name === "notify_user");
+  const fakeCtx = {
+    runMutation: () => Promise.resolve({ ok: true, message: "Sent." }),
+  };
+  const worker = {
+    kind: "worker" as const,
+    organizationId: "org_1",
+    threadId: "threads:1" as never,
+    sessionId: "sessions:1" as never,
+    agentKey: "fixer",
+  };
+
+  test("is a worker tool and an orchestrator tool, for real attention only", async () => {
+    const { orchestratorToolDescriptions, orchestratorToolSchemas } =
+      await import("../convex/orchestratorTools");
+    expect(WORKER_TOOL_NAMES).toContain("notify_user");
+    expect(tool?.kind).toBe("write");
+    expect(Object.keys(orchestratorToolSchemas)).toContain("notify_user");
+    for (const text of [
+      tool?.description ?? "",
+      orchestratorToolDescriptions.notify_user,
+    ]) {
+      expect(text).toContain("really needed");
+      expect(text).toContain("Never for routine progress");
+    }
+  });
+
+  test("validates its input", async () => {
+    const call = (raw: unknown) =>
+      tool?.handler(fakeCtx as never, worker, raw) ?? Promise.resolve();
+    expect(await call({ title: "Tests finished", body: "All green." })).toBe(
+      "Sent."
+    );
+    await expect(call({ title: "", body: "x" })).rejects.toThrow("title");
+    await expect(call({ title: "x" })).rejects.toThrow("body");
+    await expect(
+      call({ title: "x".repeat(81), body: "too long title" })
+    ).rejects.toThrow("title");
+    const { orchestratorToolSchemas } = await import(
+      "../convex/orchestratorTools"
+    );
+    expect(
+      orchestratorToolSchemas.notify_user.safeParse({ title: "Done" }).success
+    ).toBe(false);
+    expect(
+      orchestratorToolSchemas.notify_user.safeParse({
+        title: "Done",
+        body: "The migration finished.",
+      }).success
+    ).toBe(true);
+  });
+});

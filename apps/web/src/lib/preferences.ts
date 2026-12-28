@@ -36,6 +36,7 @@ export interface Preferences {
   homeView: HomeView;
   notifyAgentQuestions: boolean;
   notifyAssignments: boolean;
+  notifyDesktop: boolean;
   notifyDigest: boolean;
   notifyMentions: boolean;
   notifyRunFailures: boolean;
@@ -58,6 +59,7 @@ export const defaultPreferences: Preferences = {
   notifyAgentQuestions: true,
   notifyRunFailures: true,
   notifyDigest: false,
+  notifyDesktop: true,
 };
 
 /** Stored preferences + appearance of the signed-in user (null when signed out). */

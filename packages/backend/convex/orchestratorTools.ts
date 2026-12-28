@@ -5,6 +5,7 @@ import { z } from "zod";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
+import { NOTIFY_BODY_MAX, NOTIFY_TITLE_MAX } from "./desktopNotifyModel";
 import { requireTool } from "./handoffTools/index";
 import { LIVE_HARNESS_IDS } from "./harnessProtocol";
 import { REQUEST_QUESTION_MAX } from "./inboxModel";
@@ -423,6 +424,20 @@ export const orchestratorToolSchemas = {
         'Who to ask: a handle from "Team", e.g. "@sara". Omit to ask the thread\'s assignee (else the on-call, else the people on the thread).'
       ),
   }),
+  notify_user: z.object({
+    title: z
+      .string()
+      .trim()
+      .min(1)
+      .max(NOTIFY_TITLE_MAX)
+      .describe('Short headline, e.g. "Migration plan ready for review".'),
+    body: z
+      .string()
+      .trim()
+      .min(1)
+      .max(NOTIFY_BODY_MAX)
+      .describe("One or two sentences: what happened and what you need."),
+  }),
   wait: z.object({
     on: z
       .enum(WAIT_ON)
@@ -504,6 +519,8 @@ export const orchestratorToolDescriptions: Record<
     "Assign this thread to a person (one assignee). Only while it is unassigned or an agent assigned it: never change a person's assignment. Posts a status line and notifies them.",
   request_human:
     "Pull a person in when you can't go on without one: an ask too vague to build from (one concrete question, before any code), a product or scope decision, something broken outside the ask (a red base branch, a dependency or config problem), conflicts update_branch couldn't settle, CI still red after two fix attempts, access or information only a person has. This is the only way to notify a person: it posts your question as this turn's one message on a \"Needs your input\" card (with optional quick-reply choices), flags the thread as needing them and puts it in their inbox until someone replies or the thread is done. One open ask per agent: asking the same question again does nothing, a new one replaces your open ask. Name the person with user, or omit it for the thread's owner. Not for yes/no on a gated action (request_approval) and never just to report progress, a PR in review or a finished thread. Call wait afterwards.",
+  notify_user:
+    "Send the people on this thread a desktop notification (Windows, macOS, Linux) that opens this thread when clicked. Shown only while Handoff is in the background, at most one per thread per minute (more are folded into it). Use it only when a person's attention is really needed now or a long job they're waiting on finished. Never for routine progress, a plain answer or anything FYI; request_human and request_approval already notify, so don't also call it for those.",
   wait: "End your turn, naming what will wake you (on): a running worker, CI being watched, a person (after you posted or asked with request_human), a pending approval, an open PR's review, a working specialist, or a timer of at most 60 minutes. A wait nothing can end is refused, and every wait times out (you're woken to check again). Nothing wakes you for a sandbox rebuild, another thread or the base branch's CI: use timer or ask a person. If this turn started or changed something, your one message should already say what you're waiting for; don't post when nothing changed.",
 };
 
@@ -1302,6 +1319,17 @@ export const orchestratorToolHandlers: {
       owners: result.owners,
       next: result.next,
     };
+  },
+  notify_user: async (ctx, scope, { title, body }) => {
+    const result = await ctx.runMutation(
+      internal.desktopNotify.notifyFromAgent,
+      { threadId: scope.threadId, title, body }
+    );
+    if (!result.ok) {
+      return refuse(result.message);
+    }
+    scope.turn.actions.push("Sent a desktop notification.");
+    return { note: result.message };
   },
   request_human: async (ctx, scope, { question, user, choices }) => {
     if (scope.turn.posted > 0) {
