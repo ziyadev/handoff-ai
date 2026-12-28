@@ -495,7 +495,11 @@ const taskStep = (request: ChatRequest, task: ScenarioTask): Step => {
   const all = calledTools(request.messages);
   const turn = turnTools(request.messages);
   if (task.ask && !all.includes("request_human")) {
-    return toolCall("request_human", { question: task.ask });
+    return toolCall("request_human", {
+      question: task.ask,
+      forPerson: task.ask,
+      kind: "question",
+    });
   }
   if (task.ask && !all.includes("delegate") && turn.includes("request_human")) {
     return toolCall("wait", { on: "person", reason: "your answer" });

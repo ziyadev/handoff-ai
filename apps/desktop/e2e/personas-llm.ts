@@ -239,14 +239,22 @@ const askStep = (request: ChatRequest): Step => {
   const turn = turnTools(request.messages);
   const asks = all.filter((name) => name === "request_human").length;
   if (asks === 0) {
-    return toolCall("request_human", { question: ASK_QUESTION });
+    return toolCall("request_human", {
+      question: ASK_QUESTION,
+      forPerson: ASK_QUESTION,
+      kind: "question",
+    });
   }
   if (turn.includes("request_human")) {
     return toolCall("wait", { on: "person", reason: "your answer" });
   }
   const reply = peopleSaid(request.messages).at(-1) ?? "";
   if (reply.trim().endsWith("?") && asks < 2) {
-    return toolCall("request_human", { question: ASK_AGAIN });
+    return toolCall("request_human", {
+      question: ASK_AGAIN,
+      forPerson: ASK_AGAIN,
+      kind: "question",
+    });
   }
   if (!all.includes("post_message")) {
     return toolCall("post_message", { text: ASK_DONE });
