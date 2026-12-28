@@ -5,8 +5,9 @@
  * after a while) and downloads a newer version in the background; this
  * module polls `update_status` for the sidebar (version, "Update ready"
  * card) and Settings > About & updates, and holds the pure rules they use:
- * what to show, when a restart is safe, and when an idle app may restart on
- * its own.
+ * what to show, when a restart is safe, and when an update may install on
+ * its own (only while the person is away from the computer, never during a
+ * game, a video or a presentation).
  */
 import { useSyncExternalStore } from "react";
 
@@ -21,7 +22,17 @@ export type UpdateStatus =
       total: number | null;
       version: string;
     }
-  | { notes: string | null; state: "ready"; version: string }
+  | {
+      /**
+       * Installing asks for an administrator's permission (an all-users
+       * install): never on its own, only on Restart to update or at the
+       * next launch.
+       */
+      needsPermission?: boolean;
+      notes: string | null;
+      state: "ready";
+      version: string;
+    }
   | { message: string; state: "error" }
   /** Installed from a Linux package: new versions come from the website. */
   | { state: "unsupported" };
@@ -147,7 +158,13 @@ const inLabel = (at: number, now: number): string => {
 export type SidebarUpdate =
   | { kind: "none" }
   | { kind: "downloading"; percent: number | null; version: string }
-  | { kind: "ready"; note: string | null; notes: string[]; version: string };
+  | {
+      kind: "ready";
+      needsPermission: boolean;
+      note: string | null;
+      notes: string[];
+      version: string;
+    };
 
 export const sidebarUpdate = (reply: UpdateReply | null): SidebarUpdate => {
   const status = reply?.status;
@@ -162,6 +179,7 @@ export const sidebarUpdate = (reply: UpdateReply | null): SidebarUpdate => {
     const notes = releaseBullets(status.notes);
     return {
       kind: "ready",
+      needsPermission: status.needsPermission === true,
       note: notes[0] ?? null,
       notes,
       version: status.version,
@@ -236,32 +254,59 @@ export const whatsNew = (
 
 // ---- safe restarts --------------------------------------------------------
 
-/** Idle this long (no typing or clicking in Handoff) before restarting. */
-export const AUTO_INSTALL_IDLE_MS = 10 * MINUTE_MS;
+/**
+ * Away from the computer this long (no key press, click or mouse move in
+ * any app, `presence.rs`) before an update installs on its own.
+ */
+export const AUTO_INSTALL_AWAY_MS = 10 * MINUTE_MS;
+
+/** The person at the computer (`update_presence`, presence.rs). */
+export interface Presence {
+  /** A game, video, presentation or fullscreen app is in front; `null`: unknown. */
+  fullscreen: boolean | null;
+  /** Since the last input anywhere on the computer; `null`: unknown. */
+  userIdleMs: number | null;
+}
 
 export interface AutoInstallInput {
-  /** "Install updates automatically when idle" (on by default). */
+  /** "Install updates automatically while you're away" (on by default). */
   enabled: boolean;
-  /** Since the last key press, click or scroll in the window. */
-  idleMs: number;
+  /** Installing would ask for an administrator's permission. */
+  needsPermission: boolean;
   /** Messages or changes not confirmed by the backend yet. */
   pendingSends: number;
+  /** The computer's answer; `null` before the first one. */
+  presence: Presence | null;
   ready: boolean;
   /** Agents working right now; `undefined` while not known yet. */
   workingAgents: number | undefined;
 }
 
 /**
- * An idle app with a downloaded update restarts on its own: only when the
- * setting is on, nobody touched it for 10 minutes, no agent is working (and
- * that is known), and nothing typed is still on its way.
+ * A downloaded update installs without anyone asking only when ALL hold:
+ * the setting is on, the person has been away from the computer for 10
+ * minutes (the system's own idle time: a game or another app in use counts
+ * as present, and an unknown idle time never installs), no game, video,
+ * presentation or fullscreen app is in front, no agent is working (and
+ * that is known), nothing typed is still on its way, and no permission
+ * prompt would pop up. Otherwise it waits for quit or the next launch.
  */
-export const shouldAutoInstall = (input: AutoInstallInput): boolean =>
-  input.enabled &&
-  input.ready &&
-  input.idleMs >= AUTO_INSTALL_IDLE_MS &&
-  input.workingAgents === 0 &&
-  input.pendingSends === 0;
+export const shouldAutoInstall = (input: AutoInstallInput): boolean => {
+  const { presence } = input;
+  const away =
+    presence !== null &&
+    presence.userIdleMs !== null &&
+    presence.userIdleMs >= AUTO_INSTALL_AWAY_MS;
+  return (
+    input.enabled &&
+    input.ready &&
+    !input.needsPermission &&
+    away &&
+    presence?.fullscreen !== true &&
+    input.workingAgents === 0 &&
+    input.pendingSends === 0
+  );
+};
 
 /**
  * "Restart to update": at once when no agent is working, otherwise ask
@@ -305,7 +350,7 @@ const subscribeSetting = (listener: () => void) => {
   };
 };
 
-/** "Install updates automatically when idle" on this computer. */
+/** "Install updates automatically while you're away" on this computer. */
 export const useAutoInstall = (): boolean =>
   useSyncExternalStore(subscribeSetting, readAutoInstall, () => true);
 
@@ -389,7 +434,9 @@ export const describeUpdate = (reply: UpdateReply, now: number): UpdateView => {
         canRestart: true,
         notes: releaseBullets(status.notes),
         percent: PERCENT,
-        summary: `Version ${status.version} is ready. Restart to update, or it installs when Handoff is idle or quits.`,
+        summary: status.needsPermission
+          ? `Version ${status.version} is ready. Handoff is installed for everyone on this computer, so installing asks for permission: it never installs on its own. Restart to update, or it installs the next time you open Handoff.`
+          : `Version ${status.version} is ready. Restart to update, or it installs while you're away from the computer, or when Handoff quits.`,
       };
     case "error":
       return {
@@ -500,6 +547,34 @@ export const checkForUpdates = async () => {
   timer = setTimeout(refresh, FAST_POLL_MS);
   await pending;
   schedule();
+};
+
+/** The person at the computer now; `null` when the app can't say. */
+export const readPresence = async (): Promise<Presence | null> => {
+  const app = tauri();
+  if (!app) {
+    return null;
+  }
+  try {
+    return (await app.invoke("update_presence")) as Presence;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Installs while the person is away. The app checks again right before
+ * installing and refuses ("Not now: …") if they came back or a game is in
+ * front: that is not an error, so it shows nothing. True when the install
+ * went ahead (the app restarts into the new version).
+ */
+export const installWhileAway = async (): Promise<boolean> => {
+  try {
+    await call("install_update_while_away");
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 export const restartToUpdate = async () => {

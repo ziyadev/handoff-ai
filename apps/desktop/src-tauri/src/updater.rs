@@ -1,20 +1,30 @@
 //! Auto-update. Checks the latest GitHub release (`latest.json`, written by
 //! .github/workflows/desktop-release.yml) a few seconds after launch, every
 //! 10 minutes and when the window comes back after a while
-//! (update_schedule.rs), downloads a newer version in the background (the
-//! updater checks its signature) and keeps it on disk. Nothing pops up: the
-//! sidebar shows "Update ready" with Restart to update, and the web app
-//! restarts on its own once Handoff sits idle with no agent working
-//! (apps/web/src/components/sidebar/app-update.tsx). An update nobody
-//! restarted for installs when the app quits, or on the next launch before
-//! anything starts. The whole app is replaced (binary, icon, web app, host
-//! and backend); the host pushes the new Convex functions to the existing
-//! database on the next start.
+//! (update_schedule.rs), downloads a newer version in the background at the
+//! lowest CPU and disk priority (low_priority.rs; the updater checks its
+//! signature) and keeps it on disk. Nothing pops up: the sidebar shows
+//! "Update ready" with Restart to update.
+//!
+//! Nobody asked: it installs on its own only while the person is away from
+//! the computer (10+ minutes without input anywhere, nothing fullscreen in
+//! front, presence.rs) and no agent is working
+//! (apps/web/src/components/sidebar/app-update.tsx). Otherwise it waits for
+//! the app to quit, or the next launch before anything starts. Installing
+//! is silent (Windows: the installer's quiet mode, no window), and a window
+//! that wasn't in front comes back in the tray, so nothing takes the focus.
+//! An install that would ask for an administrator's permission (an MSI or
+//! all-users install) never runs unattended: it waits for the next launch,
+//! and the sidebar card says so.
+//!
+//! The whole app is replaced (binary, icon, web app, host and backend); the
+//! host pushes the new Convex functions to the existing database on the
+//! next start.
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +32,8 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::{Update, Updater, UpdaterBuilder, UpdaterExt};
 
+use crate::low_priority;
+use crate::presence::{self, Presence};
 use crate::update_schedule::{self, Schedule};
 
 /// How often the background loop looks at the schedule.
@@ -69,11 +81,15 @@ pub enum Status {
         downloaded: u64,
         total: Option<u64>,
     },
-    /// Downloaded and verified: installs on "Restart to update", when the
-    /// app is idle, when it quits or on the next launch.
+    /// Downloaded and verified: installs on "Restart to update", while the
+    /// person is away, when the app quits or on the next launch.
     Ready {
         version: String,
         notes: Option<String>,
+        /// Installing asks for an administrator's permission (an MSI or
+        /// all-users install): it never installs unattended, only on
+        /// Restart to update or at the next launch.
+        needs_permission: bool,
     },
     Error {
         message: String,
@@ -119,6 +135,9 @@ pub struct Updates {
     latest: Mutex<Option<Release>>,
     /// One check or download at a time.
     busy: AtomicBool,
+    /// Installing here asks for an administrator's permission (worked out
+    /// once).
+    needs_permission: OnceLock<bool>,
 }
 
 impl Default for Updates {
@@ -130,6 +149,7 @@ impl Default for Updates {
             checked_at: Mutex::new(None),
             latest: Mutex::new(None),
             busy: AtomicBool::new(false),
+            needs_permission: OnceLock::new(),
         }
     }
 }
@@ -151,6 +171,83 @@ fn self_update_supported() -> bool {
         tauri::utils::platform::bundle_type(),
         Some(BundleType::Deb | BundleType::Rpm | BundleType::Pacman)
     )
+}
+
+/// Whether replacing the installed app asks for an administrator's
+/// permission: a UAC prompt (Windows) or a password prompt (macOS) that
+/// switches the screen and minimizes a fullscreen game. An MSI install is
+/// always per-machine; otherwise the install folder isn't writable (Program
+/// Files, a shared /Applications).
+pub fn needs_permission_for(is_msi: bool, location_writable: Option<bool>) -> bool {
+    is_msi || location_writable == Some(false)
+}
+
+/// The folder the updater replaces files in: the executable's folder
+/// (Windows), the folder holding Handoff.app (macOS), the AppImage's folder
+/// (Linux).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn app_bundle_parent(exe: &std::path::Path) -> Option<PathBuf> {
+    // Handoff.app/Contents/MacOS/handoff-desktop
+    exe.ancestors().nth(4).map(std::path::Path::to_path_buf)
+}
+
+fn install_location() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| app_bundle_parent(&exe))
+    }
+    #[cfg(windows)]
+    {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::env::var_os("APPIMAGE")
+            .map(PathBuf::from)
+            .and_then(|image| image.parent().map(std::path::Path::to_path_buf))
+    }
+}
+
+/// Can this user create a file in `dir` (without asking for permission)?
+fn dir_writable(dir: &std::path::Path) -> bool {
+    let probe = dir.join(format!(".handoff-write-check-{}", std::process::id()));
+    let created = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+        .is_ok();
+    if created {
+        let _ = std::fs::remove_file(&probe);
+    }
+    created
+}
+
+fn is_msi_install() -> bool {
+    #[cfg(windows)]
+    {
+        use tauri::utils::config::BundleType;
+        matches!(tauri::utils::platform::bundle_type(), Some(BundleType::Msi))
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn needs_permission(app: &AppHandle) -> bool {
+    *app.state::<Updates>().needs_permission.get_or_init(|| {
+        if fake_install().is_some() {
+            return false;
+        }
+        needs_permission_for(
+            is_msi_install(),
+            install_location().map(|dir| dir_writable(&dir)),
+        )
+    })
 }
 
 fn now_ms() -> u64 {
@@ -282,7 +379,8 @@ fn save_pending(app: &AppHandle, version: &str, bytes: &[u8]) -> Result<(), Stri
     let dir = pending_dir(app).ok_or("no app data folder")?;
     clear_pending(app);
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    std::fs::write(dir.join(PENDING_BYTES), bytes).map_err(|error| error.to_string())?;
+    low_priority::write_throttled(&dir.join(PENDING_BYTES), bytes)
+        .map_err(|error| error.to_string())?;
     let info = serde_json::to_vec(&Pending {
         version: version.to_owned(),
     })
@@ -305,14 +403,19 @@ fn clear_pending(app: &AppHandle) {
 
 // ---- installing ------------------------------------------------------------
 
-fn main_window_hidden(app: &AppHandle) -> bool {
-    app.get_webview_window("main")
-        .map_or(true, |window| !window.is_visible().unwrap_or(true))
+/// The main window is on screen and in front. Anything else (in the tray,
+/// minimized, behind a game) comes back in the tray after an update, so the
+/// new version never takes the focus from what the person is doing.
+fn main_window_in_front(app: &AppHandle) -> bool {
+    app.get_webview_window("main").is_some_and(|window| {
+        window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
+    })
 }
 
-/// Starts the app again. `in_background`: the window was in the tray, so
-/// the new version starts there too (a marker file the next launch reads,
-/// so it also works when the Windows installer starts the app).
+/// Starts the app again. `in_background`: the window wasn't in front, so
+/// the new version starts in the tray (a marker file the next launch reads,
+/// so it also works when the Windows installer starts the app). Opening it
+/// from the tray shows the screen it was on (the web app saved it).
 fn relaunch(app: &AppHandle, in_background: bool) -> ! {
     if in_background {
         mark_background(app);
@@ -347,7 +450,7 @@ fn install_and_restart(app: &AppHandle) -> Result<(), String> {
     };
     // Installed now: the next launch must not install the same file again.
     clear_pending(app);
-    let in_background = main_window_hidden(app);
+    let in_background = !main_window_in_front(app);
     log(
         app,
         &format!("installing {} and restarting", update.version),
@@ -388,6 +491,54 @@ fn claim(updates: &Updates) -> Option<Busy<'_>> {
     }
 }
 
+/// Downloads `update` and checks its signature on a thread of its own at
+/// the lowest CPU and disk priority (progress in the status), so a game or
+/// anything else running never feels it.
+async fn download_low_priority(
+    app: &AppHandle,
+    update: &Update,
+    version: String,
+) -> Result<Vec<u8>, String> {
+    let (done, result) = tokio::sync::oneshot::channel();
+    let progress = app.clone();
+    let update = update.clone();
+    std::thread::Builder::new()
+        .name("handoff-update-download".to_owned())
+        .spawn(move || {
+            low_priority::lower_current_thread();
+            let mut downloaded: u64 = 0;
+            let outcome = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| error.to_string())
+                .and_then(|runtime| {
+                    // `download` checks the package's signature against the
+                    // public key.
+                    runtime
+                        .block_on(update.download(
+                            move |chunk, total| {
+                                downloaded += chunk as u64;
+                                set_status(
+                                    &progress,
+                                    Status::Downloading {
+                                        version: version.clone(),
+                                        downloaded,
+                                        total,
+                                    },
+                                );
+                            },
+                            || {},
+                        ))
+                        .map_err(|error| error.to_string())
+                });
+            let _ = done.send(outcome);
+        })
+        .map_err(|error| error.to_string())?;
+    result
+        .await
+        .map_err(|_| "the download stopped".to_owned())?
+}
+
 /// Downloads `update` (progress in the status), keeps it in memory and on
 /// disk. A failed download leaves an earlier ready update in place.
 async fn fetch(app: &AppHandle, update: Update) -> Result<(), String> {
@@ -402,25 +553,7 @@ async fn fetch(app: &AppHandle, update: Update) -> Result<(), String> {
             total: None,
         },
     );
-    let progress = app.clone();
-    let mut downloaded: u64 = 0;
-    // `download` checks the package's signature against the public key.
-    let result = update
-        .download(
-            move |chunk, total| {
-                downloaded += chunk as u64;
-                set_status(
-                    &progress,
-                    Status::Downloading {
-                        version: version.clone(),
-                        downloaded,
-                        total,
-                    },
-                );
-            },
-            || {},
-        )
-        .await;
+    let result = download_low_priority(app, &update, version).await;
     let bytes = match result {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -443,7 +576,18 @@ async fn fetch(app: &AppHandle, update: Update) -> Result<(), String> {
         let app = app.clone();
         let version = update.version.clone();
         let bytes = bytes.clone();
-        tauri::async_runtime::spawn_blocking(move || save_pending(&app, &version, &bytes)).await
+        tauri::async_runtime::spawn_blocking(move || {
+            std::thread::Builder::new()
+                .name("handoff-update-save".to_owned())
+                .spawn(move || {
+                    low_priority::lower_current_thread();
+                    save_pending(&app, &version, &bytes)
+                })
+                .map_err(|error| error.to_string())?
+                .join()
+                .map_err(|_| "the copy on disk stopped".to_owned())?
+        })
+        .await
     };
     if let Ok(Err(error)) | Err(error) = saved.map_err(|error| error.to_string()) {
         // Still installs from memory; only the next-launch install is lost.
@@ -458,6 +602,7 @@ async fn fetch(app: &AppHandle, update: Update) -> Result<(), String> {
         Status::Ready {
             version: update.version.clone(),
             notes: update.body.clone(),
+            needs_permission: needs_permission(app),
         },
     );
     *app.state::<Updates>().ready.lock().unwrap() = Some((update, bytes));
@@ -594,6 +739,31 @@ pub fn restart_to_update(app: AppHandle) -> Result<(), String> {
     install_and_restart(&app)
 }
 
+/// Is the person at the computer, and is a game or fullscreen app in front
+/// (presence.rs)? Polled by the web app while an update waits.
+#[tauri::command]
+pub async fn update_presence() -> Presence {
+    tauri::async_runtime::spawn_blocking(presence::current)
+        .await
+        .unwrap_or_default()
+}
+
+/// Nobody asked: the web app found no agent working and nothing unsent.
+/// Installs only if the person is still away and nothing fullscreen is in
+/// front (checked again here, right before installing), and never when it
+/// would ask for permission.
+#[tauri::command]
+pub async fn install_update_while_away(app: AppHandle) -> Result<(), String> {
+    let now = tauri::async_runtime::spawn_blocking(presence::current)
+        .await
+        .unwrap_or_default();
+    if let Err(hold) = presence::may_install_unattended(now, needs_permission(&app)) {
+        log(&app, &format!("not installing on its own: {}", hold.reason()));
+        return Err(format!("Not now: {}.", hold.reason()));
+    }
+    install_and_restart(&app)
+}
+
 /// Background checks on the schedule (update_schedule.rs).
 pub fn start(app: &AppHandle) {
     if !self_update_supported() {
@@ -628,6 +798,12 @@ pub fn install_on_exit(app: &AppHandle) {
     if fake_install().is_some() {
         return;
     }
+    if needs_permission(app) {
+        // It would ask for permission right as the person leaves: the copy
+        // on disk installs at the next launch instead.
+        log(app, "quit: the update needs permission, installing at the next launch");
+        return;
+    }
     let Some((update, bytes)) = app.state::<Updates>().ready.lock().unwrap().take() else {
         return;
     };
@@ -653,6 +829,15 @@ pub async fn install_pending_on_launch(app: &AppHandle) {
     let Some(pending) = read_pending(app) else {
         return;
     };
+    if needs_permission(app) && crate::tray::started_in_background() {
+        // Started at login or after an update, maybe with nobody watching:
+        // no permission prompt. It installs when Handoff is opened.
+        log(
+            app,
+            &format!("launch: {} needs permission, waiting for a launch someone sees", pending.version),
+        );
+        return;
+    }
     let current = app.package_info().version.to_string();
     if !update_schedule::is_newer_str(&current, &pending.version) {
         clear_pending(app);
@@ -705,5 +890,42 @@ pub async fn install_pending_on_launch(app: &AppHandle) {
     match update.install(bytes) {
         Ok(()) => relaunch(app, in_background),
         Err(error) => log(app, &format!("launch install failed: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_per_user_install_updates_without_asking() {
+        assert!(!needs_permission_for(false, Some(true)));
+        // Can't tell where it lives (a dev build): no prompt expected.
+        assert!(!needs_permission_for(false, None));
+    }
+
+    #[test]
+    fn msi_and_read_only_installs_need_permission() {
+        assert!(needs_permission_for(true, Some(true)));
+        assert!(needs_permission_for(false, Some(false)));
+    }
+
+    #[test]
+    fn the_mac_app_is_replaced_in_its_folder() {
+        let exe = std::path::Path::new("/Applications/Handoff.app/Contents/MacOS/handoff-desktop");
+        assert_eq!(
+            app_bundle_parent(exe).as_deref(),
+            Some(std::path::Path::new("/Applications"))
+        );
+    }
+
+    #[test]
+    fn a_writable_folder_is_writable_and_left_clean() {
+        let dir = std::env::temp_dir().join(format!("handoff-writable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(dir_writable(&dir));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        assert!(!dir_writable(&dir.join("missing")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

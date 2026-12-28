@@ -1439,6 +1439,7 @@ dependencies = [
 name = "handoff-desktop"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "semver",
  "serde",
  "serde_json",
@@ -1455,6 +1456,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "tokio",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -13,6 +13,11 @@ import type { UpdateTone } from "#/lib/desktop-updates.ts";
 // panel. Plain props only; app-update.tsx wires them to the app.
 
 interface UpdateCardProps {
+  /**
+   * Installing asks for an administrator's permission: it never installs
+   * on its own, so the card says when it will.
+   */
+  needsPermission?: boolean;
   /** One line of what's new (the release's first bullet). */
   note: string | null;
   onCancelWait: () => void;
@@ -31,6 +36,7 @@ const waitingLabel = (count: number) =>
 
 /** "Update ready · v0.1.53", what's new in one line, Restart to update. */
 export const UpdateCard = ({
+  needsPermission = false,
   note,
   onCancelWait,
   onRestart,
@@ -53,6 +59,12 @@ export const UpdateCard = ({
       {note ? (
         <p className="text-fg-2 mt-1 line-clamp-2 text-xs leading-snug">
           {note}
+        </p>
+      ) : null}
+      {needsPermission ? (
+        <p className="text-fg-3 mt-1 text-xs leading-snug">
+          Needs your permission to install, so it waits until you next open
+          Handoff.
         </p>
       ) : null}
       {waiting ? (
