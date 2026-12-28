@@ -14,7 +14,7 @@ export const permissionModeInfo: Record<
   default: { ...PERMISSION_MODE_INFO.default, short: "Ask every step" },
   acceptEdits: {
     ...PERMISSION_MODE_INFO.acceptEdits,
-    short: "Ask before big steps",
+    short: "Ask on big steps",
   },
   bypassPermissions: {
     ...PERMISSION_MODE_INFO.bypassPermissions,

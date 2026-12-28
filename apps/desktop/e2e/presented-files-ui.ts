@@ -28,7 +28,8 @@ const THEMES = ["light", "dark"] as const;
 
 const VIEWER = "[data-file-viewer]";
 const PNG_ENTRY = /preview\.png/u;
-const REPORT_CARD = /^Report to/u;
+// A report card is named "<agent> finished" (or "couldn't finish").
+const REPORT_CARD = / (?:finished|couldn't finish)$/u;
 const STRIP = "[data-attachment-strip]";
 
 interface Attachment {

@@ -937,8 +937,12 @@ const PanelHeader = ({ cost, onCollapse, variant }: PanelHeaderProps) => {
         <h2 className="text-sm font-medium">{title}</h2>
       )}
       <span className="text-fg-3 ml-auto text-xs tabular-nums">
-        <span className="sr-only">Task cost </span>
-        {formatUsd(cost)}
+        {cost > 0 ? (
+          <>
+            <span className="sr-only">Task cost </span>
+            {formatUsd(cost)}
+          </>
+        ) : null}
       </span>
       {variant === "sheet" ? (
         <SheetClose asChild>

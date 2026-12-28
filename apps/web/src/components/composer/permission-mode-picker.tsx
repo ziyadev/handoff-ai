@@ -258,7 +258,7 @@ export const PermissionModePicker = ({
               <button
                 aria-label={`What agents may do: ${info.label}`}
                 className={cn(
-                  "inline-flex min-w-0 items-center rounded-md outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
+                  "inline-flex min-w-0 shrink-0 items-center rounded-md outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
                   triggerSize[size],
                   style.caution
                     ? "bg-amber/10 text-amber hover:bg-amber/15 data-[state=open]:bg-amber/15"
