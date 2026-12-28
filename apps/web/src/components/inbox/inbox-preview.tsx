@@ -1,5 +1,3 @@
-import { convexQuery } from "@convex-dev/react-query";
-import { api } from "@handoff/backend/convex/_generated/api";
 import {
   ArchiveIcon,
   ComputerTerminal01Icon,
@@ -10,7 +8,6 @@ import {
   RepeatIcon,
   Unarchive03Icon,
 } from "@hugeicons/core-free-icons";
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ChangeEvent, FormEvent, KeyboardEvent, ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
@@ -78,29 +75,12 @@ interface BodyProps<D> {
   item: InboxView;
 }
 
-/** Whether the viewer may answer "Always allow": the thread's timeline knows. */
-const useCanAlways = (item: InboxView, pending: boolean): boolean => {
-  const { data } = useQuery(
-    convexQuery(
-      api.threads.timeline,
-      pending && item.thread ? { threadId: item.thread._id } : "skip"
-    )
-  );
-  return (
-    data?.some(
-      (row) =>
-        row._id === item.activityId && row.type === "approval" && row.canAlways
-    ) ?? false
-  );
-};
-
 const ApprovalBody = ({
   item,
   detail,
 }: Omit<BodyProps<Detail<"approval">>, "inbox">) => {
   const now = useNow();
   const pending = detail.state === "pending";
-  const canAlways = useCanAlways(item, pending);
   const plain = useMemo(
     () =>
       plainApproval({
@@ -108,17 +88,18 @@ const ApprovalBody = ({
         detail: detail.detail,
         purpose: detail.purpose,
         change: detail.rawChange,
+        ...(detail.canUndo === undefined ? {} : { canUndo: detail.canUndo }),
+        ...(detail.askFirst ? { askFirst: detail.askFirst } : {}),
       }),
     [detail]
   );
 
   return (
     <>
-      <ApprovalSummary authorName={item.actor.name} plain={plain} size="page" />
+      <ApprovalSummary plain={plain} size="page" />
       {pending && item.activityId ? (
         <ApprovalActions
           approvalId={item.activityId}
-          canAlways={canAlways}
           change={detail.change}
           destructive={plain.destructive}
           edit={plain.edit}

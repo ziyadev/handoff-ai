@@ -14,6 +14,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery, query } from "./_generated/server";
+import { workspaceAskFirst } from "./askFirstLists";
 import { getIntegrationProvider } from "./integrationProviders";
 import { accessTokenFor, canRefresh } from "./integrationTokens";
 import { commandToolFor } from "./mcpCommandTools";
@@ -44,11 +45,13 @@ import type { TurnState } from "./orchestratorTools";
 import { toolErrorMessage } from "./orchestratorTools";
 import { teamReader } from "./teamAccess";
 import { activeOrchestrators, activeRoles } from "./teamModel";
-import { activeAutoApprove } from "./threadAutoApprove";
 import { findAgent, threadPermissionOf } from "./threadCore";
 import { isSpecialistOf } from "./threadModel";
 import {
-  mcpWriteAutoApproved,
+  ASK_FIRST_NONE,
+  askFirstCheck,
+  askFirstRefusal,
+  mcpWriteAlwaysAsks,
   permissionGate,
   planModeRefusal,
 } from "./threadPermissions";
@@ -62,10 +65,13 @@ import {
 //
 // - Reads run right away and stay out of the timeline (the live label shows
 //   "Using <Provider> · <tool>").
-// - Writes (no readOnlyHint) need the thread's permission mode to allow them
-//   (Never ask mode; Plan only mode refuses them) or an approved, unused
-//   approval with purpose {kind: "mcp_write", tool}; each one posts a
-//   compact `status` event ("used GitHub · create_issue").
+// - Writes (no readOnlyHint) run when the thread's permission mode allows
+//   them: Never ask mode; Work, ask before big steps when the call says
+//   (`ask_first: "none"`) it falls under none of the person's Ask me first
+//   lines and it isn't destructive (threadPermissions.askFirstCheck). Else
+//   they need an approved, unused approval with purpose {kind: "mcp_write",
+//   tool}; Plan only mode refuses them. Each write posts a compact `status`
+//   event ("used GitHub · create_issue").
 // - Results are text only, clipped, with the bearer token scrubbed.
 
 const CLIENT_INFO = { name: "Handoff", version: "0.1.0" };
@@ -75,6 +81,8 @@ const MCP_ERROR_MAX = 300;
 const MAX_CONNECTIONS = 100;
 const MAX_APPROVALS = 20;
 const MAX_USAGE_ROLES = 200;
+/** The field a write tool's schema gains (withAskFirst). */
+const ASK_FIRST_FIELD = "ask_first";
 
 // ---- Pure helpers ---------------------------------------------------------------------
 
@@ -159,7 +167,7 @@ export const mcpDescription = (
     MCP_DESCRIPTION_MAX
   );
   const suffix = tool.write
-    ? `(${providerName} MCP; write: needs approval)`
+    ? `(${providerName} MCP; changes ${providerName})`
     : `(${providerName} MCP)`;
   return base ? `${base} ${suffix}` : suffix;
 };
@@ -170,7 +178,7 @@ export const commandToolDescription = (
   write: boolean,
   providerName: string
 ): string =>
-  `${description} (${providerName} MCP; ${write ? "changes need approval" : "read-only grant: lookups only"})`;
+  `${description} (${providerName} MCP; ${write ? `may change ${providerName}` : "read-only grant: lookups only"})`;
 
 /** Connected services the orchestrator has no grant for. */
 export interface UngrantedMcps {
@@ -209,7 +217,7 @@ export const mcpInstructions = (
       );
     }
     lines.push(
-      'Use them to look things up and answer questions yourself (counts, errors, issues) instead of delegating to a worker. Reads run right away. Write tools change the service: unless the thread is in Never ask mode each call needs (Plan only mode refuses them) its own approved request_approval with purpose {kind: "mcp_write", tool: "<tool name>"}. Never paste raw tool output into chat; answer in one short message.'
+      "Use them to look things up and answer questions yourself (counts, errors, issues) instead of delegating to a worker. Never paste raw tool output into chat; answer in one short message."
     );
   }
   if (ungranted.names.length > 0) {
@@ -223,7 +231,7 @@ export const mcpInstructions = (
   }
   if (isLead) {
     lines.push(
-      "Merging: merge_pull_request(agent, method?) merges a worker's ready (non-draft) PR with green CI. In Never ask mode call it directly: no approval (not even after a new push), no confirmation, no waiting; never ask people to leave Never ask mode to merge. In other modes (Plan only mode refuses) it needs an approved request_approval with purpose {kind: \"merge\", agent} given after the latest push; never say you can't merge, ask for that approval instead."
+      "Merging: merge_pull_request(agent, method?) merges a worker's ready (non-draft) PR with green CI. In Never ask mode call it directly: no approval, no confirmation, no waiting; never ask people to leave Never ask mode to merge. Otherwise its refusal says how to ask; never say you can't merge."
     );
   }
   return lines.length > 0 ? `\n\n---\n${lines.join("\n")}` : "";
@@ -479,10 +487,10 @@ export const turnTools = internalQuery({
 });
 
 export interface McpWriteGate {
-  /** People always allow this exact tool on the thread. */
-  alwaysAllowed?: boolean;
   approvalId: Id<"threadActivities"> | null;
-  /** The permission mode runs writes without approval. */
+  /** Why it has to ask (the tool's refusal), when the Ask me first gate asks. */
+  askReason?: string;
+  /** The permission mode (or the Ask me first gate) runs it without approval. */
   autonomous: boolean;
   pending: boolean;
   /** Plan only mode: writes are refused. */
@@ -497,6 +505,10 @@ export const writeGate = internalQuery({
     bridgedName: v.string(),
     integrationId: v.string(),
     name: v.string(),
+    /** The call's `ask_first`: an Ask me first line, or "none". */
+    askFirst: v.optional(v.string()),
+    /** The server marks the tool destructive (always asks). */
+    destructive: v.optional(v.boolean()),
   },
   handler: async (ctx, args): Promise<McpWriteGate> => {
     const thread = await ctx.db.get("threads", args.threadId);
@@ -525,12 +537,29 @@ export const writeGate = internalQuery({
       await threadPermissionOf(ctx, thread),
       "mcp_write"
     );
+    if (policy !== "ask_first") {
+      return {
+        autonomous: policy === "allow",
+        planMode: policy === "refuse",
+        approvalId: match.approvalId,
+        pending: match.pending,
+      };
+    }
+    const lines = await workspaceAskFirst(ctx, thread.organizationId);
+    const alwaysAsks =
+      args.destructive === true || mcpWriteAlwaysAsks(args.name);
+    const check = askFirstCheck({ declared: args.askFirst, lines, alwaysAsks });
     return {
-      autonomous: policy === "allow",
-      planMode: policy === "refuse",
-      ...(policy === "approval" &&
-      mcpWriteAutoApproved(await activeAutoApprove(ctx, thread), args)
-        ? { alwaysAllowed: true }
+      autonomous: !check.ask,
+      planMode: false,
+      ...(check.ask
+        ? {
+            askReason: askFirstRefusal(
+              `${args.bridgedName} (it changes the service)`,
+              lines,
+              alwaysAsks
+            ),
+          }
         : {}),
       approvalId: match.approvalId,
       pending: match.pending,
@@ -771,6 +800,39 @@ const toolArgs = (input: unknown): Record<string, unknown> =>
     ? (input as Record<string, unknown>)
     : {};
 
+/** The Handoff-only `ask_first` field, taken off before the service sees the call. */
+export const splitAskFirst = (
+  input: Record<string, unknown>
+): { args: Record<string, unknown>; askFirst?: string } => {
+  const { [ASK_FIRST_FIELD]: declared, ...args } = input;
+  return typeof declared === "string" && declared.trim()
+    ? { args, askFirst: declared.trim() }
+    : { args };
+};
+
+/**
+ * A write tool's schema with `ask_first` added: the call's answer to the
+ * person's Ask me first list (threadPermissions.askFirstCheck).
+ */
+export const withAskFirst = (
+  schema: Record<string, unknown>
+): Record<string, unknown> => {
+  const { properties } = schema;
+  if (typeof properties !== "object" || properties === null) {
+    return schema;
+  }
+  return {
+    ...schema,
+    properties: {
+      ...(properties as Record<string, unknown>),
+      [ASK_FIRST_FIELD]: {
+        type: "string",
+        description: `The person's Ask me first line this falls under, or "${ASK_FIRST_NONE}". Left out, it asks.`,
+      },
+    },
+  };
+};
+
 /** A command runner's call whose command only reads (mcpCommandTools.ts). */
 const isReadCommandCall = (
   spec: McpToolSpec,
@@ -783,10 +845,15 @@ const isReadCommandCall = (
 export const readOnlyCommandRefusal = (spec: McpToolSpec): string =>
   `That ${spec.providerName} command would change ${spec.providerName}, and your access to it is read only. Use a lookup (search, info, schema, or call a list/get/query tool), or ask a person to grant Read & write on your config page.`;
 
-const writeRefusal = (spec: McpToolSpec, gate: McpWriteGate): string =>
-  gate.pending
-    ? "An approval for this write is still pending. Call wait until someone answers."
-    : `${spec.bridgedName} changes ${spec.providerName}: call request_approval with purpose {kind: "mcp_write", tool: "${spec.bridgedName}"} first, then wait. Approvals for other things don't count.`;
+const writeRefusal = (spec: McpToolSpec, gate: McpWriteGate): string => {
+  if (gate.pending) {
+    return "An approval for this write is still pending. Call wait until someone answers.";
+  }
+  const purpose = `Use purpose {kind: "mcp_write", tool: "${spec.bridgedName}"}; approvals for other things don't count.`;
+  return gate.askReason
+    ? `${gate.askReason} ${purpose}`
+    : `${spec.bridgedName} changes ${spec.providerName}: ask with request_approval first, then wait. ${purpose}`;
+};
 
 /**
  * The write gate for one call: null to go ahead (with the approval to
@@ -795,7 +862,8 @@ const writeRefusal = (spec: McpToolSpec, gate: McpWriteGate): string =>
 const passWriteGate = async (
   ctx: ActionCtx,
   options: McpBridgeOptions,
-  spec: McpToolSpec
+  spec: McpToolSpec,
+  askFirst: string | undefined
 ): Promise<{ approvalId: Id<"threadActivities"> | null } | string> => {
   const gate: McpWriteGate = await ctx.runQuery(
     internal.orchestratorMcp.writeGate,
@@ -805,6 +873,8 @@ const passWriteGate = async (
       bridgedName: spec.bridgedName,
       integrationId: spec.integrationId,
       name: spec.name,
+      ...(askFirst ? { askFirst } : {}),
+      ...(spec.destructive ? { destructive: true } : {}),
     }
   );
   if (gate.planMode) {
@@ -812,7 +882,7 @@ const passWriteGate = async (
       `${spec.bridgedName} (it changes ${spec.providerName})`
     );
   }
-  if (!(gate.autonomous || gate.approvalId || gate.alwaysAllowed)) {
+  if (!(gate.autonomous || gate.approvalId)) {
     return writeRefusal(spec, gate);
   }
   return { approvalId: gate.autonomous ? null : gate.approvalId };
@@ -867,7 +937,7 @@ export const runMcpTool = async (
 ): Promise<McpToolResult> => {
   options.turn.toolCalls.push(spec.bridgedName);
   options.report(mcpLiveLabel(spec, input));
-  const args = toolArgs(input);
+  const { args, askFirst } = splitAskFirst(toolArgs(input));
   const readCall = isReadCommandCall(spec, args);
   if (spec.commands && !(readCall || spec.write)) {
     return { ok: false, error: readOnlyCommandRefusal(spec) };
@@ -875,7 +945,9 @@ export const runMcpTool = async (
   // A command runner's read commands skip the write gate.
   const gated = spec.write && !readCall;
   try {
-    const gate = gated ? await passWriteGate(ctx, options, spec) : null;
+    const gate = gated
+      ? await passWriteGate(ctx, options, spec, askFirst)
+      : null;
     if (typeof gate === "string") {
       return { ok: false, error: gate };
     }
@@ -940,9 +1012,10 @@ export const buildMcpTools = async (
   }
   const tools: ToolSet = {};
   for (const spec of loaded.tools) {
+    const schema = parseStoredSchema(spec.inputSchema);
     tools[spec.bridgedName] = aiTool({
       description: spec.description,
-      inputSchema: jsonSchema(parseStoredSchema(spec.inputSchema)),
+      inputSchema: jsonSchema(spec.write ? withAskFirst(schema) : schema),
       execute: async (input: unknown) =>
         await runMcpTool(ctx, options, spec, input),
     });

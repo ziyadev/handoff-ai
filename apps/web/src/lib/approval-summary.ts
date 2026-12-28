@@ -11,6 +11,7 @@ import {
   HandIcon,
   PencilEdit02Icon,
   Plug01Icon,
+  UndoIcon,
   UserGroupIcon,
   WorkflowCircle03Icon,
 } from "@hugeicons/core-free-icons";
@@ -40,9 +41,12 @@ export const FACT_ICONS: Record<PlainFactIcon, AppIcon> = {
   when: Calendar03Icon,
   warning: Alert02Icon,
   rules: WorkflowCircle03Icon,
+  undo: UndoIcon,
 };
 
 interface ApprovalDetailLike {
+  askFirst?: string;
+  canUndo?: boolean;
   detail: string;
   kind: string;
   purpose?: ApprovalSource["purpose"];
@@ -64,5 +68,7 @@ export const inboxTitle = (item: {
     detail: detail.detail,
     purpose: detail.purpose,
     change: detail.rawChange,
+    ...(detail.canUndo === undefined ? {} : { canUndo: detail.canUndo }),
+    ...(detail.askFirst ? { askFirst: detail.askFirst } : {}),
   }).headline;
 };

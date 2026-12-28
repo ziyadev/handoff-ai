@@ -55,7 +55,6 @@ const PendingApprovalRow = ({
       </button>
       <ApprovalActions
         approvalId={approval.id}
-        canAlways={approval.canAlways}
         change={approval.change}
         compact
         destructive={plain.destructive}
@@ -87,9 +86,7 @@ export const PendingApprovalBar = ({
 }: PendingApprovalBarProps) => {
   const rows = usePresenceTransition(
     approvals.map((approval) => ({ key: approval.id, value: approval })),
-    approvals
-      .map(({ canAlways, id, question }) => `${id}|${canAlways}|${question}`)
-      .join(),
+    approvals.map(({ id, question }) => `${id}|${question}`).join(),
     timing
   );
   if (rows.length === 0) {

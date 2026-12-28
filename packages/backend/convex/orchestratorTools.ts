@@ -11,6 +11,7 @@ import {
   saysProblem,
   toSays,
 } from "./agentSays";
+import { approvalAskFields, askFirstField } from "./approvalAsk";
 import {
   ASK_CHOICE_DESCRIPTION_MAX,
   ASK_FORM_CHOICE_MAX,
@@ -173,21 +174,16 @@ export const orchestratorToolSchemas = {
       .describe(
         "Defaults to true (a draft). Pass false only when the role's instructions say to open it ready for review."
       ),
+    ask_first: askFirstField,
   }),
   mark_pr_ready: z.object({
     agent: handle.describe(
       "The worker whose draft PR becomes ready for review."
     ),
+    ask_first: askFirstField,
   }),
   request_approval: z.object({
-    question: z
-      .string()
-      .min(1)
-      .max(280)
-      .describe("One short yes/no question for the team."),
-    detail: z
-      .string()
-      .describe("One or two sentences of context: what happens on yes."),
+    ...approvalAskFields,
     purpose: z
       .object({
         kind: z
@@ -221,9 +217,7 @@ export const orchestratorToolSchemas = {
           ),
       })
       .optional()
-      .describe(
-        "What a yes unlocks (that one action, once). Set it for PRs, merges and MCP writes."
-      ),
+      .describe("The blocked call a yes unlocks, once (its refusal names it)."),
   }),
   set_status: z.object({
     status: z.enum(STATUSES),
@@ -545,11 +539,11 @@ export const orchestratorToolDescriptions: Record<
     "Send follow-up instructions to a worker's open session (fixes, more detail). Never ask it to push, rebase, amend or touch a PR: Handoff pushes its branch after every turn, and update_branch brings it up to date.",
   stop_worker: "Stop a worker's session.",
   open_pull_request:
-    "Open a GitHub PR (a draft by default) from a worker's already-pushed branch into the default branch. Refused in Plan only mode; in Never ask mode it runs directly with no approval; otherwise it needs an approved request_approval (purpose {kind: open_pr, agent}).",
+    "Open a GitHub PR (a draft by default) from a worker's already-pushed branch into the default branch. If it needs a person's yes, the refusal says how to ask.",
   mark_pr_ready:
-    "Mark a worker's draft PR ready for review, once CI passed (or the state says no CI is configured) and the role's instructions allow. Don't merge in the same turn: CI runs again on the ready PR, so wait with on ci. Refused in Plan only mode; in Never ask mode it runs directly with no approval and the role's pr-ready gate is lifted; otherwise it needs an approved request_approval (purpose {kind: mark_ready, agent}) given after the PR opened.",
+    "Mark a worker's draft PR ready for review, once CI passed (or the state says no CI is configured) and the role's instructions allow. Don't merge in the same turn: CI runs again on the ready PR, so wait with on ci. If it needs a person's yes, the refusal says how to ask.",
   request_approval:
-    "Ask the people on the thread a yes/no question and flag the thread as needing them. Set purpose to the gated action it unlocks (open_pr, mark_ready, delegate, mcp_write, merge): each yes unlocks that one action once. Only ask for actions a tool of yours can do. Call wait afterwards. In Never ask mode approvals are off, so act directly, except a merge that needs a person in every mode (the PR touches dependencies, lockfiles, migrations, CI or root config, is large, or the base branch is red): ask with purpose merge.",
+    "Before a step that needs a person's yes, say what you're about to do; the step stays blocked until someone says yes. Call wait afterwards.",
   set_status:
     "Change the thread status (done when the ask is answered or merged, failed/cancelled when it can't go on, backlog to park it: its workers are paused and nobody is woken until a person moves it out). A note counts as your one message this turn.",
   hand_off:
@@ -1041,7 +1035,7 @@ export const orchestratorToolHandlers: {
       return refuse(
         gate.pendingApproval
           ? "The thread is in Ask first mode and the approval is still pending (people see it above the composer). Call wait, or call request_approval again to re-ask with fresh context."
-          : 'The thread is in Ask first mode: call request_approval with your plan first (purpose {kind: "delegate"}), then wait for a yes.'
+          : 'The thread is in Ask first mode: ask with request_approval first (purpose {kind: "delegate"}), then wait for a yes.'
       );
     }
     const result = await ctx.runMutation(internal.threadOps.delegate, {
@@ -1131,10 +1125,19 @@ export const orchestratorToolHandlers: {
     });
     return { stopped: true };
   },
-  open_pull_request: async (ctx, scope, { agent, title, body, draft }) => {
+  open_pull_request: async (
+    ctx,
+    scope,
+    { agent, title, body, draft, ask_first: askFirst }
+  ) => {
     const gate: PullRequestGate | { error: string } = await ctx.runQuery(
       internal.orchestratorContext.pullRequestGate,
-      { threadId: scope.threadId, agentKey: agent, actorKey: scope.agentKey }
+      {
+        threadId: scope.threadId,
+        agentKey: agent,
+        actorKey: scope.agentKey,
+        askFirst,
+      }
     );
     if ("error" in gate) {
       return refuse(gate.error);
@@ -1143,7 +1146,7 @@ export const orchestratorToolHandlers: {
       return refuse(
         gate.pendingApproval
           ? "An approval is still pending (people see it above the composer). Call wait until someone answers, or call request_approval again to re-ask with fresh context."
-          : `Opening this PR needs an approval first: call request_approval with purpose {kind: "open_pr", agent: "${withoutAt(agent)}"}, then wait.`
+          : `${gate.askReason ?? "Opening this PR needs a person's yes first: ask with request_approval, then wait."} Use purpose {kind: "open_pr", agent: "${withoutAt(agent)}"}.`
       );
     }
     const pr = await ctx.runAction(internal.threadRuns.openPullRequest, {
@@ -1164,7 +1167,7 @@ export const orchestratorToolHandlers: {
       ...(pr.note ? { note: pr.note } : {}),
     };
   },
-  mark_pr_ready: async (ctx, scope, { agent }) => {
+  mark_pr_ready: async (ctx, scope, { agent, ask_first: askFirst }) => {
     const gate: PullRequestGate | { error: string } = await ctx.runQuery(
       internal.orchestratorContext.pullRequestGate,
       {
@@ -1172,6 +1175,7 @@ export const orchestratorToolHandlers: {
         agentKey: agent,
         actorKey: scope.agentKey,
         forReady: true,
+        askFirst,
       }
     );
     if ("error" in gate) {
@@ -1181,7 +1185,7 @@ export const orchestratorToolHandlers: {
       return refuse(
         gate.pendingApproval
           ? "An approval is still pending (people see it above the composer). Call wait until someone answers, or call request_approval again to re-ask with fresh context."
-          : `Marking this PR ready needs an approval given after it opened: call request_approval with purpose {kind: "mark_ready", agent: "${withoutAt(agent)}"}, then wait.`
+          : `${gate.askReason ?? "Marking this PR ready needs a person's yes given after it opened: ask with request_approval, then wait."} Use purpose {kind: "mark_ready", agent: "${withoutAt(agent)}"}.`
       );
     }
     const result = await ctx.runAction(
@@ -1194,7 +1198,17 @@ export const orchestratorToolHandlers: {
     scope.turn.actions.push(`Marked PR #${result.number} ready for review.`);
     return { number: result.number, ready: true };
   },
-  request_approval: async (ctx, scope, { question, detail, purpose }) => {
+  request_approval: async (
+    ctx,
+    scope,
+    {
+      about_to: aboutTo,
+      changes,
+      can_undo: canUndo,
+      ask_first: askFirst,
+      purpose,
+    }
+  ) => {
     if (scope.turn.approvalRequested) {
       return refuse(
         "You already asked for an approval this turn. Call wait for the answer."
@@ -1204,8 +1218,10 @@ export const orchestratorToolHandlers: {
       internal.threadOps.requestApproval,
       {
         threadId: scope.threadId,
-        question,
-        detail,
+        question: aboutTo,
+        detail: changes ?? "",
+        canUndo,
+        ...(askFirst?.trim() ? { askFirst: askFirst.trim() } : {}),
         authorKey: postAuthorOf(scope),
         ...(purpose ? { purpose: toPurpose(purpose) } : {}),
       }

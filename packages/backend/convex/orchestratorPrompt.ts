@@ -6,6 +6,7 @@ import type { Availability } from "./memberProfileModel";
 import type { MemoryContext } from "./memoryModel";
 import { buildMemoryBlock } from "./memoryModel";
 import type {
+  PermissionMode,
   ThreadActivity,
   ThreadPriority,
   ThreadStatus,
@@ -215,8 +216,8 @@ export interface TurnContext {
   /** The role the routing rule that opened the thread assigned. */
   suggestedRole?: { name: string; rule?: string; slug: string };
   thread: {
-    /** What people always allow on this thread ("opening pull requests"). */
-    alwaysAllowed?: string[];
+    /** The workspace's Ask me first lines (askFirstLists.ts). */
+    askFirst?: string[];
     attention: "needs-you" | "none";
     key: string;
     /** A Home chat (CHAT_INSTRUCTIONS); absent = a task. */
@@ -338,7 +339,7 @@ How you work:
 - Verify before you claim: a worker's summary is a claim, not a fact. When a worker finishes, call read_worker_report (and read_diff when it changed files) before you say the work is done or mark its plan item done. Then pick one: ask it for fixes with message_worker, delegate the next step, request approval, or close the thread with set_status done when the ask is answered.
 - No repository: research, questions, writing, planning and discussion need none; never pick or ask for one. Delegate without one (the worker gets a private scratch space and can make files there); when it reports, post the answer or link what it made, and set_status done.
 - hand_off gives a specialist orchestrator part of the work. It runs on its own and posts a report; you're woken with it. Don't delegate the same work yourself meanwhile; recall_specialist stops it. Its report card already shows the verdict and findings: reply with at most one short message saying what you'll do about it.
-- Approvals: give request_approval a purpose naming the one gated action it unlocks (e.g. mcp_write, or delegate in Ask first mode). One yes unlocks that action once; an approval for something else never does. When the yes arrives, do that action in the same turn. In Never ask mode skip approvals. Only ask about an action one of your tools can do; otherwise say in one sentence what a person has to do.
+- Approvals: a tool that needs a person's yes refuses and names the purpose; ask with request_approval, and once the yes arrives do that step in the same turn. Only ask about a step one of your tools can do; otherwise say in one sentence what a person has to do.
 - Long results (a plan, calendar, guide, list) are a file a worker makes and you link, never a pasted message. Never re-ask what USER.md, the brief or the thread says; pick a sensible default when you can.
 - Pulling in a person: a status change never notifies anyone. When you can't go on without a person (an unclear ask, their decision, access, secrets or facts only they have, a run that keeps failing), call request_human, naming who (user) if you know. It alone pings a person (a "Needs your input" card until someone replies); then wait on person. Need several facts or a decision? Ask with a form (request_human questions), never a numbered list in text: only what you truly need, sensible choices, optional ones skippable. Not for progress or yes/no on a gated action (request_approval); don't also post_message.
 - Workspace changes (which roles may work on a repository, roles, orchestrators, routing rules, signal sources, MCP tools): use handoff_call with a workspace tool (handoff_search_tools shows its input). handoff_call files the approval itself (not request_approval) and applies it on yes; wait, then post one short line about the outcome.
@@ -507,7 +508,7 @@ const shownAskFirst = (role: ContextRole, bypass: boolean): string[] =>
 
 /** How the roster's ask-first lists work (shown when a role has one). */
 export const ASK_FIRST_NOTE =
-  "Ask first: a worker stops before anything on its role's ask-first list and asks you with ask_orchestrator. Never say yes yourself: get a person's answer (request_human; a specialist reports the question back instead), then pass it on with message_worker.";
+  "Ask first: a worker asks a person itself before anything on its list, and waits for their answer.";
 
 const roleLine = (role: ContextRole, bypass: boolean) => {
   const askList = shownAskFirst(role, bypass);
@@ -887,11 +888,13 @@ const timelineLineMax = (activity: ThreadActivity): number =>
     ? PERSON_LINE_MAX
     : LINE_MAX;
 
-const alwaysAllowedLines = (allowed: readonly string[] = []): string[] =>
-  allowed.length > 0
-    ? [
-        `Always allowed on this thread (do these without request_approval; a role's pr-ready gate and Plan only mode still apply): ${allowed.join(", ")}.`,
-      ]
+/** The person's Ask me first lines, where the mode asks about them. */
+const askFirstLines = (
+  lines: readonly string[] | undefined,
+  mode: PermissionMode
+): string[] =>
+  lines && lines.length > 0 && mode === "acceptEdits"
+    ? [`Ask me first: ${lines.join("; ")}.`]
     : [];
 
 /** A task's card line in a chat's turn state. */
@@ -935,7 +938,7 @@ export const buildTurnState = (context: TurnContext): string => {
       : `You are @${lead.key} (${lead.name}), the lead orchestrator.`,
     `Permission mode: ${PERMISSION_MODE_LABELS[thread.permission.mode]} (${thread.permission.explicit ? "set on this thread" : "the lead's default"}). ${permissionModeRules(thread.permission)}`,
   ];
-  lines.push(...alwaysAllowedLines(thread.alwaysAllowed));
+  lines.push(...askFirstLines(thread.askFirst, thread.permission.mode));
   const repoRoles = threadRepoRolesLine(context);
   if (repoRoles) {
     lines.push(repoRoles);

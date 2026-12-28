@@ -218,8 +218,6 @@ const Details = ({ details }: { details: readonly PlainDetail[] }) => {
 };
 
 interface ApprovalSummaryProps {
-  /** Who asks, for the note in their own words ("Handoff says: …"). */
-  authorName?: string;
   plain: PlainApproval;
   /** `page`: the Inbox reading pane (a larger headline). */
   size?: "card" | "page";
@@ -241,7 +239,6 @@ const AgentMiniCard = ({ agent }: { agent: PlainAgent }) => (
 );
 
 export const ApprovalSummary = ({
-  authorName,
   plain,
   size = "card",
 }: ApprovalSummaryProps) => (
@@ -284,12 +281,6 @@ export const ApprovalSummary = ({
           <ChangeRow change={change} key={change.text} />
         ))}
       </ul>
-    ) : null}
-    {plain.note ? (
-      <p className="text-fg-2 border-border-strong border-l-2 pl-2.5 text-sm leading-[1.55]">
-        <span className="text-fg-3">{authorName ?? "The agent"} says: </span>
-        <InlineMarkdown text={plain.note} />
-      </p>
     ) : null}
     <Details details={plain.details} />
   </div>

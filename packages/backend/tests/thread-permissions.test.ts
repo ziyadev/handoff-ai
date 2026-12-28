@@ -66,15 +66,15 @@ describe("permissionGate", () => {
     });
   });
 
-  test("Edit freely: delegate freely, changes need an approval", () => {
+  test("Edit freely: delegate freely, the Ask me first list decides PRs and MCP writes, merges ask", () => {
     expect(decisions("acceptEdits")).toEqual({
       delegate: "allow",
       delegate_read_only: "allow",
       message_worker: "allow",
       message_read_only_worker: "allow",
-      pull_request: "approval",
+      pull_request: "ask_first",
       merge: "approval",
-      mcp_write: "approval",
+      mcp_write: "ask_first",
       workspace_write: "approval",
     });
   });

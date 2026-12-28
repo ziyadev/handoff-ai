@@ -352,6 +352,7 @@ describe("MCP write gate", () => {
     expect(await run(bridge.writeGate, args)).toEqual({
       autonomous: false,
       planMode: false,
+      askReason: expect.stringContaining("Ask me first lines"),
       approvalId: null,
       pending: false,
     });
