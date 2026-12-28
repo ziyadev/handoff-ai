@@ -1048,6 +1048,47 @@ const navigateAll = async (
   return timings;
 };
 
+/** Queries timed over HTTP while the second window walks the pages. */
+const PROBE_QUERIES: { args: unknown; path: string }[] = [
+  {
+    path: "inbox:list",
+    args: { filter: "open", paginationOpts: { numItems: 30, cursor: null } },
+  },
+  { path: "inbox:counts", args: {} },
+  { path: "threads:list", args: {} },
+  { path: "nav:counts", args: {} },
+];
+const PROBE_EVERY_MS = 1000;
+
+/**
+ * Times each probe query (queue + run, over HTTP) until `stop` resolves, to
+ * tell a slow query from a slow page: the page waits on the same query
+ * through its live subscription.
+ */
+const probeQueries = async (api: Api, stop: Promise<unknown>) => {
+  const times: Record<string, number[]> = {};
+  let done = false;
+  stop.finally(() => {
+    done = true;
+  });
+  while (!done) {
+    // biome-ignore lint/performance/noAwaitInLoops: one round at a time.
+    await Promise.all(
+      PROBE_QUERIES.map(async ({ path, args }) => {
+        const started = Date.now();
+        try {
+          await api("query", path, args);
+          times[path] = [...(times[path] ?? []), Date.now() - started];
+        } catch {
+          // A probe failing is not what this measures.
+        }
+      })
+    );
+    await new Promise((resolve) => setTimeout(resolve, PROBE_EVERY_MS));
+  }
+  return times;
+};
+
 const median = (values: number[]) => {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.floor(sorted.length / 2)] ?? 0;
@@ -1243,7 +1284,10 @@ export const runCompany = async (
     ...(planned[0]?.key ? [taskPath(planned[0])] : []),
     ...(chats[5]?.url ? [new URL(chats[5].url).pathname] : []),
   ];
-  const navBefore = await navigateAll(nav, extra);
+  const walking = navigateAll(nav, extra);
+  const probing = probeQueries(api, walking);
+  const navBefore = await walking;
+  const probes = await probing;
   mark("nav");
   await nav
     .screenshot({ path: join(out, "co-10-board-busy.png") })
@@ -1398,6 +1442,21 @@ export const runCompany = async (
     messages,
     functions,
     pagesBusyMs: pageMedians(navBefore),
+    /** Every busy visit of /inbox (ms), not just the median. */
+    inboxBusyVisitsMs: navBefore
+      .filter((timing) => timing.path === "/inbox")
+      .map((timing) => timing.showMs),
+    /** Busy-time HTTP query timings: median and max (ms), and how many. */
+    queryProbesBusy: Object.fromEntries(
+      Object.entries(probes).map(([path, values]) => [
+        path,
+        {
+          median: median(values),
+          max: Math.max(0, ...values),
+          n: values.length,
+        },
+      ])
+    ),
     pagesSettledMs: pageMedians(navAfter),
     longestLongTaskMs: { busy: longest(navBefore), settled: longest(navAfter) },
     memory: {

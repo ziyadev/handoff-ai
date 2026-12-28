@@ -7,6 +7,8 @@ import type {
   InboxKind,
   InboxView,
 } from "@handoff/backend/convex/inboxModel";
+import { kindOfFilter } from "@handoff/backend/convex/inboxModel";
+import { useQuery } from "@tanstack/react-query";
 import { usePaginatedQuery } from "convex/react";
 import { colorFor } from "#/lib/person-color.ts";
 import type { Participant } from "#/lib/thread-types.ts";
@@ -37,13 +39,54 @@ export const recentInboxQuery = convexQuery(api.inbox.list, {
   paginationOpts: { numItems: INBOX_RECENT, cursor: null },
 });
 
+/**
+ * The to-do views (`open` and its kind filters) come back whole, as one final
+ * page (inbox.list), so they need no pagination.
+ */
+export const isWholeView = (filter: InboxFilter): boolean =>
+  filter === "open" || kindOfFilter[filter] !== undefined;
+
+/**
+ * A to-do view through TanStack Query: its live subscription outlives the
+ * page (gcTime), so coming back to the Inbox shows it at once. `open` is the
+ * very query Home and the bell keep open (recentInboxQuery), so it is
+ * usually warm before the first visit. Cold, it waits on a busy backend like
+ * any query (a second or more while dozens of agents run).
+ */
+const wholeViewQuery = (filter: InboxFilter) => {
+  if (!isWholeView(filter)) {
+    return convexQuery(api.inbox.list, "skip");
+  }
+  return filter === "open"
+    ? recentInboxQuery
+    : convexQuery(api.inbox.list, {
+        filter,
+        paginationOpts: { numItems: INBOX_RECENT, cursor: null },
+      });
+};
+
+const NO_MORE = () => undefined;
+
+export interface InboxFeed {
+  loadMore: (numItems: number) => void;
+  results: InboxView[];
+  status: "LoadingFirstPage" | "CanLoadMore" | "LoadingMore" | "Exhausted";
+}
+
 /** One filter of the inbox, newest first; `loadMore` pages on. */
-export const useInboxFeed = (filter: InboxFilter) =>
-  usePaginatedQuery(
-    api.inbox.list,
-    { filter },
-    { initialNumItems: INBOX_PAGE_SIZE }
-  );
+export const useInboxFeed = (filter: InboxFilter): InboxFeed => {
+  const whole = isWholeView(filter);
+  const { data } = useQuery(wholeViewQuery(filter));
+  const paged = usePaginatedQuery(api.inbox.list, whole ? "skip" : { filter }, {
+    initialNumItems: INBOX_PAGE_SIZE,
+  });
+  if (!whole) {
+    return paged;
+  }
+  return data
+    ? { results: data.page, status: "Exhausted", loadMore: NO_MORE }
+    : { results: [], status: "LoadingFirstPage", loadMore: NO_MORE };
+};
 
 export const badgeText = (count: number): string =>
   count > BADGE_MAX ? `${BADGE_MAX}+` : String(count);
