@@ -180,6 +180,7 @@ import type * as orchestrators from "../orchestrators.js";
 import type * as orgChart from "../orgChart.js";
 import type * as orgChartModel from "../orgChartModel.js";
 import type * as permissions from "../permissions.js";
+import type * as personLanguage from "../personLanguage.js";
 import type * as prFeedback from "../prFeedback.js";
 import type * as preferenceFields from "../preferenceFields.js";
 import type * as preferences from "../preferences.js";
@@ -470,6 +471,7 @@ declare const fullApi: ApiFromModules<{
   orgChart: typeof orgChart;
   orgChartModel: typeof orgChartModel;
   permissions: typeof permissions;
+  personLanguage: typeof personLanguage;
   prFeedback: typeof prFeedback;
   preferenceFields: typeof preferenceFields;
   preferences: typeof preferences;

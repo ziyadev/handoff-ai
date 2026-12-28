@@ -68,7 +68,16 @@ const checkFile = (
   return { contentType };
 };
 
+/** Long enough to read the note and reach its button. */
+const TOO_MANY_NOTE_MS = 12_000;
+
 export const useAttachments = () => {
+  /**
+   * What "Use a folder instead" does when more files are offered than one
+   * message holds (the chat composer sets it: pick a folder for the chat);
+   * unset, the note only explains.
+   */
+  const folderOffer = useRef<(() => void) | null>(null);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const latest = useRef(attachments);
   const generateUploadUrl = useMutation(api.attachments.generateUploadUrl);
@@ -139,12 +148,23 @@ export const useAttachments = () => {
           continue;
         }
         if (room <= 0) {
-          // Say how many made it and how to give agents all of them.
+          // Say how many made it and how to give agents all of them: a
+          // folder, one click away where the composer offers one.
+          const pickFolder = folderOffer.current;
           toast.error(
             tooManyFilesText(
               latest.current.length + added.length,
               latest.current.length + offered.length
-            )
+            ),
+            pickFolder
+              ? {
+                  action: {
+                    label: "Use a folder instead",
+                    onClick: pickFolder,
+                  },
+                  duration: TOO_MANY_NOTE_MS,
+                }
+              : undefined
           );
           break;
         }
@@ -221,6 +241,7 @@ export const useAttachments = () => {
     attachments,
     clear,
     failed,
+    folderOffer,
     remove,
     removeSent,
     uploading,

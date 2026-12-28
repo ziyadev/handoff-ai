@@ -1,4 +1,3 @@
-import type { TeamTemplateId } from "@handoff/backend/convex/teamTemplateModel";
 import {
   Activity01Icon,
   ArrowRight01Icon,
@@ -44,7 +43,7 @@ import { chatListQuery } from "#/lib/chats-api.ts";
 import type { LiveSession } from "#/lib/home-cards.ts";
 import { useLiveSessions, useNeedsYou } from "#/lib/home-cards.ts";
 import type { NeedsYouItem } from "#/lib/needs-you.ts";
-import { onboardingSavedQuery } from "#/lib/onboarding.ts";
+import { onboardingSavedQuery, savedWorks } from "#/lib/onboarding.ts";
 import { folderTail } from "#/lib/repo-label.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { formatAgo, repositoriesOverviewQuery } from "#/lib/repositories.ts";
@@ -438,14 +437,6 @@ const ideaIcon: Record<string, AppIcon> = {
 };
 
 /** The kinds of work onboarding saved, first pick first. */
-const savedWorks = (
-  saved:
-    | { moreWork?: TeamTemplateId[]; work?: TeamTemplateId }
-    | null
-    | undefined
-): TeamTemplateId[] =>
-  saved?.work ? [saved.work, ...(saved.moreWork ?? [])] : [];
-
 const suggestionIconOf = (suggestion: ChatSuggestion): AppIcon => {
   if (suggestion.action === "new-team") {
     return UserGroupIcon;

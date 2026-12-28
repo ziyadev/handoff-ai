@@ -168,6 +168,36 @@ describe("chats", () => {
     expect(task.key).toBe("HND-1");
   });
 
+  test("a started chat can get a folder, and drop it again", async () => {
+    const chatId = await createChat();
+    const folder = await db.insert("repositories", {
+      organizationId: ORG,
+      fullName: "local/cvs",
+      name: "cvs",
+    });
+    await run(chats.setRepository, { chatId, repositoryId: folder });
+    expect(threadRow(chatId).repositoryId).toBe(folder);
+    await run(chats.setRepository, { chatId, repositoryId: null });
+    expect(threadRow(chatId).repositoryId).toBeUndefined();
+    const elsewhere = await db.insert("repositories", {
+      organizationId: "org_other",
+      fullName: "local/secret",
+      name: "secret",
+    });
+    expect(
+      await errorText(
+        run(chats.setRepository, { chatId, repositoryId: elsewhere })
+      )
+    ).toBe("Repository not found.");
+    // Only the person whose chat it is.
+    await run(chats.setRepository, { chatId, repositoryId: folder });
+    viewer = SAM;
+    expect(
+      await errorText(run(chats.setRepository, { chatId, repositoryId: null }))
+    ).toBe("Chat not found.");
+    expect(threadRow(chatId).repositoryId).toBe(folder);
+  });
+
   test("long first messages make a short title", async () => {
     const chatId = await createChat(
       "Can you look into why the checkout page is so slow on mobile devices since last week's deploy?"

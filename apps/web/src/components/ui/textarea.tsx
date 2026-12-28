@@ -9,6 +9,8 @@ function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
         className
       )}
       data-slot="textarea"
+      // Arabic or Hebrew typed here reads right to left.
+      dir="auto"
       {...props}
     />
   );

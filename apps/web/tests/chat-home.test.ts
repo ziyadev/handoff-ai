@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { newChatPlaceholders } from "../src/components/chat/composer/composer-logic.ts";
 import {
   homeSuggestions,
   placeTasks,
@@ -97,6 +98,39 @@ describe("homeSuggestions", () => {
     expect(picks.some((pick) => pick.kind === "tests")).toBe(false);
     expect(picks.some((pick) => pick.kind === "changes")).toBe(false);
     expect(picks.slice(1).every((pick) => pick.kind === "idea")).toBe(true);
+  });
+});
+
+describe("ideas that fit the person", () => {
+  test("a git folder of someone who doesn't build software: no tests or history", () => {
+    const picks = homeSuggestions({
+      folders: [
+        { _id: "r1", name: "my-project", code: true },
+        { _id: "r2", name: "orders", code: true },
+      ],
+      needsYou: 0,
+      running: 0,
+      works: ["support"],
+    });
+    for (const pick of picks) {
+      expect(`${pick.title} ${pick.detail} ${pick.text}`).not.toMatch(
+        DEV_IDEAS
+      );
+    }
+    expect(picks[0]).toMatchObject({
+      kind: "explain",
+      title: "Summarize what's in my-project",
+    });
+  });
+
+  test("the composer's hints follow the kinds of work picked", () => {
+    const support = newChatPlaceholders(["support"]);
+    expect(support).toContain("Draft replies to new questions…");
+    const everyday = newChatPlaceholders([]);
+    for (const hint of [...support, ...everyday]) {
+      expect(hint).not.toMatch(DEV_IDEAS);
+    }
+    expect(newChatPlaceholders(["software"])).toContain("Fix a bug…");
   });
 });
 

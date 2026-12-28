@@ -191,7 +191,9 @@ const Row = ({ active, chat }: ChatRowProps) => {
               title={preview ? `${label}\n${preview}` : label}
               to="/chat/$chatId"
             >
-              <span className="min-w-0 flex-1 truncate">{label}</span>
+              <span className="min-w-0 flex-1 truncate" dir="auto">
+                {label}
+              </span>
             </Link>
           </li>
         </ContextMenuTrigger>

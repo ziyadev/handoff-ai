@@ -519,16 +519,16 @@ try {
   // Scoped to Claude Code: the `agy` stand-in may be signed in as the same
   // account, so the bare text can match two choices.
   await onboarding
-    .getByRole("button", { name: /^Claude Code/u })
+    .getByRole("button", { name: /^Your Claude account/u })
     .getByText("Signed in as e2e@example.com")
     .waitFor({ timeout: 60_000 });
   await obShot("01c-onboarding-harness");
   // Google's Antigravity is a choice too (pinned, its stand-in `agy` is
   // signed in where its installer puts it; on PATH mode it isn't installed
   // yet: the sign-in help shows).
-  await onboarding.getByRole("button", { name: /^Antigravity/u }).click();
+  await onboarding.getByRole("button", { name: /^Google/u }).click();
   await onboarding
-    .getByRole("button", { name: "Use Antigravity" })
+    .getByRole("button", { name: "Use Google" })
     .waitFor({ timeout: 10_000 });
   if (CLI_SOURCE !== "pinned") {
     // Not installed: the same Install / Sign in control as Settings.
@@ -539,8 +539,10 @@ try {
     await install.scrollIntoViewIfNeeded();
   }
   await dualShot(onboarding, OUT, "g00-onboarding-google", GOOGLE_SHOTS);
-  await onboarding.getByRole("button", { name: /^Claude Code/u }).click();
-  await onboarding.getByRole("button", { name: "Use Claude Code" }).click();
+  await onboarding
+    .getByRole("button", { name: /^Your Claude account/u })
+    .click();
+  await onboarding.getByRole("button", { name: "Use Claude" }).click();
   // No folder step: folders are found later, from the chat.
   await onboarding
     .getByRole("heading", { name: `You're all set, ${ONBOARDING_NAME}` })

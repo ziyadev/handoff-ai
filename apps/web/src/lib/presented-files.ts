@@ -180,3 +180,83 @@ export const keepsArrowKeys = (target: {
   tagName?: string;
 }): boolean =>
   target.isContentEditable === true || TYPING_TAGS.has(target.tagName ?? "");
+
+// ---- Names in message text -------------------------------------------------------------
+
+const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/gu;
+/** Shorter names would match ordinary words ("a.b"). */
+const MIN_NAME_LENGTH = 3;
+
+/**
+ * Files merged once by path: `first` wins, then `rest` in order. Keeps the
+ * first list's own order.
+ */
+export const mergeFiles = (
+  first: readonly PresentedFile[],
+  rest: readonly PresentedFile[]
+): PresentedFile[] => {
+  const seen = new Set(first.map((file) => file.path));
+  const merged = [...first];
+  for (const file of rest) {
+    if (!seen.has(file.path)) {
+      seen.add(file.path);
+      merged.push(file);
+    }
+  }
+  return merged;
+};
+
+/**
+ * The file a name in prose means ("The list is in orders.md"): the first of
+ * `files` with that name (case-insensitive), so a message's own file wins
+ * over one the rest of the task made.
+ */
+export const presentedFileNamed = (
+  files: readonly PresentedFile[],
+  name: string
+): PresentedFile | undefined => {
+  const wanted = name.toLowerCase();
+  return files.find((file) => file.name.toLowerCase() === wanted);
+};
+
+/**
+ * A pattern for the names of `files` as words in prose (longest first, so
+ * "notes final.md" beats "final.md"), not glued to a path, word or URL.
+ * `undefined` when there is no name worth matching.
+ */
+export const fileNamePattern = (
+  files: readonly PresentedFile[]
+): RegExp | undefined => {
+  const names = [
+    ...new Set(
+      files
+        .filter((file) => file.kind !== "folder")
+        .map((file) => file.name)
+        .filter((name) => name.length >= MIN_NAME_LENGTH && name.includes("."))
+    ),
+  ].sort((a, b) => b.length - a.length);
+  if (names.length === 0) {
+    return;
+  }
+  const alternatives = names
+    .map((name) => name.replace(REGEX_SPECIAL, String.raw`\$&`))
+    .join("|");
+  return new RegExp(
+    String.raw`(?<![\w/\\.:~-])(?:${alternatives})(?![\w/\\-]|\.\w)`,
+    "giu"
+  );
+};
+
+/** Every file the rows present, newest row first, each once. */
+export const filesOfRows = (
+  rows: readonly { attachments?: PresentedFile[] }[]
+): PresentedFile[] => {
+  let files: PresentedFile[] = [];
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const own = rows[index]?.attachments;
+    if (own && own.length > 0) {
+      files = mergeFiles(files, own);
+    }
+  }
+  return files;
+};

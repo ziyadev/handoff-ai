@@ -136,9 +136,9 @@ const HarnessChoice = ({
     >
       <HarnessTile icon={ICONS[id]} size={36} />
       <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-1.5">
+        <span className="flex min-w-0 items-baseline gap-1.5">
           <span className="text-base font-medium">{choice.label}</span>
-          <span className="text-fg-3 text-xs">{choice.vendor}</span>
+          <span className="text-fg-3 truncate text-xs">{choice.tool}</span>
         </span>
         <span className="text-fg-2 flex items-center gap-1.5 text-sm">
           <span
@@ -219,7 +219,7 @@ const SignInHelp = ({
   onRecheck: () => void;
   rechecking: boolean;
 }) => {
-  const { label, signIn } = HARNESS_CHOICES[id];
+  const { short: label, signIn } = HARNESS_CHOICES[id];
   // It opens under the cards: bring it into view.
   const reveal = useCallback((node: HTMLDivElement | null) => {
     node?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -287,7 +287,7 @@ export const HarnessStepBody = ({
   return (
     <div className="flex flex-col gap-2">
       <fieldset className="flex min-w-0 flex-col gap-2">
-        <legend className="sr-only">Your favorite agent</legend>
+        <legend className="sr-only">Your AI account</legend>
         {ONBOARDING_HARNESSES.map((id, index) => (
           <HarnessChoice
             id={id}

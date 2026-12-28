@@ -44,6 +44,7 @@ import {
   nestedTeamIds,
   teamIndex,
 } from "./orgChartModel";
+import { languageName, languageOf } from "./personLanguage";
 import { ORIGINAL_ASK_MAX, personBrief } from "./sessionBrief";
 import { orchestratorSkillIndex } from "./skillTables";
 import { loadTaskCard } from "./taskCards";
@@ -389,6 +390,22 @@ export const rosterOf = (
   const profiled = eligible.filter((member) => hasProfile(member.userId));
   const rest = eligible.filter((member) => !hasProfile(member.userId));
   return [...profiled, ...rest].slice(0, TEAM_ROSTER_MAX).sort(byHandle);
+};
+
+/**
+ * The language the thread's person (who started it, or the chat's owner)
+ * reads Handoff in, by its English name ("Arabic"); none when unknown.
+ */
+const personLanguageOf = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">
+): Promise<{ personLanguage?: string }> => {
+  if (!thread.createdBy) {
+    return {};
+  }
+  const tag = await languageOf(ctx, thread.createdBy);
+  const name = tag ? languageName(tag) : undefined;
+  return name ? { personLanguage: name } : {};
 };
 
 /**
@@ -910,6 +927,7 @@ export const load = internalQuery({
         agents.map((agent) => toContextAgent(ctx, agent, roleSlugs, thread))
       ),
       people: await teamPeople(ctx, thread.organizationId, members, now),
+      ...(await personLanguageOf(ctx, thread)),
       timeline: await loadTimelineTail(ctx, threadId),
       originalAsk,
       memory,

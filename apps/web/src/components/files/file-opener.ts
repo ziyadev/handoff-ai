@@ -8,6 +8,10 @@ import { createContext, use } from "react";
 export interface FileOpener {
   /** The scope's file a path in the text names, if it presents one. */
   fileAt: (path: string) => PresentedFile | undefined;
+  /** The file a bare name in the text means ("orders.md"), if any. */
+  fileNamed: (name: string) => PresentedFile | undefined;
+  /** Matches the names `fileNamed` knows, in prose; none: no names. */
+  namePattern: RegExp | undefined;
   open: (file: PresentedFile) => void;
 }
 

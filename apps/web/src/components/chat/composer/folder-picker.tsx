@@ -4,7 +4,6 @@ import {
   FolderOpenIcon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
-import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
@@ -215,43 +214,5 @@ export const FolderPicker = ({
         ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-};
-
-interface FolderBadgeProps {
-  repository: Repository | undefined;
-}
-
-/** A started chat's folder: shown, not changed (the chat already works there). */
-export const FolderBadge = ({ repository }: FolderBadgeProps) => {
-  const label = repository ? repoLabel(repository) : NO_FOLDER_LABEL;
-  const where = repository
-    ? repoWhere(repository)
-    : "Tasks run without a folder unless you name one";
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          aria-label={`Folder: ${label}`}
-          className={cn(TRIGGER, "cursor-default hover:bg-transparent")}
-          data-slot="composer-folder"
-          type="button"
-        >
-          {repository ? (
-            <RepoTile
-              className="rounded-[4px]"
-              local={repository.kind === "local"}
-              size={13}
-            />
-          ) : (
-            <Icon className="size-3.5 shrink-0" icon={BubbleChatSearchIcon} />
-          )}
-          <span className="truncate">{label}</span>
-        </button>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-80 font-mono text-xs break-all">
-        {where}
-      </TooltipContent>
-    </Tooltip>
   );
 };

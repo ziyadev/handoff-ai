@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageData } from "#/components/page-data.tsx";
 import { DataLocationSection } from "#/components/settings/data-location.tsx";
 import {
@@ -23,6 +23,13 @@ import {
   notificationPermission,
   requestNotificationPermission,
 } from "#/lib/desktop-notifications.ts";
+import {
+  isRtlLanguage,
+  LANGUAGE_CHOICES,
+  languageLabel,
+  systemLanguage,
+  usePickedLanguage,
+} from "#/lib/language.ts";
 import type { Preferences } from "#/lib/preferences.ts";
 import {
   DATE_FORMATS,
@@ -31,6 +38,7 @@ import {
   THREAD_OPEN_MODES,
   TIME_FORMATS,
   usePreferences,
+  useUpdatePreferences,
 } from "#/lib/preferences.ts";
 import { prefetch } from "#/lib/route-data.ts";
 import { seo } from "#/lib/seo.ts";
@@ -190,6 +198,54 @@ const timeLabels: Record<Preferences["timeFormat"], string> = {
   "24": "24-hour (14:30)",
 };
 
+/** "Same as this computer" in the Language select. */
+const SYSTEM_LANGUAGE = "system";
+
+const LanguageSelect = () => {
+  const picked = usePickedLanguage();
+  const setPreferences = useUpdatePreferences();
+  const computer = systemLanguage();
+  const choices = useMemo(
+    () =>
+      picked && !LANGUAGE_CHOICES.includes(picked)
+        ? [...LANGUAGE_CHOICES, picked]
+        : LANGUAGE_CHOICES,
+    [picked]
+  );
+  const change = useCallback(
+    (value: string) => {
+      setPreferences({
+        language: value === SYSTEM_LANGUAGE ? null : value,
+      }).catch(() => undefined);
+    },
+    [setPreferences]
+  );
+  return (
+    <Select onValueChange={change} value={picked ?? SYSTEM_LANGUAGE}>
+      <SelectTrigger className="min-w-[180px]" id="language">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end" position="popper">
+        <SelectGroup>
+          <SelectItem value={SYSTEM_LANGUAGE}>
+            Same as this computer ({languageLabel(computer)})
+          </SelectItem>
+          {choices.map((tag) => (
+            <SelectItem
+              dir={isRtlLanguage(tag) ? "rtl" : "ltr"}
+              key={tag}
+              lang={tag}
+              value={tag}
+            >
+              {languageLabel(tag)}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+};
+
 function PreferencesPageRoute() {
   return (
     <PageData queries={PAGE_QUERIES}>
@@ -243,6 +299,16 @@ function PreferencesPage() {
           title="Keyboard shortcut hints"
         >
           <PrefSwitch prefKey="showShortcutHints" />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection title="Language">
+        <SettingsRow
+          description="Your agents write to you in it, and dates follow it."
+          htmlFor="language"
+          title="App language"
+        >
+          <LanguageSelect />
         </SettingsRow>
       </SettingsSection>
 

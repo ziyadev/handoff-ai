@@ -12,6 +12,8 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
         className
       )}
       data-slot="input"
+      // Arabic or Hebrew typed here reads right to left.
+      dir="auto"
       type={type}
       {...props}
     />

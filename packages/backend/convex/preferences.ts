@@ -6,6 +6,7 @@ import { internalMutation, mutation, query } from "./_generated/server";
 import { authComponent } from "./auth";
 import type { THEMES } from "./preferenceFields";
 import {
+  LANGUAGE_TAG,
   MODES,
   preferenceFields,
   preferenceUpdateFields,
@@ -15,6 +16,8 @@ import {
 // keyed by Better Auth user id. Reactive: every open tab and device follows.
 
 const preferencesValidator = v.object(preferenceFields);
+/** Characters of a bad language tag an error repeats. */
+const TAG_SHOWN = 40;
 
 type Mode = (typeof MODES)[number];
 
@@ -67,10 +70,16 @@ export const get = query({
 export const update = mutation({
   args: preferenceUpdateFields,
   returns: v.null(),
-  handler: async (ctx, { radius, font, ...fields }) => {
+  handler: async (ctx, { radius, font, language, ...fields }) => {
     const user = await authComponent.getAuthUser(ctx);
+    for (const tag of [language, fields.systemLanguage]) {
+      if (typeof tag === "string" && !LANGUAGE_TAG.test(tag)) {
+        throw new Error(`"${tag.slice(0, TAG_SHOWN)}" isn't a language tag.`);
+      }
+    }
     const patch = {
       ...fields,
+      ...(language === undefined ? {} : { language: language ?? undefined }),
       ...(radius === undefined ? {} : { radius: radius ?? undefined }),
       ...(font === undefined ? {} : { font: font ?? undefined }),
     };

@@ -525,8 +525,12 @@ const taskStep = (request: ChatRequest, task: ScenarioTask): Step => {
 
 let dumped = false;
 
+const LANGUAGE_LINE = /They read Handoff in [^:\n]+/u;
+
 export const startNewcomersLlm = (options: { port: number }) => {
   const calls: string[] = [];
+  /** The app-language lines the agents were given (the person's language). */
+  const languageLines = new Set<string>();
   const server = serveChatCompletions(options.port, (request, signal) => {
     const system = textOf(request.messages[0] ?? { role: "system" });
     const tools = request.tools?.map((tool) => tool.function.name) ?? [];
@@ -538,7 +542,12 @@ export const startNewcomersLlm = (options: { port: number }) => {
     }
     let step: Step;
     let kind = "other";
-    const task = taskOf(conversationText(request.messages));
+    const conversation = conversationText(request.messages);
+    const language = LANGUAGE_LINE.exec(conversation)?.[0];
+    if (language) {
+      languageLines.add(language);
+    }
+    const task = taskOf(conversation);
     const dump = process.env.NEWCOMERS_DUMP;
     if (dump && task && !dumped) {
       dumped = true;
@@ -560,5 +569,5 @@ export const startNewcomersLlm = (options: { port: number }) => {
     calls.push(`${kind} ${stepName(step)}${result ? ` <- ${result}` : ""}`);
     return stepResponse(request, step, signal);
   });
-  return { calls, ...server };
+  return { calls, languageLines, ...server };
 };

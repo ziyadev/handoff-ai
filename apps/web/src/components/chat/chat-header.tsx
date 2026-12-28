@@ -158,6 +158,7 @@ export const ChatHeader = ({
       >
         <span
           className="animate-in fade-in-0 slide-in-from-bottom-0.5 truncate duration-300"
+          dir="auto"
           key={label}
         >
           {label}

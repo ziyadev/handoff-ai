@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { createContext, useContext, useMemo } from "react";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
+import type { TaskTitles } from "#/lib/task-refs.ts";
 import type { ThreadRef } from "#/lib/thread-types.ts";
 import {
   listStatusGlyph,
@@ -91,7 +92,29 @@ const resolved = (
 ): ThreadRef | undefined =>
   context && key !== context.selfKey ? context.byKey.get(key) : undefined;
 
-/** The key as typed; a link to the thread once it is known to exist. */
+/**
+ * The names of the tasks the messages here mention (lib/task-refs.ts), or
+ * `null` outside a provider.
+ */
+export const useTaskTitles = (): TaskTitles | null => {
+  const context = useContext(ThreadRefsContext);
+  return useMemo(
+    () =>
+      context
+        ? {
+            selfKey: context.selfKey,
+            titleOf: (key: string) => context.byKey.get(key)?.title,
+          }
+        : null,
+    [context]
+  );
+};
+
+/**
+ * A task code in one-line text: the task's name, linked, once it is known
+ * to exist (codes are for links and Details, not for reading); the code as
+ * typed until then.
+ */
 export const ThreadRefInline = ({
   label,
   refKey,
@@ -105,11 +128,11 @@ export const ThreadRefInline = ({
   }
   return (
     <ThreadLink
-      className="text-fg-2 hover:text-foreground focus-visible:ring-ring decoration-border-strong rounded-sm font-mono text-[0.92em] underline underline-offset-3 outline-none focus-visible:ring-2"
+      className="text-fg-2 hover:text-foreground focus-visible:ring-ring decoration-border-strong rounded-sm underline underline-offset-3 outline-none focus-visible:ring-2"
       threadId={threadParam(ref.key)}
-      title={ref.title}
+      title={ref.key}
     >
-      {label}
+      {ref.title}
     </ThreadLink>
   );
 };

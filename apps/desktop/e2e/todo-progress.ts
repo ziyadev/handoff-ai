@@ -164,7 +164,7 @@ const finishOnboarding = async (page: Page) => {
     .waitFor({ timeout: 30_000 });
   await page.getByRole("button", { name: "Skip" }).click();
   await page
-    .getByRole("button", { name: "Use Claude Code" })
+    .getByRole("button", { name: "Use Claude" })
     .click({ timeout: 60_000 });
   await page
     .getByRole("button", { name: "Open Handoff" })

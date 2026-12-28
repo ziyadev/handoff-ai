@@ -231,6 +231,12 @@ export interface TurnContext {
    */
   originalAsk?: string;
   people: ContextPerson[];
+  /**
+   * The language the person the thread is for reads Handoff in (their
+   * Settings, else their computer's), by name: "Arabic", "Brazilian
+   * Portuguese".
+   */
+  personLanguage?: string;
   repositories: ContextRepository[];
   roles: ContextRole[];
   specialist?: SpecialistContext;
@@ -943,6 +949,11 @@ export const teamLines = (context: TurnContext): string[] => {
     );
   }
   lines.push(assignmentLine(context));
+  if (context.personLanguage) {
+    lines.push(
+      `They read Handoff in ${context.personLanguage}: write what they read in it, unless they write to you in another language.`
+    );
+  }
   return lines;
 };
 

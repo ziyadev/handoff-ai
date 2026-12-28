@@ -354,6 +354,9 @@ const NewTeams = ({
   );
 };
 
+/** Files shown on the card itself; the rest are under More. */
+const CARD_FILES_SHOWN = 4;
+
 const Section = ({
   children,
   title,
@@ -430,7 +433,10 @@ export const TaskStatusCard = ({ card }: { card: TaskCardData }) => {
         id={taskCardId(card.key)}
       >
         <div className="flex min-w-0 items-center gap-2 px-3.5 pt-3">
-          <span className="min-w-0 flex-1 truncate text-base font-[450]">
+          <span
+            className="min-w-0 flex-1 truncate text-base font-[450]"
+            dir="auto"
+          >
             {card.title}
           </span>
           <Badge
@@ -460,6 +466,17 @@ export const TaskStatusCard = ({ card }: { card: TaskCardData }) => {
             <NextAction action={card.action} taskKey={card.key} />
           ) : null}
         </div>
+        {card.files.length > 0 ? (
+          // What the task made, one click from the chat (not behind More).
+          <div
+            className="flex flex-wrap gap-1.5 px-3.5 pb-3"
+            data-card-files=""
+          >
+            {card.files.slice(0, CARD_FILES_SHOWN).map((file) => (
+              <FileButton file={file} key={file.path} />
+            ))}
+          </div>
+        ) : null}
         <YourSteps cardKey={card.key} steps={card.steps} />
         <NewTeams starters={card.starters} teams={card.teams} />
         {hasDetails ? (
@@ -469,13 +486,6 @@ export const TaskStatusCard = ({ card }: { card: TaskCardData }) => {
                 <MemberLink key={member.key} member={member} />
               ))}
             </div>
-            {card.files.length > 0 ? (
-              <span className="text-fg-3 text-xs">
-                {card.files.length === 1
-                  ? "1 file"
-                  : `${card.files.length} files`}
-              </span>
-            ) : null}
             <Button
               aria-controls={detailsId}
               aria-expanded={open}

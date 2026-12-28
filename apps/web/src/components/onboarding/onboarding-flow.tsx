@@ -525,8 +525,8 @@ const DoneStep = ({
   const points = [
     teamsReadyLine(works),
     harness
-      ? `Your agents use ${HARNESS_CHOICES[harness].label}`
-      : "Pick an agent anytime in Settings",
+      ? `Your agents think with ${HARNESS_CHOICES[harness].short}`
+      : "Pick an AI account anytime in Settings",
     "Just ask in the chat: Handoff finds the folders it needs",
     "Press Alt+Space anywhere to ask Handoff",
   ];
@@ -794,14 +794,14 @@ export const OnboardingFlow = () => {
                 type="submit"
               >
                 {saving ? <Spinner /> : null}
-                Use {HARNESS_CHOICES[harness].label}
+                Use {HARNESS_CHOICES[harness].short}
               </Button>
             </>
           }
           onSubmit={chooseHarness}
           step="harness"
-          subtitle="Your agents work through an AI account already signed in on this computer. You can change it anytime."
-          title="Which AI should they use?"
+          subtitle="Your agents think with an AI account you already have, signed in on this computer. You can change it anytime."
+          title="Which AI account should do the work?"
         >
           <HarnessStepBody
             onRecheck={recheck}
