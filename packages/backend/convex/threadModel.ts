@@ -2,6 +2,7 @@ import type { Infer } from "convex/values";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { askAnswerValidator, askQuestionValidator } from "./askFormModel";
 import { harnessIdValidator } from "./harnessProtocol";
 import { presentedFilesField } from "./presentedFileModel";
 import type { Severity } from "./signalModel";
@@ -813,6 +814,13 @@ export const askValidator = v.object({
   /** The reply that answered it (clipped). */
   answer: v.optional(v.string()),
   resolvedAt: v.optional(v.number()),
+  /**
+   * A form (askFormModel.ts): 1-6 questions answered in one go. Unset = a
+   * single question (the message body) with optional quick replies.
+   */
+  questions: v.optional(v.array(askQuestionValidator)),
+  /** A form's answers, in question order, once a person submitted it. */
+  answers: v.optional(v.array(askAnswerValidator)),
 });
 export type Ask = Infer<typeof askValidator>;
 
@@ -825,6 +833,8 @@ export const messageActivityValidator = v.object({
   attachments: presentedFilesField,
   /** Set when the message asks people for input (askValidator). */
   ask: v.optional(askValidator),
+  /** A person's message that answered this form (threads.answerAsk). */
+  answersAskId: v.optional(v.id("threadActivities")),
 });
 export const delegationActivityValidator = v.object({
   ...activityBase,

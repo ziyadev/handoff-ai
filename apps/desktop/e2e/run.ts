@@ -54,6 +54,7 @@ import type { Page } from "playwright";
 import { chromium } from "playwright";
 import { RUNTIME_URL } from "../host/src/config.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
+import { runAskFormChecks } from "./ask-forms.ts";
 import {
   AVATAR_MARK,
   CHAT_HI_REPLY,
@@ -768,6 +769,16 @@ try {
   await expectThreadStrip(filesPage, { out: OUT, threadUrl: directThreadUrl });
 
   await runHomeTruthChecks({
+    browser,
+    newThread,
+    openUrl,
+    out: OUT,
+    page,
+    step,
+    web: WEB,
+  });
+
+  await runAskFormChecks({
     browser,
     newThread,
     openUrl,

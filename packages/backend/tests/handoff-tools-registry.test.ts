@@ -65,6 +65,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
     "Uploading files the member then sends with their own thread messages.",
   agentMarks:
     "Draws an avatar for the picker and stores nothing; saving it goes through roles and orchestrators.",
+  askForms:
+    "A person answers an agent's form of questions as their own reply (like typing it in the thread).",
   avatars: "The signed-in user's own profile picture.",
   chats:
     "The signed-in member's own Home chats with the orchestrator; tasks go through the thread tools.",
