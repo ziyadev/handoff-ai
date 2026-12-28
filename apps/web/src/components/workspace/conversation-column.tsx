@@ -32,15 +32,11 @@ const PinnedTask = ({
   const long = task.length > TASK_CLAMP_CHARS;
   return (
     <section
-      aria-label="Task"
+      aria-label="Asked to"
       className="bg-sunken mx-3 mt-3 shrink-0 rounded-lg border px-3 py-2.5"
+      title={threadKey}
     >
-      <p className="text-fg-3 text-2xs mb-1 flex items-center gap-1.5 font-semibold tracking-[0.06em] uppercase">
-        Task
-        <span className="text-fg-4 font-mono text-[12px] font-normal tracking-normal normal-case">
-          {threadKey}
-        </span>
-      </p>
+      <p className="text-fg-3 mb-1 text-xs font-medium">Asked to</p>
       <p
         className={cn(
           "text-sm leading-[1.55] [overflow-wrap:anywhere]",
@@ -56,7 +52,7 @@ const PinnedTask = ({
           onClick={toggle}
           type="button"
         >
-          {expanded ? "Show less" : "Show more"}
+          {expanded ? "Hide full instructions" : "Show full instructions"}
         </button>
       ) : null}
     </section>

@@ -503,7 +503,7 @@ describe("merge gate", () => {
       threadId: plan.threadId,
       agentKey: "fixer",
     });
-    expect(merge.preMergeRefusal(planGate)).toContain("Plan only mode");
+    expect(merge.preMergeRefusal(planGate)).toContain("Plan first mode");
   });
 
   test("Bypass derived from an autonomous lead merges without an approval", async () => {

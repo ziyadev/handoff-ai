@@ -4,7 +4,7 @@ import { ConvexError } from "convex/values";
 import { FakeDb } from "./fake-db";
 
 // Home chats (chats.ts): a chat is a `kind: "chat"` thread. It wakes the
-// lead like a task thread, takes no HND number, runs in Never ask, is
+// lead like a task thread, takes no HND number, starts in "Work, ask before big steps", is
 // private to its creator and stays out of every task list and count.
 
 const ORG = "org_1";
@@ -144,7 +144,8 @@ describe("chats", () => {
       kind: "chat",
       number: 0,
       title: "What's the plan for today?",
-      permissionMode: "bypassPermissions",
+      // New chats start safe: work, and ask before big steps.
+      permissionMode: "acceptEdits",
       createdBy: DANA,
     });
     expect(chat.repositoryId).toBeUndefined();
@@ -351,7 +352,7 @@ describe("chats", () => {
     const defaults = await run<{ permissionMode: string }>(
       chats.composerDefaults
     );
-    expect(defaults.permissionMode).toBe("bypassPermissions");
+    expect(defaults.permissionMode).toBe("acceptEdits");
     const { chatId } = await run<{ chatId: string }>(chats.create, {
       text: "Plan only please",
       permissionMode: "plan",

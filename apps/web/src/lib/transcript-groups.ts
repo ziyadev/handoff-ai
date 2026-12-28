@@ -149,20 +149,22 @@ export const summarizeGroup = (steps: readonly GroupStep[]): GroupSummary => {
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
 
-/** "Ran 12 commands · edited 3 files · read 4 files · used 2 tools". */
+/**
+ * "Did 9 things · edited 3 files · read 4 files": what the agent did in
+ * plain words (the commands and tools are listed when the group opens).
+ */
 export const groupSummaryText = (summary: GroupSummary): string => {
-  const parts = [
-    summary.commands > 0
-      ? `ran ${plural(summary.commands, "command", "commands")}`
-      : "",
+  const things =
+    summary.commands + summary.edited + summary.reads + summary.other;
+  return [
+    `Did ${plural(things, "thing", "things")}`,
     summary.edited > 0
       ? `edited ${plural(summary.edited, "file", "files")}`
       : "",
     summary.reads > 0 ? `read ${plural(summary.reads, "file", "files")}` : "",
-    summary.other > 0 ? `used ${plural(summary.other, "tool", "tools")}` : "",
-  ].filter(Boolean);
-  const text = parts.join(" · ");
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  ]
+    .filter(Boolean)
+    .join(" · ");
 };
 
 /** The group's last tool step (shown while it runs). */
