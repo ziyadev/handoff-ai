@@ -3,6 +3,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { artifactRefsField } from "./artifactModel";
+import { askAnswerValidator, askQuestionValidator } from "./askFormModel";
 import { harnessIdValidator } from "./harnessProtocol";
 import { presentedFilesField } from "./presentedFileModel";
 import type { Severity } from "./signalModel";
@@ -815,6 +816,13 @@ export const askValidator = v.object({
   /** The reply that answered it (clipped). */
   answer: v.optional(v.string()),
   resolvedAt: v.optional(v.number()),
+  /**
+   * A form (askFormModel.ts): 1-6 questions answered in one go. Unset = a
+   * single question (the message body) with optional quick replies.
+   */
+  questions: v.optional(v.array(askQuestionValidator)),
+  /** A form's answers, in question order, once a person submitted it. */
+  answers: v.optional(v.array(askAnswerValidator)),
 });
 export type Ask = Infer<typeof askValidator>;
 
@@ -831,6 +839,8 @@ export const messageActivityValidator = v.object({
   artifacts: artifactRefsField,
   /** UI blocks under it: buttons, choices, a summary... (uiBlockModel.ts). */
   blocks: uiBlocksField,
+  /** A person's message that answered this form (threads.answerAsk). */
+  answersAskId: v.optional(v.id("threadActivities")),
 });
 export const delegationActivityValidator = v.object({
   ...activityBase,
@@ -1307,6 +1317,11 @@ export const sessionFields = {
   limitResetsAt: v.optional(v.number()),
   runnerName: v.optional(v.string()),
   cliSessionId: v.optional(v.string()),
+  /**
+   * Sites the session opened in the web browser that the thread was told
+   * about ("used the browser · opened <site>", browserModel.ts), newest last.
+   */
+  browserSites: v.optional(v.array(v.string())),
   costUsd: v.number(),
   startedAt: v.number(),
   updatedAt: v.number(),

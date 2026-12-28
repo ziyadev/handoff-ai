@@ -1,10 +1,12 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import { BROWSER_EVENT_PREFIX } from "@handoff/backend/convex/browserModel";
 import {
   ArrowTurnBackwardIcon,
   BrainIcon,
   BubbleChatSearchIcon,
   CheckListIcon,
   CheckmarkCircle02Icon,
+  ChromeIcon,
   CircleDotIcon,
   ComputerTerminal01Icon,
   CornerDownRightIcon,
@@ -169,9 +171,13 @@ const SelfUpdateLine = ({
   </QuietLine>
 );
 
+/** "Marketing used the browser · opened instagram.com" (browserModel.ts). */
+const isBrowserEvent = (event: EventActivity): boolean =>
+  event.kind === "status" && event.text.startsWith(BROWSER_EVENT_PREFIX);
+
 const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
   const chat = useChatStyle() !== null;
-  const icon = eventIcon[event.kind];
+  const icon = isBrowserEvent(event) ? ChromeIcon : eventIcon[event.kind];
   if (event.kind === "plan-started") {
     return <QuietLine at={event.at} icon={icon} text={event.text} />;
   }

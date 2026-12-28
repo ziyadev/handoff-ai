@@ -218,8 +218,35 @@ interface MessageRowProps {
   threadId?: Id<"threads">;
 }
 
+const QA_PAIR = /^Q: /gmu;
+
+/**
+ * A person's answers to a form: the form's card above already shows them,
+ * so the reply itself is one quiet line (its full text is what the agent
+ * read; Copy keeps it).
+ */
+const FormReplyLine = ({ item }: { item: MessageActivity }) => {
+  const count = item.body.match(QA_PAIR)?.length ?? 0;
+  return (
+    <p className="text-fg-3 flex items-center gap-1.5 text-sm" data-form-reply>
+      <span aria-hidden="true" className="bg-fg-4 size-1.5 rounded-full" />
+      Sent {count === 1 ? "1 answer" : `${count} answers`} to the questions
+      above
+    </p>
+  );
+};
+
 /** The viewer's own message in a chat: a bubble on the right, like a chat app. */
-export const ChatBubble = ({ item }: { item: MessageActivity }) => (
+export const ChatBubble = ({ item }: { item: MessageActivity }) =>
+  item.answersAskId ? (
+    <div className="flex justify-end pt-2 pb-1">
+      <FormReplyLine item={item} />
+    </div>
+  ) : (
+    <PlainChatBubble item={item} />
+  );
+
+const PlainChatBubble = ({ item }: { item: MessageActivity }) => (
   <div
     className={cn(
       "group/copy flex flex-col items-end pt-3 pb-1.5 transition-opacity duration-150",
@@ -300,6 +327,9 @@ const MessageBody = ({
         threadId={threadId}
       />
     );
+  }
+  if (item?.answersAskId) {
+    return <FormReplyLine item={item} />;
   }
   if (item?.ask) {
     return (

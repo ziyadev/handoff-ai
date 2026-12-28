@@ -778,7 +778,6 @@ export const CHAT_DROPPED_TOOLS: ReadonlySet<string> = new Set([
   "set_status",
   "update_todos",
   "request_approval",
-  "request_human",
   "assign_thread",
   "suggest_owner",
   "hand_off",

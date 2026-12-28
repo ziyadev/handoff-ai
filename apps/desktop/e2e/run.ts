@@ -54,6 +54,8 @@ import type { Page } from "playwright";
 import { chromium } from "playwright";
 import { RUNTIME_URL } from "../host/src/config.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
+import { runAskFormChecks } from "./ask-forms.ts";
+import { runBrowserChecks } from "./browser-use.ts";
 import {
   AVATAR_MARK,
   CHAT_HI_REPLY,
@@ -721,6 +723,20 @@ try {
     web: WEB,
   });
 
+  await runBrowserChecks({
+    browser,
+    dataDir,
+    newThread: async (text) => {
+      await newThread(text);
+      return page.url();
+    },
+    openUrl,
+    out: OUT,
+    role: ROLE,
+    step,
+    web: WEB,
+  });
+
   step("a path typed in a thread: the orchestrator adds that folder");
   await newThread(`Can you add the folder ${secondProject} to Handoff?`);
   await page
@@ -768,6 +784,16 @@ try {
   await expectThreadStrip(filesPage, { out: OUT, threadUrl: directThreadUrl });
 
   await runHomeTruthChecks({
+    browser,
+    newThread,
+    openUrl,
+    out: OUT,
+    page,
+    step,
+    web: WEB,
+  });
+
+  await runAskFormChecks({
     browser,
     newThread,
     openUrl,

@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { AskFormDock } from "#/components/ask/ask-form-dock.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import type {
   SessionRunOption,
@@ -839,6 +840,11 @@ export const ThreadPage = ({
               approvals={pinnedApprovals}
               byId={state.byId}
               onShow={revealEntry}
+            />
+            <AskFormDock
+              activities={state.activities}
+              byId={state.byId}
+              threadId={state.threadId}
             />
             <ThreadComposer
               agents={state.agents}
