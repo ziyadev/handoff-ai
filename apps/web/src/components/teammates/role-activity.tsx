@@ -119,7 +119,7 @@ export const RoleActivity = ({
       main={
         <>
           <NowPanel
-            idleText="No sessions running. Its orchestrator starts one when it delegates work to this role."
+            idleText="Idle. It starts when its team lead hands it work."
             items={nowItems}
             now={now}
             state={state}
