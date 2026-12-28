@@ -112,6 +112,9 @@ const FAKE_LLM_PORT = 14_999;
 const TASK_URL = /\/threads\/hnd-\d+/u;
 const FAKE_SKILLS_PORT = 14_998;
 const ROLE = process.env.E2E_ROLE ?? "fixer";
+/** The avatar saves in the background; a reload checks it was kept. */
+const AVATAR_SAVE_WAIT_MS = 1500;
+const AVATAR_SAVE_ATTEMPTS = 3;
 const STEP_TIMEOUT_MS = 180_000;
 /** A short window, so a short chat already scrolls. */
 const SHORT_WINDOW = { width: 1400, height: 420 };
@@ -1175,15 +1178,24 @@ try {
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("12-avatar-drawn");
   await page.getByRole("button", { name: "Use it" }).click();
-  await page.getByText("Saved", { exact: true }).first().waitFor({
-    timeout: 30_000,
-  });
-  await page.reload();
-  await avatarButton.first().click();
   const drawn = page.getByRole("radio", { name: "Drawn for this agent" });
+  // Picked: the agent wears it at once (saved in the background).
   await drawn.waitFor({ state: "attached", timeout: 30_000 });
-  if (!(await drawn.isChecked())) {
-    throw new Error("the drawn avatar wasn't saved on the role");
+  await page.keyboard.press("Escape");
+  // Kept: a reload (the peek is in the URL) still shows it picked.
+  const keptAfterReload = async (attemptsLeft: number): Promise<boolean> => {
+    await page.waitForTimeout(AVATAR_SAVE_WAIT_MS);
+    await page.reload();
+    await avatarButton.first().click();
+    await drawn.waitFor({ state: "attached", timeout: 30_000 });
+    if ((await drawn.isChecked()) || attemptsLeft <= 1) {
+      return drawn.isChecked();
+    }
+    await page.keyboard.press("Escape");
+    return keptAfterReload(attemptsLeft - 1);
+  };
+  if (!(await keptAfterReload(AVATAR_SAVE_ATTEMPTS))) {
+    throw new Error("the drawn avatar wasn't saved on the agent");
   }
   const rendered = await page
     .locator("label", { has: drawn })
