@@ -1,3 +1,4 @@
+import type { FormAnswer, FormQuestion } from "#/lib/ask-form.ts";
 // UI types for threads: a thread is a channel for one problem, with humans, an
 // orchestrator that plans and delegates, and worker agents that each run a
 // coding-agent session in a sandbox. lib/threads.ts adapts the Convex rows
@@ -200,14 +201,20 @@ export interface MessageAsk {
   answer?: string;
   /** Participant id of who answered. */
   answeredById?: string;
+  /** A form's answers once submitted (in question order). */
+  answers?: FormAnswer[];
   /** Participant ids of the people asked. */
   askedIds: string[];
   /** Quick replies; a click posts the label as a reply. */
   choices: string[];
+  /** A form: 1-6 questions answered in one go (lib/ask-form.ts). */
+  questions?: FormQuestion[];
   state: "answered" | "closed" | "open" | "superseded";
 }
 
 export interface MessageActivity extends ActivityBase {
+  /** A person's message that answered a form (its answers sit on the form's card). */
+  answersAskId?: string;
   /** Set when the message asks people for input. */
   ask?: MessageAsk;
   /** Files the author presents with it (a report, a video, a folder). */

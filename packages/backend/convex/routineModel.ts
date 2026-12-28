@@ -45,14 +45,17 @@ export type RoutineStatus = Infer<typeof routineStatusValidator>;
 
 /**
  * Why a routine is paused, or in error (`failures`: FAILURE_LIMIT failed
- * runs in a row; `schedule_invalid`: its schedule yields no next run).
+ * runs in a row; `schedule_invalid`: its schedule yields no next run;
+ * `awaiting_approval`: an agent saved it and a person has to turn it on).
  */
 export const routinePauseReasonValidator = v.union(
   v.literal("manual"),
   v.literal("owner_removed"),
   v.literal("owner_lost_permission"),
   v.literal("failures"),
-  v.literal("schedule_invalid")
+  v.literal("schedule_invalid"),
+  /** An agent set it up (create_routine / update_routine): a person turns it on. */
+  v.literal("awaiting_approval")
 );
 export type RoutinePauseReason = Infer<typeof routinePauseReasonValidator>;
 
@@ -62,6 +65,184 @@ export const routineOverlapValidator = v.union(
   v.literal("allow")
 );
 export type RoutineOverlap = Infer<typeof routineOverlapValidator>;
+
+// ---- Triggers --------------------------------------------------------------------
+//
+// What starts a run (docs/plans/routines.md, "Event routines"). Unset =
+// `schedule` (every routine saved before triggers existed). Event triggers
+// fire one run per event, with the event's details added to the brief:
+// - `folder`: a file appears in / changes in / leaves a folder on the
+//   person's computer (desktop app; apps/desktop/host routine-watch.ts watches it).
+// - `form_entry`: a Handoff form or table gets a new row
+//   (`artifact.row_added`, routineEvents.ts).
+// - `task_finished`: a task ends (done or failed).
+// - `inbox_message`: something lands in the owner's Inbox.
+// - `manual`: only "Run now".
+
+export const ROUTINE_TRIGGER_KINDS = [
+  "schedule",
+  "folder",
+  "form_entry",
+  "task_finished",
+  "inbox_message",
+  "manual",
+] as const;
+export type RoutineTriggerKind = (typeof ROUTINE_TRIGGER_KINDS)[number];
+export const routineTriggerKindValidator = v.union(
+  v.literal("schedule"),
+  v.literal("folder"),
+  v.literal("form_entry"),
+  v.literal("task_finished"),
+  v.literal("inbox_message"),
+  v.literal("manual")
+);
+
+/** Event kinds: every trigger that isn't a clock or a button. */
+export type RoutineEventKind = Exclude<
+  RoutineTriggerKind,
+  "schedule" | "manual"
+>;
+export const routineEventKindValidator = v.union(
+  v.literal("folder"),
+  v.literal("form_entry"),
+  v.literal("task_finished"),
+  v.literal("inbox_message")
+);
+
+/** Which files a folder routine reacts to. `custom` reads `glob`. */
+export const FOLDER_FILE_TYPES = [
+  "any",
+  "pdf",
+  "images",
+  "documents",
+  "custom",
+] as const;
+export type FolderFileType = (typeof FOLDER_FILE_TYPES)[number];
+export const folderFileTypeValidator = v.union(
+  v.literal("any"),
+  v.literal("pdf"),
+  v.literal("images"),
+  v.literal("documents"),
+  v.literal("custom")
+);
+
+export const FOLDER_CHANGES = ["added", "changed", "deleted"] as const;
+export type FolderChange = (typeof FOLDER_CHANGES)[number];
+export const folderChangeValidator = v.union(
+  v.literal("added"),
+  v.literal("changed"),
+  v.literal("deleted")
+);
+
+/** Folder path cap (Windows long paths fit). */
+export const FOLDER_PATH_MAX = 1024;
+/** Custom pattern cap, e.g. `invoice-*.{pdf,png}`. */
+export const FOLDER_GLOB_MAX = 200;
+/** Wait after the last write before a file counts as finished. */
+export const SETTLE_SECONDS_DEFAULT = 3;
+export const SETTLE_SECONDS_MAX = 600;
+/** Runs one folder routine may start per minute (the rest queue). */
+export const MAX_PER_MINUTE_DEFAULT = 10;
+export const MAX_PER_MINUTE_MAX = 60;
+/** Event runs per routine per hour, whatever the trigger (a runaway brake). */
+export const EVENT_RUNS_PER_HOUR_MAX = 600;
+
+export const folderTriggerValidator = v.object({
+  kind: v.literal("folder"),
+  /** Absolute path on the person's computer. */
+  path: v.string(),
+  fileTypes: folderFileTypeValidator,
+  /** `fileTypes: "custom"`: e.g. `*.csv` or `invoice-*.{pdf,png}`. */
+  glob: v.optional(v.string()),
+  /** At least one. */
+  changes: v.array(folderChangeValidator),
+  /** Watch the folders inside it too. */
+  subfolders: v.boolean(),
+  /** Seconds a file must stay unchanged before it counts (still downloading). */
+  settleSeconds: v.number(),
+  /** On start, handle files that arrived while Handoff was closed. */
+  catchUp: v.boolean(),
+  /** Where the agent may file things (it may also use the watched folder). */
+  destination: v.optional(v.string()),
+  /** Runs started per minute; more events wait in a queue. */
+  maxPerMinute: v.number(),
+});
+export type FolderTrigger = Infer<typeof folderTriggerValidator>;
+
+export const taskOutcomeValidator = v.union(
+  v.literal("any"),
+  v.literal("done"),
+  v.literal("failed")
+);
+
+export const routineTriggerValidator = v.union(
+  v.object({ kind: v.literal("schedule") }),
+  folderTriggerValidator,
+  v.object({
+    kind: v.literal("form_entry"),
+    /** One form or table; unset = any of the workspace's. */
+    artifactId: v.optional(v.string()),
+    artifactTitle: v.optional(v.string()),
+  }),
+  v.object({ kind: v.literal("task_finished"), outcome: taskOutcomeValidator }),
+  v.object({ kind: v.literal("inbox_message") }),
+  v.object({ kind: v.literal("manual") })
+);
+export type RoutineTrigger = Infer<typeof routineTriggerValidator>;
+
+/** A routine's trigger; unset = its schedule (routines from before triggers). */
+export const triggerOf = (routine: {
+  trigger?: RoutineTrigger;
+}): RoutineTrigger => routine.trigger ?? { kind: "schedule" };
+
+export const isEventTrigger = (
+  trigger: RoutineTrigger
+): trigger is Extract<RoutineTrigger, { kind: RoutineEventKind }> =>
+  trigger.kind !== "schedule" && trigger.kind !== "manual";
+
+/** The host's watcher state for a folder routine (routines.reportWatch). */
+export const watchStateValidator = v.object({
+  state: v.union(
+    v.literal("watching"),
+    v.literal("error"),
+    v.literal("stopped")
+  ),
+  /** Why it can't watch ("The folder is gone"). */
+  message: v.optional(v.string()),
+  at: v.number(),
+});
+
+/** What happened, as a run and its brief carry it. */
+export const routineEventValidator = v.object({
+  kind: routineEventKindValidator,
+  /** One plain line: "invoice.pdf was added to Downloads". */
+  summary: v.string(),
+  file: v.optional(
+    v.object({
+      path: v.string(),
+      name: v.string(),
+      /** The watched folder it's in. */
+      folder: v.string(),
+      size: v.optional(v.number()),
+      /** "PDF", "Image", "Document", or the extension. */
+      type: v.string(),
+      change: folderChangeValidator,
+      modifiedAt: v.optional(v.number()),
+    })
+  ),
+  artifactId: v.optional(v.string()),
+  artifactTitle: v.optional(v.string()),
+  rowId: v.optional(v.string()),
+  /** A new row's cells, clipped. */
+  values: v.optional(v.record(v.string(), v.string())),
+  threadId: v.optional(v.id("threads")),
+  threadKey: v.optional(v.string()),
+  threadTitle: v.optional(v.string()),
+  outcome: v.optional(v.string()),
+  inboxItemId: v.optional(v.id("inboxItems")),
+  title: v.optional(v.string()),
+});
+export type RoutineEvent = Infer<typeof routineEventValidator>;
 
 export const routineFields = {
   organizationId: v.string(),
@@ -78,7 +259,19 @@ export const routineFields = {
   permissionMode: v.optional(permissionModeValidator),
   /** Whose Claude subscription runs it; the creator, or whoever took it over. */
   ownerUserId: v.string(),
+  /** Read only for `schedule` triggers (event routines keep a default). */
   schedule: routineScheduleValidator,
+  /** What starts a run; unset = the schedule. */
+  trigger: v.optional(routineTriggerValidator),
+  /** `trigger.kind`, kept for the indexes; unset = schedule. */
+  triggerKind: v.optional(routineTriggerKindValidator),
+  /** Events that started a run (event routines). */
+  eventsHandled: v.optional(v.number()),
+  lastEventAt: v.optional(v.number()),
+  /** Folder routines: what the desktop host's watcher last said. */
+  watch: v.optional(watchStateValidator),
+  /** An agent saved it (create_routine): its thread. */
+  proposedInThreadId: v.optional(v.id("threads")),
   /** IANA zone the schedule is read in. */
   timezone: v.string(),
   status: routineStatusValidator,
@@ -102,7 +295,9 @@ export const routineFields = {
 
 export const routineRunTriggerValidator = v.union(
   v.literal("schedule"),
-  v.literal("manual")
+  v.literal("manual"),
+  /** An event trigger fired (`event` says what happened). */
+  v.literal("event")
 );
 export type RoutineRunTrigger = Infer<typeof routineRunTriggerValidator>;
 
@@ -137,7 +332,9 @@ export const routineRunReasonValidator = v.union(
   v.literal("too_many_open"),
   v.literal("over_budget"),
   v.literal("start_error"),
-  v.literal("timed_out")
+  v.literal("timed_out"),
+  /** Over EVENT_RUNS_PER_HOUR_MAX (or the folder's per-minute cap). */
+  v.literal("rate_limited")
 );
 export type RoutineRunReason = Infer<typeof routineRunReasonValidator>;
 
@@ -157,6 +354,10 @@ export const routineRunFields = {
   /** Who pressed "Run now". */
   triggeredBy: v.optional(v.string()),
   endedAt: v.optional(v.number()),
+  /** Event runs: what happened. */
+  event: v.optional(routineEventValidator),
+  /** Event runs: the same event never starts two runs. */
+  eventKey: v.optional(v.string()),
 };
 
 /** A run's thread as the run history shows it. */
@@ -179,5 +380,39 @@ export const routineRunRowValidator = v.object({
   error: v.optional(v.string()),
   /** Unset when the thread was deleted (or a skip had none). */
   thread: v.optional(routineRunThreadValidator),
+  event: v.optional(routineEventValidator),
 });
 export type RoutineRunRow = Infer<typeof routineRunRowValidator>;
+
+// ---- File actions -------------------------------------------------------------------
+
+/**
+ * A move or rename an agent made in a folder routine's run (move_file,
+ * routineFiles.ts), shown in the routine's Activity with Undo.
+ */
+export const routineFileActionFields = {
+  organizationId: v.string(),
+  routineId: v.id("routines"),
+  threadId: v.optional(v.id("threads")),
+  kind: v.union(v.literal("move"), v.literal("rename")),
+  from: v.string(),
+  to: v.string(),
+  /** "Sorted 'invoice.pdf' → Invoices/2026-12 Acme invoice.pdf". */
+  summary: v.string(),
+  createdAt: v.number(),
+  undoneAt: v.optional(v.number()),
+  undoneBy: v.optional(v.string()),
+};
+
+export const routineFileActionRowValidator = v.object({
+  _id: v.id("routineFileActions"),
+  kind: v.union(v.literal("move"), v.literal("rename")),
+  from: v.string(),
+  to: v.string(),
+  summary: v.string(),
+  createdAt: v.number(),
+  undoneAt: v.optional(v.number()),
+  thread: v.optional(routineRunThreadValidator),
+  canUndo: v.boolean(),
+});
+export type RoutineFileActionRow = Infer<typeof routineFileActionRowValidator>;

@@ -1,5 +1,6 @@
 import type { Infer } from "convex/values";
 import { v } from "convex/values";
+import { askQuestionValidator } from "./askFormModel";
 import {
   routinePauseReasonValidator,
   routineStatusValidator,
@@ -342,6 +343,10 @@ export const needsInputItemValidator = v.object({
   actor: actorValidator,
   /** A request's quick replies (answered from Home and the Inbox in one click). */
   choices: v.optional(v.array(v.string())),
+  /** A request that is a form (askFormModel.ts): its questions. */
+  questions: v.optional(v.array(askQuestionValidator)),
+  /** A form's own words (the ask's message). */
+  intro: v.optional(v.string()),
   /** A workspace-change approval: the capability the approver needs. */
   capability: v.optional(v.string()),
   /** An approval: its plain question and yes button (approvalPlain.ts). */
@@ -450,6 +455,12 @@ export const inboxDetailValidator = v.union(
     open: v.boolean(),
     /** Quick replies the agent offered (one click answers). */
     choices: v.optional(v.array(v.string())),
+    /** A form's questions (answered in a dialog from the Inbox). */
+    questions: v.optional(v.array(askQuestionValidator)),
+    /** A form's own words (the ask's message). */
+    intro: v.optional(v.string()),
+    /** The ask's timeline entry (answering a form names it). */
+    activityId: v.optional(v.id("threadActivities")),
   })
 );
 export type InboxDetail = Infer<typeof inboxDetailValidator>;

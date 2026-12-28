@@ -67,7 +67,9 @@ const RunItem = ({ run, now }: { now: number; run: RoutineRunRow }) => (
     <div className="min-w-0 flex-1 text-sm">
       <RunSummary run={run} />
       <p className="text-fg-3 mt-0.5 text-xs tabular-nums">
-        {runTriggerLabel[run.trigger]} · {formatDateTimeValue(run.firedAt)}
+        {runTriggerLabel[run.trigger]}
+        {run.event ? ` · ${run.event.summary}` : ""} ·{" "}
+        {formatDateTimeValue(run.firedAt)}
       </p>
     </div>
     <span className="text-fg-3 shrink-0 pt-px text-xs tabular-nums">

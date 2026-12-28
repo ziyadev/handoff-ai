@@ -11,9 +11,9 @@ import {
 import { AlertCircleIcon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useMutation } from "convex/react";
-import type { ChangeEvent } from "react";
-import { useCallback, useId, useState } from "react";
+import { useAction, useMutation } from "convex/react";
+import type { ChangeEvent, Dispatch, SetStateAction } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import {
   EditSheet,
@@ -28,6 +28,10 @@ import {
 } from "#/components/routines/schedule-builder.tsx";
 import type { RoutineTemplateId } from "#/components/routines/templates.ts";
 import { routineTemplates } from "#/components/routines/templates.ts";
+import {
+  TriggerFields,
+  WhenPicker,
+} from "#/components/routines/trigger-picker.tsx";
 import type { ThreadPriority } from "#/components/threads/priority.tsx";
 import {
   PRIORITIES,
@@ -49,12 +53,20 @@ import { Textarea } from "#/components/ui/textarea.tsx";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { permissionModeInfo } from "#/lib/permission-modes.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import type { TriggerDraft, TriggerKind } from "#/lib/routine-triggers.ts";
+import {
+  draftFromTrigger,
+  sameTrigger,
+  toTrigger,
+  triggerDraftError,
+} from "#/lib/routine-triggers.ts";
 import type { RoutineRow, ScheduleDraft } from "#/lib/routines.ts";
 import {
   browserTimeZone,
   DEFAULT_SCHEDULE,
   draftFromSchedule,
   routineErrorMessage,
+  toSchedule,
 } from "#/lib/routines.ts";
 import { useNow } from "#/lib/signals.ts";
 import { useOrchestrators } from "#/lib/team.ts";
@@ -80,6 +92,8 @@ interface RoutineDraft {
   repositoryId: RepositoryId | null;
   schedule: ScheduleDraft;
   timezone: string;
+  /** What starts it ("When…"). */
+  trigger: TriggerDraft;
 }
 
 /** Select values that stand for "unset" (Radix Select can't use ""). */
@@ -98,6 +112,7 @@ const blankDraft = (): RoutineDraft => ({
   enabled: true,
   schedule: DEFAULT_SCHEDULE,
   timezone: browserTimeZone(),
+  trigger: draftFromTrigger(undefined),
 });
 
 const draftOf = (
@@ -116,6 +131,7 @@ const draftOf = (
       enabled: routine.status === "active",
       schedule: draftFromSchedule(routine.schedule),
       timezone: routine.timezone,
+      trigger: draftFromTrigger(routine.trigger),
     };
   }
   const blank = blankDraft();
@@ -128,6 +144,7 @@ const draftOf = (
     name: preset.name,
     prompt: preset.prompt,
     schedule: preset.schedule,
+    trigger: preset.trigger ?? blank.trigger,
   };
 };
 
@@ -264,6 +281,15 @@ const RoutineForm = ({
     (timezone: string) => setDraft({ timezone }),
     [setDraft]
   );
+  const onTriggerKind = useCallback(
+    (kind: TriggerKind) => setDraft({ trigger: { ...draft.trigger, kind } }),
+    [draft.trigger, setDraft]
+  );
+  const onTrigger = useCallback(
+    (patch: Partial<TriggerDraft>) =>
+      setDraft({ trigger: { ...draft.trigger, ...patch } }),
+    [draft.trigger, setDraft]
+  );
   const onOverlap = useCallback(
     (overlapSkip: boolean) => setDraft({ overlapSkip }),
     [setDraft]
@@ -315,16 +341,23 @@ const RoutineForm = ({
         </FormField>
       </div>
 
-      <SheetSection title="Schedule">
-        <ScheduleBuilder
-          error={scheduleError}
-          now={now}
-          onChange={onSchedule}
-          onTimezoneChange={onTimezone}
-          runs={scheduleRuns}
-          timezone={draft.timezone}
-          value={draft.schedule}
-        />
+      <SheetSection title="When should it run?">
+        <WhenPicker onChange={onTriggerKind} value={draft.trigger.kind} />
+        {draft.trigger.kind === "schedule" ? (
+          <div className="mt-3">
+            <ScheduleBuilder
+              error={scheduleError}
+              now={now}
+              onChange={onSchedule}
+              onTimezoneChange={onTimezone}
+              runs={scheduleRuns}
+              timezone={draft.timezone}
+              value={draft.schedule}
+            />
+          </div>
+        ) : (
+          <TriggerFields draft={draft.trigger} onChange={onTrigger} />
+        )}
         {IS_DESKTOP ? (
           <p className="text-fg-3 mt-2 text-xs">
             Runs on this computer while Handoff is open.
@@ -334,32 +367,34 @@ const RoutineForm = ({
 
       <SheetSection title="Thread">
         <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-          <FormField
-            hint={
-              IS_DESKTOP
-                ? "Unset uses your default folder when the routine runs."
-                : "Unset uses the workspace default repository when the routine runs."
-            }
-            htmlFor={`${id}-repo`}
-            label={IS_DESKTOP ? "Folder" : "Repository"}
-          >
-            <Select
-              onValueChange={onRepository}
-              value={draft.repositoryId ?? AUTO_REPO}
+          {draft.trigger.kind === "folder" ? null : (
+            <FormField
+              hint={
+                IS_DESKTOP
+                  ? "Unset uses your default folder when the routine runs."
+                  : "Unset uses the workspace default repository when the routine runs."
+              }
+              htmlFor={`${id}-repo`}
+              label={IS_DESKTOP ? "Folder" : "Repository"}
             >
-              <SelectTrigger className="w-full" id={`${id}-repo`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value={AUTO_REPO}>Let Handoff pick</SelectItem>
-                {repositories.map((repo) => (
-                  <SelectItem key={repo._id} value={repo._id}>
-                    {repo.fullName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </FormField>
+              <Select
+                onValueChange={onRepository}
+                value={draft.repositoryId ?? AUTO_REPO}
+              >
+                <SelectTrigger className="w-full" id={`${id}-repo`}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value={AUTO_REPO}>Let Handoff pick</SelectItem>
+                  {repositories.map((repo) => (
+                    <SelectItem key={repo._id} value={repo._id}>
+                      {repo.fullName}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormField>
+          )}
           <FormField
             hint="Who the thread is handed to."
             htmlFor={`${id}-orchestrator`}
@@ -465,7 +500,11 @@ const RoutineForm = ({
               }
               description="Turn off to save it paused and start it later."
               id={`${id}-enabled`}
-              title="Start running on schedule"
+              title={
+                draft.trigger.kind === "schedule"
+                  ? "Start running on schedule"
+                  : "Turn it on now"
+              }
             />
           )}
         </ul>
@@ -477,6 +516,61 @@ const RoutineForm = ({
       </SheetSection>
     </SheetForm>
   );
+};
+
+const CREATED_LINES: Record<TriggerKind, string> = {
+  schedule: "It runs on its schedule from now on.",
+  folder: "It's watching the folder now.",
+  form_entry: "It runs for each new entry from now on.",
+  task_finished: "It runs after each task finishes from now on.",
+  inbox_message: "It runs for each new Inbox message from now on.",
+  manual: "Press Run now whenever you want it.",
+};
+
+const createdLine = (kind: TriggerKind): string => CREATED_LINES[kind];
+
+/**
+ * A new folder routine from a template ("Tidy my Downloads") starts with
+ * this computer's real folder; asked once each time the sheet opens.
+ */
+const usePlaceDefaults = (
+  open: boolean,
+  trigger: TriggerDraft,
+  setDraftState: Dispatch<SetStateAction<RoutineDraft>>
+) => {
+  const places = useAction(api.routineFiles.places);
+  const { folder, kind, place } = trigger;
+  const wanted =
+    open && kind === "folder" && folder.path === "" ? place : undefined;
+  useEffect(() => {
+    if (!wanted) {
+      return;
+    }
+    let live = true;
+    const fill = (found: Record<string, string>) => {
+      const path = found[wanted];
+      if (!(live && path)) {
+        return;
+      }
+      setDraftState((current) =>
+        current.trigger.folder.path === ""
+          ? {
+              ...current,
+              trigger: {
+                ...current.trigger,
+                folder: { ...current.trigger.folder, path },
+              },
+            }
+          : current
+      );
+    };
+    places({})
+      .then(fill)
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [wanted, places, setDraftState]);
 };
 
 interface RoutineSheetProps {
@@ -524,10 +618,16 @@ export const RoutineSheet = ({
     []
   );
   const preview = useSchedulePreview(draft.schedule, draft.timezone, now);
+  const scheduled = draft.trigger.kind === "schedule";
+  const triggerError = triggerDraftError(draft.trigger);
   const invalid =
-    preview.error !== null ||
+    (scheduled && preview.error !== null) ||
+    triggerError !== null ||
     draft.name.trim() === "" ||
     draft.prompt.trim() === "";
+  // Event routines keep a schedule too (unused): a valid one.
+  const schedule = scheduled ? preview.schedule : toSchedule(DEFAULT_SCHEDULE);
+  usePlaceDefaults(open, draft.trigger, setDraftState);
 
   const saveNew = useCallback(async () => {
     const name = draft.name.trim();
@@ -538,35 +638,41 @@ export const RoutineSheet = ({
       orchestratorId: draft.orchestratorId ?? undefined,
       priority: draft.priority,
       permissionMode: draft.permissionMode ?? undefined,
-      schedule: preview.schedule,
+      schedule,
       timezone: draft.timezone,
       overlap: draft.overlapSkip ? "skip" : "allow",
       enabled: draft.enabled,
+      ...(scheduled ? {} : { trigger: toTrigger(draft.trigger) }),
     });
     toast.success(`Created ${name}`, {
       description: draft.enabled
-        ? "It runs on its schedule from now on."
+        ? createdLine(draft.trigger.kind)
         : "It's paused until you resume it.",
     });
     await navigate({ to: "/routines/$routineId", params: { routineId } });
-  }, [create, draft, navigate, preview.schedule]);
+  }, [create, draft, navigate, scheduled, schedule]);
 
   const saveEdit = useCallback(
     async (saved: RoutineRow) => {
-      const { patch, schedule } = changesOf(saved, draft);
+      const { patch, schedule: savedCron } = changesOf(saved, draft);
       const scheduleChanged =
-        schedule !== toCron(preview.schedule) ||
-        saved.schedule.kind !== preview.schedule.kind;
-      const args = scheduleChanged
-        ? { ...patch, schedule: preview.schedule }
-        : patch;
+        scheduled &&
+        (savedCron !== toCron(preview.schedule) ||
+          saved.schedule.kind !== preview.schedule.kind);
+      const trigger = toTrigger(draft.trigger);
+      const triggerChanged = !sameTrigger(saved.trigger, trigger);
+      const args = {
+        ...patch,
+        ...(scheduleChanged ? { schedule: preview.schedule } : {}),
+        ...(triggerChanged ? { trigger } : {}),
+      };
       if (Object.keys(args).length > 0) {
         await update({ routineId: saved._id, ...args });
         toast.success(`Saved ${draft.name.trim()}`);
       }
       onClose();
     },
-    [draft, onClose, preview.schedule, update]
+    [draft, onClose, scheduled, preview.schedule, update]
   );
 
   const submit = useCallback(async () => {
@@ -601,7 +707,7 @@ export const RoutineSheet = ({
       description={
         editing
           ? "Edit the routine's prompt, schedule and thread settings."
-          : "Create a routine: an agent run on a schedule that opens a thread each time."
+          : "Create a routine: an agent run that opens a thread each time — on a schedule, or when something happens."
       }
       formId={formId}
       onClose={onClose}

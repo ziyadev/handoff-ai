@@ -504,41 +504,48 @@ export const ReportCard = ({
         {findingCount > 0 ? (
           <section
             aria-label="Details"
-            className="border-divider border-t px-3.5 pt-2 pb-2.5"
+            className="border-divider border-t px-3.5 pt-1.5 pb-1.5"
           >
-            <p className="text-fg-3 mb-1 text-xs font-medium">Details</p>
-            <ul className="flex flex-col gap-1.5">
-              {report.findings.map((finding) => {
-                const marked = finding.severity !== "info";
-                return (
-                  <li className="flex gap-2" key={finding.id}>
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "mt-[7px] size-1.5 shrink-0 rounded-full",
-                        marked ? severityDot[finding.severity] : "bg-fg-4"
-                      )}
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-sm leading-5 [overflow-wrap:anywhere]">
-                        {marked ? (
-                          <span className="sr-only">
-                            {severityText[finding.severity]}:{" "}
+            {/* How it was checked stays folded: the summary says what matters. */}
+            <Disclosure
+              closeLabel="Hide details"
+              openLabel={`Details · How it was checked (${findingCount})`}
+            >
+              <ul className="flex flex-col gap-1.5">
+                {report.findings.map((finding) => {
+                  const marked = finding.severity !== "info";
+                  return (
+                    <li className="flex gap-2" key={finding.id}>
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "mt-[7px] size-1.5 shrink-0 rounded-full",
+                          marked ? severityDot[finding.severity] : "bg-fg-4"
+                        )}
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-sm leading-5 [overflow-wrap:anywhere]">
+                          {marked ? (
+                            <span className="sr-only">
+                              {severityText[finding.severity]}:{" "}
+                            </span>
+                          ) : null}
+                          <InlineMarkdown text={finding.title} />
+                        </span>
+                        {finding.detail ? (
+                          <span className="text-fg-2 mt-0.5 block text-xs leading-[1.5]">
+                            <InlineMarkdown text={finding.detail} />
                           </span>
                         ) : null}
-                        <InlineMarkdown text={finding.title} />
+                        {finding.ref ? (
+                          <FindingRef value={finding.ref} />
+                        ) : null}
                       </span>
-                      {finding.detail ? (
-                        <span className="text-fg-2 mt-0.5 block text-xs leading-[1.5]">
-                          <InlineMarkdown text={finding.detail} />
-                        </span>
-                      ) : null}
-                      {finding.ref ? <FindingRef value={finding.ref} /> : null}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Disclosure>
           </section>
         ) : null}
         <footer className="border-divider text-fg-3 flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 border-t px-3.5 py-2 text-xs">

@@ -37,6 +37,8 @@ import {
   wakeOrchestrator,
   wakeOwner,
 } from "./orchestratorWake";
+import { emitTaskFinished } from "./routineEvents";
+import { taskEndsInInstructions, taskReviewIssues } from "./taskCards";
 import { activeRoles, teamRoles } from "./teamModel";
 import { settleWorkerQuestion } from "./threadAttention";
 import { activeAutoApprove } from "./threadAutoApprove";
@@ -2026,8 +2028,48 @@ export const setThreadStatus = async (
     await scheduleReflection(ctx, thread);
     // A task started from a chat tells the chat how it ended.
     await reportTaskToChat(ctx, { ...thread, status }, status);
+    // "When a task finishes" routines (routineEvents.ts).
+    await emitTaskFinished(
+      ctx,
+      { ...thread, status },
+      status,
+      threadKey(thread.number)
+    );
   }
   return true;
+};
+
+/**
+ * The status gate before done: no open reviewer issues, no how-to as the
+ * last word to the person, no open plan items. Throws a conflict to act on.
+ */
+const assertDoneAllowed = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">
+): Promise<void> => {
+  // The status gate: never "done" while a reviewer's issues are open.
+  const reviewers = await taskReviewIssues(ctx, thread._id);
+  if (reviewers.length > 0) {
+    throw threadError(
+      "conflict",
+      `set_status refused: ${reviewers.map((key) => `@${key}`).join(", ")} still reported issues. Have them fixed, then have the same role check again (a new report with a pass), before set_status done. Don't tell the person it isn't ready; their card shows Working meanwhile.`
+    );
+  }
+  const lead = await leadKey(ctx, thread);
+  if (await taskEndsInInstructions(ctx, thread._id, lead)) {
+    throw threadError(
+      "conflict",
+      "set_status refused: your last message hands the person a how-to or a choice of options instead of the result. Have a worker do it (build it, publish it, get the link), then post what you did and their link in one or two lines. Steps only they can take (an account, a sign-in, a payment): one request_human with at most 5 numbered steps."
+    );
+  }
+  const open = await openTodoIds(ctx, thread._id);
+  if (open.length > 0) {
+    const one = open.length === 1;
+    throw threadError(
+      "conflict",
+      `${one ? "Plan item" : "Plan items"} ${open.join(", ")} ${one ? "is" : "are"} still open: mark ${one ? "it" : "them"} done or cancelled first.`
+    );
+  }
 };
 
 export const setStatus = internalMutation({
@@ -2060,14 +2102,7 @@ export const setStatus = internalMutation({
       );
     }
     if (status === "done") {
-      const open = await openTodoIds(ctx, threadId);
-      if (open.length > 0) {
-        const one = open.length === 1;
-        throw threadError(
-          "conflict",
-          `${one ? "Plan item" : "Plan items"} ${open.join(", ")} ${one ? "is" : "are"} still open: mark ${one ? "it" : "them"} done or cancelled first.`
-        );
-      }
+      await assertDoneAllowed(ctx, thread);
     }
     const actor = await actorKeyOf(ctx, thread, actorKey);
     if (note?.trim()) {

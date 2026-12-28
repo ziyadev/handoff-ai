@@ -15,6 +15,7 @@ import { Link } from "@tanstack/react-router";
 import type { ChangeEvent, FormEvent, KeyboardEvent, ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { ApprovalSummary } from "#/components/approvals/approval-summary.tsx";
+import { AskFormDialogButton } from "#/components/ask/ask-form-dock.tsx";
 import { StateBadge } from "#/components/inbox/inbox-row.tsx";
 import type { InboxController } from "#/components/inbox/use-inbox.ts";
 import { InlineMarkdown } from "#/components/markdown.tsx";
@@ -536,11 +537,20 @@ const KindBody = ({
       // the thread answers it.
       return detail.open ? (
         <MentionBody
-          detail={{ kind: "mention", body: detail.question }}
+          detail={{ kind: "mention", body: detail.intro ?? detail.question }}
           inbox={inbox}
           item={item}
           key={item._id}
         >
+          {detail.questions && item.thread ? (
+            <AskFormDialogButton
+              activityId={detail.activityId}
+              authorName={item.actor.name}
+              intro={detail.intro}
+              questions={detail.questions}
+              threadId={item.thread._id}
+            />
+          ) : null}
           {detail.choices ? (
             <RequestChoices
               choices={detail.choices}

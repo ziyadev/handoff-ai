@@ -7,6 +7,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { clientPurpose, describeApproval } from "./approvalPlain";
+import type { AskQuestion } from "./askFormModel";
 import type {
   InboxActor,
   InboxDetail,
@@ -444,10 +445,15 @@ const answerOf = async (
   capability?: string;
   choices?: string[];
   headline?: string;
+  questions?: AskQuestion[];
+  intro?: string;
 }> => {
   const activity = row.activityId
     ? await ctx.db.get("threadActivities", row.activityId)
     : null;
+  if (activity?.type === "message" && activity.ask?.questions) {
+    return { questions: activity.ask.questions, intro: activity.body };
+  }
   if (activity?.type === "message" && activity.ask?.choices) {
     return { choices: activity.ask.choices };
   }
@@ -480,12 +486,15 @@ const detailOf = async (
   }
   if (row.kind === "request") {
     const open = row.resolvedAt === undefined;
-    const { choices } = open ? await answerOf(ctx, row) : {};
+    const { choices, questions, intro } = open ? await answerOf(ctx, row) : {};
     return {
       kind: "request",
       question: row.title,
       open,
       ...(choices ? { choices } : {}),
+      ...(questions ? { questions } : {}),
+      ...(intro ? { intro } : {}),
+      ...(row.activityId ? { activityId: row.activityId } : {}),
     };
   }
   return await activityDetailOf(ctx, row, scope.members);

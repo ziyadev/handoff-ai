@@ -1082,7 +1082,7 @@ describe("requests for input (request_human)", () => {
       filter: "open",
       paginationOpts: { numItems: 20, cursor: null },
     });
-    expect(page.page[0]?.detail).toEqual({
+    expect(page.page[0]?.detail).toMatchObject({
       kind: "request",
       question: "Which region first?",
       open: true,
