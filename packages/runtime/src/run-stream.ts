@@ -265,7 +265,8 @@ const geminiArgs = (input: TurnInput, prompt: string): TurnCommand => {
     ],
     // The work tree is the agent's own clone or the person's folder. Which
     // login it uses comes with the credential (`GOOGLE_GENAI_USE_GCA`, ...).
-    env: { GEMINI_CLI_TRUST_WORKSPACE: "true" },
+    // NO_BROWSER: a dead login never opens a browser window from a run.
+    env: { GEMINI_CLI_TRUST_WORKSPACE: "true", NO_BROWSER: "true" },
     stdin: prompt,
   };
 };
@@ -284,10 +285,19 @@ export const googleContextFiles = (input: {
     ? [
         {
           path: ".gemini/GEMINI.md",
-          content: `# Handoff\n\n${systemPromptFor(input)}\n`,
+          content: `# Handoff\n\n${systemPromptFor(input)}\n\n${GOOGLE_RULES[input.harnessId]}\n`,
         },
       ]
     : [];
+
+/** Never sign in from a run; how (and whether) images are made. */
+const GOOGLE_SIGN_IN_RULE =
+  "You run without a terminal. Never start a Google sign-in, print a sign-in link, or ask anyone for an authorization code: if Google says you aren't signed in, stop and report that Google sign-in is needed (the person reconnects Google in Handoff).";
+
+export const GOOGLE_RULES: Record<"antigravity" | "gemini-cli", string> = {
+  antigravity: `${GOOGLE_SIGN_IN_RULE}\n\nImages: make them with your built-in generate_image tool (Gemini's image model, on the person's Google sign-in). Save each image into your working directory and link it by its absolute path in your final reply, so Handoff shows it.`,
+  "gemini-cli": `${GOOGLE_SIGN_IN_RULE}\n\nImages: you have no image-generation tool here. If the task needs a generated image, say so in your result (an agent on Google Antigravity can make images) instead of trying workarounds.`,
+};
 
 const harnessArgs = (input: TurnInput): TurnCommand => {
   const { cliSessionId, model } = input;

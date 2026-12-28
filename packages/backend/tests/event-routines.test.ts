@@ -37,6 +37,7 @@ import {
 
 const routineEvents = await import("../convex/routineEvents");
 const routineAgentTools = await import("../convex/routineAgentTools");
+const routineWhenModel = await import("../convex/routineWhenModel");
 const routineFiles = await import("../convex/routineFiles");
 
 const NOW = Date.UTC(2026, 11, 28, 12, 0);
@@ -482,24 +483,26 @@ describe("agent-proposed routines", () => {
     const thread = await fakeThread({ createdBy: OWNER, status: "progress" });
     const proposed = await run<{
       routineId: Id<"routines">;
-      description: string;
     }>(routineAgentTools.propose, {
       threadId: thread._id,
       name: "Log receipts",
       prompt: "Log each receipt photo into the sales table.",
-      ...routineAgentTools.fromWhen({
+      when: "When a photo lands in my Receipts folder",
+      whenPreview: "When an image is added to Receipts",
+      ...routineWhenModel.fromWhen({
         kind: "folder",
         folder: "/Users/dana/Receipts",
         file_types: "images",
       }),
     });
-    expect(proposed.description).toBe("When an image is added to Receipts");
     const saved = row("routines", proposed.routineId);
     expect(saved).toMatchObject({
       status: "paused",
       pauseReason: "awaiting_approval",
       ownerUserId: OWNER,
       triggerKind: "folder",
+      when: "When a photo lands in my Receipts folder",
+      whenPreview: "When an image is added to Receipts",
       proposedInThreadId: thread._id,
     });
     const [ask] = rows("inboxItems").filter(
@@ -525,7 +528,9 @@ describe("agent-proposed routines", () => {
       threadId: thread._id,
       routineId: id,
       name: "Inbox digest",
-      ...routineAgentTools.fromWhen({
+      when: "Every day at 8am",
+      whenPreview: "Every day at 8:00",
+      ...routineWhenModel.fromWhen({
         kind: "schedule",
         every: "day",
         hour: 8,
@@ -548,7 +553,9 @@ describe("agent-proposed routines", () => {
           threadId: thread._id,
           name: "x",
           prompt: "y",
-          ...routineAgentTools.fromWhen({ kind: "inbox_message" }),
+          when: "When a message lands in my inbox",
+          whenPreview: "When a message lands in your inbox",
+          ...routineWhenModel.fromWhen({ kind: "inbox_message" }),
         })
       )
     ).toContain("nobody to own");

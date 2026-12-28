@@ -24,6 +24,7 @@ import type { Browser, Page } from "playwright";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import { chromium } from "playwright";
 import { BROWSER_ASK, BROWSER_REPLY } from "./fake-llm.ts";
+import { newWindow } from "./lib/windows.ts";
 
 const STEP_TIMEOUT_MS = 180_000;
 const WINDOW = { width: 1280, height: 820 };
@@ -73,7 +74,7 @@ const servePage = async () => {
 };
 
 const darkWindow = async (check: BrowserCheck): Promise<Page> => {
-  const page = await check.browser.newPage({
+  const page = await newWindow(check.browser, {
     viewport: WINDOW,
     deviceScaleFactor: 2,
     colorScheme: "dark",

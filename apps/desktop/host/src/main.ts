@@ -28,6 +28,7 @@ import {
   WEB_URL,
 } from "./config.ts";
 import {
+  fillRoutineWhenWords,
   moveMemoryIntoFiles,
   pushFunctions,
   runFunction,
@@ -200,6 +201,8 @@ const hostRoutes =
 
 const start = async (): Promise<void> => {
   const paths = resolvePaths();
+  // Routine checks find their runner here (watcher-sandbox.ts).
+  process.env.HANDOFF_RESOURCES_DIR ??= paths.resourcesDir;
   mkdirSync(paths.dataDir, { recursive: true });
   const logFile = openLog(paths.dataDir);
   routeConsoleToLog();
@@ -279,6 +282,10 @@ const start = async (): Promise<void> => {
         `moving memory into agent files failed: ${errorMessage(error)}`
       )
     );
+
+  fillRoutineWhenWords(backend.adminKey).catch((error: unknown) =>
+    log("host", `routine words migration failed: ${errorMessage(error)}`)
+  );
 
   status("Starting the agent runtime");
   runtime = await startLocalRuntime({

@@ -23,6 +23,7 @@ import {
   detectGemini,
   installerCommand,
   parseCodexAuth,
+  runLikeEnv,
   saveCodexTokens,
 } from "../src/local/host-logins.ts";
 import { startRuntime } from "../src/local/index.ts";
@@ -449,31 +450,132 @@ describe("Google logins", () => {
     return path;
   };
 
-  test("Antigravity: `agy login --status`, the keyring reachable from the run", async () => {
+  /**
+   * A fake `agy login --status` that behaves like the real one: signed in
+   * when its home has the keyring slot marker (or a token file), whatever
+   * home that is.
+   */
+  const agyStatus =
+    (calls: { args: string[]; home: string }[] = []): RunHostCommand =>
+    (_program, args, options) => {
+      const home = options.env.HOME ?? "";
+      calls.push({ args, home });
+      const marker = join(home, ".gemini", "antigravity-unified-session");
+      const tokenFile = join(
+        home,
+        ".gemini",
+        "antigravity-cli",
+        "antigravity-oauth-token-unified"
+      );
+      const signedIn = existsSync(marker) || existsSync(tokenFile);
+      return Promise.resolve({
+        code: signedIn ? 0 : 1,
+        stdout: signedIn ? "Signed in" : "authentication required",
+      });
+    };
+
+  const signInAgy = (home: string): void => {
+    mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
+    writeFileSync(join(home, ".gemini", "antigravity-unified-session"), "");
+    writeFileSync(
+      join(home, ".gemini", "antigravity-cli", "installation_id"),
+      "4f3c2b1a"
+    );
+    writeJson(join(home, ".gemini", "google_accounts.json"), {
+      active: "poster@example.com",
+    });
+  };
+
+  test("Antigravity: runs get the sign-in marker and token files `agy` reads from its home", async () => {
     const home = tempHome();
     const agy = installAgy(home);
-    const calls: string[][] = [];
-    const run: RunHostCommand = (program, args) => {
-      calls.push([program, ...args]);
-      return Promise.resolve({ code: 0, stdout: "Signed in" });
-    };
+    signInAgy(home);
+    const calls: { args: string[]; home: string }[] = [];
+    const run = agyStatus(calls);
     expect(
       await detectAntigravity({ home, env: {}, run, platform: "linux" })
-    ).toEqual({});
-    expect(calls).toEqual([[agy, "login", "--status"]]);
+    ).toEqual({ account: { email: "poster@example.com" } });
+    // The user's own check, then the same check from a run-like home.
+    expect(calls.map((call) => call.args)).toEqual([
+      ["login", "--status"],
+      ["login", "--status"],
+    ]);
+    expect(calls[0]?.home).toBe(home);
+    expect(calls[1]?.home).not.toBe(home);
+    expect(existsSync(calls[1]?.home ?? home)).toBe(false); // cleaned up
     const logins = createHostLogins({
       home,
-      env: { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/bus", PATH: "/bin" },
+      env: {
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/bus",
+        AGY_ADC_AUTH: "true",
+        ANTHROPIC_API_KEY: "never-passed",
+        PATH: "/bin",
+      },
       platform: "linux",
       run,
     });
     expect((await logins.status("antigravity")).connected).toBe(true);
-    expect(await logins.runCredential("antigravity")).toEqual({
-      token: "",
-      env: { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/bus" },
+    const credential = await logins.runCredential("antigravity");
+    expect(credential.token).toBe("");
+    expect(credential.env).toEqual({
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/bus",
+      AGY_ADC_AUTH: "true",
     });
-    const signedOut = createHostLogins({
+    expect(credential.files).toEqual([
+      { path: ".gemini/antigravity-unified-session", content: "" },
+      { path: ".gemini/antigravity-cli/installation_id", content: "4f3c2b1a" },
+      {
+        path: ".gemini/google_accounts.json",
+        content: JSON.stringify({ active: "poster@example.com" }),
+      },
+    ]);
+    expect(agy).toContain(".local");
+  });
+
+  test("Antigravity: signed in for the terminal but not where runs look is NOT connected", async () => {
+    const home = tempHome();
+    installAgy(home);
+    // The user's own home answers signed in (a keyring entry), but nothing
+    // in it tells a run's home which slot to read.
+    const run: RunHostCommand = (_program, _args, options) =>
+      Promise.resolve({ code: options.env.HOME === home ? 0 : 1, stdout: "" });
+    const logins = createHostLogins({
       home,
+      env: { PATH: "" },
+      platform: "linux",
+      run,
+    });
+    expect(await logins.status("antigravity")).toEqual({ connected: false });
+    await expect(logins.runCredential("antigravity")).rejects.toThrow(
+      "Google sign-in needed"
+    );
+    const state = await logins.googleCli.state?.("antigravity");
+    expect(state?.signedIn).toBe(false);
+    expect(state?.problem).toContain("agents can't use this sign-in");
+    expect((await logins.googleCli.verify?.("antigravity"))?.ok).toBe(false);
+  });
+
+  test("Antigravity: no keyring (WSL, SSH): the token file goes to the run too", async () => {
+    const home = tempHome();
+    installAgy(home);
+    const dir = join(home, ".gemini", "antigravity-cli");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "antigravity-oauth-token-unified"), '{"t":1}');
+    writeFileSync(join(dir, "antigravity-oauth-token-unified-session"), "");
+    const logins = createHostLogins({
+      home,
+      env: { PATH: "", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
+      platform: "linux",
+      run: agyStatus(),
+    });
+    const credential = await logins.runCredential("antigravity");
+    expect(credential.env).toEqual({ AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" });
+    expect(credential.files?.map((file) => file.path)).toEqual([
+      ".gemini/antigravity-cli/antigravity-oauth-token-unified",
+      ".gemini/antigravity-cli/antigravity-oauth-token-unified-session",
+    ]);
+    const signedOut = createHostLogins({
+      home: tempHome(),
       env: {},
       platform: "linux",
       run: () =>
@@ -481,6 +583,122 @@ describe("Google logins", () => {
     });
     expect(await signedOut.status("antigravity")).toEqual({ connected: false });
     expect(await signedOut.googleCli.signedIn("antigravity")).toBe(false);
+  });
+
+  test("run-like env: a run's own home on Windows, macOS and Linux; no user credentials", () => {
+    const windows = runLikeEnv(
+      {
+        env: {
+          APPDATA: "C:\\Users\\ana\\AppData\\Roaming",
+          LOCALAPPDATA: "C:\\Users\\ana\\AppData\\Local",
+          SystemRoot: "C:\\Windows",
+          USERPROFILE: "C:\\Users\\ana",
+          HOME: "C:\\Users\\ana",
+          GEMINI_API_KEY: "AIza-user-key",
+        },
+        path: "C:\\Users\\ana\\AppData\\Local\\agy\\bin",
+      },
+      "D:\\handoff\\run\\home",
+      { DBUS_SESSION_BUS_ADDRESS: "x" }
+    );
+    // Go's os.UserHomeDir reads USERPROFILE on Windows: both point at the run.
+    expect(windows.USERPROFILE).toBe("D:\\handoff\\run\\home");
+    expect(windows.HOME).toBe("D:\\handoff\\run\\home");
+    // The Credential Manager doesn't depend on these, but programs break without them.
+    expect(windows.APPDATA).toBe("C:\\Users\\ana\\AppData\\Roaming");
+    expect(windows.LOCALAPPDATA).toBe("C:\\Users\\ana\\AppData\\Local");
+    expect(windows.SystemRoot).toBe("C:\\Windows");
+    expect(windows.GEMINI_API_KEY).toBeUndefined();
+    expect(windows.DBUS_SESSION_BUS_ADDRESS).toBe("x");
+    for (const userHome of ["/Users/ana", "/home/ana"]) {
+      const env = runLikeEnv(
+        { env: { HOME: userHome, LANG: "en_US.UTF-8" }, path: "/usr/bin" },
+        "/tmp/run-home",
+        {}
+      );
+      expect(env.HOME).toBe("/tmp/run-home");
+      expect(env.LANG).toBe("en_US.UTF-8");
+      expect(env.PATH).toBe("/usr/bin");
+    }
+  });
+
+  /** A real `agy` script: `login --status` from the run's marker, then a turn. */
+  const scriptAgy = (home: string, turn: string): void => {
+    const path = join(home, ".local", "bin", "agy");
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(
+      path,
+      `#!/bin/sh\nif [ "$1" = "login" ]; then test -e "$HOME/.gemini/antigravity-unified-session"; exit $?; fi\ncat >/dev/null\n${turn}\n`
+    );
+    chmodSync(path, 0o755);
+  };
+
+  test("Antigravity: Check makes one real request as a run would, and only a reply is verified", async () => {
+    const home = tempHome();
+    signInAgy(home);
+    scriptAgy(
+      home,
+      `echo '{"event":"result","result":{"status":"SUCCESS","response":"OK"}}'`
+    );
+    const logins = createHostLogins({
+      home,
+      env: { PATH: "/usr/bin:/bin" },
+      platform: "linux",
+      run: agyStatus(),
+    });
+    expect(await logins.googleCli.verify?.("antigravity")).toEqual({
+      ok: true,
+      message: "Connected · verified",
+    });
+  });
+
+  test("Antigravity: a CLI that starts its own sign-in is stopped at once, never waited on", async () => {
+    const home = tempHome();
+    signInAgy(home);
+    scriptAgy(
+      home,
+      "echo 'Open this URL in your browser to sign in: https://accounts.google.com/o/oauth2/auth?client_id=x' >&2\nsleep 60"
+    );
+    const logins = createHostLogins({
+      home,
+      env: { PATH: "/usr/bin:/bin" },
+      platform: "linux",
+      run: agyStatus(),
+    });
+    const started = Date.now();
+    const check = await logins.googleCli.verify?.("antigravity");
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(check?.ok).toBe(false);
+    expect(check?.message).toContain("asked for a new Google sign-in");
+  });
+
+  test("Antigravity: a run that found the sign-in expired makes it 'reconnect' until signed in again", async () => {
+    const home = tempHome();
+    signInAgy(home);
+    scriptAgy(
+      home,
+      `echo '{"event":"result","result":{"status":"SUCCESS","response":"OK"}}'`
+    );
+    const logins = createHostLogins({
+      home,
+      env: { PATH: "/usr/bin:/bin" },
+      platform: "linux",
+      run: agyStatus(),
+    });
+    expect((await logins.status("antigravity")).connected).toBe(true);
+    logins.markRejected?.("antigravity");
+    // One reconnect, not a loop: new runs fail fast without starting agy.
+    expect(await logins.status("antigravity")).toEqual({ connected: false });
+    await expect(logins.runCredential("antigravity")).rejects.toThrow(
+      "Google sign-in needed"
+    );
+    const state = await logins.googleCli.state?.("antigravity");
+    expect(state?.signedIn).toBe(false);
+    expect(state?.problem).toContain("Sign in again");
+    // Codex and the others are never affected.
+    logins.markRejected?.("codex");
+    expect((await logins.googleCli.verify?.("antigravity"))?.ok).toBe(true);
+    expect((await logins.status("antigravity")).connected).toBe(true);
   });
 
   test("Antigravity: not installed means not signed in, and nothing runs", async () => {

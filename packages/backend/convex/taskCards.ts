@@ -18,7 +18,13 @@ import {
 } from "./taskCardModel";
 import { threadReader } from "./threadAccess";
 import { threadAgents } from "./threadCore";
-import { isChatThread, isLeadAgent, openAsks, threadKey } from "./threadModel";
+import {
+  blockedSignIn,
+  isChatThread,
+  isLeadAgent,
+  openAsks,
+  threadKey,
+} from "./threadModel";
 import { isMostlyInstructions } from "./userSummary";
 
 // The Home chat's task cards (taskCardModel.ts): what each task a chat
@@ -237,6 +243,7 @@ export const loadTaskCard = async (
       teamsMadeBy(ctx, task),
     ]);
   const [ask] = await openAsks(ctx, task._id);
+  const signIn = await blockedSignIn(ctx, task._id);
   const approval = approvals.find(
     (row) => row.type === "approval" && row.state === "pending"
   );
@@ -247,6 +254,7 @@ export const loadTaskCard = async (
     attention: task.attention,
     todos: todos.map((todo) => ({ title: todo.title, status: todo.status })),
     ask: ask ? { question: ask.body } : null,
+    signIn,
     approval:
       approval?.type === "approval" ? { question: approval.question } : null,
     files: presentedFiles([...messages, ...updates, ...reports]),

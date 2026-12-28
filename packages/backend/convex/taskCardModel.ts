@@ -101,6 +101,8 @@ export interface TaskCardInput {
   members: readonly CardMember[];
   /** Report cards, any order (the gate reads the latest per author). */
   reports: readonly GateReport[];
+  /** The newest run is blocked on a sign-in: its error line (threadModel.blockedSignIn). */
+  signIn?: string | null;
   status: TaskStatus;
   teams: readonly CardTeam[];
   title: string;
@@ -178,7 +180,8 @@ const cardStatus = (input: TaskCardInput, openReview: string[]): CardStatus => {
     return "needs-you";
   }
   const waiting =
-    Boolean(input.ask || input.approval) || input.attention === "needs-you";
+    Boolean(input.ask || input.approval || input.signIn) ||
+    input.attention === "needs-you";
   if (isOpenTask(input.status) && waiting) {
     return "needs-you";
   }
@@ -216,6 +219,24 @@ interface Next {
   next: string;
 }
 
+/**
+ * A blocked sign-in (the run's typed auth failure) or an ask about one: the
+ * same single Reconnect button.
+ */
+const signInNext = (input: TaskCardInput): Next | null => {
+  const text = input.signIn ?? input.ask?.question;
+  const fix: InfraFix | undefined = classifyInfraIssue(text)?.fix;
+  if (!fix) {
+    return null;
+  }
+  const what = fix.label.replace("Reconnect", "").trim() || "your account";
+  return {
+    next: `Your ${what} sign-in needs a refresh. Reconnect it and the work goes on.`,
+    line: `needs you to reconnect ${what}`,
+    action: { kind: "fix", label: fix.label, href: fix.href },
+  };
+};
+
 const needsYouNext = (input: TaskCardInput): Next => {
   if (input.status === "failed") {
     return {
@@ -224,18 +245,11 @@ const needsYouNext = (input: TaskCardInput): Next => {
       action: { kind: "open-task", label: "Open" },
     };
   }
+  const reconnect = signInNext(input);
+  if (reconnect) {
+    return reconnect;
+  }
   if (input.ask) {
-    const fix: InfraFix | undefined = classifyInfraIssue(
-      input.ask.question
-    )?.fix;
-    if (fix) {
-      const what = fix.label.replace("Reconnect", "").trim() || "your account";
-      return {
-        next: `Your ${what} sign-in needs a refresh. Reconnect it and the work goes on.`,
-        line: `needs you to reconnect ${what}`,
-        action: { kind: "fix", label: fix.label, href: fix.href },
-      };
-    }
     const steps = yourSteps(input.ask.question);
     if (steps.length > 0) {
       const intro = plainText(

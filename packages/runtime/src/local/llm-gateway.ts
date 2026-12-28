@@ -771,6 +771,7 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
           ? {}
           : { appInstalled: state.appInstalled }),
         ...(state.account ? { account: state.account } : {}),
+        ...(state.problem ? { problem: state.problem } : {}),
       },
     };
   };
@@ -1032,6 +1033,18 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     return Response.json({ status: "done", provider: providerId });
   };
 
+  /** A Google CLI: one real request exactly as an agent run makes it. */
+  const verify = async (request: Request): Promise<Response> => {
+    const body = await readBody(request);
+    const providerId = typeof body?.provider === "string" ? body.provider : "";
+    const cli = GOOGLE_CLIS[providerId];
+    const check = opts.googleCli?.verify;
+    if (!(cli && check)) {
+      return errorJson(HTTP_BAD_REQUEST, `Can't verify "${providerId}" here`);
+    }
+    return Response.json(await check(cli));
+  };
+
   const route = (request: Request, path: string): Promise<Response> => {
     const { method } = request;
     if (path === "/llm/v1/chat/completions" && method === "POST") {
@@ -1048,6 +1061,9 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     }
     if (path === "/llm/auth/logout" && method === "POST") {
       return logout(request);
+    }
+    if (path === "/llm/auth/verify" && method === "POST") {
+      return verify(request);
     }
     const loginMatch = LOGIN_PATH.exec(path)?.groups;
     if (loginMatch?.id) {

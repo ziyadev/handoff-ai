@@ -18,6 +18,7 @@ import {
   StopCircleIcon,
   Undo03Icon,
   UserAdd01Icon,
+  UserGroupIcon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { ReactNode } from "react";
@@ -48,6 +49,7 @@ import {
   QuietLine,
   runText,
 } from "#/components/thread/quiet-row.tsx";
+import { TeamCreatedCard } from "#/components/thread/team-created-card.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import {
   briefSummary,
@@ -114,6 +116,7 @@ const eventIcon: Record<EventKind, AppIcon> = {
   "plan-finished": CheckmarkCircle02Icon,
   stopped: StopCircleIcon,
   "self-update": BrainIcon,
+  "team-created": UserGroupIcon,
 };
 
 /**
@@ -602,6 +605,13 @@ const TimelineItem = memo(
       case "event":
         if (planCard) {
           return <div className="py-2.5">{planCard}</div>;
+        }
+        if (item.team) {
+          return (
+            <div className="py-2.5">
+              <TeamCreatedCard team={item.team} />
+            </div>
+          );
         }
         return (
           <>

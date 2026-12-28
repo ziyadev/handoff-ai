@@ -34,7 +34,9 @@
  * it. Last, "Generate" in the agent's avatar picker draws an avatar with the
  * model and the agent keeps it, then About & updates, Appearance and the quick prompt.
  * Early on, a person talks to an agent's session while it works
- * (session-queue.ts): queued messages go in at its turn's end.
+ * (session-queue.ts): queued messages go in at its turn's end. The sidebar
+ * shows the app version and "Update ready", and Restart to update waits for
+ * a working agent (update-ui.ts).
  *
  * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
  */
@@ -54,6 +56,7 @@ import type { Page } from "playwright";
 import { chromium } from "playwright";
 import { RUNTIME_URL } from "../host/src/config.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
+import { runApprovalChecks } from "./approvals-ui.ts";
 import { runAskFormChecks } from "./ask-forms.ts";
 import { runBrowserChecks } from "./browser-use.ts";
 import {
@@ -100,6 +103,7 @@ import {
   makePlainFolder,
 } from "./lib/fake-computer.ts";
 import { adminKeyOf, startHost, WEB } from "./lib/host.ts";
+import { rememberSignIn } from "./lib/windows.ts";
 import { expectPresentedFiles } from "./presented-files.ts";
 import {
   expectChatStrip,
@@ -110,6 +114,7 @@ import {
 import { runSelfUpdateChecks } from "./self-update.ts";
 import { runSessionQueueChecks } from "./session-queue.ts";
 import { expectTeamHub } from "./team-hub-ui.ts";
+import { runUpdateUiChecks } from "./update-ui.ts";
 import {
   expectWheelScrolls,
   expectWheelUpWhileFollowing,
@@ -574,6 +579,8 @@ try {
   await page.waitForURL((url) => !url.pathname.includes("sign-in"), {
     timeout: STEP_TIMEOUT_MS,
   });
+  // The later windows share this session, like the desktop shell's.
+  await rememberSignIn(page);
 
   step("Home is a chat with Handoff");
   await page.goto(`${WEB}/dashboard`);
@@ -709,6 +716,18 @@ try {
     step,
   });
 
+  await runUpdateUiChecks({
+    bin,
+    browser,
+    newThread: async (text) => {
+      await newThread(text);
+      return page.url();
+    },
+    openUrl,
+    out: OUT,
+    step,
+  });
+
   await runSelfUpdateChecks({
     adminKey,
     browser,
@@ -733,6 +752,15 @@ try {
     openUrl,
     out: OUT,
     role: ROLE,
+    step,
+    web: WEB,
+  });
+
+  await runApprovalChecks({
+    adminKey,
+    browser,
+    openUrl,
+    out: OUT,
     step,
     web: WEB,
   });

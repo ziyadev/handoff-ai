@@ -32,10 +32,12 @@ import {
   threadAgents,
 } from "./threadCore";
 import {
+  blockedSignIn,
   checkOrchestratorMessage,
   cleanChoices,
   clipLine,
   openAsks,
+  SIGN_IN_ASK_REFUSED,
   sameQuestion,
   settleAsks,
 } from "./threadModel";
@@ -284,6 +286,13 @@ export const requestHuman = internalMutation({
     const refused = refuseQuestion(text);
     if (refused) {
       return { ok: false as const, error: refused };
+    }
+    // A blocked sign-in already shows its one Reconnect button.
+    if (
+      classifyInfraIssue(text)?.kind === "sign-in" &&
+      (await blockedSignIn(ctx, thread._id))
+    ) {
+      return { ok: false as const, error: SIGN_IN_ASK_REFUSED };
     }
     const form = parseForm(rawQuestions);
     if ("error" in form) {

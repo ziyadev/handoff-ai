@@ -5,13 +5,14 @@ import {
   RefreshIcon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
+import { ApprovalSummary } from "#/components/approvals/approval-summary.tsx";
 import { InlineMarkdown } from "#/components/markdown.tsx";
 import { ApprovalActions } from "#/components/thread/approval-actions.tsx";
-import { ChangeDiff } from "#/components/thread/timeline-cards.tsx";
 import { Collapse } from "#/components/ui/collapse.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { plainApproval } from "#/lib/approval-summary.ts";
 import type { ApprovalActivity, Participant } from "#/lib/thread-types.ts";
 
 interface Outcome {
@@ -69,10 +70,20 @@ export const ApprovalCard = ({
   const detailId = useId();
   const outcome = outcomeOf(approval, resolver);
   const waiting = outcome === null;
+  const plain = useMemo(
+    () =>
+      plainApproval(
+        approval.source ?? {
+          question: approval.question,
+          detail: approval.detail,
+        }
+      ),
+    [approval.source, approval.question, approval.detail]
+  );
 
   return (
     <section
-      aria-label={approval.question}
+      aria-label={plain.headline}
       className={cn(
         "overflow-hidden rounded-xl border transition-[background-color,border-color] duration-200",
         waiting
@@ -98,7 +109,7 @@ export const ApprovalCard = ({
               {outcome.text}
             </span>
             <span className="text-fg-3 min-w-0 flex-1 truncate">
-              <InlineMarkdown text={approval.question} />
+              <InlineMarkdown text={plain.headline} />
             </span>
             <Icon
               aria-hidden="true"
@@ -114,23 +125,11 @@ export const ApprovalCard = ({
       <Collapse id={detailId} open={waiting || reopened}>
         <div className={cn("px-3.5 pb-3", waiting ? "pt-3" : "pt-1.5")}>
           {waiting ? (
-            <p className="text-fg-3 text-2xs mb-1 font-semibold tracking-[0.06em] uppercase">
-              Approval needed
-              {approval.purpose ? (
-                <span className="font-normal tracking-normal normal-case">
-                  {" "}
-                  · {approval.purpose}
-                </span>
-              ) : null}
+            <p className="text-fg-3 text-2xs mb-1.5 font-semibold tracking-[0.06em] uppercase">
+              {author?.name ?? "The agent"} asks for your OK
             </p>
           ) : null}
-          <h3 className="text-base font-semibold">
-            <InlineMarkdown text={approval.question} />
-          </h3>
-          <p className="text-fg-2 mt-0.5 text-sm leading-[1.55]">
-            <InlineMarkdown text={approval.detail} />
-          </p>
-          {approval.change ? <ChangeDiff change={approval.change} /> : null}
+          <ApprovalSummary authorName={author?.name} plain={plain} />
         </div>
       </Collapse>
       <Collapse open={waiting}>
@@ -139,11 +138,10 @@ export const ApprovalCard = ({
             approvalId={approval.id}
             canAlways={approval.canAlways}
             change={approval.change}
-            note={
-              <span className="text-fg-3 text-xs">
-                {author?.name ?? "The agent"} is waiting on you
-              </span>
-            }
+            destructive={plain.destructive}
+            edit={plain.edit}
+            no={plain.no}
+            yes={plain.yes}
           />
         </div>
       </Collapse>

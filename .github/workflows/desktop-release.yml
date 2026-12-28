@@ -225,7 +225,7 @@ jobs:
               for f in "$bundle"/macos/*.app.tar.gz; do updater "$f" Handoff-macOS-x64.app.tar.gz; done ;;
             x86_64-pc-windows-msvc)
               for f in "$bundle"/nsis/*.exe; do cp "$f" "$out/Handoff-Windows-x64-setup.exe"; updater "$f" Handoff-Windows-x64-setup.exe; done
-              cp "$bundle"/msi/*.msi "$out/Handoff-Windows-x64.msi" ;;
+              for f in "$bundle"/msi/*.msi; do cp "$f" "$out/Handoff-Windows-x64.msi"; updater "$f" Handoff-Windows-x64.msi; done ;;
             x86_64-unknown-linux-gnu)
               for f in "$bundle"/appimage/*.AppImage; do cp "$f" "$out/Handoff-Linux-x64.AppImage"; updater "$f" Handoff-Linux-x64.AppImage; done
               cp "$bundle"/deb/*.deb "$out/Handoff-Linux-x64.deb" ;;
@@ -256,12 +256,39 @@ jobs:
     if: ${{ !cancelled() && needs.version.result == 'success' && needs.version.outputs.release == 'true' }}
     runs-on: ubuntu-latest
     steps:
+      # apps/desktop/scripts/release-notes.ts (no dependencies to install).
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: apps/desktop/scripts
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           set -euo pipefail
+          # "What's new" in the app (latest.json notes): 1-3 plain lines from
+          # the PR titles merged since the previous desktop release.
+          previous=$(
+            {
+              gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+                --jq '.[] | select(.draft | not) | .tag_name | select(startswith("desktop-v"))'
+              echo "$TAG"
+            } | sort -uV | grep -B1 -x "$TAG" | grep -vx "$TAG" || true
+          )
+          if [ -n "$previous" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/compare/$previous...$GITHUB_SHA" \
+              --jq '[.commits[].commit.message]' > messages.json || echo '[]' > messages.json
+          else
+            gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" \
+              --jq '[.commit.message]' > messages.json || echo '[]' > messages.json
+          fi
+          notes=$(bun apps/desktop/scripts/release-notes.ts < messages.json)
+          echo "$notes"
           # latest.json for the in-app updater (apps/desktop/src-tauri/src/updater.rs),
           # from the .sig files the build jobs uploaded under fixed names.
           mkdir sigs
@@ -275,12 +302,17 @@ jobs:
           }
           add darwin-aarch64 Handoff-macOS-arm64.app.tar.gz
           add darwin-x86_64 Handoff-macOS-x64.app.tar.gz
+          # An MSI install updates from the .msi, a setup.exe install from the
+          # setup.exe (the updater looks for "<os>-<arch>-<installer>" first);
+          # plain windows-x86_64 is for versions from before that.
           add windows-x86_64 Handoff-Windows-x64-setup.exe
+          add windows-x86_64-nsis Handoff-Windows-x64-setup.exe
+          add windows-x86_64-msi Handoff-Windows-x64.msi
           add linux-x86_64 Handoff-Linux-x64.AppImage
           if [ "$platforms" != '{}' ]; then
             jq -n --arg version "${TAG#desktop-v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              --argjson platforms "$platforms" \
-              '{version: $version, notes: "See the release on GitHub.", pub_date: $date, platforms: $platforms}' > latest.json
+              --arg notes "$notes" --argjson platforms "$platforms" \
+              '{version: $version, notes: $notes, pub_date: $date, platforms: $platforms}' > latest.json
             cat latest.json
             gh release upload "$TAG" latest.json --clobber --repo "$GITHUB_REPOSITORY"
           fi
@@ -297,4 +329,5 @@ jobs:
           if [ "$newest" = "$TAG" ]; then
             latest=true
           fi
-          gh release edit "$TAG" --draft=false --latest="$latest" --repo "$GITHUB_REPOSITORY"
+          printf 'What'"'"'s new:\n\n%s\n\nDownload the installer for your computer, open it and follow the steps. Already installed? Handoff updates itself.\n' "$notes" > body.md
+          gh release edit "$TAG" --draft=false --latest="$latest" --notes-file body.md --repo "$GITHUB_REPOSITORY"

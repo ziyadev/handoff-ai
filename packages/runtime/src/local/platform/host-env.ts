@@ -7,7 +7,8 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, posix, win32 } from "node:path";
 
-const PASSTHROUGH = [
+/** The user's variables every host process keeps (no credentials). */
+export const PASSTHROUGH = [
   "LANG",
   "LC_ALL",
   "LC_CTYPE",

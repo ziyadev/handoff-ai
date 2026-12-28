@@ -1,9 +1,12 @@
 /**
- * Settings > About & updates in the desktop app: the installed version and the
- * app update, driven by the Tauri commands in apps/desktop/src-tauri/src/
- * updater.rs. The background check (shortly after launch, then every few
- * hours), the tray menu and this page share one state in the app, so the page
- * polls `update_status` (a background download shows its progress here too).
+ * App updates in the desktop app, driven by the Tauri commands in
+ * apps/desktop/src-tauri/src/updater.rs. The app checks on its own (a few
+ * seconds after launch, every 10 minutes, and when the window comes back
+ * after a while) and downloads a newer version in the background; this
+ * module polls `update_status` for the sidebar (version, "Update ready"
+ * card) and Settings > About & updates, and holds the pure rules they use:
+ * what to show, when a restart is safe, and when an idle app may restart on
+ * its own.
  */
 import { useSyncExternalStore } from "react";
 
@@ -13,50 +16,107 @@ export type UpdateStatus =
   | { state: "checking" }
   | { state: "upToDate" }
   | {
-      date: string | null;
-      notes: string | null;
-      state: "available";
-      version: string;
-    }
-  | {
       downloaded: number;
       state: "downloading";
       total: number | null;
       version: string;
     }
   | { notes: string | null; state: "ready"; version: string }
-  | { message: string; state: "error" };
+  | { message: string; state: "error" }
+  /** Installed from a Linux package: new versions come from the website. */
+  | { state: "unsupported" };
+
+/** The newest release the server announced (its notes are "What's new"). */
+export interface Release {
+  notes: string | null;
+  version: string;
+}
 
 export interface UpdateReply {
+  /** Last check that reached the server (unix ms). */
+  checkedAt?: number | null;
   currentVersion: string;
+  latest?: Release | null;
+  /** After failed checks: when the next one runs (unix ms). */
+  retryAt?: number | null;
   status: UpdateStatus;
 }
 
-/** What the page shows: one line, the buttons it offers and the progress. */
-export interface UpdateView {
-  busy: boolean;
-  canCheck: boolean;
-  canDownload: boolean;
-  canRestart: boolean;
-  /** The new version's release notes, when one is found. */
-  notes: string | null;
-  /** 0 to 100 while downloading or ready; `null` otherwise. */
-  percent: number | null;
-  summary: string;
-  tone: "neutral" | "success" | "attention" | "error";
-}
+// ---- versions and release notes -------------------------------------------
 
-const KIB = 1024;
-const MIB = KIB * KIB;
-const PERCENT = 100;
+const VERSION_PARTS =
+  /^v?(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:-(?<pre>[\w.]+))?/u;
 
-/** Bytes as "512 KB" / "12.3 MB". */
-export const formatBytes = (bytes: number): string => {
-  if (bytes >= MIB) {
-    return `${(bytes / MIB).toFixed(1)} MB`;
+const parseVersion = (version: string) => {
+  const match = VERSION_PARTS.exec(version.trim());
+  if (!match) {
+    return null;
   }
-  return `${Math.max(0, Math.round(bytes / KIB))} KB`;
+  const { major, minor, patch, pre } = match.groups ?? {};
+  return {
+    numbers: [Number(major), Number(minor), Number(patch)],
+    pre: pre ?? null,
+  };
 };
+
+/**
+ * Compares two versions as numbers ("0.1.100" is after "0.1.99"): negative
+ * when `a` is older, positive when newer, 0 when equal or unreadable. A
+ * prerelease comes before its release.
+ */
+export const compareVersions = (a: string, b: string): number => {
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  if (!(left && right)) {
+    return 0;
+  }
+  for (const [index, part] of left.numbers.entries()) {
+    const other = right.numbers[index] ?? 0;
+    if (part !== other) {
+      return part - other;
+    }
+  }
+  if (left.pre === right.pre) {
+    return 0;
+  }
+  if (left.pre === null) {
+    return 1;
+  }
+  if (right.pre === null) {
+    return -1;
+  }
+  return left.pre < right.pre ? -1 : 1;
+};
+
+/** Notes that say nothing (older releases' placeholder). */
+const EMPTY_NOTES = /^see the release on github\.?$/iu;
+const BULLET = /^\s*(?:[-*•]|\d+[.)])\s+/u;
+const MAX_BULLETS = 3;
+
+/**
+ * Up to 3 plain lines from a release's notes ("- Faster chat" lines, or
+ * plain lines), for the card and "What's new".
+ */
+export const releaseBullets = (
+  notes: string | null | undefined,
+  max = MAX_BULLETS
+): string[] => {
+  const text = notes?.trim() ?? "";
+  if (text === "" || EMPTY_NOTES.test(text)) {
+    return [];
+  }
+  return text
+    .split("\n")
+    .map((line) => line.replace(BULLET, "").trim())
+    .filter((line) => line !== "" && !line.startsWith("#"))
+    .slice(0, max);
+};
+
+// ---- what the sidebar and the page show -----------------------------------
+
+const PERCENT = 100;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
 
 const downloadPercent = (downloaded: number, total: number | null) => {
   if (!total || total <= 0) {
@@ -65,80 +125,279 @@ const downloadPercent = (downloaded: number, total: number | null) => {
   return Math.min(PERCENT, Math.floor((downloaded / total) * PERCENT));
 };
 
-const downloadSummary = (
-  version: string,
-  downloaded: number,
-  total: number | null
-) => {
-  const percent = downloadPercent(downloaded, total);
-  if (percent === null || total === null) {
-    return `Downloading ${version}… ${formatBytes(downloaded)}`;
+/** "just now", "2 min ago", "3 h ago". */
+export const agoLabel = (at: number, now: number): string => {
+  const delta = Math.max(0, now - at);
+  if (delta < MINUTE_MS) {
+    return "just now";
   }
-  return `Downloading ${version}… ${percent}% (${formatBytes(downloaded)} of ${formatBytes(total)})`;
+  if (delta < HOUR_MS) {
+    return `${Math.floor(delta / MINUTE_MS)} min ago`;
+  }
+  return `${Math.floor(delta / HOUR_MS)} h ago`;
 };
 
-const IDLE: UpdateView = {
-  busy: false,
-  canCheck: true,
-  canDownload: false,
-  canRestart: false,
-  notes: null,
-  percent: null,
-  summary: "Handoff checks for updates shortly after it starts.",
-  tone: "neutral",
+/** "in 4 min", "in a moment". */
+const inLabel = (at: number, now: number): string => {
+  const minutes = Math.ceil((at - now) / MINUTE_MS);
+  return minutes <= 0 ? "in a moment" : `in ${minutes} min`;
 };
 
-/** The page's view of an update state. */
-export const describeUpdate = (status: UpdateStatus): UpdateView => {
+/** What the sidebar shows above the user row. */
+export type SidebarUpdate =
+  | { kind: "none" }
+  | { kind: "downloading"; percent: number | null; version: string }
+  | { kind: "ready"; note: string | null; notes: string[]; version: string };
+
+export const sidebarUpdate = (reply: UpdateReply | null): SidebarUpdate => {
+  const status = reply?.status;
+  if (status?.state === "downloading") {
+    return {
+      kind: "downloading",
+      percent: downloadPercent(status.downloaded, status.total),
+      version: status.version,
+    };
+  }
+  if (status?.state === "ready") {
+    const notes = releaseBullets(status.notes);
+    return {
+      kind: "ready",
+      note: notes[0] ?? null,
+      notes,
+      version: status.version,
+    };
+  }
+  return { kind: "none" };
+};
+
+export type UpdateTone = "neutral" | "success" | "attention" | "error";
+
+/** The one status line under the version ("Up to date · checked 2 min ago"). */
+export const statusLine = (
+  reply: UpdateReply,
+  now: number
+): { text: string; tone: UpdateTone } => {
+  const { status } = reply;
   switch (status.state) {
-    case "idle":
-      return IDLE;
     case "checking":
+      return { text: "Checking for updates…", tone: "neutral" };
+    case "downloading": {
+      const percent = downloadPercent(status.downloaded, status.total);
       return {
-        ...IDLE,
-        busy: true,
-        canCheck: false,
-        summary: "Checking for updates…",
+        text: `Downloading v${status.version}${percent === null ? "…" : ` · ${percent}%`}`,
+        tone: "attention",
+      };
+    }
+    case "ready":
+      return {
+        text: `Update ready · v${status.version}`,
+        tone: "attention",
+      };
+    case "error":
+      return {
+        text: reply.retryAt
+          ? `Couldn't check · trying again ${inLabel(reply.retryAt, now)}`
+          : "Couldn't check for updates",
+        tone: "error",
+      };
+    case "unsupported":
+      return {
+        text: "Installed from a Linux package: get new versions from the download page",
+        tone: "neutral",
       };
     case "upToDate":
       return {
-        ...IDLE,
-        summary: "You're on the latest version.",
+        text: reply.checkedAt
+          ? `Up to date · checked ${agoLabel(reply.checkedAt, now)}`
+          : "Up to date",
         tone: "success",
       };
-    case "available":
-      return {
-        ...IDLE,
-        canDownload: true,
-        notes: status.notes,
-        summary: `Version ${status.version} is available.`,
-        tone: "attention",
-      };
+    default:
+      return { text: "Checks for updates on its own", tone: "neutral" };
+  }
+};
+
+/** "What's new": the notes of the version you'd be on after updating. */
+export const whatsNew = (
+  reply: UpdateReply
+): { bullets: string[]; version: string } => {
+  if (reply.status.state === "ready") {
+    return {
+      version: reply.status.version,
+      bullets: releaseBullets(reply.status.notes),
+    };
+  }
+  const { latest } = reply;
+  if (latest && compareVersions(latest.version, reply.currentVersion) === 0) {
+    return { version: latest.version, bullets: releaseBullets(latest.notes) };
+  }
+  return { version: reply.currentVersion, bullets: [] };
+};
+
+// ---- safe restarts --------------------------------------------------------
+
+/** Idle this long (no typing or clicking in Handoff) before restarting. */
+export const AUTO_INSTALL_IDLE_MS = 10 * MINUTE_MS;
+
+export interface AutoInstallInput {
+  /** "Install updates automatically when idle" (on by default). */
+  enabled: boolean;
+  /** Since the last key press, click or scroll in the window. */
+  idleMs: number;
+  /** Messages or changes not confirmed by the backend yet. */
+  pendingSends: number;
+  ready: boolean;
+  /** Agents working right now; `undefined` while not known yet. */
+  workingAgents: number | undefined;
+}
+
+/**
+ * An idle app with a downloaded update restarts on its own: only when the
+ * setting is on, nobody touched it for 10 minutes, no agent is working (and
+ * that is known), and nothing typed is still on its way.
+ */
+export const shouldAutoInstall = (input: AutoInstallInput): boolean =>
+  input.enabled &&
+  input.ready &&
+  input.idleMs >= AUTO_INSTALL_IDLE_MS &&
+  input.workingAgents === 0 &&
+  input.pendingSends === 0;
+
+/**
+ * "Restart to update": at once when no agent is working, otherwise ask
+ * (update when they finish, or restart anyway).
+ */
+export const restartPlan = (
+  workingAgents: number | undefined
+): "now" | "ask" => ((workingAgents ?? 0) > 0 ? "ask" : "now");
+
+/** "2 agents are working" / "1 agent is working". */
+export const workingLabel = (count: number): string =>
+  count === 1 ? "1 agent is working" : `${count} agents are working`;
+
+// ---- the setting and the screen to come back to ---------------------------
+
+const AUTO_INSTALL_KEY = "handoff:auto-update-when-idle";
+const RESUME_KEY = "handoff:update-resume";
+const LAST_VERSION_KEY = "handoff:last-version";
+/** A saved screen older than this is not reopened (a later, unrelated launch). */
+const RESUME_MAX_AGE_MS = 15 * MINUTE_MS;
+
+const storage = (): Storage | undefined =>
+  typeof window === "undefined" ? undefined : window.localStorage;
+
+const settingListeners = new Set<() => void>();
+
+export const readAutoInstall = (): boolean =>
+  storage()?.getItem(AUTO_INSTALL_KEY) !== "off";
+
+export const setAutoInstall = (on: boolean) => {
+  storage()?.setItem(AUTO_INSTALL_KEY, on ? "on" : "off");
+  for (const listener of settingListeners) {
+    listener();
+  }
+};
+
+const subscribeSetting = (listener: () => void) => {
+  settingListeners.add(listener);
+  return () => {
+    settingListeners.delete(listener);
+  };
+};
+
+/** "Install updates automatically when idle" on this computer. */
+export const useAutoInstall = (): boolean =>
+  useSyncExternalStore(subscribeSetting, readAutoInstall, () => true);
+
+/** Before restarting into an update: the screen to reopen after it. */
+export const saveResumePoint = (path: string, now = Date.now()) => {
+  storage()?.setItem(RESUME_KEY, JSON.stringify({ path, at: now }));
+};
+
+/** The screen saved before an update restart (once; null when stale). */
+export const takeResumePoint = (now = Date.now()): string | null => {
+  const store = storage();
+  const raw = store?.getItem(RESUME_KEY);
+  if (!raw) {
+    return null;
+  }
+  store?.removeItem(RESUME_KEY);
+  try {
+    const { path, at } = JSON.parse(raw) as { at: number; path: string };
+    const fresh = now - at <= RESUME_MAX_AGE_MS;
+    return fresh && typeof path === "string" && path.startsWith("/")
+      ? path
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The version this computer ran last time, replaced by `current`: tells
+ * once that the app was updated. Null on a first run or the same version.
+ */
+export const noteVersionSeen = (installed: string): string | null => {
+  const store = storage();
+  const previous = store?.getItem(LAST_VERSION_KEY) ?? null;
+  store?.setItem(LAST_VERSION_KEY, installed);
+  return previous && compareVersions(installed, previous) > 0 ? previous : null;
+};
+
+// ---- the Tauri commands ---------------------------------------------------
+
+/** The page's view of an update state (Settings > About & updates). */
+export interface UpdateView {
+  busy: boolean;
+  canCheck: boolean;
+  canRestart: boolean;
+  /** The new version's release notes, when one is found. */
+  notes: string[];
+  /** 0 to 100 while downloading or ready; `null` otherwise. */
+  percent: number | null;
+  summary: string;
+  tone: UpdateTone;
+}
+
+export const describeUpdate = (reply: UpdateReply, now: number): UpdateView => {
+  const { status } = reply;
+  const line = statusLine(reply, now);
+  const base: UpdateView = {
+    busy: false,
+    canCheck: true,
+    canRestart: false,
+    notes: [],
+    percent: null,
+    summary: line.text,
+    tone: line.tone,
+  };
+  switch (status.state) {
+    case "checking":
+      return { ...base, busy: true, canCheck: false };
+    case "unsupported":
+      return { ...base, canCheck: false };
     case "downloading":
       return {
-        ...IDLE,
+        ...base,
         busy: true,
         canCheck: false,
         percent: downloadPercent(status.downloaded, status.total) ?? 0,
-        summary: downloadSummary(
-          status.version,
-          status.downloaded,
-          status.total
-        ),
-        tone: "attention",
       };
     case "ready":
       return {
-        ...IDLE,
-        canCheck: false,
+        ...base,
         canRestart: true,
-        notes: status.notes,
+        notes: releaseBullets(status.notes),
         percent: PERCENT,
-        summary: `Version ${status.version} is ready. Restart to finish updating, or it installs when you quit Handoff.`,
-        tone: "attention",
+        summary: `Version ${status.version} is ready. Restart to update, or it installs when Handoff is idle or quits.`,
+      };
+    case "error":
+      return {
+        ...base,
+        summary: `${status.message}${reply.retryAt ? ` Trying again ${inLabel(reply.retryAt, now)}.` : ""}`,
       };
     default:
-      return { ...IDLE, summary: status.message, tone: "error" };
+      return base;
   }
 };
 
@@ -170,9 +429,9 @@ const call = async (command: string): Promise<UpdateReply> => {
   return (await app.invoke(command)) as UpdateReply;
 };
 
-/** Poll fast while something moves, slowly otherwise (the background check). */
+/** Poll fast while something moves; otherwise often enough for the card. */
 const FAST_POLL_MS = 500;
-const SLOW_POLL_MS = 30_000;
+const SLOW_POLL_MS = 10_000;
 
 let current: UpdateReply | null = null;
 const listeners = new Set<() => void>();
@@ -187,6 +446,7 @@ const publish = (reply: UpdateReply) => {
 
 const publishError = (error: unknown) =>
   publish({
+    ...current,
     currentVersion: current?.currentVersion ?? "",
     status: { state: "error", message: errorMessage(error) },
   });
@@ -233,17 +493,15 @@ const subscribe = (listener: () => void) => {
 const snapshot = () => current;
 const serverSnapshot = () => null;
 
-/** Starts `command`; polls the progress meanwhile (it returns once settled). */
-const start = async (command: string) => {
-  const pending = run(command);
+/** "Check now": polls the progress meanwhile (it returns once settled). */
+export const checkForUpdates = async () => {
+  const pending = run("check_for_updates");
   clearTimeout(timer);
   timer = setTimeout(refresh, FAST_POLL_MS);
   await pending;
   schedule();
 };
 
-export const checkForUpdates = () => start("check_for_updates");
-export const downloadUpdate = () => start("download_update");
 export const restartToUpdate = async () => {
   try {
     await call("restart_to_update");

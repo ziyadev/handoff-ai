@@ -14,75 +14,29 @@ import { z } from "zod";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
-import { internalMutation } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
+import { isGatewayMode } from "./llmGateway";
 import type { McpBridgeOptions } from "./orchestratorMcp";
+import { toModelSlug } from "./orchestratorModels";
 import { toolErrorMessage } from "./orchestratorTools";
 import { cancelRoutineJob } from "./routineCleanup";
 import type { RoutineTrigger } from "./routineModel";
 import {
-  FOLDER_CHANGES,
-  FOLDER_FILE_TYPES,
-  MAX_PER_MINUTE_DEFAULT,
   MAX_ROUTINES,
   ROUTINE_NAME_MAX,
   routineTriggerValidator,
-  SETTLE_SECONDS_DEFAULT,
+  WHEN_TEXT_MAX,
 } from "./routineModel";
 import { notifyRoutineStopped } from "./routineNotify";
 import type { RoutineSchedule } from "./routineSchedule";
 import { isTimeZone, routineScheduleValidator } from "./routineSchedule";
-import { insertRoutine, retime } from "./routines";
-import { describeTrigger } from "./routineTriggers";
+import { insertRoutine, retime, whenFields } from "./routines";
+import { buildWhen } from "./routineWhen";
+import { findLead } from "./teamModel";
 import { BRIEF_MAX, threadError } from "./threadModel";
 
-const whenSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("folder"),
-    folder: z.string().min(1).describe("Full path of the folder to watch."),
-    file_types: z
-      .enum(FOLDER_FILE_TYPES)
-      .optional()
-      .describe(
-        'Which files: "pdf", "images", "documents", "any", or "custom" with pattern. Default any.'
-      ),
-    pattern: z
-      .string()
-      .optional()
-      .describe('With file_types "custom": a file-name pattern, e.g. "*.csv".'),
-    destination: z
-      .string()
-      .optional()
-      .describe("Full path of a folder runs may file things into."),
-    subfolders: z.boolean().optional().describe("Watch folders inside it too."),
-    changes: z
-      .array(z.enum(FOLDER_CHANGES))
-      .optional()
-      .describe('Default ["added"].'),
-  }),
-  z.object({
-    kind: z.literal("schedule"),
-    every: z
-      .enum(["hour", "day", "weekday", "week"])
-      .describe("How often it runs."),
-    hour: z.number().int().min(0).max(23).optional(),
-    minute: z.number().int().min(0).max(59).optional(),
-    days: z
-      .array(z.number().int().min(0).max(6))
-      .optional()
-      .describe("With every week: 0 = Sunday … 6 = Saturday."),
-    timezone: z.string().optional().describe('IANA zone, e.g. "Europe/Paris".'),
-  }),
-  z.object({
-    kind: z.literal("form_entry"),
-    artifact_id: z.string().optional(),
-    artifact_title: z.string().optional(),
-  }),
-  z.object({
-    kind: z.literal("task_finished"),
-    outcome: z.enum(["any", "done", "failed"]).optional(),
-  }),
-  z.object({ kind: z.literal("inbox_message") }),
-]);
+const WHEN_DESCRIPTION =
+  'When it should run, in the person\'s own words: e.g. "when a PDF lands in Downloads", "when I join the office Wi-Fi", "every weekday at 9am", "when a task fails". Handoff works out how to notice it.';
 
 export const createRoutineToolSchema = z.object({
   name: z.string().min(1).max(ROUTINE_NAME_MAX).describe("Short plain name."),
@@ -93,7 +47,11 @@ export const createRoutineToolSchema = z.object({
     .describe(
       "What each run does, written as a brief to yourself (each run also gets the event's details)."
     ),
-  when: whenSchema.describe("What starts a run."),
+  when: z.string().min(1).max(WHEN_TEXT_MAX).describe(WHEN_DESCRIPTION),
+  timezone: z
+    .string()
+    .optional()
+    .describe('IANA zone for clock times, e.g. "Europe/Paris".'),
 });
 
 export const updateRoutineToolSchema = z.object({
@@ -103,94 +61,42 @@ export const updateRoutineToolSchema = z.object({
     .describe("The routine's id (from create_routine)."),
   name: z.string().min(1).max(ROUTINE_NAME_MAX).optional(),
   instruction: z.string().min(1).max(BRIEF_MAX).optional(),
-  when: whenSchema.optional(),
+  when: z
+    .string()
+    .min(1)
+    .max(WHEN_TEXT_MAX)
+    .optional()
+    .describe(WHEN_DESCRIPTION),
+  timezone: z.string().optional(),
 });
 
 export const CREATE_ROUTINE_TOOL_DESCRIPTION =
-  'Set up a routine for the person: work that runs by itself when something happens (a file lands in a folder, a form gets an entry, a task finishes, an Inbox message) or on a schedule. It\'s saved switched off: the person gets "Turn on routine …?" and nothing runs until they turn it on. Use it when they ask for something recurring, e.g. "every time I drop a receipt photo in this folder, log it".';
+  'Set up a routine for the person: work that runs by itself when something happens or on a schedule, said in plain words ("when I join the office Wi-Fi"). It\'s saved switched off: the person gets "Turn on routine …?" and nothing runs until they turn it on.';
 
 export const UPDATE_ROUTINE_TOOL_DESCRIPTION =
   "Change a routine you set up (its name, what it does, or what starts it). It's switched off again until the person turns it back on.";
 
-const DEFAULT_SCHEDULE: RoutineSchedule = { kind: "daily", hour: 9, minute: 0 };
-
-type When = z.infer<typeof whenSchema>;
-
-const scheduleOf = (
-  when: Extract<When, { kind: "schedule" }>
-): RoutineSchedule => {
-  const time = { hour: when.hour ?? 9, minute: when.minute ?? 0 };
-  switch (when.every) {
-    case "hour":
-      return { kind: "hourly", minute: time.minute };
-    case "weekday":
-      return { kind: "weekdays", ...time };
-    case "week":
-      return {
-        kind: "weekly",
-        days: when.days?.length ? when.days : [1],
-        ...time,
-      };
-    default:
-      return { kind: "daily", ...time };
-  }
-};
-
-/** The stored trigger, schedule and timezone a `when` stands for. */
-export const fromWhen = (
-  when: When
-): { schedule: RoutineSchedule; timezone: string; trigger: RoutineTrigger } => {
-  switch (when.kind) {
-    case "folder":
-      return {
-        schedule: DEFAULT_SCHEDULE,
-        timezone: "UTC",
-        trigger: {
-          kind: "folder",
-          path: when.folder,
-          fileTypes: when.file_types ?? "any",
-          ...(when.pattern ? { glob: when.pattern } : {}),
-          changes: when.changes?.length ? when.changes : ["added"],
-          subfolders: when.subfolders ?? false,
-          settleSeconds: SETTLE_SECONDS_DEFAULT,
-          catchUp: false,
-          ...(when.destination ? { destination: when.destination } : {}),
-          maxPerMinute: MAX_PER_MINUTE_DEFAULT,
-        },
-      };
-    case "schedule":
-      return {
-        schedule: scheduleOf(when),
-        timezone:
-          when.timezone && isTimeZone(when.timezone) ? when.timezone : "UTC",
-        trigger: { kind: "schedule" },
-      };
-    case "form_entry":
-      return {
-        schedule: DEFAULT_SCHEDULE,
-        timezone: "UTC",
-        trigger: {
-          kind: "form_entry",
-          ...(when.artifact_id ? { artifactId: when.artifact_id } : {}),
-          ...(when.artifact_title
-            ? { artifactTitle: when.artifact_title }
-            : {}),
-        },
-      };
-    case "task_finished":
-      return {
-        schedule: DEFAULT_SCHEDULE,
-        timezone: "UTC",
-        trigger: { kind: "task_finished", outcome: when.outcome ?? "any" },
-      };
-    default:
-      return {
-        schedule: DEFAULT_SCHEDULE,
-        timezone: "UTC",
-        trigger: { kind: "inbox_message" },
-      };
-  }
-};
+/** Where a thread's routine lives, and the lead's model for the trigger builder. */
+export const planContext = internalQuery({
+  args: { threadId: v.id("threads") },
+  returns: v.object({
+    organizationId: v.string(),
+    leadId: v.union(v.id("orchestrators"), v.null()),
+    model: v.optional(v.string()),
+  }),
+  handler: async (ctx, { threadId }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      throw threadError("not_found", "The thread is gone.");
+    }
+    const lead = await findLead(ctx, thread.organizationId);
+    return {
+      organizationId: thread.organizationId,
+      leadId: lead?._id ?? null,
+      ...(isGatewayMode() ? { model: toModelSlug(lead?.modelId) } : {}),
+    };
+  },
+});
 
 const requireThread = async (ctx: MutationCtx, threadId: Id<"threads">) => {
   const thread = await ctx.db.get("threads", threadId);
@@ -224,8 +130,10 @@ export const propose = internalMutation({
     schedule: routineScheduleValidator,
     timezone: v.string(),
     trigger: routineTriggerValidator,
+    when: v.string(),
+    whenPreview: v.string(),
   },
-  returns: v.object({ routineId: v.id("routines"), description: v.string() }),
+  returns: v.object({ routineId: v.id("routines") }),
   handler: async (ctx, args) => {
     const { thread, owner } = await requireThread(ctx, args.threadId);
     const existing = await ctx.db
@@ -257,6 +165,7 @@ export const propose = internalMutation({
       schedule: args.schedule,
       timezone: args.timezone,
       trigger: args.trigger,
+      ...whenFields(args),
       status: "paused",
       pauseReason: "awaiting_approval",
       overlap: "skip",
@@ -274,10 +183,7 @@ export const propose = internalMutation({
     const checked = await retime(ctx, draft, { trigger: args.trigger });
     await ctx.db.patch("routines", draftId, checked);
     await awaitApproval(ctx, draft);
-    return {
-      routineId: draftId,
-      description: describeTrigger(args.trigger, "On a schedule"),
-    };
+    return { routineId: draftId };
   },
 });
 
@@ -291,6 +197,8 @@ export const revise = internalMutation({
     schedule: v.optional(routineScheduleValidator),
     timezone: v.optional(v.string()),
     trigger: v.optional(routineTriggerValidator),
+    when: v.optional(v.string()),
+    whenPreview: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -318,6 +226,7 @@ export const revise = internalMutation({
       ...(args.prompt?.trim()
         ? { prompt: args.prompt.trim().slice(0, BRIEF_MAX) }
         : {}),
+      ...whenFields(args),
       status: "paused" as const,
       pauseReason: "awaiting_approval" as const,
       nextRunAt: undefined,
@@ -330,6 +239,64 @@ export const revise = internalMutation({
   },
 });
 
+type Planned =
+  | {
+      ok: true;
+      preview: string;
+      schedule: RoutineSchedule;
+      timezone: string;
+      trigger: RoutineTrigger;
+      when: string;
+    }
+  | { error: string; ok: false; suggestion?: string };
+
+/** The person's words -> a trigger via the trigger builder (routineWhen.ts). */
+const planWhen = async (
+  ctx: ActionCtx,
+  threadId: Id<"threads">,
+  when: string,
+  timezone: string | undefined
+): Promise<Planned> => {
+  const context = await ctx.runQuery(internal.routineAgentTools.planContext, {
+    threadId,
+  });
+  const result = await buildWhen(ctx, {
+    text: when,
+    timezone: timezone && isTimeZone(timezone) ? timezone : "UTC",
+    organizationId: context.organizationId,
+    leadId: context.leadId,
+    ...(context.model ? { model: context.model } : {}),
+  });
+  if (result.status === "unsupported") {
+    return {
+      ok: false,
+      error: result.message,
+      ...(result.suggestion ? { suggestion: result.suggestion } : {}),
+    };
+  }
+  if (result.needsFolder) {
+    return {
+      ok: false,
+      error:
+        "Which folder? Ask the person for it (its full path), then say it in the words.",
+    };
+  }
+  return {
+    ok: true,
+    preview: result.now ? `${result.preview} ${result.now}` : result.preview,
+    schedule: result.schedule ?? AGENT_DEFAULT_SCHEDULE,
+    timezone: result.timezone ?? "UTC",
+    trigger: result.trigger,
+    when: when.trim(),
+  };
+};
+
+const AGENT_DEFAULT_SCHEDULE: RoutineSchedule = {
+  kind: "daily",
+  hour: 9,
+  minute: 0,
+};
+
 const runCreate = async (
   ctx: ActionCtx,
   options: McpBridgeOptions,
@@ -338,14 +305,24 @@ const runCreate = async (
   options.turn.toolCalls.push("create_routine");
   options.report("Setting up a routine");
   try {
-    const { schedule, timezone, trigger } = fromWhen(input.when);
+    const planned = await planWhen(
+      ctx,
+      options.threadId,
+      input.when,
+      input.timezone
+    );
+    if (!planned.ok) {
+      return planned;
+    }
     const saved = await ctx.runMutation(internal.routineAgentTools.propose, {
       threadId: options.threadId,
       name: input.name,
       prompt: input.instruction,
-      schedule,
-      timezone,
-      trigger,
+      schedule: planned.schedule,
+      timezone: planned.timezone,
+      trigger: planned.trigger,
+      when: planned.when,
+      whenPreview: planned.preview,
     });
     options.turn.actions.push(
       `Set up the routine ${input.name} (waiting for the person's OK).`
@@ -353,8 +330,8 @@ const runCreate = async (
     return {
       ok: true,
       routine_id: saved.routineId,
-      when: saved.description,
-      next: `Saved switched off. Tell the person in one line that "${input.name}" is ready and they turn it on from their Inbox or Routines page. It runs only after that.`,
+      how: planned.preview,
+      next: `Saved switched off. Tell the person in one line that "${input.name}" is ready, what it watches (${planned.preview}), and that they turn it on from their Inbox or Routines page.`,
     };
   } catch (error) {
     return { ok: false, error: toolErrorMessage(error) };
@@ -369,13 +346,26 @@ const runUpdate = async (
   options.turn.toolCalls.push("update_routine");
   options.report("Changing a routine");
   try {
-    const when = input.when ? fromWhen(input.when) : undefined;
+    const planned = input.when
+      ? await planWhen(ctx, options.threadId, input.when, input.timezone)
+      : undefined;
+    if (planned && !planned.ok) {
+      return planned;
+    }
     await ctx.runMutation(internal.routineAgentTools.revise, {
       threadId: options.threadId,
       routineId: input.routine_id as Id<"routines">,
       ...(input.name ? { name: input.name } : {}),
       ...(input.instruction ? { prompt: input.instruction } : {}),
-      ...(when ?? {}),
+      ...(planned
+        ? {
+            schedule: planned.schedule,
+            timezone: planned.timezone,
+            trigger: planned.trigger,
+            when: planned.when,
+            whenPreview: planned.preview,
+          }
+        : {}),
     });
     return {
       ok: true,

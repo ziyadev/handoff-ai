@@ -257,9 +257,7 @@ fn place(app: &AppHandle, window: &WebviewWindow) {
 /// main window comes up instead, so a sign-in page never floats here).
 pub fn show(app: &AppHandle) {
     // The first-run onboarding comes first: the prompt needs the app set up.
-    // So does an open "Update ready" question: it is modal, a prompt shown
-    // behind it would get no keys.
-    if crate::startup::onboarding_pending(app) || crate::updater::asking(app) {
+    if crate::startup::onboarding_pending(app) {
         crate::focus_main(app);
         return;
     }
@@ -346,7 +344,6 @@ pub fn hide(app: &AppHandle) {
     if let Some(window) = quick_window(app) {
         let _ = window.hide();
     }
-    crate::updater::after_quick_prompt(app);
 }
 
 /// The quick prompt is on screen.

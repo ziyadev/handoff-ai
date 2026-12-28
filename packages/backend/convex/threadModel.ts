@@ -732,6 +732,8 @@ export const EVENT_KINDS = [
   "stopped",
   // An agent changed its own setup or its team's (selfUpdates.ts).
   "self-update",
+  // An approved proposal added agents to a team (threadOps.finishWorkspaceChange).
+  "team-created",
 ] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 export const eventKindValidator = v.union(
@@ -748,8 +750,21 @@ export const eventKindValidator = v.union(
   v.literal("plan-started"),
   v.literal("plan-finished"),
   v.literal("stopped"),
-  v.literal("self-update")
+  v.literal("self-update"),
+  v.literal("team-created")
 );
+
+/** A `team-created` event's card: the team and the agents just added. */
+export const teamCardValidator = v.object({
+  name: v.string(),
+  slug: v.string(),
+  /** The team had no agents before: it was just set up. */
+  isNew: v.boolean(),
+  agents: v.array(
+    v.object({ name: v.string(), slug: v.string(), purpose: v.string() })
+  ),
+});
+export type TeamCard = Infer<typeof teamCardValidator>;
 
 /** Plan counts on a plan-started / plan-finished event. */
 export const planCountsValidator = v.object({
@@ -1012,6 +1027,8 @@ export const eventActivityValidator = v.object({
   text: v.string(),
   /** plan-started / plan-finished: the plan's counts at that moment. */
   plan: v.optional(planCountsValidator),
+  /** team-created: the team and its new agents (a card in the timeline). */
+  team: v.optional(teamCardValidator),
 });
 export const handoffActivityValidator = v.object({
   ...activityBase,
@@ -2057,3 +2074,40 @@ export const settleAsks = async (
 /** True when a timeline entry is an open "Needs your input" ask. */
 export const isOpenAsk = (activity: Doc<"threadActivities"> | null): boolean =>
   activity?.type === "message" && activity.ask?.state === "open";
+
+// A task whose newest run is blocked on a sign-in (needs_reconnect, set by
+// sessions.blockFailedSession). One concept everywhere: the task card's one
+// Reconnect button (taskCardModel), request_human refusing a second ask
+// (threadAttention), the one Inbox item (inboxNotify).
+
+/** How many of a task's latest runs to look at for a blocked sign-in. */
+const RECONNECT_SCAN = 20;
+
+/**
+ * The error line of the task's newest run when that run is blocked on a
+ * sign-in (needs_reconnect), else null. One concept everywhere: the task
+ * card's Reconnect button, request_human refusing a second ask, the inbox.
+ */
+export const blockedSignIn = async (
+  ctx: QueryCtx,
+  threadId: Id<"threads">
+): Promise<string | null> => {
+  const runs = await ctx.db
+    .query("sessions")
+    .withIndex("by_threadId_and_endedAt", (q) => q.eq("threadId", threadId))
+    .order("desc")
+    .take(RECONNECT_SCAN);
+  const newest = runs.reduce<(typeof runs)[number] | null>(
+    (best, run) =>
+      best && best._creationTime > run._creationTime ? best : run,
+    null
+  );
+  if (newest?.state !== "failed" || newest.errorCode !== "needs_reconnect") {
+    return null;
+  }
+  return newest.error ?? "A sign-in needs a refresh. Reconnect it in Settings.";
+};
+
+/** request_human's refusal while Handoff already shows the Reconnect button. */
+export const SIGN_IN_ASK_REFUSED =
+  "request_human refused: Handoff already shows the person a Reconnect button for this sign-in (on the task and in the Inbox). Don't ask again and never ask for codes; wait for them to reconnect.";

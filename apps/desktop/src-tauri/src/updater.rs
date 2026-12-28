@@ -1,31 +1,57 @@
 //! Auto-update. Checks the latest GitHub release (`latest.json`, written by
-//! .github/workflows/desktop-release.yml) shortly after launch and every few
-//! hours, downloads a newer version in the background, then asks to restart.
-//! "Later" installs it when the app quits. The whole app is replaced (binary,
-//! icon, web app, host and backend); the host pushes the new Convex functions
-//! to the existing database on the next start.
+//! .github/workflows/desktop-release.yml) a few seconds after launch, every
+//! 10 minutes and when the window comes back after a while
+//! (update_schedule.rs), downloads a newer version in the background (the
+//! updater checks its signature) and keeps it on disk. Nothing pops up: the
+//! sidebar shows "Update ready" with Restart to update, and the web app
+//! restarts on its own once Handoff sits idle with no agent working
+//! (apps/web/src/components/sidebar/app-update.tsx). An update nobody
+//! restarted for installs when the app quits, or on the next launch before
+//! anything starts. The whole app is replaced (binary, icon, web app, host
+//! and backend); the host pushes the new Convex functions to the existing
+//! database on the next start.
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Update, Updater, UpdaterBuilder, UpdaterExt};
 
-/// Let the host start before the first check.
-const FIRST_CHECK_DELAY: Duration = Duration::from_secs(20);
-const CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
+use crate::update_schedule::{self, Schedule};
+
+/// How often the background loop looks at the schedule.
+const TICK: Duration = Duration::from_secs(5);
+/// On launch with a downloaded update: how long to wait for the server to
+/// confirm it is still the newest before starting the old version.
+const LAUNCH_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 /// Set to `0` to skip the background checks (the window smoke test: a real
-/// release on GitHub must not pop a dialog up mid-test). Settings and the
+/// release on GitHub must not start a download mid-test). The page and the
 /// tray menu still check.
 const BACKGROUND_CHECKS_ENV: &str = "HANDOFF_BACKGROUND_UPDATE_CHECKS";
+/// Debug builds only (the updater e2e): another `latest.json`, the key its
+/// packages are signed with, and a file that "Restart to update" writes the
+/// version to instead of installing anything.
+#[cfg(debug_assertions)]
+const TEST_ENDPOINT_ENV: &str = "HANDOFF_UPDATE_ENDPOINT";
+#[cfg(debug_assertions)]
+const TEST_PUBKEY_ENV: &str = "HANDOFF_UPDATE_PUBKEY";
+#[cfg(debug_assertions)]
+const TEST_INSTALL_ENV: &str = "HANDOFF_UPDATE_FAKE_INSTALL";
+/// `<app data>/updates/`: the downloaded package and its version.
+const PENDING_DIR: &str = "updates";
+const PENDING_BYTES: &str = "pending.bin";
+const PENDING_INFO: &str = "pending.json";
+const BACKGROUND_MARKER: &str = "relaunch-in-background";
 
-/// What Settings > About & updates shows (`update_status`). The background
-/// check, the tray menu and the page all move this one state, so a download
-/// started by one is seen (and never repeated) by the others.
+/// What the sidebar and Settings > About & updates show (`update_status`).
+/// The background check, the tray menu and the page all move this one
+/// state, so a download started by one is seen (and never repeated) by the
+/// others.
 #[derive(Clone, Default, Serialize)]
 #[serde(
     tag = "state",
@@ -38,18 +64,13 @@ pub enum Status {
     Idle,
     Checking,
     UpToDate,
-    /// A newer version, not downloaded yet.
-    Available {
-        version: String,
-        notes: Option<String>,
-        date: Option<String>,
-    },
     Downloading {
         version: String,
         downloaded: u64,
         total: Option<u64>,
     },
-    /// Downloaded: installs on "Restart now" or when the app quits.
+    /// Downloaded and verified: installs on "Restart to update", when the
+    /// app is idle, when it quits or on the next launch.
     Ready {
         version: String,
         notes: Option<String>,
@@ -57,6 +78,18 @@ pub enum Status {
     Error {
         message: String,
     },
+    /// Installed from a Linux package (.deb, .rpm): releases only carry an
+    /// AppImage to update from, so new versions come from the download page.
+    Unsupported,
+}
+
+/// The newest release the server announced (even when it is the installed
+/// one): its notes are "What's new".
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Release {
+    version: String,
+    notes: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -64,41 +97,96 @@ pub enum Status {
 pub struct StatusReply {
     current_version: String,
     status: Status,
+    /// Last check that reached the server (unix ms).
+    checked_at: Option<u64>,
+    /// After failed checks: when the next one runs (unix ms).
+    retry_at: Option<u64>,
+    latest: Option<Release>,
 }
 
-#[derive(Default)]
+/// The downloaded package on disk, for the next launch.
+#[derive(Serialize, Deserialize)]
+struct Pending {
+    version: String,
+}
+
 pub struct Updates {
     /// A downloaded update waiting for a restart or for the app to quit.
     ready: Mutex<Option<(Update, Vec<u8>)>>,
-    /// Found by a check from the page, waiting for "Download & install".
-    available: Mutex<Option<Update>>,
     status: Mutex<Status>,
+    schedule: Mutex<Schedule>,
+    checked_at: Mutex<Option<u64>>,
+    latest: Mutex<Option<Release>>,
     /// One check or download at a time.
     busy: AtomicBool,
-    /// The restart question is open.
-    asking: AtomicBool,
-    /// The restart question waits for the quick prompt to close.
-    deferred: AtomicBool,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Self {
+            ready: Mutex::new(None),
+            status: Mutex::new(Status::Idle),
+            schedule: Mutex::new(Schedule::new(now_ms())),
+            checked_at: Mutex::new(None),
+            latest: Mutex::new(None),
+            busy: AtomicBool::new(false),
+        }
+    }
+}
+
+/// Who asked for a check: the tray menu reports "up to date" and errors in
+/// a dialog; the page and the background loop show them in the app.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    Background,
+    Page,
+    Tray,
+}
+
+/// Whether this copy can replace itself: everything but a Linux package
+/// install (the release's Linux update is an AppImage).
+fn self_update_supported() -> bool {
+    use tauri::utils::config::BundleType;
+    !matches!(
+        tauri::utils::platform::bundle_type(),
+        Some(BundleType::Deb | BundleType::Rpm | BundleType::Pacman)
+    )
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 fn set_status(app: &AppHandle, status: Status) {
     *app.state::<Updates>().status.lock().unwrap() = status;
 }
 
-fn reply(app: &AppHandle) -> StatusReply {
-    StatusReply {
-        current_version: app.package_info().version.to_string(),
-        status: app.state::<Updates>().status.lock().unwrap().clone(),
-    }
+fn ready_version(app: &AppHandle) -> Option<String> {
+    app.state::<Updates>()
+        .ready
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|(update, _)| update.version.clone())
 }
 
-/// `pub_date` as written in latest.json (RFC 3339), for the page to format.
-fn published(update: &Update) -> Option<String> {
-    update
-        .raw_json
-        .get("pub_date")
-        .and_then(|value| value.as_str())
-        .map(str::to_owned)
+fn reply(app: &AppHandle) -> StatusReply {
+    let updates = app.state::<Updates>();
+    let schedule = updates.schedule.lock().unwrap().clone();
+    let status = updates.status.lock().unwrap().clone();
+    let checked_at = *updates.checked_at.lock().unwrap();
+    let latest = updates.latest.lock().unwrap().clone();
+    StatusReply {
+        current_version: app.package_info().version.to_string(),
+        status,
+        checked_at,
+        retry_at: (schedule.failures() > 0).then(|| schedule.next_at()),
+        latest,
+    }
 }
 
 /// Appends a line to `<app data>/logs/updater.log` ("Show logs" in the tray).
@@ -115,10 +203,7 @@ fn log(app: &AppHandle, line: &str) {
         .append(true)
         .open(dir.join("updater.log"))
     {
-        let secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
-        let _ = writeln!(file, "[{secs}] {line}");
+        let _ = writeln!(file, "[{}] {line}", now_ms() / 1000);
     }
 }
 
@@ -131,10 +216,142 @@ fn message(app: &AppHandle, title: &str, text: &str, kind: MessageDialogKind) {
         .show(|_| {});
 }
 
+#[cfg(debug_assertions)]
+fn test_overrides(builder: UpdaterBuilder) -> Result<UpdaterBuilder, String> {
+    let mut builder = builder;
+    if let Ok(endpoint) = std::env::var(TEST_ENDPOINT_ENV) {
+        let url = endpoint.parse().map_err(|error| format!("{error}"))?;
+        builder = builder
+            .endpoints(vec![url])
+            .map_err(|error| error.to_string())?;
+    }
+    if let Ok(pubkey) = std::env::var(TEST_PUBKEY_ENV) {
+        builder = builder.pubkey(pubkey);
+    }
+    Ok(builder)
+}
+
+#[cfg(not(debug_assertions))]
+#[allow(clippy::unnecessary_wraps)]
+fn test_overrides(builder: UpdaterBuilder) -> Result<UpdaterBuilder, String> {
+    Ok(builder)
+}
+
+/// Debug builds with `HANDOFF_UPDATE_FAKE_INSTALL`: where "installing"
+/// writes the version instead.
+#[cfg(debug_assertions)]
+fn fake_install() -> Option<PathBuf> {
+    std::env::var_os(TEST_INSTALL_ENV).map(PathBuf::from)
+}
+
+#[cfg(not(debug_assertions))]
+fn fake_install() -> Option<PathBuf> {
+    None
+}
+
+/// The updater, remembering the newest release the server announces (its
+/// notes are "What's new" even when it is the installed version).
+fn updater(app: &AppHandle) -> Result<Updater, String> {
+    let handle = app.clone();
+    let builder = app
+        .updater_builder()
+        .version_comparator(move |current, remote| {
+            *handle.state::<Updates>().latest.lock().unwrap() = Some(Release {
+                version: remote.version.to_string(),
+                notes: remote.notes.clone(),
+            });
+            update_schedule::is_newer(&current, &remote.version)
+        });
+    test_overrides(builder)?
+        .build()
+        .map_err(|error| error.to_string())
+}
+
+// ---- the package on disk ---------------------------------------------------
+
+fn pending_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join(PENDING_DIR))
+}
+
+/// Keeps the downloaded package for the next launch. The version file is
+/// written last: without it the bytes are an unfinished copy.
+fn save_pending(app: &AppHandle, version: &str, bytes: &[u8]) -> Result<(), String> {
+    let dir = pending_dir(app).ok_or("no app data folder")?;
+    clear_pending(app);
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join(PENDING_BYTES), bytes).map_err(|error| error.to_string())?;
+    let info = serde_json::to_vec(&Pending {
+        version: version.to_owned(),
+    })
+    .map_err(|error| error.to_string())?;
+    std::fs::write(dir.join(PENDING_INFO), info).map_err(|error| error.to_string())
+}
+
+fn read_pending(app: &AppHandle) -> Option<Pending> {
+    let dir = pending_dir(app)?;
+    let info = std::fs::read(dir.join(PENDING_INFO)).ok()?;
+    serde_json::from_slice(&info).ok()
+}
+
+fn clear_pending(app: &AppHandle) {
+    if let Some(dir) = pending_dir(app) {
+        let _ = std::fs::remove_file(dir.join(PENDING_INFO));
+        let _ = std::fs::remove_file(dir.join(PENDING_BYTES));
+    }
+}
+
+// ---- installing ------------------------------------------------------------
+
+fn main_window_hidden(app: &AppHandle) -> bool {
+    app.get_webview_window("main")
+        .map_or(true, |window| !window.is_visible().unwrap_or(true))
+}
+
+/// Starts the app again. `in_background`: the window was in the tray, so
+/// the new version starts there too (a marker file the next launch reads,
+/// so it also works when the Windows installer starts the app).
+fn relaunch(app: &AppHandle, in_background: bool) -> ! {
+    if in_background {
+        mark_background(app);
+    }
+    app.restart()
+}
+
+fn mark_background(app: &AppHandle) {
+    if let Some(dir) = pending_dir(app) {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join(BACKGROUND_MARKER), b"");
+    }
+}
+
+/// On launch: an update restart left the app in the tray. Read once.
+pub fn note_background_relaunch(app: &AppHandle) {
+    let Some(marker) = pending_dir(app).map(|dir| dir.join(BACKGROUND_MARKER)) else {
+        return;
+    };
+    let relaunched = std::fs::remove_file(marker).is_ok();
+    crate::tray::set_relaunched_in_background(relaunched);
+}
+
 fn install_and_restart(app: &AppHandle) -> Result<(), String> {
+    if let Some(marker) = fake_install() {
+        let version = ready_version(app).ok_or("No downloaded update to install.")?;
+        log(app, &format!("test: would install {version} and restart"));
+        return std::fs::write(marker, version).map_err(|error| error.to_string());
+    }
     let Some((update, bytes)) = app.state::<Updates>().ready.lock().unwrap().take() else {
         return Err("No downloaded update to install.".to_owned());
     };
+    // Installed now: the next launch must not install the same file again.
+    clear_pending(app);
+    let in_background = main_window_hidden(app);
+    log(
+        app,
+        &format!("installing {} and restarting", update.version),
+    );
     // The host and the Convex backend must be gone before their files are
     // replaced (Windows locks running executables).
     crate::stop_host(app);
@@ -149,210 +366,10 @@ fn install_and_restart(app: &AppHandle) -> Result<(), String> {
     }
     // Restarts on the new version (on Windows the installer has already
     // taken over and relaunches Handoff itself).
-    app.restart();
+    relaunch(app, in_background)
 }
 
-fn ask_to_restart(app: &AppHandle) {
-    let updates = app.state::<Updates>();
-    let Some(version) = updates
-        .ready
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|(update, _)| update.version.clone())
-    else {
-        return;
-    };
-    // The question is a modal dialog: over the quick prompt it would take its
-    // keyboard (Esc, typing) away. It waits for the prompt to close.
-    if crate::quick::is_shown(app) {
-        updates.deferred.store(true, Ordering::SeqCst);
-        return;
-    }
-    if updates.asking.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let handle = app.clone();
-    app.dialog()
-        .message(format!(
-            "Handoff {version} is ready. Restart now to update?\n\nIf you choose Later, it installs the next time you quit Handoff."
-        ))
-        .title("Update ready")
-        .kind(MessageDialogKind::Info)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            "Restart now".to_owned(),
-            "Later".to_owned(),
-        ))
-        .show(move |restart| {
-            handle.state::<Updates>().asking.store(false, Ordering::SeqCst);
-            if restart {
-                let _ = install_and_restart(&handle);
-            }
-        });
-}
-
-/// The quick prompt closed: a restart question it held back asks now.
-pub fn after_quick_prompt(app: &AppHandle) {
-    if app
-        .state::<Updates>()
-        .deferred
-        .swap(false, Ordering::SeqCst)
-    {
-        ask_to_restart(app);
-    }
-}
-
-/// The restart question is open (a modal dialog).
-pub fn asking(app: &AppHandle) -> bool {
-    app.state::<Updates>().asking.load(Ordering::SeqCst)
-}
-
-/// Checks for a newer release and downloads it. `manual` (tray menu) also
-/// reports "up to date" and errors; the background check stays quiet (the
-/// outcome still shows in Settings > About & updates).
-pub async fn check(app: AppHandle, manual: bool) {
-    let updates = app.state::<Updates>();
-    if updates.ready.lock().unwrap().is_some() {
-        ask_to_restart(&app);
-        return;
-    }
-    if updates.busy.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let result = check_and_download(&app).await;
-    updates.busy.store(false, Ordering::SeqCst);
-    match result {
-        Ok(true) => ask_to_restart(&app),
-        Ok(false) if manual => message(
-            &app,
-            "No updates",
-            &format!(
-                "Handoff {} is the latest version.",
-                app.package_info().version
-            ),
-            MessageDialogKind::Info,
-        ),
-        Ok(false) => {}
-        Err(error) => {
-            if manual {
-                message(
-                    &app,
-                    "Update check failed",
-                    &format!("Handoff couldn't check for updates: {error}"),
-                    MessageDialogKind::Warning,
-                );
-            }
-        }
-    }
-}
-
-/// Asks the update server; sets the status. `None`: up to date.
-async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
-    set_status(app, Status::Checking);
-    let result = async {
-        let updater = app.updater().map_err(|error| error.to_string())?;
-        updater.check().await.map_err(|error| error.to_string())
-    }
-    .await;
-    let current = app.package_info().version.to_string();
-    match &result {
-        Ok(Some(update)) => log(
-            app,
-            &format!(
-                "checked: {} is available (installed {current})",
-                update.version
-            ),
-        ),
-        Ok(None) => log(app, &format!("checked: {current} is the latest version")),
-        Err(error) => log(app, &format!("update check failed: {error}")),
-    }
-    match &result {
-        Ok(Some(update)) => set_status(
-            app,
-            Status::Available {
-                version: update.version.clone(),
-                notes: update.body.clone(),
-                date: published(update),
-            },
-        ),
-        Ok(None) => set_status(app, Status::UpToDate),
-        Err(error) => set_status(
-            app,
-            Status::Error {
-                message: format!("Couldn't check for updates: {error}"),
-            },
-        ),
-    }
-    result
-}
-
-/// Downloads `update` (progress in the status) and keeps it for the restart.
-async fn fetch(app: &AppHandle, update: Update) -> Result<(), String> {
-    let version = update.version.clone();
-    log(app, &format!("downloading {version}"));
-    set_status(
-        app,
-        Status::Downloading {
-            version: version.clone(),
-            downloaded: 0,
-            total: None,
-        },
-    );
-    let progress = app.clone();
-    let mut downloaded: u64 = 0;
-    let result = update
-        .download(
-            move |chunk, total| {
-                downloaded += chunk as u64;
-                set_status(
-                    &progress,
-                    Status::Downloading {
-                        version: version.clone(),
-                        downloaded,
-                        total,
-                    },
-                );
-            },
-            || {},
-        )
-        .await;
-    match result {
-        Ok(bytes) => {
-            log(
-                app,
-                &format!("downloaded {}, waiting for a restart", update.version),
-            );
-            set_status(
-                app,
-                Status::Ready {
-                    version: update.version.clone(),
-                    notes: update.body.clone(),
-                },
-            );
-            *app.state::<Updates>().ready.lock().unwrap() = Some((update, bytes));
-            Ok(())
-        }
-        Err(error) => {
-            let message = format!("Couldn't download the update: {error}");
-            log(app, &message);
-            set_status(
-                app,
-                Status::Error {
-                    message: message.clone(),
-                },
-            );
-            Err(message)
-        }
-    }
-}
-
-async fn check_and_download(app: &AppHandle) -> Result<bool, String> {
-    let Some(update) = find(app).await? else {
-        return Ok(false);
-    };
-    fetch(app, update).await?;
-    Ok(true)
-}
+// ---- checking --------------------------------------------------------------
 
 /// Clears `busy` when dropped, so an early return never leaves it set.
 struct Busy<'a>(&'a AtomicBool);
@@ -371,79 +388,322 @@ fn claim(updates: &Updates) -> Option<Busy<'_>> {
     }
 }
 
-/// The installed version and the update state (polled by the page).
+/// Downloads `update` (progress in the status), keeps it in memory and on
+/// disk. A failed download leaves an earlier ready update in place.
+async fn fetch(app: &AppHandle, update: Update) -> Result<(), String> {
+    let version = update.version.clone();
+    let earlier = app.state::<Updates>().status.lock().unwrap().clone();
+    log(app, &format!("downloading {version}"));
+    set_status(
+        app,
+        Status::Downloading {
+            version: version.clone(),
+            downloaded: 0,
+            total: None,
+        },
+    );
+    let progress = app.clone();
+    let mut downloaded: u64 = 0;
+    // `download` checks the package's signature against the public key.
+    let result = update
+        .download(
+            move |chunk, total| {
+                downloaded += chunk as u64;
+                set_status(
+                    &progress,
+                    Status::Downloading {
+                        version: version.clone(),
+                        downloaded,
+                        total,
+                    },
+                );
+            },
+            || {},
+        )
+        .await;
+    let bytes = match result {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let message = format!("Couldn't download the update: {error}");
+            log(app, &message);
+            if matches!(earlier, Status::Ready { .. }) {
+                set_status(app, earlier);
+            } else {
+                set_status(
+                    app,
+                    Status::Error {
+                        message: message.clone(),
+                    },
+                );
+            }
+            return Err(message);
+        }
+    };
+    let saved = {
+        let app = app.clone();
+        let version = update.version.clone();
+        let bytes = bytes.clone();
+        tauri::async_runtime::spawn_blocking(move || save_pending(&app, &version, &bytes)).await
+    };
+    if let Ok(Err(error)) | Err(error) = saved.map_err(|error| error.to_string()) {
+        // Still installs from memory; only the next-launch install is lost.
+        log(app, &format!("couldn't keep the update on disk: {error}"));
+    }
+    log(
+        app,
+        &format!("downloaded {}, ready to install", update.version),
+    );
+    set_status(
+        app,
+        Status::Ready {
+            version: update.version.clone(),
+            notes: update.body.clone(),
+        },
+    );
+    *app.state::<Updates>().ready.lock().unwrap() = Some((update, bytes));
+    Ok(())
+}
+
+/// Checks for a newer release and downloads it. A newer release than the
+/// one already downloaded replaces it.
+pub async fn check(app: AppHandle, trigger: Trigger) {
+    let updates = app.state::<Updates>();
+    if !self_update_supported() {
+        set_status(&app, Status::Unsupported);
+        return;
+    }
+    let Some(_busy) = claim(&updates) else {
+        return;
+    };
+    let ready = ready_version(&app);
+    if ready.is_none() {
+        set_status(&app, Status::Checking);
+    }
+    let result = async {
+        updater(&app)?
+            .check()
+            .await
+            .map_err(|error| error.to_string())
+    }
+    .await;
+    let now = now_ms();
+    updates
+        .schedule
+        .lock()
+        .unwrap()
+        .checked(now, result.is_ok());
+    let current = app.package_info().version.to_string();
+    match result {
+        Ok(found) => {
+            *updates.checked_at.lock().unwrap() = Some(now);
+            match found {
+                Some(update) if ready.as_deref() == Some(update.version.as_str()) => {
+                    log(
+                        &app,
+                        &format!("checked: {} is still the newest", update.version),
+                    );
+                }
+                Some(update) => {
+                    log(
+                        &app,
+                        &format!(
+                            "checked: {} is available (installed {current})",
+                            update.version
+                        ),
+                    );
+                    let _ = fetch(&app, update).await;
+                }
+                None => {
+                    log(&app, &format!("checked: {current} is the latest version"));
+                    if ready.is_none() {
+                        set_status(&app, Status::UpToDate);
+                    }
+                }
+            }
+        }
+        Err(error) => {
+            log(&app, &format!("update check failed: {error}"));
+            if ready.is_none() {
+                set_status(
+                    &app,
+                    Status::Error {
+                        message: format!("Couldn't check for updates: {error}"),
+                    },
+                );
+            }
+        }
+    }
+    if trigger == Trigger::Tray {
+        tell_tray_result(&app);
+    }
+}
+
+/// The tray's "Check for updates": a found update shows in the window's
+/// sidebar; "up to date" and errors get a dialog.
+fn tell_tray_result(app: &AppHandle) {
+    let status = app.state::<Updates>().status.lock().unwrap().clone();
+    match status {
+        Status::Ready { .. } => crate::focus_main(app),
+        Status::UpToDate => message(
+            app,
+            "No updates",
+            &format!(
+                "Handoff {} is the latest version.",
+                app.package_info().version
+            ),
+            MessageDialogKind::Info,
+        ),
+        Status::Error { message: text } => message(
+            app,
+            "Update check failed",
+            &text,
+            MessageDialogKind::Warning,
+        ),
+        _ => {}
+    }
+}
+
+/// The main window got or lost the focus (startup.rs).
+pub fn focus_changed(app: &AppHandle, focused: bool) {
+    app.state::<Updates>()
+        .schedule
+        .lock()
+        .unwrap()
+        .focus_changed(now_ms(), focused);
+}
+
+/// The installed version and the update state (polled by the web app).
 #[tauri::command]
 pub fn update_status(app: AppHandle) -> StatusReply {
     reply(&app)
 }
 
-/// "Check for updates" in Settings: checks without downloading. While a check
-/// or download already runs, or an update is ready, returns that state.
+/// "Check now": checks and, when there is a newer version, downloads it
+/// (the page polls `update_status` for the progress meanwhile). While a
+/// check already runs, returns its state at once.
 #[tauri::command]
 pub async fn check_for_updates(app: AppHandle) -> StatusReply {
-    let updates = app.state::<Updates>();
-    if updates.ready.lock().unwrap().is_some() {
-        return reply(&app);
-    }
-    let Some(_busy) = claim(&updates) else {
-        return reply(&app);
-    };
-    if let Ok(found) = find(&app).await {
-        *updates.available.lock().unwrap() = found;
-    }
+    check(app.clone(), Trigger::Page).await;
     reply(&app)
 }
 
-/// "Download & install": downloads the update the last check found (or checks
-/// again), with progress in `update_status`. Ends in `ready` or `error`.
-#[tauri::command]
-pub async fn download_update(app: AppHandle) -> StatusReply {
-    let updates = app.state::<Updates>();
-    if updates.ready.lock().unwrap().is_some() {
-        return reply(&app);
-    }
-    let Some(_busy) = claim(&updates) else {
-        return reply(&app);
-    };
-    let found = updates.available.lock().unwrap().take();
-    let update = match found {
-        Some(update) => Some(update),
-        None => find(&app).await.ok().flatten(),
-    };
-    if let Some(update) = update {
-        let _ = fetch(&app, update).await;
-    }
-    reply(&app)
-}
-
-/// "Restart now": installs the downloaded update and relaunches.
+/// "Restart to update" (the web app first waits for agents to finish):
+/// installs the downloaded update and relaunches.
 #[tauri::command]
 pub fn restart_to_update(app: AppHandle) -> Result<(), String> {
     install_and_restart(&app)
 }
 
-/// Background checks: shortly after launch, then every few hours.
+/// Background checks on the schedule (update_schedule.rs).
 pub fn start(app: &AppHandle) {
+    if !self_update_supported() {
+        set_status(app, Status::Unsupported);
+        log(app, "installed from a Linux package: no self-update");
+        return;
+    }
     if std::env::var(BACKGROUND_CHECKS_ENV).is_ok_and(|value| value == "0") {
         log(app, "background update checks are off");
         return;
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(FIRST_CHECK_DELAY).await;
         loop {
-            check(app.clone(), false).await;
-            tokio::time::sleep(CHECK_EVERY).await;
+            tokio::time::sleep(TICK).await;
+            let due = app
+                .state::<Updates>()
+                .schedule
+                .lock()
+                .unwrap()
+                .due(now_ms());
+            if due {
+                check(app.clone(), Trigger::Background).await;
+            }
         }
     });
 }
 
-/// On quit: installs an update the user postponed. Runs after the host stopped.
+/// On quit: installs an update nobody restarted for. Runs after the host
+/// stopped. Never relaunches: the person asked to quit.
 pub fn install_on_exit(app: &AppHandle) {
+    if fake_install().is_some() {
+        return;
+    }
     let Some((update, bytes)) = app.state::<Updates>().ready.lock().unwrap().take() else {
         return;
     };
-    if let Err(error) = update.install(bytes) {
+    clear_pending(app);
+    log(app, &format!("installing {} on quit", update.version));
+    if let Err(error) = update.restart_after_install(false).install(bytes) {
         log(app, &format!("update install on quit failed: {error}"));
+    }
+}
+
+/// A package from an earlier run is waiting (the app was closed without
+/// quitting it: a shutdown, a crash).
+pub fn has_pending(app: &AppHandle) -> bool {
+    self_update_supported() && fake_install().is_none() && read_pending(app).is_some()
+}
+
+/// On launch, before the host starts: installs the package an earlier run
+/// downloaded, if the server still announces that version, and relaunches
+/// into it. Returns when there was nothing (more) to install; an older,
+/// already-installed or superseded package is deleted, and an offline
+/// launch keeps it for the next one.
+pub async fn install_pending_on_launch(app: &AppHandle) {
+    let Some(pending) = read_pending(app) else {
+        return;
+    };
+    let current = app.package_info().version.to_string();
+    if !update_schedule::is_newer_str(&current, &pending.version) {
+        clear_pending(app);
+        return;
+    }
+    let checked = async {
+        let updater = updater(app)?;
+        tokio::time::timeout(LAUNCH_CHECK_TIMEOUT, updater.check())
+            .await
+            .map_err(|_| "timed out".to_owned())?
+            .map_err(|error| error.to_string())
+    }
+    .await;
+    let update = match checked {
+        Ok(Some(update)) if update.version == pending.version => update,
+        Ok(_) => {
+            log(
+                app,
+                &format!(
+                    "dropping the downloaded {}: no longer the newest",
+                    pending.version
+                ),
+            );
+            clear_pending(app);
+            return;
+        }
+        Err(error) => {
+            log(
+                app,
+                &format!("launch: couldn't confirm {}: {error}", pending.version),
+            );
+            return;
+        }
+    };
+    let Some(bytes) = pending_dir(app).and_then(|dir| std::fs::read(dir.join(PENDING_BYTES)).ok())
+    else {
+        clear_pending(app);
+        return;
+    };
+    clear_pending(app);
+    log(
+        app,
+        &format!("launch: installing {} downloaded earlier", update.version),
+    );
+    // `install` checks the signature again: a damaged file is refused.
+    let in_background = crate::tray::started_in_background();
+    if in_background {
+        mark_background(app);
+    }
+    match update.install(bytes) {
+        Ok(()) => relaunch(app, in_background),
+        Err(error) => log(app, &format!("launch install failed: {error}")),
     }
 }

@@ -14,6 +14,8 @@ import { RETIRED_ESCALATION_KEYS } from "./budgetModel";
 import { settleLead } from "./orchestratorWake";
 import { permissionsFromCapabilities } from "./permissions";
 import { normalizeTheme } from "./preferences";
+import { triggerOf } from "./routineModel";
+import { describeWhen } from "./routineWhenModel";
 import schema from "./schema";
 import { seedMatchFor } from "./teamSeed";
 import { involvedUsers, threadAgents, workspaceMembers } from "./threadCore";
@@ -446,6 +448,55 @@ export const memoryToFilesNow = internalMutation({
   },
 });
 
+/** A routine saved before "When…": its words and preview, read from its trigger. */
+const whenWordsPatch = (doc: Doc<"routines">) => {
+  if (doc.when && doc.whenPreview) {
+    return;
+  }
+  const { when, preview } = describeWhen(triggerOf(doc), doc.schedule);
+  return {
+    ...(doc.when ? {} : { when }),
+    ...(doc.whenPreview ? {} : { whenPreview: preview }),
+  };
+};
+
+// Routines before the single "When…" box: fill in `when` / `whenPreview`.
+export const routineWhenWords = migrations.define({
+  table: "routines",
+  migrateOne: (_ctx, doc) => whenWordsPatch(doc),
+});
+
+const ROUTINE_BATCH = 100;
+
+/**
+ * The same, safe to run again and again: the desktop host calls it on every
+ * start. One page per run; it schedules the next.
+ */
+export const routineWhenWordsNow = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  returns: v.object({ filled: v.number(), done: v.boolean() }),
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db
+      .query("routines")
+      .paginate({ cursor: cursor ?? null, numItems: ROUTINE_BATCH });
+    let filled = 0;
+    for (const doc of page.page) {
+      const patch = whenWordsPatch(doc);
+      if (patch) {
+        // biome-ignore lint/performance/noAwaitInLoops: one patch per routine, at most a page.
+        await ctx.db.patch("routines", doc._id, patch);
+        filled += 1;
+      }
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.migrations.routineWhenWordsNow, {
+        cursor: page.continueCursor,
+      });
+    }
+    return { filled, done: page.isDone };
+  },
+});
+
 // Runs every migration listed, in order (each is skipped once it has completed).
 // Append new migrations here and run: bunx convex run migrations:runAll
 export const runAll = migrations.runner([
@@ -464,4 +515,5 @@ export const runAll = migrations.runner([
   internal.migrations.dropThreadBudgets,
   internal.migrations.memoryToFiles,
   internal.migrations.dropRoleBrowserFlag,
+  internal.migrations.routineWhenWords,
 ]);
