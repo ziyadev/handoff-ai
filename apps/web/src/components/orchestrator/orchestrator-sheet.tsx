@@ -168,7 +168,7 @@ const NameHeader = ({
           className="h-9 text-lg font-semibold"
           maxLength={64}
           onChange={change}
-          placeholder="Name, e.g. Security"
+          placeholder="Name, e.g. Customer support"
           readOnly={readOnly}
           ref={inputRef}
           value={name}
@@ -1000,7 +1000,7 @@ const CreateForm = ({
   const nameError = useNameError();
   const { clear: clearNameError } = nameError;
   const [draft, setDraft] = useState<CreateDraft>(() =>
-    createDraftFrom("security", roles)
+    createDraftFrom("support", roles)
   );
   const update = useCallback(
     (patch: Partial<CreateDraft>) =>

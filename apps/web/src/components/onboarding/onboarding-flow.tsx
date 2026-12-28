@@ -19,7 +19,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useMutation } from "convex/react";
 import type { ChangeEvent, CSSProperties, FormEvent, ReactNode } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import {
   HarnessStepBody,
@@ -358,7 +358,7 @@ interface WorkChoiceProps {
   selected: boolean;
 }
 
-/** One kind of work: a radio card with its icon, name and one line. */
+/** One kind of work: a checkbox card with its icon, name and one line. */
 const WorkChoice = ({ id, index, onSelect, selected }: WorkChoiceProps) => {
   const template = TEAM_TEMPLATES[id];
   const select = useCallback(() => onSelect(id), [id, onSelect]);
@@ -380,7 +380,7 @@ const WorkChoice = ({ id, index, onSelect, selected }: WorkChoiceProps) => {
         className="sr-only"
         name="work"
         onChange={select}
-        type="radio"
+        type="checkbox"
         value={id}
       />
       <span
@@ -406,37 +406,105 @@ const WorkChoice = ({ id, index, onSelect, selected }: WorkChoiceProps) => {
   );
 };
 
-const WorkStepBody = ({
-  onSelect,
-  selected,
-}: {
-  onSelect: (id: TeamTemplateId) => void;
-  selected: TeamTemplateId | null;
-}) => (
-  <fieldset className="flex flex-col gap-3">
-    <legend className="sr-only">Kind of work</legend>
-    <div className="grid grid-cols-2 gap-2">
-      {TEAM_TEMPLATE_IDS.map((id, index) => (
-        <WorkChoice
-          id={id}
-          index={index}
-          key={id}
-          onSelect={onSelect}
-          selected={selected === id}
-        />
-      ))}
-    </div>
-    {selected ? (
-      <p className="text-fg-2 text-sm" data-ob-item="" style={item(11)}>
+/** What the picks set up, in one line. */
+const workSummary = (selected: readonly TeamTemplateId[]): ReactNode => {
+  const [first] = selected;
+  if (!first) {
+    return null;
+  }
+  if (selected.length === 1) {
+    return (
+      <>
         You'll start with{" "}
         <span className="text-foreground font-medium">
-          {listNames(templateAgentNames(selected))}
+          {listNames(templateAgentNames(first))}
         </span>
         . Edit them or add more anytime.
-      </p>
-    ) : null}
-  </fieldset>
-);
+      </>
+    );
+  }
+  return (
+    <>
+      You'll start with{" "}
+      <span className="text-foreground font-medium">
+        {selected.length} teams
+      </span>
+      , one for each. Edit them or add more anytime.
+    </>
+  );
+};
+
+const WorkStepBody = ({
+  onOther,
+  onSelect,
+  other,
+  selected,
+}: {
+  onOther: (value: string) => void;
+  onSelect: (id: TeamTemplateId) => void;
+  other: string;
+  selected: readonly TeamTemplateId[];
+}) => {
+  const otherId = useId();
+  const changeOther = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => onOther(event.target.value),
+    [onOther]
+  );
+  const summary = workSummary(selected);
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="sr-only">Kinds of work</legend>
+      <div className="grid grid-cols-2 gap-2">
+        {TEAM_TEMPLATE_IDS.map((id, index) => (
+          <WorkChoice
+            id={id}
+            index={index}
+            key={id}
+            onSelect={onSelect}
+            selected={selected.includes(id)}
+          />
+        ))}
+      </div>
+      <div
+        className="flex flex-col gap-1.5"
+        data-ob-item=""
+        style={item(TEAM_TEMPLATE_IDS.length + 2)}
+      >
+        <label className="text-sm font-medium" htmlFor={otherId}>
+          Something else
+        </label>
+        <Input
+          autoComplete="off"
+          id={otherId}
+          maxLength={OTHER_WORK_MAX}
+          onChange={changeOther}
+          placeholder="e.g. Plan our events and book the venues"
+          value={other}
+        />
+      </div>
+      {summary ? (
+        <p className="text-fg-2 text-sm" data-ob-item="" style={item(12)}>
+          {summary}
+        </p>
+      ) : null}
+    </fieldset>
+  );
+};
+
+/** "Your customer support team is ready", or how many teams are. */
+const teamsReadyLine = (works: readonly TeamTemplateId[]): string => {
+  const [first] = works;
+  if (!first) {
+    return "Your team is ready: shape it on the Agents page";
+  }
+  if (works.length === 1) {
+    return `Your ${TEAM_TEMPLATES[first].label.toLowerCase()} team is ready`;
+  }
+  return `Your ${works.length} teams are ready`;
+};
+
+/** "Something else" (the backend keeps this much). */
+const OTHER_WORK_MAX = 600;
 
 const DoneStep = ({
   direction,
@@ -444,22 +512,20 @@ const DoneStep = ({
   name,
   onFinish,
   opening,
-  work,
+  works,
 }: {
   direction: Direction;
   harness: OnboardingHarnessId | null;
   name: string;
   onFinish: () => void;
   opening: boolean;
-  work: TeamTemplateId | null;
+  works: readonly TeamTemplateId[];
 }) => {
   const firstName = name.trim().split(" ")[0] ?? "";
   const points = [
-    work
-      ? `Your ${TEAM_TEMPLATES[work].label.toLowerCase()} team is ready`
-      : "Your team is ready: shape it on the Agents page",
+    teamsReadyLine(works),
     harness
-      ? `${HARNESS_CHOICES[harness].label} is your agent`
+      ? `Your agents use ${HARNESS_CHOICES[harness].label}`
       : "Pick an agent anytime in Settings",
     "Just ask in the chat: Handoff finds the folders it needs",
     "Press Alt+Space anywhere to ask Handoff",
@@ -545,7 +611,16 @@ export const OnboardingFlow = () => {
   const form = useOnboardingForm();
   const logins = useLoginStates();
   const [picked, setPicked] = useState<OnboardingHarnessId | null>(null);
-  const [work, setWork] = useState<TeamTemplateId | null>(null);
+  const [works, setWorks] = useState<TeamTemplateId[]>([]);
+  const [otherWork, setOtherWork] = useState("");
+  const work = works[0] ?? null;
+  const toggleWork = useCallback((id: TeamTemplateId) => {
+    setWorks((current) =>
+      current.includes(id)
+        ? current.filter((other) => other !== id)
+        : [...current, id]
+    );
+  }, []);
   const [skippedHarness, setSkippedHarness] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -580,6 +655,8 @@ export const OnboardingFlow = () => {
           ...(form.email.trim() ? { email: form.email.trim() } : {}),
           ...(agent ? { harness: agent } : {}),
           ...(work ? { work } : {}),
+          ...(works.length > 1 ? { moreWork: works.slice(1) } : {}),
+          ...(otherWork.trim() ? { otherWork: otherWork.trim() } : {}),
         });
         queryClient.setQueryData(onboardingStatusQuery.queryKey, {
           needed: false,
@@ -591,7 +668,7 @@ export const OnboardingFlow = () => {
         setSaving(false);
       }
     },
-    [complete, form.email, form.name, next, queryClient, work]
+    [complete, form.email, form.name, next, otherWork, queryClient, work, works]
   );
   const chooseHarness = useCallback(() => {
     setSkippedHarness(false);
@@ -625,13 +702,15 @@ export const OnboardingFlow = () => {
   const selectHarness = useCallback((id: OnboardingHarnessId) => {
     setPicked(id);
   }, []);
+  const hasWork = works.length > 0 || otherWork.trim().length > 0;
   const continueWork = useCallback(() => {
-    if (work) {
+    if (hasWork) {
       next();
     }
-  }, [next, work]);
+  }, [hasWork, next]);
   const skipWork = useCallback(() => {
-    setWork(null);
+    setWorks([]);
+    setOtherWork("");
     next();
   }, [next]);
   const recheck = useCallback(() => {
@@ -670,7 +749,7 @@ export const OnboardingFlow = () => {
               </Button>
               <Button
                 className="flex-1"
-                disabled={work === null}
+                disabled={!hasWork}
                 size="lg"
                 type="submit"
               >
@@ -680,10 +759,15 @@ export const OnboardingFlow = () => {
           }
           onSubmit={continueWork}
           step="work"
-          subtitle="Handoff sets up a starter team of agents for it. You can change them anytime."
-          title="What kind of work?"
+          subtitle="Pick one or more. Handoff sets up a team of agents for each, and you can change them anytime."
+          title="What will your agents help with?"
         >
-          <WorkStepBody onSelect={setWork} selected={work} />
+          <WorkStepBody
+            onOther={setOtherWork}
+            onSelect={toggleWork}
+            other={otherWork}
+            selected={works}
+          />
         </StepFrame>
       );
     }
@@ -716,8 +800,8 @@ export const OnboardingFlow = () => {
           }
           onSubmit={chooseHarness}
           step="harness"
-          subtitle="Handoff runs it with the login already on this computer. You can change it anytime."
-          title="Pick your favorite agent"
+          subtitle="Your agents work through an AI account already signed in on this computer. You can change it anytime."
+          title="Which AI should they use?"
         >
           <HarnessStepBody
             onRecheck={recheck}
@@ -741,7 +825,7 @@ export const OnboardingFlow = () => {
         name={form.name}
         onFinish={openApp}
         opening={opening}
-        work={work}
+        works={works}
       />
     );
   };

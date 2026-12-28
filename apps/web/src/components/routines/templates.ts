@@ -1,11 +1,17 @@
+import type { TeamTemplateId } from "@handoff/backend/convex/teamTemplateModel";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { ScheduleDraft } from "#/lib/routines.ts";
 import { DEFAULT_SCHEDULE } from "#/lib/routines.ts";
 
 // Starting points offered on the empty /routines page; each one prefills the
-// routine sheet (`?new=true&template=<id>`).
+// routine sheet (`?new=true&template=<id>`). Job-based ones first (support,
+// sales, marketing, finance), code ones only for a workspace with git.
 
 export const ROUTINE_TEMPLATE_IDS = [
+  "inbox-sweep",
+  "pipeline-review",
+  "performance-summary",
+  "month-end",
   "weekly-summary",
   "morning-brief",
   "follow-up-sweep",
@@ -40,13 +46,85 @@ const CODE_TEMPLATE_IDS: readonly RoutineTemplateId[] = IS_DESKTOP
   ? ["dependency-audit", "test-health", "changelog"]
   : ["dependency-audit", "stale-pr-sweep", "changelog"];
 
-/** The template cards for a workspace (code ones once it has a git repo). */
-export const shownTemplateIds = (hasCode: boolean): RoutineTemplateId[] =>
-  hasCode
-    ? [...GENERAL_TEMPLATE_IDS, ...CODE_TEMPLATE_IDS]
-    : [...GENERAL_TEMPLATE_IDS];
+/** The routine that fits each kind of work best (onboarding's picks). */
+const WORK_TEMPLATE_IDS: Readonly<
+  Partial<Record<TeamTemplateId, RoutineTemplateId>>
+> = {
+  support: "inbox-sweep",
+  sales: "pipeline-review",
+  marketing: "performance-summary",
+  finance: "month-end",
+  research: "morning-brief",
+  operations: "follow-up-sweep",
+  video: "weekly-summary",
+};
+
+/** Six cards fill two rows of the grid. */
+const MAX_SHOWN = 6;
+
+/**
+ * The template cards for a workspace: the ones for its kinds of work first,
+ * then the general ones, then (only with a git repository) the code ones.
+ */
+export const shownTemplateIds = ({
+  hasCode,
+  works = [],
+}: {
+  hasCode: boolean;
+  works?: readonly TeamTemplateId[];
+}): RoutineTemplateId[] => {
+  const forWork = works
+    .map((work) => WORK_TEMPLATE_IDS[work])
+    .filter((id): id is RoutineTemplateId => id !== undefined);
+  const jobs: RoutineTemplateId[] =
+    forWork.length > 0
+      ? forWork
+      : ["inbox-sweep", "pipeline-review", "performance-summary"];
+  const ordered = [
+    ...jobs,
+    ...GENERAL_TEMPLATE_IDS,
+    ...(hasCode ? CODE_TEMPLATE_IDS : []),
+  ];
+  const unique = [...new Set(ordered)];
+  const code = hasCode ? CODE_TEMPLATE_IDS.slice(0, 2) : [];
+  // With a git repository, keep two code templates on screen.
+  const rest = unique.filter((id) => !code.includes(id));
+  return [...rest.slice(0, MAX_SHOWN - code.length), ...code];
+};
 
 export const routineTemplates: Record<RoutineTemplateId, RoutineTemplate> = {
+  "inbox-sweep": {
+    name: "Daily inbox sweep",
+    summary: "New customer messages sorted, with replies drafted.",
+    schedule: { ...DEFAULT_SCHEDULE, kind: "weekdays", time: "08:30" },
+    prompt:
+      "Go through the customer messages that came in since yesterday. Sort them by urgency, draft a reply to each one that follows our policies, and list anything that needs a person (refunds, angry customers, legal). Don't send anything.",
+  },
+  "pipeline-review": {
+    name: "Monday pipeline review",
+    summary: "Where each deal stands and the next step for it.",
+    schedule: { ...DEFAULT_SCHEDULE, kind: "weekly", days: [1], time: "08:30" },
+    prompt:
+      "Review our open deals and prospects: where each one stands, what changed last week, which ones went quiet, and the next step for each. Draft follow-up messages for the quiet ones. Don't send anything.",
+  },
+  "performance-summary": {
+    name: "Weekly performance summary",
+    summary: "How last week's posts and campaigns did, and what to try.",
+    schedule: { ...DEFAULT_SCHEDULE, kind: "weekly", days: [1], time: "10:00" },
+    prompt:
+      "Summarize how last week's posts, emails and campaigns performed: what worked, what didn't and why you think so. End with three concrete ideas to try this week.",
+  },
+  "month-end": {
+    name: "Month-end checklist",
+    summary: "Close the month: what's done, missing or doesn't add up.",
+    schedule: {
+      ...DEFAULT_SCHEDULE,
+      kind: "custom",
+      cron: "0 9 28 * *",
+    },
+    prompt:
+      "Prepare our month-end close: list the invoices, expenses and payments still missing or unmatched, check that the totals add up, and draft a one-page summary of the month. Flag anything that looks wrong. Never move money.",
+  },
   "weekly-summary": {
     name: "Weekly summary",
     summary: "What got done this week, what's stuck and what's next.",

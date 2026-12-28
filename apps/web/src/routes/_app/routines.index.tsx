@@ -19,6 +19,7 @@ import {
 } from "#/components/routines/templates.ts";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { onboardingSavedQuery } from "#/lib/onboarding.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import { prefetch } from "#/lib/route-data.ts";
 import type { RoutineId } from "#/lib/routines.ts";
@@ -80,7 +81,9 @@ const NoRoutines = ({
   const hasCode = (overview?.repositories ?? []).some(
     (repository) => !repository.plainFolder
   );
-  const templateIds = shownTemplateIds(hasCode);
+  const { data: saved } = useQuery(onboardingSavedQuery);
+  const works = saved?.work ? [saved.work, ...(saved.moreWork ?? [])] : [];
+  const templateIds = shownTemplateIds({ hasCode, works });
   return (
     <EmptyState
       description={

@@ -94,6 +94,7 @@ export const saved = query({
       harnessId: v.optional(onboardingHarnessValidator),
       work: v.optional(teamTemplateIdValidator),
       moreWork: v.optional(v.array(teamTemplateIdValidator)),
+      otherWork: v.optional(v.string()),
     })
   ),
   handler: async (ctx) => {
@@ -113,9 +114,13 @@ export const saved = query({
       ...(row.harnessId ? { harnessId: row.harnessId } : {}),
       ...(row.work ? { work: row.work } : {}),
       ...(row.moreWork?.length ? { moreWork: row.moreWork } : {}),
+      ...(row.otherWork ? { otherWork: row.otherWork } : {}),
     };
   },
 });
+
+/** "Something else" is a sentence for New team's "Describe it". */
+const OTHER_WORK_MAX = 600;
 
 const checkName = (value: string): string => {
   const name = value.trim().replace(/\s+/gu, " ");
@@ -229,6 +234,8 @@ export const complete = mutation({
     work: v.optional(teamTemplateIdValidator),
     /** More kinds of work picked: each becomes a team of its own. */
     moreWork: v.optional(v.array(teamTemplateIdValidator)),
+    /** "Something else": Home offers to draft a team for it. */
+    otherWork: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -279,6 +286,7 @@ export const complete = mutation({
       harnessId: args.harness,
       work: args.work,
       moreWork: args.work && moreWork.length > 0 ? moreWork : undefined,
+      otherWork: args.otherWork?.trim().slice(0, OTHER_WORK_MAX) || undefined,
     };
     const row = await findRow(ctx, userId);
     if (row) {

@@ -1,3 +1,4 @@
+import type { TeamTemplateId } from "@handoff/backend/convex/teamTemplateModel";
 import {
   Activity01Icon,
   ArrowRight01Icon,
@@ -13,6 +14,7 @@ import {
   Search01Icon,
   SparklesIcon,
   TestTube01Icon,
+  UserGroupIcon,
 } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -47,6 +49,7 @@ import { onboardingSavedQuery } from "#/lib/onboarding.ts";
 import { folderTail } from "#/lib/repo-label.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { formatAgo, repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import { openNewTeam } from "#/lib/team-create.ts";
 import { TEMPLATE_ICONS } from "#/lib/team-templates.ts";
 
 const MAX_ROWS = 4;
@@ -409,7 +412,19 @@ const ideaIcon: Record<string, AppIcon> = {
   "What's running?": Activity01Icon,
 };
 
+/** The kinds of work onboarding saved, first pick first. */
+const savedWorks = (
+  saved:
+    | { moreWork?: TeamTemplateId[]; work?: TeamTemplateId }
+    | null
+    | undefined
+): TeamTemplateId[] =>
+  saved?.work ? [saved.work, ...(saved.moreWork ?? [])] : [];
+
 const suggestionIconOf = (suggestion: ChatSuggestion): AppIcon => {
+  if (suggestion.action === "new-team") {
+    return UserGroupIcon;
+  }
   if (suggestion.template) {
     return TEMPLATE_ICONS[suggestion.template];
   }
@@ -426,7 +441,15 @@ const SuggestionCard = ({
   onPick: (suggestion: ChatSuggestion) => void;
   suggestion: ChatSuggestion;
 }) => {
-  const pick = useCallback(() => onPick(suggestion), [onPick, suggestion]);
+  const pick = useCallback(() => {
+    if (suggestion.action === "new-team") {
+      openNewTeam(
+        suggestion.text ? { description: suggestion.text } : { tab: "gallery" }
+      );
+      return;
+    }
+    onPick(suggestion);
+  }, [onPick, suggestion]);
   const icon = suggestionIconOf(suggestion);
   return (
     <li className="min-w-0">
@@ -546,9 +569,10 @@ export const ChatHomeBoard = ({
         })),
         needsYou: needsYou.items.length,
         running: sessions.running,
-        ...(saved?.work ? { work: saved.work } : {}),
+        works: savedWorks(saved),
+        ...(saved?.otherWork ? { otherWork: saved.otherWork } : {}),
       }),
-    [folders, needsYou.items.length, saved?.work, sessions.running]
+    [folders, needsYou.items.length, saved, sessions.running]
   );
   const loading =
     chatsData === undefined ||

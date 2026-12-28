@@ -9,6 +9,7 @@ const SECOND_MS = 1000;
 const MINUTE_S = 60;
 const HOUR_S = 3600;
 const MAX_SUGGESTIONS = 4;
+const MAX_RESERVED_IDEAS = 2;
 const MARKDOWN_LINK = /\[(?<label>[^\]\n]+)\]\([^)\s]*\)/gu;
 
 export type SuggestionKind =
@@ -20,6 +21,8 @@ export type SuggestionKind =
   | "idea";
 
 export interface ChatSuggestion {
+  /** `new-team`: opens New team (prefilled with `text`) instead of the composer. */
+  action?: "new-team";
   /** The line under the title (a folder name, a count). */
   detail: string;
   id: string;
@@ -45,10 +48,12 @@ interface SuggestionInput {
   folders: readonly SuggestionFolder[];
   /** Items waiting on the person. */
   needsYou: number;
+  /** onboarding's "Something else" (offers to draft a team for it). */
+  otherWork?: string;
   /** Agent sessions working now. */
   running: number;
-  /** The kind of work picked in onboarding (its starter ideas). */
-  work?: TeamTemplateId;
+  /** The kinds of work picked in onboarding, first pick first. */
+  works?: readonly TeamTemplateId[];
 }
 
 const RUNNING_IDEA = "What's running?";
@@ -62,27 +67,87 @@ const genericSuggestions = (): ChatSuggestion[] =>
     text: suggestion.text,
   }));
 
-/** The ideas for the person's kind of work, then "What's running?". */
-const ideasFor = (work: TeamTemplateId | undefined): ChatSuggestion[] => {
-  if (!work) {
-    return genericSuggestions();
-  }
-  const running = genericSuggestions().filter(
-    (idea) => idea.title === RUNNING_IDEA
-  );
-  return [
-    ...TEAM_TEMPLATES[work].starters.map(
-      (starter): ChatSuggestion => ({
+const starterIdea = (
+  work: TeamTemplateId,
+  index: number
+): ChatSuggestion | undefined => {
+  const starter = TEAM_TEMPLATES[work].starters[index];
+  return starter
+    ? {
         id: `idea-${work}-${starter.title}`,
         kind: "idea",
         template: work,
         title: starter.title,
         detail: starter.detail,
         text: starter.text,
-      })
-    ),
-    ...running,
-  ];
+      }
+    : undefined;
+};
+
+/** Each team's first idea, then their second ones, and so on. */
+const teamIdeas = (works: readonly TeamTemplateId[]): ChatSuggestion[] => {
+  const ideas: ChatSuggestion[] = [];
+  const most = Math.max(
+    0,
+    ...works.map((work) => TEAM_TEMPLATES[work].starters.length)
+  );
+  for (let index = 0; index < most; index += 1) {
+    for (const work of works) {
+      const idea = starterIdea(work, index);
+      if (idea) {
+        ideas.push(idea);
+      }
+    }
+  }
+  return ideas;
+};
+
+const CLIP_OTHER = 48;
+
+/** "Set up a team for …": New team, prefilled with what they wrote. */
+const setUpTeamIdea = (otherWork: string | undefined): ChatSuggestion => {
+  const other = otherWork?.trim() ?? "";
+  if (other) {
+    const clipped =
+      other.length > CLIP_OTHER ? `${other.slice(0, CLIP_OTHER - 1)}…` : other;
+    return {
+      id: "new-team-other",
+      kind: "idea",
+      action: "new-team",
+      title: "Set up a team for it",
+      detail: clipped,
+      text: other,
+    };
+  }
+  return {
+    id: "new-team",
+    kind: "idea",
+    action: "new-team",
+    title: "Set up a team for your work",
+    detail: "Support, sales, content and more",
+    text: "",
+  };
+};
+
+/**
+ * The ideas for the person's kinds of work, then "What's running?". With no
+ * kind picked: setting up a team first, then the general ideas.
+ */
+const ideasFor = (
+  works: readonly TeamTemplateId[],
+  otherWork: string | undefined
+): ChatSuggestion[] => {
+  const general = genericSuggestions();
+  const running = general.filter((idea) => idea.title === RUNNING_IDEA);
+  const own = otherWork?.trim() ? [setUpTeamIdea(otherWork)] : [];
+  if (works.length === 0) {
+    return [
+      setUpTeamIdea(otherWork),
+      ...general.filter((idea) => idea.title !== RUNNING_IDEA),
+      ...running,
+    ];
+  }
+  return [...teamIdeas(works), ...own, ...running];
 };
 
 /** What to suggest about the most recent folder (git: history and tests). */
@@ -127,8 +192,9 @@ const firstFolderIdeas = (folder: SuggestionFolder): ChatSuggestion[] => {
 export const homeSuggestions = ({
   folders,
   needsYou,
+  otherWork,
   running,
-  work,
+  works = [],
 }: SuggestionInput): ChatSuggestion[] => {
   const picks: ChatSuggestion[] = [];
   const [first, second] = folders;
@@ -163,16 +229,15 @@ export const homeSuggestions = ({
       text: "What are my agents working on right now?",
     });
   }
-  // The person's own kind of work keeps at least one idea on screen.
-  const ideas = ideasFor(work).filter(
-    (idea) =>
-      !(
-        (idea.title === "Explain a folder" && first !== undefined) ||
-        (idea.title === RUNNING_IDEA && running > 0)
-      )
+  const ideas = ideasFor(works, otherWork).filter(
+    (idea) => !(idea.title === RUNNING_IDEA && running > 0)
   );
-  // A picked kind of work always keeps its first idea on screen.
-  const reserved = work && ideas.length > 0 ? 1 : 0;
+  // Ideas for the person's own work always keep a place (two at most).
+  const reserved = Math.min(
+    ideas.length,
+    MAX_RESERVED_IDEAS,
+    Math.max(1, works.length)
+  );
   const context = picks.slice(0, MAX_SUGGESTIONS - reserved);
   return [...context, ...ideas].slice(0, MAX_SUGGESTIONS);
 };

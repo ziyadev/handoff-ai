@@ -563,6 +563,8 @@ export default defineSchema({
     work: v.optional(teamTemplateIdValidator),
     /** More kinds of work picked (each made a team of its own). */
     moreWork: v.optional(v.array(teamTemplateIdValidator)),
+    /** "Something else": a sentence Home offers to draft a team for. */
+    otherWork: v.optional(v.string()),
     /** The favourite coding agent picked during onboarding. */
     harnessId: v.optional(
       v.union(

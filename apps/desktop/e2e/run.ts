@@ -489,6 +489,13 @@ try {
   await onboarding.getByLabel("Email").fill("dana@example.com");
   await obShot("01b-onboarding-name");
   await nameField.press("Enter");
+  // The kinds of work: skipped here, so the default team (the coding
+  // agents the rest of this run uses) stays as it is.
+  await onboarding
+    .getByRole("heading", { name: "What will your agents help with?" })
+    .waitFor({ timeout: 30_000 });
+  await obShot("01b2-onboarding-work");
+  await onboarding.getByRole("button", { name: "Skip" }).click();
   // The fake home is signed in to Claude Code: it's found and suggested.
   // Scoped to Claude Code: the `agy` stand-in may be signed in as the same
   // account, so the bare text can match two choices.
