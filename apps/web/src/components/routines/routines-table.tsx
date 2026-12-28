@@ -1,4 +1,3 @@
-import { describeSchedule } from "@handoff/backend/convex/routineSchedule";
 import { Link } from "@tanstack/react-router";
 import { useCallback } from "react";
 import { RoutineActions } from "#/components/routines/routine-actions.tsx";
@@ -9,6 +8,11 @@ import {
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { formatDateTimeValue, useFormatDate } from "#/lib/format-date.ts";
+import {
+  isEventRoutine,
+  routineWhen,
+  watchState,
+} from "#/lib/routine-status.ts";
 import type { RoutineId, RoutineRow } from "#/lib/routines.ts";
 import { formatIn } from "#/lib/routines.ts";
 import { formatAgoAt, threadParam } from "#/lib/threads.ts";
@@ -24,7 +28,29 @@ const ROUTINE_GRID =
 /** Stacks above the row's stretched name link. */
 const ABOVE_LINK = "relative z-[1]";
 
+/** Event routines: "Watching" / "Listening" and how many it handled. */
+const EventState = ({ routine }: { routine: RoutineRow }) => {
+  const state = watchState(routine);
+  const handled = routine.eventsHandled ?? 0;
+  return (
+    <span className="flex min-w-0 flex-col leading-tight">
+      <span
+        className={`truncate text-sm ${state.tone === "error" ? "text-red" : "text-fg-2"}`}
+        title={state.message}
+      >
+        {state.label}
+      </span>
+      <span className="text-fg-3 text-xs tabular-nums">
+        {handled === 0 ? "Nothing yet" : `${handled} handled`}
+      </span>
+    </span>
+  );
+};
+
 const NextRun = ({ routine, now }: { now: number; routine: RoutineRow }) => {
+  if (isEventRoutine(routine)) {
+    return <EventState routine={routine} />;
+  }
   if (routine.status !== "active" || routine.nextRunAt === undefined) {
     return <span className="text-fg-3 text-sm">—</span>;
   }
@@ -76,7 +102,7 @@ const RoutineRowItem = ({
   routine: RoutineRow;
 }) => {
   const edit = useCallback(() => onEdit(routine._id), [onEdit, routine._id]);
-  const schedule = describeSchedule(routine.schedule, routine.timezone);
+  const schedule = routineWhen(routine);
   return (
     <li
       className={`hover:bg-surface-2 border-divider relative flex flex-col gap-1.5 border-b px-3.5 py-2.5 transition-colors last:border-b-0 max-sm:px-3 @3xl:min-h-10 @3xl:py-1.5 ${ROUTINE_GRID}`}
@@ -92,7 +118,10 @@ const RoutineRowItem = ({
       </div>
 
       <div className="text-fg-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs @3xl:contents">
-        <span className="@3xl:text-fg-2 min-w-0 truncate @3xl:text-sm">
+        <span
+          className="@3xl:text-fg-2 min-w-0 truncate @3xl:text-sm"
+          title={schedule}
+        >
           {schedule}
         </span>
         <span className="text-fg-2 truncate text-sm @max-5xl:hidden">
@@ -146,13 +175,13 @@ export const RoutinesTable = ({
         className={`text-fg-3 flex min-h-8 items-center border-b px-3.5 text-xs font-medium @max-3xl:hidden ${ROUTINE_GRID}`}
       >
         <span>Name</span>
-        <span>Schedule</span>
+        <span>When</span>
         <span className="@max-5xl:hidden">Owner</span>
         <span className="@max-5xl:hidden">
           {IS_DESKTOP ? "Folder" : "Repository"}
         </span>
         <span>Last run</span>
-        <span>Next run</span>
+        <span>Next run / state</span>
         <span>Status</span>
         <span />
       </div>

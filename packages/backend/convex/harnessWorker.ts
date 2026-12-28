@@ -1041,3 +1041,67 @@ export const browserRequest = async (
   }
   return json;
 };
+
+/** A file move on the computer can wait on a slow disk, never long. */
+const MOVE_FILE_TIMEOUT_MS = 30_000;
+
+/**
+ * Moves or renames a file on the person's computer (desktop app: the
+ * host's `/local/routine-files/move`, apps/desktop/host routine-files.ts).
+ * Both paths must be inside one of `roots`; an existing file is never
+ * replaced. Returns where the file ended up.
+ */
+export const moveRoutineFileRequest = async (input: {
+  from: string;
+  roots: string[];
+  routineId: string;
+  to: string;
+}): Promise<
+  | { from: string; ok: true; to: string }
+  | { code: string; message: string; ok: false }
+> => {
+  const json = await callWorker(
+    "POST",
+    "/local/routine-files/move",
+    input,
+    MOVE_FILE_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  const refusal = localRefusal(json);
+  if (refusal) {
+    return refusal;
+  }
+  const from = stringField(json, "from");
+  const to = stringField(json, "to");
+  if (!(from && to)) {
+    throw malformed();
+  }
+  return { ok: true, from, to };
+};
+
+/**
+ * The usual folders on the person's computer (Downloads, Desktop, …), for
+ * folder routine templates. Empty when the host can't say.
+ */
+export const routinePlacesRequest = async (): Promise<
+  Record<string, string>
+> => {
+  const json = await callWorker(
+    "GET",
+    "/local/routine-files/places",
+    undefined,
+    MOVE_FILE_TIMEOUT_MS
+  );
+  if (!(isRecordValue(json) && isRecordValue(json.places))) {
+    return {};
+  }
+  const places: Record<string, string> = {};
+  for (const [key, value] of Object.entries(json.places)) {
+    if (typeof value === "string") {
+      places[key] = value;
+    }
+  }
+  return places;
+};
