@@ -56,8 +56,15 @@ export const ACCENTS = [
 export const DENSITIES = ["comfortable", "compact"] as const;
 export const MOTIONS = ["system", "reduce"] as const;
 
+/** A language tag ("ar", "pt-BR"): Settings > General > Language. */
+export const LANGUAGE_TAG = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$/u;
+
 const settingsFields = {
   // Preferences
+  /** The app language the person picked; unset follows the computer's. */
+  language: v.optional(v.string()),
+  /** The computer's language, as the app last saw it (navigator.language). */
+  systemLanguage: v.optional(v.string()),
   homeView: v.optional(literals(HOME_VIEWS)),
   openThreadsIn: v.optional(literals(THREAD_OPEN_MODES)),
   weekStart: v.optional(literals(WEEK_STARTS)),
@@ -90,10 +97,13 @@ export const preferenceFields = {
 
 /**
  * Arguments of api.preferences.update: `null` clears a per-theme override
- * (`radius`, `font`) so it follows the theme again.
+ * (`radius`, `font`) so it follows the theme again, and `language` so it
+ * follows the computer.
  */
 export const preferenceUpdateFields = {
   ...settingsFields,
+  /** `null`: follow the computer's language again. */
+  language: v.optional(v.union(v.string(), v.null())),
   theme: v.optional(literals(THEMES)),
   radius: v.optional(v.union(literals(RADII), v.null())),
   font: v.optional(v.union(literals(FONTS), v.null())),

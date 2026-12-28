@@ -144,8 +144,8 @@ export const GettingStartedCard = ({ setup }: { setup: SetupStatus }) => {
           done={agentDone}
           hint={
             IS_DESKTOP
-              ? "Claude Code, Codex or GitHub Copilot, signed in on this computer"
-              : "Claude, Cursor or GitHub Copilot does the work, on your plan"
+              ? "Your Claude, ChatGPT, Google or GitHub Copilot account, signed in on this computer"
+              : "Your Claude, Cursor or GitHub Copilot account does the work, on your plan"
           }
           title={IS_DESKTOP ? "Sign in to an AI agent" : "Connect an AI agent"}
         />

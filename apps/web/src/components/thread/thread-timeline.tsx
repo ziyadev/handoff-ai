@@ -35,6 +35,7 @@ import { MessageParts } from "#/components/artifacts/message-parts.tsx";
 import { ActivityChanges } from "#/components/brain/changes-feed.tsx";
 import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
 import { FilesScope } from "#/components/files/files-scope.tsx";
+import { KnownFilesProvider } from "#/components/files/known-files.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { WorkspaceFileLink } from "#/components/sessions/session-transcript.tsx";
 import { ApprovalCard } from "#/components/thread/approval-card.tsx";
@@ -73,6 +74,7 @@ import { useSteadyParticipants } from "#/components/thread/use-steady-participan
 import { Button } from "#/components/ui/button.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { filesOfRows } from "#/lib/presented-files.ts";
 import type {
   Activity,
   AgentParticipant,
@@ -936,12 +938,22 @@ export const ThreadTimeline = ({
     runs,
     threadId,
   ]);
+  // A message may name a file another row presented ("It's in orders.md").
+  const known = useMemo(
+    () =>
+      filesOfRows(
+        activities.map((item) => ("attachments" in item ? item : {}))
+      ),
+    [activities]
+  );
   return (
     <ThreadAttachmentsProvider threadId={threadId}>
-      {opened ? older : null}
-      <ol aria-label="Task activity">
-        {entries.slice(start, entries.length - hidden)}
-      </ol>
+      <KnownFilesProvider files={known}>
+        {opened ? older : null}
+        <ol aria-label="Task activity">
+          {entries.slice(start, entries.length - hidden)}
+        </ol>
+      </KnownFilesProvider>
     </ThreadAttachmentsProvider>
   );
 };

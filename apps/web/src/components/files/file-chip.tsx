@@ -5,7 +5,8 @@ import { FileKindIcon } from "#/components/files/file-glyph.tsx";
 import { useFileOpener } from "#/components/files/file-opener.ts";
 
 // A local file named in message text (a path, a `file://` link, a link to a
-// path) that the message presents: an inline chip that opens it in the
+// path, or its bare name: "The list is in orders.md") that the message, its
+// task or its chat presents: an inline chip that opens it in the
 // message's viewer (←/→ through its other files). A path it doesn't present
 // (not there, or not one Handoff may show) renders as the text it was.
 
@@ -14,7 +15,9 @@ interface FileChipProps {
   children: ReactNode;
   /** The link's text; the file's name when absent. */
   label?: string;
-  path: string;
+  /** A bare file name in the text, when there is no path. */
+  name?: string;
+  path?: string;
 }
 
 const ChipButton = ({
@@ -41,9 +44,14 @@ const ChipButton = ({
   );
 };
 
-export const FileChip = ({ children, label, path }: FileChipProps) => {
+export const FileChip = ({ children, label, name, path }: FileChipProps) => {
   const opener = useFileOpener();
-  const file = opener?.fileAt(path);
+  let file: PresentedFile | undefined;
+  if (path !== undefined) {
+    file = opener?.fileAt(path);
+  } else if (name !== undefined) {
+    file = opener?.fileNamed(name);
+  }
   if (!(opener && file)) {
     return children;
   }

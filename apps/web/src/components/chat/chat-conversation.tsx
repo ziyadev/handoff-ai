@@ -19,6 +19,7 @@ import {
 } from "#/components/chat/task-status-card.tsx";
 import { WhereAreWe } from "#/components/chat/where-are-we.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
+import { KnownFilesProvider } from "#/components/files/known-files.tsx";
 import { LeadLogo } from "#/components/orchestrator/lead-logo.tsx";
 import { RoutineProposals } from "#/components/routines/routine-proposal-card.tsx";
 import { ChatStyleContext } from "#/components/thread/chat-style.tsx";
@@ -42,6 +43,7 @@ import { placeTasks } from "#/lib/chat-home.ts";
 import type { ChatTask } from "#/lib/chats-api.ts";
 import type { LiveSession } from "#/lib/home-cards.ts";
 import { useLiveSessions } from "#/lib/home-cards.ts";
+import { filesOfRows } from "#/lib/presented-files.ts";
 import { folderTail } from "#/lib/repo-label.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import type { ChatOverview, TaskCardData } from "#/lib/task-cards.ts";
@@ -365,6 +367,14 @@ export const ChatConversation = ({
     [activities]
   );
   const chatStyle = useMemo(() => ({ viewerId }), [viewerId]);
+  // What the chat's tasks made: a line that names one shows it as a chip.
+  const taskFiles = useMemo(
+    () =>
+      filesOfRows(
+        (living?.cards ?? []).map((card) => ({ attachments: card.files }))
+      ),
+    [living]
+  );
   const firstMessage: MessageActivity | undefined = firstShown
     ? {
         at: formatClock(firstAt),
@@ -424,53 +434,55 @@ export const ChatConversation = ({
       <ChatStyleContext.Provider value={chatStyle}>
         <MentionHandlesProvider participants={faces}>
           <ThreadRefsProvider selfKey="" texts={refTexts}>
-            <div className="relative flex min-h-0 flex-1 flex-col">
-              <div
-                className="group/head absolute inset-x-0 top-0 z-10"
-                data-scrolled={scrolled || undefined}
-              >
-                {header}
-              </div>
-              <div
-                className="relative min-h-0 flex-1 overflow-y-auto outline-none"
-                ref={attachScroll}
-                tabIndex={-1}
-              >
+            <KnownFilesProvider files={taskFiles}>
+              <div className="relative flex min-h-0 flex-1 flex-col">
                 <div
-                  className={`${column} flex min-h-full flex-col justify-end pt-16 pb-4`}
-                  ref={scroll.contentRef}
+                  className="group/head absolute inset-x-0 top-0 z-10"
+                  data-scrolled={scrolled || undefined}
                 >
-                  {summary.overview ? (
-                    <WhereAreWe
-                      onToggle={summary.toggle}
-                      open={summary.open}
-                      overview={summary.overview}
-                    />
-                  ) : null}
-                  {threadId && ready ? (
-                    <ThreadTimeline
-                      activities={activities}
-                      after={taskCards.after}
-                      byId={state.byId}
-                      onOpenSession={onOpenSession}
-                      openId={openId}
-                      runsFor={state.runsFor}
-                      scroller={scrollEl}
-                      threadId={threadId}
-                    />
-                  ) : null}
-                  <RoutineProposals threadId={threadId} />
-                  {taskCards.rest}
-                  {firstMessage ? <ChatBubble item={firstMessage} /> : null}
-                  {typingSlot}
+                  {header}
                 </div>
+                <div
+                  className="relative min-h-0 flex-1 overflow-y-auto outline-none"
+                  ref={attachScroll}
+                  tabIndex={-1}
+                >
+                  <div
+                    className={`${column} flex min-h-full flex-col justify-end pt-16 pb-4`}
+                    ref={scroll.contentRef}
+                  >
+                    {summary.overview ? (
+                      <WhereAreWe
+                        onToggle={summary.toggle}
+                        open={summary.open}
+                        overview={summary.overview}
+                      />
+                    ) : null}
+                    {threadId && ready ? (
+                      <ThreadTimeline
+                        activities={activities}
+                        after={taskCards.after}
+                        byId={state.byId}
+                        onOpenSession={onOpenSession}
+                        openId={openId}
+                        runsFor={state.runsFor}
+                        scroller={scrollEl}
+                        threadId={threadId}
+                      />
+                    ) : null}
+                    <RoutineProposals threadId={threadId} />
+                    {taskCards.rest}
+                    {firstMessage ? <ChatBubble item={firstMessage} /> : null}
+                    {typingSlot}
+                  </div>
+                </div>
+                <JumpToLatest
+                  onClick={jumpToLatest}
+                  unreadCount={scroll.unreadCount}
+                  visible={!scroll.isAtBottom}
+                />
               </div>
-              <JumpToLatest
-                onClick={jumpToLatest}
-                unreadCount={scroll.unreadCount}
-                visible={!scroll.isAtBottom}
-              />
-            </div>
+            </KnownFilesProvider>
           </ThreadRefsProvider>
         </MentionHandlesProvider>
       </ChatStyleContext.Provider>

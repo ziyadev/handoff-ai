@@ -2,20 +2,27 @@ import { cn } from "cn";
 import type { ReactNode } from "react";
 import { memo, useCallback, useMemo, useState } from "react";
 import { FileChip } from "#/components/files/file-chip.tsx";
+import { useFileOpener } from "#/components/files/file-opener.ts";
 import { CopyButton } from "#/components/thread/copy-button.tsx";
+import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import { MessageBody } from "#/components/thread/thread-parts.tsx";
+import { useTaskTitles } from "#/components/thread/thread-refs.tsx";
 import { Collapse } from "#/components/ui/collapse.tsx";
 import {
   BARE_PATH_SOURCE,
   FILE_URL_SOURCE,
   localPathOf,
 } from "#/lib/presented-files.ts";
+import { plainTaskRefs } from "#/lib/task-refs.ts";
 
 // A small, safe Markdown renderer for agent messages. It builds React
 // elements only (never HTML strings), so text can't inject markup, and links
 // are limited to http(s). Supports paragraphs, headings, bullet and numbered
 // lists, block quotes, fenced code, tables, and inline **bold**, *italic*,
 // `code`, [links](https://…) and bare URLs (shown with a short label). Plain text still gets @mentions via MessageBody.
+// Files the message, its task or its chat presented show as chips where the
+// text names them (a path, or just "orders.md"); task codes read as the
+// task's name, linked (lib/task-refs.ts).
 
 type MarkdownBlock =
   | { type: "paragraph"; text: string }
@@ -41,6 +48,8 @@ const QUOTE = /^\s*>\s?(?<text>.*)$/u;
 const TABLE_ROW = /^\s*\|?.*\|.*$/u;
 const TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/u;
 const SAFE_URL = /^https?:\/\//iu;
+/** A link to a task in this app (`/threads/hnd-12`). */
+const TASK_PATH = /^\/threads\/(?<param>hnd-\d{1,9})$/iu;
 /** Spelled out: a template literal can't hold a bare one. */
 const BACKTICK = "`";
 const INLINE = new RegExp(
@@ -314,6 +323,18 @@ const plainNode = (match: RegExpMatchArray, key: number): ReactNode => {
       </em>
     );
   }
+  const task = target ? TASK_PATH.exec(target)?.groups?.param : undefined;
+  if (task) {
+    return (
+      <ThreadLink
+        className={LINK_CLASS}
+        key={key}
+        threadId={task.toLowerCase()}
+      >
+        {groups.label}
+      </ThreadLink>
+    );
+  }
   if (target && SAFE_URL.test(target)) {
     return (
       <a
@@ -350,14 +371,53 @@ const plainNode = (match: RegExpMatchArray, key: number): ReactNode => {
 /** One inline Markdown match as React. */
 const inlineNode = (match: RegExpMatchArray, key: number): ReactNode => {
   const plain = plainNode(match, key);
-  const file = localFileIn(match.groups ?? {});
-  return file ? (
-    <FileChip key={key} label={file.label} path={file.path}>
-      {plain}
-    </FileChip>
-  ) : (
-    plain
-  );
+  const groups = match.groups ?? {};
+  const file = localFileIn(groups);
+  if (file) {
+    return (
+      <FileChip key={key} label={file.label} path={file.path}>
+        {plain}
+      </FileChip>
+    );
+  }
+  // `orders.md` in a code span: a chip when it's a file presented here.
+  if (groups.code) {
+    return (
+      <FileChip key={key} name={groups.code.slice(1, -1)}>
+        {plain}
+      </FileChip>
+    );
+  }
+  return plain;
+};
+
+/**
+ * Plain prose with the names of files presented here ("The list is in
+ * orders.md") as chips; the rest gets @mentions via MessageBody.
+ */
+const Prose = ({ text }: { text: string }) => {
+  const pattern = useFileOpener()?.namePattern;
+  if (!pattern) {
+    return <MessageBody body={text} />;
+  }
+  const nodes: ReactNode[] = [];
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index;
+    if (start > last) {
+      nodes.push(<MessageBody body={text.slice(last, start)} key={last} />);
+    }
+    nodes.push(
+      <FileChip key={start} name={match[0]}>
+        <MessageBody body={match[0]} />
+      </FileChip>
+    );
+    last = start + match[0].length;
+  }
+  if (last < text.length) {
+    nodes.push(<MessageBody body={text.slice(last)} key={last} />);
+  }
+  return <>{nodes}</>;
 };
 
 /**
@@ -365,19 +425,21 @@ const inlineNode = (match: RegExpMatchArray, key: number): ReactNode => {
  * file paths as chips) with @mentions, for one-line text such as card
  * summaries.
  */
-export const InlineMarkdown = memo(({ text }: { text: string }) => {
+export const InlineMarkdown = memo(({ text: raw }: { text: string }) => {
+  const titles = useTaskTitles();
+  const text = titles ? plainTaskRefs(raw, titles) : raw;
   const nodes: ReactNode[] = [];
   let last = 0;
   for (const match of text.matchAll(INLINE)) {
     const start = match.index;
     if (start > last) {
-      nodes.push(<MessageBody body={text.slice(last, start)} key={last} />);
+      nodes.push(<Prose key={last} text={text.slice(last, start)} />);
     }
     nodes.push(inlineNode(match, start));
     last = start + match[0].length;
   }
   if (last < text.length) {
-    nodes.push(<MessageBody body={text.slice(last)} key={last} />);
+    nodes.push(<Prose key={last} text={text.slice(last)} />);
   }
   return <>{nodes}</>;
 });

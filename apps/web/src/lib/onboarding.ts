@@ -1,5 +1,6 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
+import type { TeamTemplateId } from "@handoff/backend/convex/teamTemplateModel";
 
 // First run of the desktop app (routes/onboarding.tsx). The desktop shell
 // opens it in a small window and, once done, the main window
@@ -14,6 +15,15 @@ export const onboardingStatusQuery = convexQuery(api.onboarding.status, {});
 /** What onboarding saved: the kind of work picked steers Home's ideas. */
 export const onboardingSavedQuery = convexQuery(api.onboarding.saved, {});
 
+/** The kinds of work picked in onboarding, first pick first. */
+export const savedWorks = (
+  saved:
+    | { moreWork?: TeamTemplateId[]; work?: TeamTemplateId }
+    | null
+    | undefined
+): TeamTemplateId[] =>
+  saved?.work ? [saved.work, ...(saved.moreWork ?? [])] : [];
+
 /** The favourite coding agents onboarding offers. */
 export const ONBOARDING_HARNESSES = [
   "claude-code",
@@ -24,29 +34,45 @@ export const ONBOARDING_HARNESSES = [
 export type OnboardingHarnessId = (typeof ONBOARDING_HARNESSES)[number];
 
 /**
- * What each agent is called here, and the terminal command that signs it in
- * (none: it installs and signs in right here, google-cli-sign-in.tsx).
+ * What each agent is called here, in plain words: `label` is the account a
+ * person knows ("Your Claude account", "ChatGPT"), `short` goes on buttons
+ * ("Use Claude"), `tool` is the technical name for a secondary line only
+ * ("Claude Code by Anthropic"). `signIn`: the terminal command that signs
+ * it in (none: it installs and signs in right here, google-cli-sign-in.tsx).
  */
 export const HARNESS_CHOICES: Readonly<
   Record<
     OnboardingHarnessId,
-    { label: string; signIn: readonly string[]; vendor: string }
+    {
+      label: string;
+      short: string;
+      signIn: readonly string[];
+      tool: string;
+    }
   >
 > = {
   "claude-code": {
-    label: "Claude Code",
-    vendor: "Anthropic",
+    label: "Your Claude account",
+    short: "Claude",
+    tool: "Claude Code by Anthropic",
     signIn: ["claude", "/login"],
   },
-  codex: { label: "Codex", vendor: "OpenAI", signIn: ["codex login"] },
+  codex: {
+    label: "ChatGPT",
+    short: "ChatGPT",
+    tool: "Codex by OpenAI",
+    signIn: ["codex login"],
+  },
   antigravity: {
-    label: "Antigravity",
-    vendor: "Google",
+    label: "Google",
+    short: "Google",
+    tool: "Gemini, through Antigravity",
     signIn: [],
   },
   "github-copilot": {
     label: "GitHub Copilot",
-    vendor: "GitHub",
+    short: "GitHub Copilot",
+    tool: "Copilot by GitHub",
     signIn: ["gh auth login"],
   },
 };

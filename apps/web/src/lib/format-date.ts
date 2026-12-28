@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { baseLanguage, useLanguageSync } from "#/lib/language.ts";
 import type { DateFormat, TimeFormat } from "#/lib/preferences.ts";
 import { defaultPreferences, usePreferences } from "#/lib/preferences.ts";
 
@@ -10,15 +11,45 @@ import { defaultPreferences, usePreferences } from "#/lib/preferences.ts";
 // rows, list view-models) can format without being components. `useDateFormatSync`
 // (mounted once in the app shell) feeds it from the saved preferences, and
 // `useDateFormatKey` lets memoised view-models recompute when it changes.
+// In another app language than English (lib/language.ts), month names and
+// clock times are that language's ("1 أكتوبر", "14:30"); numeric date
+// styles stay as picked.
 
 interface DateTimeStyle {
   dateFormat: DateFormat;
+  /** The app language; English when absent. */
+  language?: string;
   timeFormat: TimeFormat;
 }
 
 let current: DateTimeStyle = {
   dateFormat: defaultPreferences.dateFormat,
   timeFormat: defaultPreferences.timeFormat,
+};
+
+const ENGLISH = "en";
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+/** A cached formatter for a language other than English; none for English. */
+const localFormat = (
+  language: string | undefined,
+  key: string,
+  options: Intl.DateTimeFormatOptions
+): Intl.DateTimeFormat | undefined => {
+  if (!language || baseLanguage(language) === ENGLISH) {
+    return;
+  }
+  const id = `${language}|${key}`;
+  let format = formatters.get(id);
+  if (!format) {
+    try {
+      format = new Intl.DateTimeFormat(language, options);
+    } catch {
+      return;
+    }
+    formatters.set(id, format);
+  }
+  return format;
 };
 const listeners = new Set<() => void>();
 
@@ -32,7 +63,8 @@ const subscribe = (listener: () => void) => {
 const setStyle = (next: DateTimeStyle) => {
   if (
     next.dateFormat === current.dateFormat &&
-    next.timeFormat === current.timeFormat
+    next.timeFormat === current.timeFormat &&
+    next.language === current.language
   ) {
     return;
   }
@@ -78,10 +110,21 @@ export const formatDateValue = (
       return withYear ? `${day}/${month}/${year}` : `${day}/${month}`;
     case "M/d":
       return withYear ? `${month}/${day}/${year}` : `${month}/${day}`;
-    default:
+    default: {
+      const local = localFormat(
+        style.language,
+        withYear ? "date-year" : "date",
+        withYear
+          ? { month: "short", day: "numeric", year: "numeric" }
+          : { month: "short", day: "numeric" }
+      );
+      if (local) {
+        return local.format(date);
+      }
       return withYear
         ? `${MONTHS[month - 1]} ${day}, ${year}`
         : `${MONTHS[month - 1]} ${day}`;
+    }
   }
 };
 
@@ -91,6 +134,14 @@ export const formatTimeValue = (
   style: DateTimeStyle = current
 ): string => {
   const date = new Date(epoch);
+  const local = localFormat(style.language, `time-${style.timeFormat}`, {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: style.timeFormat === "12",
+  });
+  if (local) {
+    return local.format(date);
+  }
   const hours = date.getHours();
   const minutes = pad(date.getMinutes());
   if (style.timeFormat === "24") {
@@ -110,9 +161,10 @@ export const formatDateTimeValue = (
 export const useDateFormatSync = () => {
   const { preferences } = usePreferences();
   const { dateFormat, timeFormat } = preferences;
+  const language = useLanguageSync();
   useEffect(() => {
-    setStyle({ dateFormat, timeFormat });
-  }, [dateFormat, timeFormat]);
+    setStyle({ dateFormat, language, timeFormat });
+  }, [dateFormat, language, timeFormat]);
 };
 
 const getStyle = () => current;
@@ -120,7 +172,7 @@ const getStyle = () => current;
 /** Changes whenever the style does; add it to the deps of memoised labels. */
 export const useDateFormatKey = (): string => {
   const style = useSyncExternalStore(subscribe, getStyle, getStyle);
-  return `${style.dateFormat}|${style.timeFormat}`;
+  return `${style.dateFormat}|${style.timeFormat}|${style.language ?? ""}`;
 };
 
 /** Date and time formatters bound to the user's preferences. */

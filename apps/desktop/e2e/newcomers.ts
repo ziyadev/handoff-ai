@@ -45,7 +45,7 @@ const FOLDER = /folder/iu;
 const ADD_FOLDER = /add a folder|choose|browse|pick/iu;
 const SETTINGS = /settings/iu;
 const USAGE = /usage|spend|cost|billing/iu;
-const NEXT_BUTTON = /Use Claude Code|Open Handoff|Continue|Next|Done/u;
+const NEXT_BUTTON = /Use Claude|Open Handoff|Continue|Next|Done/u;
 
 const OUT =
   process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-newcomers-"));
@@ -54,6 +54,16 @@ const ONLY = (process.env.NEWCOMERS_ONLY ?? "")
   .split(",")
   .map((id) => id.trim())
   .filter(Boolean);
+
+/** Screenshots of the newcomer fixes (P1), one per fix. */
+const P1_OUT = process.env.P1_OUT ?? join(OUT, "p1");
+mkdirSync(P1_OUT, { recursive: true });
+const DEV_WORDS = /failing tests|\btests?\b|repo\b|refactor/iu;
+const TASK_CODE = /\bHND-\d+/u;
+const FOLDER_INSTEAD = "Use a folder instead";
+const SAME_AS_COMPUTER = /^Same as this computer/u;
+const PLACEHOLDER_SAMPLES = 6;
+const PLACEHOLDER_GAP_MS = 4500;
 
 const note = (line: string) => process.stdout.write(`  ${line}\n`);
 const step = (line: string) => process.stdout.write(`\n▶ ${line}\n`);
@@ -296,6 +306,29 @@ const clickText = async (
   return clicked;
 };
 
+/** A screenshot of one newcomer fix, for the record. */
+const p1Shot = async (page: Page, name: string) => {
+  await page.waitForTimeout(SETTLE_MS);
+  await page
+    .screenshot({ path: join(P1_OUT, `${name}.png`) })
+    .catch(() => undefined);
+  record(`[p1/${name}.png]`);
+};
+
+/** The empty composer's hints over a few rotations. */
+const placeholders = async (page: Page): Promise<string[]> => {
+  const seen = new Set<string>();
+  for (let index = 0; index < PLACEHOLDER_SAMPLES; index += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: the hint rotates in time.
+    const hint = await composer(page).getAttribute("placeholder");
+    if (hint) {
+      seen.add(hint);
+    }
+    await page.waitForTimeout(PLACEHOLDER_GAP_MS);
+  }
+  return [...seen];
+};
+
 // ---- journeys ---------------------------------------------------------------------
 interface Spec {
   id: string;
@@ -328,6 +361,33 @@ const bakery: Spec = {
     await type(page, "here");
     await expectReply(page, replyOf("bakery", 1), "task-started");
     await expectReport(page, "bakery");
+    // The file is right there in the chat, and no task codes are.
+    const chip = page
+      .locator("[data-file-chip], [data-card-files] button")
+      .filter({ hasText: "orders.md" })
+      .first();
+    const chipShown = await chip
+      .waitFor({ timeout: UI_TIMEOUT_MS })
+      .then(() => true)
+      .catch(() => false);
+    must(chipShown, "orders.md shows in the chat as something to click");
+    must(
+      !TASK_CODE.test(await mainText(page)),
+      "the chat shows no task codes (HND-1)"
+    );
+    await p1Shot(page, "1-file-in-chat-no-codes");
+    if (chipShown) {
+      await chip.click();
+      const opened = await page
+        .getByRole("dialog")
+        .first()
+        .waitFor({ timeout: UI_TIMEOUT_MS })
+        .then(() => true)
+        .catch(() => false);
+      must(opened, "clicking orders.md in the chat opens it");
+      await p1Shot(page, "1-file-opened-from-chat");
+      await page.keyboard.press("Escape");
+    }
     // "The list is in orders.md": where? She opens the task card.
     const open = page.getByRole("link", { name: OPEN_TASK }).first();
     if (await open.isVisible().catch(() => false)) {
@@ -395,6 +455,15 @@ const teacher: Spec = {
     );
     await attach(page, essays);
     await look(page, "dropped-30-essays");
+    must(
+      await page
+        .getByRole("button", { name: FOLDER_INSTEAD })
+        .first()
+        .isVisible()
+        .catch(() => false),
+      `too many files: "${FOLDER_INSTEAD}" is one click away`
+    );
+    await p1Shot(page, "5-too-many-files-use-a-folder");
     await type(
       page,
       "grade these out of 20 with 2 lines feedback each. rubric: argument, evidence, spelling"
@@ -454,12 +523,14 @@ const youtuber: Spec = {
     // He looks for "the folder button".
     const folder = page.getByRole("button", { name: FOLDER }).first();
     if (await folder.isVisible().catch(() => false)) {
+      // Read its words first: an open menu hides the page behind it.
+      const label = await folder.textContent();
       await folder.click();
       const menu = await page
         .getByRole("menu")
         .isVisible()
         .catch(() => false);
-      record(`clicking "${await folder.textContent()}" opens a menu: ${menu}`);
+      record(`clicking "${label}" opens a menu: ${menu}`);
       await look(page, "folder-button");
       await page.keyboard.press("Escape");
     } else {
@@ -487,13 +558,17 @@ const hr: Spec = {
     await expectReply(page, replyOf("hr", 0), "reply");
     const folder = page.getByRole("button", { name: FOLDER }).first();
     if (await folder.isVisible().catch(() => false)) {
+      // Read its words first: an open menu hides the page behind it.
+      const label = await folder.textContent();
       await folder.click();
       const menu = await page
         .getByRole("menu")
         .isVisible()
         .catch(() => false);
-      record(`clicking "${await folder.textContent()}" opens a menu: ${menu}`);
+      record(`clicking "${label}" opens a menu: ${menu}`);
+      must(menu, "the folder button works in a chat that has started");
       await look(page, "folder-picker");
+      await p1Shot(page, "5-folder-button-in-started-chat");
       const add = page.getByText(ADD_FOLDER).first();
       if (await add.isVisible().catch(() => false)) {
         await add.click();
@@ -584,12 +659,32 @@ const spanish: Spec = {
   person: "Lucía, clothes shop owner, Spanish only",
   problem: "Wants to start selling online.",
   run: async (page) => {
+    // She sets the app to Spanish (Settings > General).
+    await page.goto(`${WEB}/settings/preferences`);
+    await page.getByRole("combobox", { name: "App language" }).click();
+    await page.getByRole("option", { name: "Español" }).click();
+    await page.waitForTimeout(1500);
+    must(
+      (await page.evaluate(() => document.documentElement.lang)) === "es",
+      "the page's language follows the setting"
+    );
+    await p1Shot(page, "6-language-setting");
     await openNewChat(page);
     await type(
       page,
       "hola, tengo una tienda de ropa y quiero vender por internet, no sé por dónde empezar"
     );
     await expectReply(page, replyOf("spanish", 0), "reply");
+    must(
+      llm.languageLines.has("They read Handoff in Spanish"),
+      `the agents are told her language (${JSON.stringify([...llm.languageLines])})`
+    );
+    await p1Shot(page, "6-spanish-chat-and-dates");
+    // Back to the computer's language for the people after her.
+    await page.goto(`${WEB}/settings/preferences`);
+    await page.getByRole("combobox", { name: "App language" }).click();
+    await page.getByRole("option", { name: SAME_AS_COMPUTER }).click();
+    await page.waitForTimeout(1000);
   },
 };
 
@@ -833,6 +928,21 @@ const onboard = async (page: Page) => {
       .allInnerTexts()
       .catch(() => []);
     record(`buttons on this screen: ${JSON.stringify(choices.slice(0, 12))}`);
+    const aiStep = await page
+      .getByRole("heading", { name: "Which AI account should do the work?" })
+      .isVisible()
+      .catch(() => false);
+    if (aiStep) {
+      must(
+        await page
+          .getByText("Your Claude account")
+          .first()
+          .isVisible()
+          .catch(() => false),
+        "the AI step speaks of accounts she knows (Your Claude account)"
+      );
+      await p1Shot(page, "3-plain-setup-words");
+    }
     const pick = choices.find((text) => NEXT_BUTTON.test(text)) ?? "";
     if (!pick) {
       break;
@@ -847,6 +957,17 @@ const onboard = async (page: Page) => {
     timeout: UI_TIMEOUT_MS,
   });
   await look(page, "first-home");
+  const hints = await placeholders(page);
+  record(`Home's hints: ${JSON.stringify(hints)}`);
+  must(
+    hints.length > 0 && hints.every((hint) => !DEV_WORDS.test(hint)),
+    "Home's hints fit her work, not a developer's"
+  );
+  must(
+    !DEV_WORDS.test(await mainText(page)),
+    "Home's suggestions fit her work"
+  );
+  await p1Shot(page, "4-home-fits-her-work");
   const roles = await tableRows(adminKey, "agentRoles", 100);
   record(
     `her team: ${JSON.stringify(roles.map((row) => `${row.name} (${row.slug})${row.archived ? " archived" : ""}`))}`
@@ -863,7 +984,7 @@ try {
   const openUrl = await bootHost("first");
   const context = await browser.newContext({
     viewport: WINDOW,
-    deviceScaleFactor: 1,
+    deviceScaleFactor: 2,
     colorScheme: "dark",
   });
   let page = await context.newPage();

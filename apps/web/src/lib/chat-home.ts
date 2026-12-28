@@ -150,9 +150,22 @@ const ideasFor = (
   return [...teamIdeas(works), ...own, ...running];
 };
 
-/** What to suggest about the most recent folder (git: history and tests). */
-const firstFolderIdeas = (folder: SuggestionFolder): ChatSuggestion[] => {
-  if (folder.code === false) {
+/**
+ * Code ideas (history, tests) fit people who build software: they picked
+ * that kind of work, or picked none (a developer who skipped it).
+ */
+const buildsSoftware = (works: readonly TeamTemplateId[]): boolean =>
+  works.length === 0 || works.includes("software");
+
+/**
+ * What to suggest about the most recent folder: history and tests for a git
+ * repository of someone who builds software, else what's in it.
+ */
+const firstFolderIdeas = (
+  folder: SuggestionFolder,
+  works: readonly TeamTemplateId[]
+): ChatSuggestion[] => {
+  if (folder.code === false || !buildsSoftware(works)) {
     return [
       {
         id: `explain-${folder._id}`,
@@ -208,17 +221,28 @@ export const homeSuggestions = ({
     });
   }
   if (first) {
-    picks.push(...firstFolderIdeas(first));
+    picks.push(...firstFolderIdeas(first, works));
   }
   if (second) {
-    picks.push({
-      id: `explain-${second._id}`,
-      kind: "explain",
-      title: `Explain how ${second.name} is put together`,
-      detail: second.name,
-      repositoryId: second._id,
-      text: `Take a look at ${second.name} and tell me how it's put together.`,
-    });
+    picks.push(
+      buildsSoftware(works)
+        ? {
+            id: `explain-${second._id}`,
+            kind: "explain",
+            title: `Explain how ${second.name} is put together`,
+            detail: second.name,
+            repositoryId: second._id,
+            text: `Take a look at ${second.name} and tell me how it's put together.`,
+          }
+        : {
+            id: `explain-${second._id}`,
+            kind: "explain",
+            title: `Summarize what's in ${second.name}`,
+            detail: second.name,
+            repositoryId: second._id,
+            text: `Take a look at ${second.name} and summarize what's in it.`,
+          }
+    );
   }
   if (running > 0) {
     picks.push({

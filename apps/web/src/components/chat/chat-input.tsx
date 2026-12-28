@@ -50,7 +50,7 @@ import {
   looksLikeSecret,
   mentionAt,
   mentionedIn,
-  NEW_CHAT_PLACEHOLDERS,
+  newChatPlaceholders,
   pastedFileName,
   REPLY_PLACEHOLDERS,
   readChatDraft,
@@ -70,7 +70,6 @@ import {
 } from "#/components/chat/composer/composer-menu.tsx";
 import {
   AUTO_FOLDER,
-  FolderBadge,
   FolderPicker,
   useFolderActions,
 } from "#/components/chat/composer/folder-picker.tsx";
@@ -93,7 +92,9 @@ import { formatTokens } from "#/components/composer/context-ring.tsx";
 import type { AttachmentsState } from "#/components/composer/use-attachments.ts";
 import { Icon } from "#/components/ui/icon.tsx";
 import { chatQuery } from "#/lib/chats-api.ts";
+import { onboardingSavedQuery, savedWorks } from "#/lib/onboarding.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
+import { repositoryLabel } from "#/lib/repo-label.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import { openNewAgent, openNewTeam } from "#/lib/team-create.ts";
@@ -286,6 +287,8 @@ const useRotatingPlaceholder = (
   idle: boolean
 ): string => {
   const [tick, setTick] = useState(0);
+  // Hints for the person's own work (onboarding's picks).
+  const { data: saved } = useQuery(onboardingSavedQuery);
   useEffect(() => {
     if (!idle || prefersReducedMotion()) {
       return;
@@ -299,13 +302,52 @@ const useRotatingPlaceholder = (
   const hints = useMemo(
     () => [
       first,
-      ...(docked ? REPLY_PLACEHOLDERS : NEW_CHAT_PLACEHOLDERS).filter(
-        (hint) => hint !== first
-      ),
+      ...(docked
+        ? REPLY_PLACEHOLDERS
+        : newChatPlaceholders(savedWorks(saved))
+      ).filter((hint) => hint !== first),
     ],
-    [docked, first]
+    [docked, first, saved]
   );
   return rotatingPlaceholder(hints, tick);
+};
+
+/**
+ * A chat that has started changes its folder from the composer's folder
+ * button (chats.setRepository): big jobs (200 CVs, a video) get one at any
+ * time. Tasks already started keep theirs.
+ */
+const useChatFolderChange = (
+  chatId: Id<"threads"> | undefined,
+  repositories: readonly Repository[] | undefined
+): ((id: string) => void) | undefined => {
+  const setRepository = useMutation(api.chats.setRepository);
+  const change = useCallback(
+    (id: string) => {
+      if (!chatId) {
+        return;
+      }
+      const picked = repositories?.find((repo) => repo._id === id);
+      setRepository({
+        chatId,
+        repositoryId: id ? (id as Id<"repositories">) : null,
+      })
+        .then(() => {
+          toast.success(
+            picked
+              ? `This chat works in ${repositoryLabel(picked)} now`
+              : "This chat works without a folder now"
+          );
+        })
+        .catch((error: unknown) => {
+          toast.error(
+            threadErrorMessage(error, "Couldn't change the folder. Try again.")
+          );
+        });
+    },
+    [chatId, repositories, setRepository]
+  );
+  return chatId ? change : undefined;
 };
 
 /** Keeps the text per chat (and for the new chat) across reloads. */
@@ -517,7 +559,22 @@ export const ChatInput = ({
     docked,
     text.length === 0
   );
-  const folder = useFolderActions(onRepositoryChange);
+  // A new chat's pick (the screen keeps it), else this chat's own folder.
+  const chatFolderChange = useChatFolderChange(chatId, repositories);
+  const onFolderChange = onRepositoryChange ?? chatFolderChange;
+  const folder = useFolderActions(onFolderChange);
+  // Too many files for one message: "Use a folder instead" picks one.
+  const { folderOffer } = attachments;
+  useEffect(() => {
+    if (!onFolderChange) {
+      folderOffer.current = null;
+      return;
+    }
+    folderOffer.current = folder.available ? folder.browse : folder.openDialog;
+    return () => {
+      folderOffer.current = null;
+    };
+  }, [folder, folderOffer, onFolderChange]);
 
   const { onStop, stop, working } = useChatStop(chatId, chat?.working, text);
 
@@ -655,10 +712,7 @@ export const ChatInput = ({
       if (openCreateDialog(id, rest)) {
         return;
       }
-      if (!onRepositoryChange) {
-        toast(
-          "This chat already has its folder. Start a new chat to work somewhere else."
-        );
+      if (!onFolderChange) {
         return;
       }
       if (id === "folder") {
@@ -673,7 +727,7 @@ export const ChatInput = ({
       menu,
       navigate,
       onChange,
-      onRepositoryChange,
+      onFolderChange,
       text,
       textareaRef,
     ]
@@ -872,19 +926,18 @@ export const ChatInput = ({
   );
 
   let folderControl: ReactNode = null;
-  if (onRepositoryChange) {
+  if (onFolderChange) {
+    const value = onRepositoryChange ? repositoryId : chatRepository?._id;
     folderControl = (
       <FolderPicker
         actions={folder}
-        onChange={onRepositoryChange}
+        onChange={onFolderChange}
         onOpenChange={setFolderOpen}
         open={folderOpen}
         repositories={repositories}
-        value={repositoryId ?? AUTO_FOLDER}
+        value={value ?? AUTO_FOLDER}
       />
     );
-  } else if (chatId) {
-    folderControl = <FolderBadge repository={chatRepository} />;
   }
 
   return (

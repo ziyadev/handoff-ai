@@ -71,11 +71,15 @@ export const storedPreferencesQuery = convexQuery(api.preferences.get, {});
  */
 export const useUpdatePreferences = () => {
   const update = useMutation(api.preferences.update).withOptimisticUpdate(
-    (store, { radius, font, ...patch }) => {
+    (store, { radius, font, language, ...patch }) => {
       const current = store.getQuery(api.preferences.get, {});
       if (current) {
-        // `null` clears a per-theme override (see api.preferences.update).
+        // `null` clears a per-theme override (see api.preferences.update),
+        // or the picked language.
         const next = { ...current, ...patch };
+        if (language !== undefined) {
+          next.language = language ?? undefined;
+        }
         if (radius !== undefined) {
           next.radius = radius ?? undefined;
         }

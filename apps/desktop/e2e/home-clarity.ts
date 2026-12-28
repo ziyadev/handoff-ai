@@ -58,7 +58,7 @@ const APPROVE_PAUSE_MS = 4000;
 const APPROVE = /^Approve/u;
 /** The chat's first answer to "make me a team": short, no plan. */
 const FIRST_REPLY_MAX = 200;
-const CLAUDE_CODE = /^Claude Code/u;
+const CLAUDE_CODE = /^Your Claude account/u;
 const WHERE_ARE_WE = /Where are we/u;
 const OPEN_TASK = /^Open HND-/u;
 const DETAILS = /^Details · How it was checked/u;
@@ -95,7 +95,7 @@ const onboard = async (page: Page, openUrl: string) => {
     .getByText("Signed in as e2e@example.com")
     .waitFor({ timeout: 60_000 });
   await claude.click();
-  await page.getByRole("button", { name: "Use Claude Code" }).click();
+  await page.getByRole("button", { name: "Use Claude" }).click();
   await page.getByRole("button", { name: "Open Handoff" }).click();
   await page.waitForURL((url) => url.pathname === "/dashboard", {
     timeout: UI_TIMEOUT_MS,

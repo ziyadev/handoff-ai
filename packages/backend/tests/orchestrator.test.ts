@@ -1188,6 +1188,13 @@ describe("team and routing (docs/plans/team-launch.md 2.6)", () => {
     expect(text).not.toContain("People:");
   });
 
+  test("the person's app language is one line, only when known", () => {
+    expect(buildTurnState(baseContext({}))).not.toContain("They read Handoff");
+    expect(buildTurnState(baseContext({ personLanguage: "Arabic" }))).toContain(
+      "They read Handoff in Arabic: write what they read in it, unless they write to you in another language."
+    );
+  });
+
   test("unassigned threads say so; a 30-member roster stays compact", () => {
     const people = Array.from({ length: 30 }, (_, index) => ({
       ...sara,

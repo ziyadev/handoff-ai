@@ -391,7 +391,7 @@ const completeOnboarding = async () => {
     form().requestSubmit();
     await until("the work step", () => byText("What will your agents help with?"));
     byText("Skip").click();
-    await until("the agent step", () => byText("Which AI should they use?"));
+    await until("the agent step", () => byText("Which AI account should do the work?"));
     (await until("the agent's Skip", () => byText("Skip"))).click();
     await until("the last step", () => byText("You're all set"));
     return true;

@@ -352,6 +352,7 @@ export const ComposerTextarea = ({
         className
       )}
       data-slot="composer-textarea"
+      dir="auto"
       ref={attach}
       {...props}
     />

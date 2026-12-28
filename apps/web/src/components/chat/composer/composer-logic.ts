@@ -1,3 +1,5 @@
+import type { TeamTemplateId } from "@handoff/backend/convex/teamTemplateModel";
+import { TEAM_TEMPLATES } from "@handoff/backend/convex/teamTemplateModel";
 import { CHAT_HUMAN_MESSAGE_MAX } from "@handoff/backend/convex/threadModel";
 
 // Pure helpers of the Home chat composer (chat-input.tsx): the `/` and `@`
@@ -259,14 +261,34 @@ export const pastedFileName = (taken: readonly string[]): string => {
   return `${base} ${index}.txt`;
 };
 
-/** The empty composer's hints, one at a time. */
-export const NEW_CHAT_PLACEHOLDERS: readonly string[] = [
-  "Ask anything, or hand off some work…",
-  "Fix the failing tests in my project…",
-  "What changed in my repo this week?",
-  "Plan a refactor of the settings page…",
-  "Type / for commands, @ to talk to one of your agents",
+const FIRST_HINT = "Ask anything, or hand off some work…";
+const COMMANDS_HINT = "Type / for commands, @ to talk to one of your agents";
+/** Before the person said what they do: everyday asks, not developer ones. */
+const EVERYDAY_HINTS: readonly string[] = [
+  "Draft a reply to a customer…",
+  "Plan my week around these deadlines…",
+  "Summarize this document for me…",
 ];
+const HINTS_PER_WORK = 2;
+const MAX_WORK_HINTS = 4;
+
+/**
+ * The empty composer's hints, one at a time, for the person's kinds of work
+ * (onboarding's picks, first pick first): each kind's first starters
+ * ("Draft replies to new questions…"); everyday asks before they picked any.
+ */
+export const newChatPlaceholders = (
+  works: readonly TeamTemplateId[]
+): string[] => {
+  const ideas = works.flatMap((work) =>
+    TEAM_TEMPLATES[work].starters
+      .slice(0, HINTS_PER_WORK)
+      .map((starter) => `${starter.title}…`)
+  );
+  const shown =
+    ideas.length > 0 ? ideas.slice(0, MAX_WORK_HINTS) : EVERYDAY_HINTS;
+  return [FIRST_HINT, ...shown, COMMANDS_HINT];
+};
 
 /** After the chat's own "Reply to <whoever answers>…" (chat-screen.tsx). */
 export const REPLY_PLACEHOLDERS: readonly string[] = [

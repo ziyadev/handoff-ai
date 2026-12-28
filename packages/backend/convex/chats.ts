@@ -26,7 +26,7 @@ import {
   requireThreadWriter,
   threadReader,
 } from "./threadAccess";
-import { threadAgents } from "./threadCore";
+import { requireRepository, threadAgents } from "./threadCore";
 import type { ChatTarget } from "./threadModel";
 import {
   chatTargetValidator,
@@ -474,6 +474,34 @@ export const setOrchestrator = mutation({
       chatWith: chatWith ?? undefined,
     });
     await applyChatTarget(ctx, chat, chatWith);
+    return null;
+  },
+});
+
+/**
+ * The folder this chat works in from now on (the composer's folder button
+ * in a chat that has started): the lead sees it as the chat's repository
+ * and tasks started after this use it unless the ask names another.
+ * `null`: no folder again. Tasks already started keep theirs.
+ */
+export const setRepository = mutation({
+  args: {
+    chatId: v.id("threads"),
+    repositoryId: v.union(v.id("repositories"), v.null()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { chatId, repositoryId }) => {
+    const actor = await requireThreadWriter(ctx);
+    const chat = await requireChat(ctx, actor, chatId);
+    if (repositoryId !== null) {
+      await requireRepository(ctx, repositoryId, actor.organizationId);
+    }
+    if ((chat.repositoryId ?? null) === repositoryId) {
+      return null;
+    }
+    await ctx.db.patch("threads", chat._id, {
+      repositoryId: repositoryId ?? undefined,
+    });
     return null;
   },
 });
