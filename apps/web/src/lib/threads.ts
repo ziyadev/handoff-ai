@@ -193,7 +193,7 @@ export const listStatusLabel: Record<ThreadListStatus, string> = {
   backlog: "Backlog",
   running: "In progress",
   "needs-you": "Needs you",
-  review: "Ready for review",
+  review: "Ready for you",
   done: "Done",
   failed: "Failed",
   queued: "To do",

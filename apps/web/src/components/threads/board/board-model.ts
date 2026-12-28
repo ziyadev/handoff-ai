@@ -49,7 +49,7 @@ export const BOARD_COLUMNS: readonly BoardColumnDef[] = [
   { status: "backlog", label: "Backlog", sort: "priority" },
   { status: "todo", label: "To do", sort: "priority" },
   { status: "progress", label: "In progress", sort: "priority" },
-  { status: "review", label: "Ready for review", sort: "priority" },
+  { status: "review", label: "Ready for you", sort: "priority" },
   { status: "done", label: "Done", sort: "recent", recentDays: 14 },
   {
     status: "failed",
@@ -71,7 +71,7 @@ export const boardStatusLabel: Record<ThreadStatus, string> = {
   backlog: "Backlog",
   todo: "To do",
   progress: "In progress",
-  review: "Ready for review",
+  review: "Ready for you",
   done: "Done",
   failed: "Failed",
   cancelled: "Cancelled",

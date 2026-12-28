@@ -30,14 +30,14 @@ const CLOSED = new Set(["done", "failed", "cancelled"]);
 export const isClosedStatus = (status: string): boolean => CLOSED.has(status);
 
 /**
- * A list status's label. Folderless tasks never wait on a PR or a merge, so
- * "Ready for review" reads as a result to look at.
+ * A list status's label: one wording for every task ("Ready for you" reads
+ * the same with or without a folder), so it is the label itself.
  */
 export const statusLabelFor = (
-  status: string,
+  _status: string,
   label: string,
-  folderless: boolean
-): string => (folderless && status === "review" ? "Result ready" : label);
+  _folderless: boolean
+): string => label;
 
 interface TimelineEntry {
   authorId?: string;

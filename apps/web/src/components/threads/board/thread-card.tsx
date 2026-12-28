@@ -15,7 +15,6 @@ import { CardAvatars } from "#/components/threads/board/card-avatars.tsx";
 import {
   PlanProgress,
   RepoChip,
-  ResearchChip,
   WorkingChip,
 } from "#/components/threads/board/card-chips.tsx";
 import type { ThreadPriority } from "#/components/threads/priority.tsx";
@@ -37,7 +36,6 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
-import { isFolderless } from "#/lib/thread-kind.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
 import { threadParam } from "#/lib/threads.ts";
 
@@ -60,13 +58,11 @@ const costTitle = (card: BoardCard) => `Spent ${formatUsd(card.costUsd)}`;
 /** The card's content; also the drag ghost. */
 export const ThreadCardBody = ({ card }: { card: BoardCard }) => {
   const needsYou = card.attention === "needs-you" && !isClosed(card.status);
-  const folderless = isFolderless(card);
   return (
     <>
       <span className="flex min-w-0 flex-wrap items-center gap-1 pr-7">
         {needsYou ? <Badge variant="brand">Needs you</Badge> : null}
         {card.live ? <WorkingChip /> : null}
-        {folderless ? <ResearchChip /> : null}
         {card.repoFullName ? <RepoChip fullName={card.repoFullName} /> : null}
       </span>
       <span
@@ -81,7 +77,6 @@ export const ThreadCardBody = ({ card }: { card: BoardCard }) => {
         <PlanProgress done={card.planDone} total={card.planTotal} />
       ) : null}
       <span className="text-fg-3 flex min-w-0 items-center gap-2.5 text-xs">
-        <span className="font-mono text-[12px]">{card.key}</span>
         <PriorityIcon priority={card.priority} />
         {card.scheduledStartAt === undefined ? null : (
           <ScheduledStartBadge

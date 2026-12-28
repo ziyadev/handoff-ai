@@ -7,7 +7,6 @@ import { liveOf, TypingHint } from "#/components/thread/live-activity.tsx";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import { formatUsd, MessageBody } from "#/components/thread/thread-parts.tsx";
 import { PriorityIcon, priorityLabel } from "#/components/threads/priority.tsx";
-import { ResearchTag } from "#/components/threads/research-tag.tsx";
 import { ScheduledStartBadge } from "#/components/threads/schedule-start.tsx";
 import {
   CELL_CLASS,
@@ -166,14 +165,6 @@ const ThreadCell = ({
       >
         {thread.title}
       </span>
-      {/* The key is secondary: the title says what the work is. */}
-      <span className="text-fg-3 shrink-0 font-mono text-[12px] tabular-nums max-sm:hidden">
-        {thread.key}
-      </span>
-      {isFolderless(thread) ? (
-        // The Repo column shows it on wide tables.
-        <ResearchTag className="shrink-0 max-sm:hidden @6xl:hidden" />
-      ) : null}
       {thread.scheduledStartAt === undefined ? null : (
         <span className="hidden shrink-0 @3xl:inline-flex">
           <ScheduledStartBadge at={thread.scheduledStartAt} />
@@ -267,11 +258,7 @@ const RepoCell = ({
 }) => {
   const repoLabel = useRepoLabel();
   if (isFolderless({ hasFolder })) {
-    return (
-      <span className={cn(CELL_CLASS, COLUMN_HIDE.repo)}>
-        <ResearchTag />
-      </span>
-    );
+    return <span className={cn(CELL_CLASS, COLUMN_HIDE.repo)} />;
   }
   const shortName = repo.startsWith("local/")
     ? repoLabel(repo)

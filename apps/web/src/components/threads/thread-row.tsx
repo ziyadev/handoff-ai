@@ -83,7 +83,7 @@ const StatusBadge = ({ thread }: { thread: ThreadListItem }) => {
     return <Badge variant="red">Failed</Badge>;
   }
   if (thread.status === "review") {
-    return <Badge variant="blue">Ready for review</Badge>;
+    return <Badge variant="blue">Ready for you</Badge>;
   }
   return null;
 };

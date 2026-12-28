@@ -2026,7 +2026,7 @@ export const handOffToSpecialist = async (
       orchestratorId: specialist._id,
       ...orchestratorModelFields(specialist.modelId, input.model),
       name: agentDisplayName(specialist.name, key),
-      roleLabel: "Specialist orchestrator",
+      roleLabel: "Team lead",
       status: "working",
       activity: "Picking up the hand-off",
       activityStartedAt: now,
@@ -2130,10 +2130,11 @@ const reportVerdictValidator = v.union(
   v.literal("blocked")
 );
 
+/** The specialist's status line once it reported, in plain words. */
 const VERDICT_WORDS = {
-  clear: "all clear",
-  "action-needed": "action needed",
-  blocked: "blocked",
+  clear: "Finished",
+  "action-needed": "Finished, needs a decision",
+  blocked: "Couldn't finish",
 } as const;
 
 /**
@@ -2195,7 +2196,7 @@ export const postReport = internalMutation({
       ctx,
       agent,
       "done",
-      clipLine(`Reported: ${VERDICT_WORDS[args.verdict]}`, ROLE_LABEL_MAX)
+      clipLine(VERDICT_WORDS[args.verdict], ROLE_LABEL_MAX)
     );
     const findingText =
       findings.length > 0

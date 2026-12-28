@@ -15,7 +15,7 @@ export const statusLabel: Record<ThreadStatus, string> = {
   backlog: "Backlog",
   todo: "To do",
   progress: "In progress",
-  review: "Ready for review",
+  review: "Ready for you",
   done: "Done",
   failed: "Failed",
   cancelled: "Cancelled",

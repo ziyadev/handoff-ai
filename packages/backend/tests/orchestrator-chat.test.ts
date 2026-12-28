@@ -223,10 +223,8 @@ describe("chat prompt and tools", () => {
     expect(() => checkChatMessage("y".repeat(CHAT_MESSAGE_MAX + 1))).toThrow();
   });
 
-  test("chats default to Never ask; tasks keep the lead's default", () => {
-    expect(effectivePermissionMode({ kind: "chat" }, null)).toBe(
-      "bypassPermissions"
-    );
+  test("chats default to asking before big steps; tasks keep the lead's default", () => {
+    expect(effectivePermissionMode({ kind: "chat" }, null)).toBe("acceptEdits");
     expect(effectivePermissionMode({}, null)).toBe("acceptEdits");
     expect(
       effectivePermissionMode({ kind: "chat", permissionMode: "plan" }, null)
@@ -244,7 +242,7 @@ describe("chat prompt and tools", () => {
 });
 
 describe("create_task", () => {
-  test("creates a linked task in Never ask mode and wakes its lead", async () => {
+  test("creates a linked task in the chat's mode and wakes its lead", async () => {
     const chatId = await openChat();
     const created = await startTask(chatId);
     const task = threadRow(created.threadId);
@@ -254,7 +252,7 @@ describe("create_task", () => {
     // Unset kind = a task (threadModel.ts).
     expect(task.kind ?? "task").toBe("task");
     expect(task.parentChatId).toBe(chatId);
-    expect(task.permissionMode).toBe("bypassPermissions");
+    expect(task.permissionMode).toBe("acceptEdits");
     expect(task.createdBy).toBe(DANA);
     const [brief] = messagesOf(created.threadId);
     expect(brief?.body).toContain("redirects forever");
