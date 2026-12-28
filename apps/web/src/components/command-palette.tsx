@@ -1,11 +1,11 @@
 import {
+  Activity01Icon,
   Add01Icon,
-  ArrowExpand01Icon,
   ArrowLeftRightIcon,
   CellularNetworkIcon,
   ComputerIcon,
-  ComputerTerminal01Icon,
   ConnectIcon,
+  File02Icon,
   InboxIcon,
   KeyboardIcon,
   Link04Icon,
@@ -18,9 +18,10 @@ import {
   UserMultipleIcon,
 } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
+import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import type { NavIcon } from "#/components/nav-items.ts";
 import {
   CONNECTIONS_PATH,
@@ -37,13 +38,13 @@ import { useSidebar } from "#/components/ui/sidebar.tsx";
 import { useAppearanceSettings } from "#/lib/appearance.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { flattenSections, useThreadSearch } from "#/lib/recent-threads.ts";
-import { isLive, useWorkspaceSessions } from "#/lib/sessions.ts";
 import {
+  useAgentRoles,
   useCanManageTeam,
   useOrchestrators,
   useSetOrchestratorStatus,
 } from "#/lib/team.ts";
-import type { OrchestratorView } from "#/lib/team-types.ts";
+import type { AgentRoleView, OrchestratorView } from "#/lib/team-types.ts";
 import { NEW_ROLE_ID } from "#/lib/team-types.ts";
 import { useThemePreference } from "#/lib/theme.ts";
 import { THEME_PRESETS, THEMES } from "#/lib/themes.ts";
@@ -57,8 +58,8 @@ import { setActiveWorkspace, workspacesQuery } from "#/lib/workspace.ts";
 export type PaletteGroupId =
   | "suggestions"
   | "navigation"
+  | "team"
   | "agents"
-  | "sessions"
   | "threads"
   | "workspace"
   | "preferences"
@@ -67,6 +68,10 @@ export type PaletteGroupId =
 export interface PaletteItem {
   /** The orchestrator an entry opens; its mark is the glyph. */
   agent?: OrchestratorView;
+  /** Muted text after the label (an agent's team). */
+  aside?: string;
+  /** A second, muted line (where a task matched: a message or result line). */
+  detail?: string;
   icon?: NavIcon;
   id: string;
   /** Kbd chips on the right (`G I`, `C`). */
@@ -74,6 +79,8 @@ export interface PaletteItem {
   label: string;
   /** Mono meta on the right (thread key). */
   meta?: string;
+  /** The agent role an entry opens; its mark is the glyph. */
+  role?: AgentRoleView;
   run: () => void;
   /** Extra text matched by search but not shown. */
   search?: string;
@@ -95,6 +102,27 @@ interface PaletteActions {
 }
 
 const MAX_THREADS = 8;
+
+interface PaletteThread {
+  key: string;
+  /** Where it matched when not in the title (full-text search). */
+  line?: string;
+  status: ThreadStatus;
+  title: string;
+}
+
+/**
+ * The URL of the current page with the agent/team peek open (`?peek=`,
+ * owned by the peek panel in the app shell): it opens over any page.
+ */
+const peekHref = (
+  location: { pathname: string; searchStr: string },
+  target: string
+): string => {
+  const params = new URLSearchParams(location.searchStr);
+  params.set("peek", target);
+  return `${location.pathname}?${params.toString()}`;
+};
 const WORD_GAP = /\s+/u;
 /** Ids of thread entries; they are already matched, so they rank first. */
 export const THREAD_ITEM_PREFIX = "thread:";
@@ -113,9 +141,9 @@ const usePaletteThreads = (text: string) => {
     if (words.length === 0) {
       return recent
         .filter((row) => row.key !== activeKey)
-        .slice(0, MAX_THREADS);
+        .slice(0, MAX_THREADS) as PaletteThread[];
     }
-    const near = recent.filter((row) => {
+    const near: PaletteThread[] = recent.filter((row) => {
       const name = `${row.key} ${row.title}`.toLowerCase();
       return words.every((word) => name.includes(word));
     });
@@ -135,12 +163,22 @@ export const usePaletteGroups = ({
   const { setPreference } = useThemePreference();
   const { selectTheme } = useAppearanceSettings();
   const { toggleSidebar } = useSidebar();
+  const location = useLocation();
   const { orchestrators } = useOrchestrators();
+  const { roles } = useAgentRoles();
   const canManageTeam = useCanManageTeam();
   const setOrchestratorStatus = useSetOrchestratorStatus();
   const { data: workspaces } = useQuery(workspacesQuery);
-  const { sessions } = useWorkspaceSessions();
   const threads = usePaletteThreads(text);
+  const openPeek = useCallback(
+    (target: string) =>
+      navigate({ href: peekHref(location, target) }).catch(() => undefined),
+    [location, navigate]
+  );
+  const teamName = useMemo(
+    () => new Map(orchestrators.map((item) => [item._id, item.name])),
+    [orchestrators]
+  );
   const searching = text.trim().length > 0;
   const activeOrchestrators = useMemo(
     () => orchestrators.filter((item) => item.status === "online"),
@@ -154,9 +192,9 @@ export const usePaletteGroups = ({
           setOrchestratorStatus({ id: item._id, status: "paused" })
         )
       );
-      toast.success("Orchestrators paused");
+      toast.success("Teams paused");
     } catch {
-      toast.error("Couldn't pause every orchestrator");
+      toast.error("Couldn't pause every team");
     }
   }, [activeOrchestrators, setOrchestratorStatus]);
 
@@ -177,7 +215,7 @@ export const usePaletteGroups = ({
         items: threads.map((thread) => ({
           id: `${THREAD_ITEM_PREFIX}${thread.key}`,
           label: thread.title,
-          meta: thread.key,
+          detail: thread.line,
           status: thread.status,
           run: () =>
             navigate({
@@ -192,7 +230,7 @@ export const usePaletteGroups = ({
         items: [
           {
             id: "new-thread",
-            label: "New thread",
+            label: "New task",
             icon: PencilEdit02Icon,
             keys: ["C"],
             run: onNewThread,
@@ -204,9 +242,17 @@ export const usePaletteGroups = ({
             run: () => navigate({ to: "/inbox" }),
           },
           {
-            id: "live-sessions",
-            label: "Watch live sessions",
-            icon: ComputerTerminal01Icon,
+            id: "results",
+            label: "See what agents made",
+            icon: File02Icon,
+            search: "results files documents videos reports outputs",
+            run: () => navigate({ to: "/threads", search: { tab: "results" } }),
+          },
+          {
+            id: "working-now",
+            label: "See who's working now",
+            icon: Activity01Icon,
+            search: "sessions running live agents",
             run: () => navigate({ to: "/sessions" }),
           },
           // Signals need a public URL vendors can reach: not on a desktop.
@@ -234,6 +280,33 @@ export const usePaletteGroups = ({
         })),
       },
       {
+        // Every team and agent by name: opens its peek over this page.
+        id: "team",
+        heading: "Team",
+        items: [
+          ...orchestrators.map((orchestrator) => ({
+            id: `team-${orchestrator._id}`,
+            label: orchestrator.name,
+            aside: "Team",
+            agent: orchestrator,
+            search: orchestrator.scope.join(" "),
+            run: () => {
+              openPeek(`team:${orchestrator.slug}`);
+            },
+          })),
+          ...roles.map((role) => ({
+            id: `role-${role._id}`,
+            label: role.name,
+            aside: teamName.get(role.orchestratorId),
+            role,
+            search: `${teamName.get(role.orchestratorId) ?? ""} ${role.purpose}`,
+            run: () => {
+              openPeek(`role:${role.slug}`);
+            },
+          })),
+        ],
+      },
+      {
         id: "agents",
         heading: "Agents",
         items: [
@@ -241,7 +314,7 @@ export const usePaletteGroups = ({
             ? [
                 {
                   id: "pause-agents",
-                  label: "Pause all orchestrators",
+                  label: "Pause all teams",
                   icon: PauseIcon,
                   run: pauseAll,
                 },
@@ -249,30 +322,20 @@ export const usePaletteGroups = ({
             : []),
           {
             id: "create-orchestrator",
-            label: "Create orchestrator",
+            label: "New team",
             icon: Add01Icon,
-            search: "specialist security release qa",
+            search: "orchestrator lead create",
             run: () =>
               navigate({
                 to: "/settings/orchestrators",
                 search: { new: true },
               }),
           },
-          ...orchestrators.map((orchestrator) => ({
-            id: `orchestrator-${orchestrator._id}`,
-            label: `Go to ${orchestrator.name}`,
-            agent: orchestrator,
-            search: orchestrator.scope.join(" "),
-            run: () =>
-              navigate({
-                to: "/orchestrators/$orchestratorId",
-                params: { orchestratorId: orchestrator.slug },
-              }),
-          })),
           {
             id: "create-agent-role",
-            label: "Create agent role",
+            label: "New agent",
             icon: Add01Icon,
+            search: "role create",
             run: () =>
               navigate({
                 to: "/settings/agent-roles",
@@ -282,32 +345,14 @@ export const usePaletteGroups = ({
           {
             id: "connect",
             label: IS_DESKTOP
-              ? "Add a folder, coding agent or MCP server…"
-              : "Connect a coding agent, GitHub or MCP server…",
+              ? "Add a folder, AI app or tool…"
+              : "Connect an AI app, GitHub or a tool…",
             icon: ConnectIcon,
             search:
-              "harness repository folder integration claude cursor copilot",
+              "harness repository folder integration mcp claude cursor copilot",
             run: () => navigate({ to: CONNECTIONS_PATH }),
           },
         ],
-      },
-      {
-        id: "sessions",
-        heading: "Session workspaces",
-        items: sessions
-          .filter((session) => isLive(session.state))
-          .map((session) => ({
-            id: `workspace-${session.id}`,
-            label: `Open session workspace: ${session.agent}`,
-            icon: ArrowExpand01Icon,
-            meta: session.thread.key,
-            search: `${session.role} ${session.thread.title} ${session.branch ?? ""}`,
-            run: () =>
-              navigate({
-                to: "/sessions/$sessionId",
-                params: { sessionId: session.id },
-              }),
-          })),
       },
       {
         id: "workspace",
@@ -413,9 +458,11 @@ export const usePaletteGroups = ({
       onOpenShortcuts,
       pauseAll,
       searching,
+      openPeek,
+      roles,
       selectTheme,
-      sessions,
       setPreference,
+      teamName,
       threads,
       toggleSidebar,
       workspaces,
@@ -427,6 +474,9 @@ export const usePaletteGroups = ({
 export const PaletteItemIcon = ({ item }: { item: PaletteItem }) => {
   if (item.status) {
     return <StatusIcon status={item.status} />;
+  }
+  if (item.role) {
+    return <RoleAvatar role={item.role} size={16} />;
   }
   if (item.agent) {
     const { icon, isLead, mark, name } = item.agent;
@@ -448,6 +498,26 @@ export const PaletteItemIcon = ({ item }: { item: PaletteItem }) => {
     return <Mark />;
   }
   return null;
+};
+
+/** An entry's label, its muted aside and, below, the line it matched on. */
+export const PaletteItemLabel = ({ item }: { item: PaletteItem }) => {
+  if (!(item.aside || item.detail)) {
+    return <span className="truncate">{item.label}</span>;
+  }
+  return (
+    <span className="flex min-w-0 flex-1 flex-col">
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        <span className="truncate">{item.label}</span>
+        {item.aside ? (
+          <span className="text-fg-3 shrink-0 text-xs">{item.aside}</span>
+        ) : null}
+      </span>
+      {item.detail ? (
+        <span className="text-fg-3 truncate text-xs">{item.detail}</span>
+      ) : null}
+    </span>
+  );
 };
 
 /** Trailing hint for an entry: kbd chips or a mono key. */

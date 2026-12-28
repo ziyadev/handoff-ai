@@ -1,6 +1,9 @@
+import { api } from "@handoff/backend/convex/_generated/api";
 import { InboxIcon, TickDouble01Icon } from "@hugeicons/core-free-icons";
+import { useMutation } from "convex/react";
 import type { KeyboardEvent } from "react";
 import { useCallback, useEffect, useRef } from "react";
+import { toast } from "sonner";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { InboxPreview } from "#/components/inbox/inbox-preview.tsx";
 import { InboxRow, InboxRowsSkeleton } from "#/components/inbox/inbox-row.tsx";
@@ -10,8 +13,9 @@ import type { FilterTabOption } from "#/components/threads/filter-tabs.tsx";
 import { FilterTabs } from "#/components/threads/filter-tabs.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
-import type { InboxFilter } from "#/lib/inbox.ts";
-import { INBOX_PAGE_SIZE } from "#/lib/inbox.ts";
+import type { InboxFilter, InboxView as InboxItem } from "#/lib/inbox.ts";
+import { INBOX_PAGE_SIZE, isPendingApproval } from "#/lib/inbox.ts";
+import { threadErrorMessage } from "#/lib/threads.ts";
 
 const FILTERS: { label: string; value: InboxFilter }[] = [
   { value: "open", label: "Open" },
@@ -77,14 +81,63 @@ const ARROW_STEP: Record<string, number> = {
   k: -1,
 };
 
-const InboxList = ({ inbox }: { inbox: InboxController }) => {
-  const { items, select, selected } = inbox;
+/** What 1, 2… do on the selected row: pick that quick reply, or Approve / Deny. */
+const useAnswerKeys = (inbox: InboxController) => {
+  const resolve = useMutation(api.threads.resolveApproval);
+  const { reply } = inbox;
+  return useCallback(
+    (item: InboxItem, index: number): boolean => {
+      const { detail } = item;
+      if (detail?.kind === "request" && detail.open) {
+        const choice = detail.choices?.[index];
+        if (choice) {
+          reply(item, choice).catch(() => undefined);
+          return true;
+        }
+        return false;
+      }
+      if (isPendingApproval(item) && item.activityId && index < 2) {
+        resolve({ activityId: item.activityId, approve: index === 0 }).catch(
+          (error: unknown) => {
+            toast.error(
+              threadErrorMessage(error, "Couldn't save your answer.")
+            );
+          }
+        );
+        return true;
+      }
+      return false;
+    },
+    [reply, resolve]
+  );
+};
 
-  // ↑/↓ (or j/k) move between rows and open them.
+const CHOICE_KEY = /^[1-4]$/u;
+
+const InboxList = ({ inbox }: { inbox: InboxController }) => {
+  const { archive, items, select, selected } = inbox;
+  const answer = useAnswerKeys(inbox);
+
+  // ↑/↓ (or j/k) move between rows and open them; 1-4 answer the open row
+  // (a quick reply, or Approve / Deny); e archives it.
   const keyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      if (selected && CHOICE_KEY.test(event.key)) {
+        if (answer(selected, Number(event.key) - 1)) {
+          event.preventDefault();
+        }
+        return;
+      }
+      if (selected && event.key === "e" && selected.archivedAt === undefined) {
+        event.preventDefault();
+        archive(selected);
+        return;
+      }
       const step = ARROW_STEP[event.key];
-      if (step === undefined || event.metaKey || event.ctrlKey) {
+      if (step === undefined) {
         return;
       }
       const index = items.findIndex((item) => item._id === selected?._id);
@@ -99,7 +152,7 @@ const InboxList = ({ inbox }: { inbox: InboxController }) => {
         ?.querySelector<HTMLElement>(`[data-inbox-row="${next._id}"]`)
         ?.focus();
     },
-    [items, select, selected]
+    [answer, archive, items, select, selected]
   );
 
   return (

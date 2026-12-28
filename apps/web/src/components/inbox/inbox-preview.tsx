@@ -12,7 +12,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { ChangeEvent, FormEvent, KeyboardEvent } from "react";
+import type { ChangeEvent, FormEvent, KeyboardEvent, ReactNode } from "react";
 import { useCallback, useState } from "react";
 import { StateBadge } from "#/components/inbox/inbox-row.tsx";
 import type { InboxController } from "#/components/inbox/use-inbox.ts";
@@ -27,6 +27,7 @@ import { ChangeDiff } from "#/components/thread/timeline-cards.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { Kbd } from "#/components/ui/kbd.tsx";
 import {
   blockBadge,
   blockTitle,
@@ -50,6 +51,11 @@ type Detail<K extends NonNullable<InboxView["detail"]>["kind"]> = Extract<
   NonNullable<InboxView["detail"]>,
   { kind: K }
 >;
+
+const IS_MAC =
+  typeof navigator !== "undefined" && /Mac/u.test(navigator.userAgent);
+/** The send shortcut in the platform's own words. */
+const SEND_HINT = IS_MAC ? "⌘↵ to send" : "Ctrl+Enter to send";
 
 const checksBadge = {
   passing: { label: "Checks passing", variant: "green" },
@@ -129,7 +135,12 @@ const ApprovalBody = ({
   );
 };
 
-const MentionBody = ({ item, detail, inbox }: BodyProps<Detail<"mention">>) => {
+const MentionBody = ({
+  children,
+  item,
+  detail,
+  inbox,
+}: BodyProps<Detail<"mention">> & { children?: ReactNode }) => {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const { reply } = inbox;
@@ -172,6 +183,7 @@ const MentionBody = ({ item, detail, inbox }: BodyProps<Detail<"mention">>) => {
       <p className="text-base leading-[1.6] whitespace-pre-wrap">
         <MessageBody body={detail.body} />
       </p>
+      {children}
       <form
         className="border-border-strong focus-within:border-ring rounded-lg border px-2.5 py-2 transition-[border-color,box-shadow] focus-within:shadow-[0_0_0_3px_var(--brand-soft)]"
         onSubmit={submit}
@@ -185,13 +197,67 @@ const MentionBody = ({ item, detail, inbox }: BodyProps<Detail<"mention">>) => {
           value={draft}
         />
         <div className="flex items-center justify-end gap-2">
-          <span className="text-fg-3 text-xs max-sm:hidden">⌘↵ to send</span>
+          <span className="text-fg-3 text-xs max-sm:hidden">{SEND_HINT}</span>
           <Button disabled={!draft.trim() || sending} size="sm" type="submit">
             Send
           </Button>
         </div>
       </form>
     </>
+  );
+};
+
+const ChoiceButton = ({
+  choice,
+  index,
+  onPick,
+}: {
+  choice: string;
+  index: number;
+  onPick: (choice: string) => void;
+}) => {
+  const pick = useCallback(() => onPick(choice), [choice, onPick]);
+  return (
+    <Button
+      onClick={pick}
+      size="sm"
+      variant={index === 0 ? "default" : "secondary"}
+    >
+      {choice}
+      <Kbd className="ml-0.5">{index + 1}</Kbd>
+    </Button>
+  );
+};
+
+/** An open ask's quick replies (1, 2… pick them from the list too). */
+const RequestChoices = ({
+  choices,
+  inbox,
+  item,
+}: {
+  choices: readonly string[];
+  inbox: InboxController;
+  item: InboxView;
+}) => {
+  const { reply } = inbox;
+  const pick = useCallback(
+    (choice: string) => {
+      reply(item, choice).catch(() => undefined);
+    },
+    [item, reply]
+  );
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-fg-3 text-xs">Answer in one click:</span>
+      {choices.map((choice, index) => (
+        <ChoiceButton
+          choice={choice}
+          index={index}
+          key={choice}
+          onPick={pick}
+        />
+      ))}
+    </div>
   );
 };
 
@@ -459,14 +525,23 @@ const KindBody = ({
     case "review":
       return <ReviewBody detail={detail} />;
     case "request":
-      // An agent waiting for the viewer's input: replying in the thread answers it.
+      // An agent waiting for the viewer's input: a quick reply or a reply in
+      // the thread answers it.
       return detail.open ? (
         <MentionBody
           detail={{ kind: "mention", body: detail.question }}
           inbox={inbox}
           item={item}
           key={item._id}
-        />
+        >
+          {detail.choices ? (
+            <RequestChoices
+              choices={detail.choices}
+              inbox={inbox}
+              item={item}
+            />
+          ) : null}
+        </MentionBody>
       ) : (
         <FallbackBody item={item} />
       );

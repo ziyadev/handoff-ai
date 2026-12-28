@@ -771,6 +771,7 @@ describe("connection recipients", () => {
 });
 
 const threadAttention = await import("../convex/threadAttention");
+const nav = await import("../convex/nav");
 const { seedFullTeam } = await import("./fixtures/full-team");
 
 describe("requests for input (request_human)", () => {
@@ -971,6 +972,56 @@ describe("requests for input (request_human)", () => {
     expect(await run<unknown[]>(inbox.needsInput)).toEqual([]);
   });
 
+  test("needs you is one set: the feed Home lists and the Inbox badge's count", async () => {
+    const threadId = await createThread();
+    await ask(threadId, {
+      user: "@sam",
+      question: "Should I send the refund reply to the customer?",
+    });
+    viewer = SAM;
+    const needsYou = async () =>
+      (await run<{ needsYou: number }>(nav.counts)).needsYou;
+    const feed = await run<
+      { _id: string; actor: { name: string }; choices?: string[] }[]
+    >(inbox.needsInput);
+    // A yes/no question without choices gets Approve / Decline.
+    expect(feed).toEqual([
+      expect.objectContaining({ choices: ["Approve", "Decline"] }),
+    ]);
+    expect(feed[0]?.actor.name).toBeString();
+    expect(await needsYou()).toBe(1);
+    // Reading it (opening the thread or the inbox row) doesn't answer it:
+    // Home keeps showing it, the badge keeps counting it.
+    await run(inbox.markRead, { id: feed[0]?._id });
+    expect(await run<unknown[]>(inbox.needsInput)).toHaveLength(1);
+    expect(await needsYou()).toBe(1);
+    // Answering from Home or the Inbox (the choice as a reply) clears both.
+    await run(threads.sendMessage, { threadId, body: "Approve" });
+    expect(await run<unknown[]>(inbox.needsInput)).toEqual([]);
+    expect(await needsYou()).toBe(0);
+  });
+
+  test("a request's quick replies show in the inbox detail while it is open", async () => {
+    const threadId = await createThread();
+    await run(threadAttention.requestHuman, {
+      threadId,
+      question: "Which region first?",
+      user: "@sam",
+      choices: ["EU", "US"],
+    });
+    viewer = SAM;
+    const page = await run<{ page: { detail: unknown }[] }>(inbox.list, {
+      filter: "open",
+      paginationOpts: { numItems: 20, cursor: null },
+    });
+    expect(page.page[0]?.detail).toEqual({
+      kind: "request",
+      question: "Which region first?",
+      open: true,
+      choices: ["EU", "US"],
+    });
+  });
+
   test("a new question from the same agent supersedes its open ask", async () => {
     const threadId = await createThread();
     const first = await run<{ activityId: string }>(
@@ -1057,5 +1108,29 @@ describe("stripPersonMentions", () => {
     expect(stripPersonMentions("Installed `@types/node`.", people)).toBe(
       "Installed `@types/node`."
     );
+  });
+});
+
+describe("defaultChoices: a yes/no question gets Approve / Decline", () => {
+  test("only plain yes/no questions", () => {
+    const { defaultChoices } = threadAttention;
+    expect(defaultChoices("Should I send the reply to Lee?")).toEqual([
+      "Approve",
+      "Decline",
+    ]);
+    expect(defaultChoices("The draft is ready. OK to publish it?")).toEqual([
+      "Approve",
+      "Decline",
+    ]);
+    expect(defaultChoices("Can we refund $340?")).toEqual([
+      "Approve",
+      "Decline",
+    ]);
+    // A choice between things, an open question, or no question at all.
+    expect(defaultChoices("Should it go out today or Monday?")).toBeUndefined();
+    expect(
+      defaultChoices("What is the customer's order number?")
+    ).toBeUndefined();
+    expect(defaultChoices("Send me the logo file.")).toBeUndefined();
   });
 });

@@ -95,7 +95,9 @@ const schedulePresentedFiles = async (
 export const notePresentedPaths = async (
   ctx: MutationCtx,
   thread: { _id: Id<"threads">; organizationId: string },
-  files: readonly PresentedFile[] | undefined
+  files: readonly PresentedFile[] | undefined,
+  /** The timeline row presenting them (the Results tab names its author). */
+  activityId?: Id<"threadActivities">
 ): Promise<void> => {
   for (const { path } of files ?? []) {
     // biome-ignore lint/performance/noAwaitInLoops: at most MAX_PRESENTED_FILES.
@@ -110,7 +112,11 @@ export const notePresentedPaths = async (
         organizationId: thread.organizationId,
         threadId: thread._id,
         path,
+        ...(activityId ? { activityId } : {}),
       });
+    } else if (activityId && !known.activityId) {
+      // A turn's files are noted from the session first, then on its update.
+      await ctx.db.patch("presentedPaths", known._id, { activityId });
     }
   }
 };
@@ -199,7 +205,7 @@ export const insertActivity = async (
     });
   }
   if ("attachments" in activity) {
-    await notePresentedPaths(ctx, thread, activity.attachments);
+    await notePresentedPaths(ctx, thread, activity.attachments, id);
   }
   await notifyActivity(ctx, thread, id, activity); // inbox: approvals, @mentions, PRs
   await schedulePresentedFiles(ctx, id, activity); // files an agent's message links

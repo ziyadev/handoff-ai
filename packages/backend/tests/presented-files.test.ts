@@ -26,6 +26,7 @@ const {
   hmacBase64Url,
   presentedFileUrl,
   signFilePath,
+  results,
   token,
   urls,
 } = await import("../convex/presentedFiles");
@@ -216,6 +217,117 @@ describe("urls and token: members, and only what a thread presented", () => {
     try {
       expect(await run(token, ctx, {})).toBeNull();
       expect(await run(urls, ctx, { paths: [clip.path] })).toEqual([]);
+    } finally {
+      signedIn = true;
+    }
+  });
+});
+
+describe("results: everything agents presented, newest first", () => {
+  test("file, task, who made it; chats and other workspaces left out", async () => {
+    const db = new FakeDb();
+    const ctx = { db };
+    const task = await db.insert("threads", {
+      organizationId: ORG,
+      number: 7,
+      title: "60-second launch video",
+    });
+    const chat = await db.insert("threads", {
+      organizationId: ORG,
+      number: 8,
+      title: "My chat",
+      kind: "chat",
+    });
+    const elsewhere = await db.insert("threads", {
+      organizationId: "org_2",
+      number: 1,
+      title: "Other",
+    });
+    await db.insert("threadAgents", {
+      organizationId: ORG,
+      threadId: task,
+      key: "video-editor",
+      name: "Video Editor",
+      kind: "worker",
+      orchestratorId: "orch_video",
+    });
+    const pdf = {
+      path: "/home/dana/out/script.pdf",
+      name: "script.pdf",
+      kind: "pdf",
+      size: 20,
+      mime: "application/pdf",
+    };
+    const update = await db.insert("threadActivities", {
+      organizationId: ORG,
+      threadId: task,
+      type: "update",
+      at: 50,
+      authorKey: "video-editor",
+      authorId: "video-editor",
+      summary: "Cut the video",
+      attachments: [clip],
+    });
+    // The session notes the turn's files first, then its update names them.
+    await notePresentedPaths(
+      ctx as never,
+      { _id: task as never, organizationId: ORG },
+      [clip]
+    );
+    await notePresentedPaths(
+      ctx as never,
+      { _id: task as never, organizationId: ORG },
+      [clip],
+      update as never
+    );
+    // An old row: only its path is known.
+    await notePresentedPaths(
+      ctx as never,
+      { _id: task as never, organizationId: ORG },
+      [pdf]
+    );
+    await notePresentedPaths(
+      ctx as never,
+      { _id: chat as never, organizationId: ORG },
+      [{ ...clip, path: "/home/dana/chat.png", name: "chat.png" }]
+    );
+    await notePresentedPaths(
+      ctx as never,
+      { _id: elsewhere as never, organizationId: "org_2" },
+      [{ ...clip, path: "/other/x.mp4" }]
+    );
+    const rows = (await run(results, ctx, {})) as {
+      agent: { name: string; teamId?: string } | null;
+      at: number;
+      file: { kind: string; name: string };
+      thread: { key: string; title: string };
+    }[];
+    expect(rows).toEqual([
+      {
+        file: {
+          ...pdf,
+          kind: "other",
+          mime: "application/octet-stream",
+          size: 0,
+        },
+        at: expect.any(Number),
+        thread: { _id: task, key: "HND-7", title: "60-second launch video" },
+        agent: null,
+      },
+      {
+        file: clip,
+        at: 50,
+        thread: { _id: task, key: "HND-7", title: "60-second launch video" },
+        agent: {
+          key: "video-editor",
+          name: "Video Editor",
+          teamId: "orch_video",
+        },
+      },
+    ]);
+    signedIn = false;
+    try {
+      expect(await run(results, ctx, {})).toEqual([]);
     } finally {
       signedIn = true;
     }
