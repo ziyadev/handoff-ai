@@ -10,7 +10,6 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
 } from "react";
 import type { ThreadPeekValue } from "#/components/thread/thread-link.tsx";
 import { ThreadPeekContext } from "#/components/thread/thread-link.tsx";
@@ -18,30 +17,23 @@ import type { RecentSections } from "#/lib/recent-threads.ts";
 import {
   flattenSections,
   recentThreadsQuery,
-  refreshSections,
   steppedKey,
   toSections,
 } from "#/lib/recent-threads.ts";
 import { prefetchThread } from "#/lib/thread-prefetch.ts";
 import { keyFromParam, threadParam } from "#/lib/threads.ts";
 
-// The sidebar's recent threads, shared by the list, the J / K shortcuts and
-// the read marks. It lives above the sidebar so the shortcuts work with the
-// list off screen (the rail, the closed mobile drawer).
+// The viewer's recent tasks (needs you, pinned, latest), shared by the J / K
+// shortcuts, the command palette, the Tasks row's count and the read marks.
+// The sidebar lists chats only; this lives above it so every page has them.
 
 interface RecentThreadsValue {
   /** Key of the thread page that is open; null on any other page. */
   activeKey: string | null;
-  /** Keeps every row in its place (the pointer is over the list). */
-  hold: () => void;
-  release: () => void;
   /** Undefined while loading. */
   sections: RecentSections | undefined;
-  /**
-   * Opens the thread `delta` rows down (negative: up) from the open one;
-   * `focusRow` also moves keyboard focus to its row.
-   */
-  step: (delta: number, options?: { focusRow: boolean }) => void;
+  /** Opens the thread `delta` rows down (negative: up) from the open one. */
+  step: (delta: number) => void;
 }
 
 const RecentThreadsContext = createContext<RecentThreadsValue | null>(null);
@@ -99,14 +91,7 @@ export const RecentThreadsProvider = ({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const activeKey = useActiveThreadKey();
-  const [held, setHeld] = useState<RecentSections | null>(null);
-
-  const sections = useMemo(() => {
-    if (!data) {
-      return;
-    }
-    return held ? refreshSections(held, data) : toSections(data);
-  }, [data, held]);
+  const sections = useMemo(() => data && toSections(data), [data]);
 
   // What the callbacks below read, so they never change.
   const latest = useRef({ activeKey, sections });
@@ -114,14 +99,8 @@ export const RecentThreadsProvider = ({
     latest.current = { activeKey, sections };
   }, [activeKey, sections]);
 
-  const hold = useCallback(
-    () => setHeld((current) => current ?? latest.current.sections ?? null),
-    []
-  );
-  const release = useCallback(() => setHeld(null), []);
-
   const step = useCallback(
-    (delta: number, options?: { focusRow: boolean }) => {
+    (delta: number) => {
       const now = latest.current;
       const keys = now.sections
         ? flattenSections(now.sections).map((row) => row.key)
@@ -129,11 +108,6 @@ export const RecentThreadsProvider = ({
       const key = steppedKey(keys, now.activeKey, delta);
       if (!key) {
         return;
-      }
-      if (options?.focusRow) {
-        document
-          .querySelector<HTMLElement>(`[data-thread-row="${key}"]`)
-          ?.focus();
       }
       navigate({
         to: "/threads/$threadId",
@@ -170,8 +144,8 @@ export const RecentThreadsProvider = ({
   );
 
   const value = useMemo(
-    () => ({ activeKey, hold, release, sections, step }),
-    [activeKey, hold, release, sections, step]
+    () => ({ activeKey, sections, step }),
+    [activeKey, sections, step]
   );
   return (
     <RecentThreadsContext.Provider value={value}>

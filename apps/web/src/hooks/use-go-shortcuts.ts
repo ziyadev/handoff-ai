@@ -23,8 +23,8 @@ interface ShellShortcutHandlers {
   onNewThread: () => void;
   onOpenPalette: () => void;
   onOpenShortcuts: () => void;
-  /** Opens the thread below (1) or above (-1) in the sidebar. */
-  onStepThread: (delta: number, options?: { focusRow: boolean }) => void;
+  /** Opens the task below (1) or above (-1) in your recent tasks. */
+  onStepThread: (delta: number) => void;
   onToggleSidebar: () => void;
 }
 
@@ -105,9 +105,9 @@ interface KeyHandlerContext extends ShellShortcutHandlers {
   isComposerPressRecent: () => boolean;
   isTypingRecently: () => boolean;
   navigateTo: (to: AppPath) => void;
-  /** `J` / `K`: a step that keeps focus on the list. */
+  /** `J` / `K`: a step that keeps focus off the composer. */
   onBrowse: (delta: number) => void;
-  /** Hands focus from the list to the open thread's composer. */
+  /** Hands focus to the open thread's composer. */
   onReply: () => void;
   startChord: () => void;
 }
@@ -191,7 +191,7 @@ const runSingleKey = (map: Record<string, () => void>, key: string) => {
 
 // DESIGN.md 8.3 keyboard: ⌘K palette, `G` then a letter, `[` sidebar, `?` help,
 // `C` new thread, `/` search, `J` / `K` (or Alt+Down / Up) next / previous
-// thread of the sidebar, `R` (or Enter after `J` / `K`) reply.
+// of your recent tasks, `R` (or Enter after `J` / `K`) reply.
 export const useShellShortcuts = ({
   onOpenPalette,
   onToggleSidebar,
@@ -204,7 +204,7 @@ export const useShellShortcuts = ({
   const lastTypingAt = useRef(Number.NEGATIVE_INFINITY);
   const lastComposerPressAt = useRef(Number.NEGATIVE_INFINITY);
   // From `J` / `K` until any other key or a press. An opened thread focuses
-  // its composer by itself; while browsing, the list keeps focus instead.
+  // its composer by itself; while browsing, the composer stays unfocused.
   const browsing = useRef<boolean>(false);
 
   useEffect(() => {
@@ -221,7 +221,7 @@ export const useShellShortcuts = ({
       onNewThread,
       onBrowse: (delta) => {
         browsing.current = true;
-        onStepThread(delta, { focusRow: true });
+        onStepThread(delta);
       },
       onReply: () => {
         browsing.current = false;
