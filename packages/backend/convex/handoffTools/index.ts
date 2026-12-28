@@ -166,8 +166,9 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "orchestrators:ensureDefaults":
     "Seeds the default team on first visit; no agent use case.",
   "threads:resolveApproval": HUMAN_LOOP,
-  "threads:revokeAutoApprove": HUMAN_LOOP,
   "threads:sendMessage": HUMAN_LOOP,
+  "askFirstLists:set":
+    "The Ask me first list is what people make agents ask them about; an agent must never change it.",
   "threads:setPermissionMode":
     "A thread's permission mode is what people allow its orchestrators; an agent must never change its own.",
   "threads:setPriority":

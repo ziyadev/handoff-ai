@@ -42,9 +42,15 @@ const AskFirstRow = ({
  * item at the end (never submits the sheet).
  */
 export const AskFirstField = ({
+  empty = "Nothing yet: it goes ahead without asking.",
+  hint = "It stops and checks with you before doing any of these.",
   value,
   onChange,
 }: {
+  /** The line an empty list shows. */
+  empty?: string;
+  /** The line above the list. */
+  hint?: string;
   onChange: (next: string[]) => void;
   value: readonly string[];
 }) => {
@@ -84,7 +90,7 @@ export const AskFirstField = ({
   return (
     <div className="flex flex-col gap-2">
       <p className="text-fg-2 text-sm" id={`${id}-hint`}>
-        It stops and checks with you before doing any of these.
+        {hint}
       </p>
       <ul
         aria-label="Ask me first before"
@@ -94,9 +100,7 @@ export const AskFirstField = ({
           <AskFirstRow item={item} key={item} onRemove={remove} />
         ))}
         {value.length === 0 ? (
-          <li className="text-fg-3 px-3.5 py-2.5 text-sm">
-            Nothing yet: it goes ahead without asking.
-          </li>
+          <li className="text-fg-3 px-3.5 py-2.5 text-sm">{empty}</li>
         ) : null}
       </ul>
       <div className="flex items-start gap-2">

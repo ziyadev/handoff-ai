@@ -337,25 +337,22 @@ export const permissionModeValidator = v.union(
 export type PermissionMode = Infer<typeof permissionModeValidator>;
 
 /**
- * Gated actions a person may allow for the rest of a thread ("Always allow").
- * Merges, workspace changes, role changes and free-form questions are left
- * out on purpose: they ask every time (threadPermissions.autoApproveEligible).
+ * Legacy "Always allow on this thread" rules: stored on old threads, never
+ * read. The workspace's Ask me first list (askFirstLists.ts) replaced them.
  */
-export const autoApproveKindValidator = v.union(
+const autoApproveKindValidator = v.union(
   v.literal("delegate"),
   v.literal("open_pr"),
   v.literal("mark_ready"),
   v.literal("mcp_write")
 );
-export type AutoApproveKind = Infer<typeof autoApproveKindValidator>;
-export const autoApproveRuleValidator = v.object({
+const autoApproveRuleValidator = v.object({
   kind: autoApproveKindValidator,
   /** `mcp_write` only: the exact `mcp__<server>__<tool>` name. */
   tool: v.optional(v.string()),
   byUserId: v.string(),
   at: v.number(),
 });
-export type AutoApproveRule = Infer<typeof autoApproveRuleValidator>;
 
 /** How a worker CLI turn runs (threadPermissions.workerPermissionMode). */
 export const workerPermissionModeValidator = v.union(
@@ -467,10 +464,7 @@ export const threadFields = {
   todoSeq: v.optional(v.number()),
   /** Override set from the composer; unset = the lead's default mode. */
   permissionMode: v.optional(permissionModeValidator),
-  /**
-   * Actions people always allow on this thread (one rule per action);
-   * cleared whenever `permissionMode` changes.
-   */
+  /** Legacy, never read (see autoApproveRuleValidator). */
   autoApprove: v.optional(v.array(autoApproveRuleValidator)),
   /** Unset = `none` (THREAD_PRIORITIES). */
   priority: v.optional(storedPriorityValidator),
@@ -900,6 +894,9 @@ export const approvalPurposeValidator = v.union(
   v.object({ kind: v.literal("open_pr"), agent: v.string() }),
   v.object({ kind: v.literal("mark_ready"), agent: v.string() }),
   v.object({ kind: v.literal("delegate") }),
+  // A worker's own step it stopped to ask about (worker request_approval):
+  // the answer goes back to that worker, and nothing else may use it.
+  v.object({ kind: v.literal("step"), agent: v.string() }),
   // [orchestrator MCP] one MCP write tool call (orchestratorMcp.ts) and a
   // worker's PR merge (orchestratorMerge.ts; `overrideCi` = merge despite CI).
   v.object({ kind: v.literal("mcp_write"), tool: v.string() }),
@@ -990,8 +987,14 @@ export const approvalActivityValidator = v.object({
   ...activityBase,
   type: v.literal("approval"),
   authorId: v.string(),
+  /** The agent's own "I'm about to …" sentence (the card's headline). */
   question: v.string(),
+  /** What changes for the person, in the agent's words ("" when not said). */
   detail: v.string(),
+  /** Whether the person can take it back afterwards (absent: not said). */
+  canUndo: v.optional(v.boolean()),
+  /** The Ask me first line this falls under, when the agent named one. */
+  askFirst: v.optional(v.string()),
   state: approvalStateValidator,
   resolvedBy: v.optional(v.string()),
   resolvedAt: v.optional(v.number()),
@@ -1818,9 +1821,9 @@ const DIRECT_FOLDER_RULE =
 const WHITESPACE_RUN = /\s+/gu;
 
 /**
- * The role's ask-first list as a worker rule ("" when empty). The worker
- * checks it itself: it asks with ask_orchestrator and waits, and the
- * orchestrator gets a person's answer. Never ask mode lifts it (the caller
+ * The worker's Ask me first lines as one rule ("" when empty): it asks a
+ * person itself with request_approval and waits for their answer
+ * (workerReports.requestStepApproval). Never ask mode lifts it (the caller
  * passes none then).
  */
 export const askFirstRule = (items: readonly string[] | undefined): string => {
@@ -1830,7 +1833,7 @@ export const askFirstRule = (items: readonly string[] | undefined): string => {
   if (shown.length === 0) {
     return "";
   }
-  return `Ask first: before any of these, stop and call ask_orchestrator saying exactly what you want to do and why, then end your turn with report_result, marked as needing input: ${shown.join("; ")}. Go ahead only once the orchestrator tells you a person said yes.`;
+  return `Ask me first: before any of these, call request_approval and end your turn: ${shown.join("; ")}.`;
 };
 
 const gitRuleFor = (input: {

@@ -599,7 +599,7 @@ describe("the web browser (desktop app)", () => {
         .find((row) => row.startsWith("Web browser:"));
       expect(line?.length).toBeLessThan(220);
       // What it may do there is guarded by the Ask first rule.
-      expect(prompt).toContain("Ask first:");
+      expect(prompt).toContain("Ask me first:");
       expect(prompt).toContain("spending money");
     } finally {
       if (before === undefined) {
@@ -608,6 +608,14 @@ describe("the web browser (desktop app)", () => {
         process.env.HANDOFF_DESKTOP = before;
       }
     }
+  });
+
+  test("a worker's prompt carries the workspace's Ask me first lines", async () => {
+    starts.length = 0;
+    await runningWorker();
+    expect(String(starts.at(-1)?.prompt)).toContain(
+      "Ask me first: before any of these, call request_approval and end your turn: spending money; deleting things; sending anything to people outside."
+    );
   });
 
   test("off the desktop app, no browser", async () => {

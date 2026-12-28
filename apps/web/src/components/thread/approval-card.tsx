@@ -129,14 +129,13 @@ export const ApprovalCard = ({
               {author?.name ?? "The agent"} asks for your OK
             </p>
           ) : null}
-          <ApprovalSummary authorName={author?.name} plain={plain} />
+          <ApprovalSummary plain={plain} />
         </div>
       </Collapse>
       <Collapse open={waiting}>
         <div className="px-3.5 pb-3">
           <ApprovalActions
             approvalId={approval.id}
-            canAlways={approval.canAlways}
             change={approval.change}
             destructive={plain.destructive}
             edit={plain.edit}

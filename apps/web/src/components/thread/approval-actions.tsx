@@ -1,10 +1,11 @@
 import type { Capability } from "@handoff/backend/convex/permissions";
 import {
   Cancel01Icon,
-  CheckmarkCircle02Icon,
+  HandIcon,
   PencilEdit02Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
+import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { PeekLink } from "#/components/team/peek/peek-link.tsx";
@@ -17,8 +18,6 @@ import { useCan } from "#/lib/workspace.ts";
 
 interface ApprovalActionsProps {
   approvalId: string;
-  /** The viewer may allow this action for the rest of the thread. */
-  canAlways?: boolean;
   /** A workspace change also needs its own permission to approve. */
   change?: Pick<ApprovalChange, "capability">;
   /** Shorter labels, for the pinned bar and Home. */
@@ -38,12 +37,12 @@ interface ApprovalActionsProps {
 
 /**
  * The buttons under every ask, wherever it shows (timeline card, pinned bar,
- * inbox, Home): the yes phrased for the ask, Always allow in this task,
- * the no, and "Change something…" for a role or team.
+ * inbox, Home): the yes, the no, "Change something…" for a role or team,
+ * and (not compact) the way to the Ask me first list that decides what
+ * agents ask about.
  */
 export const ApprovalActions = ({
   approvalId,
-  canAlways = false,
   change,
   compact = false,
   destructive = false,
@@ -58,12 +57,7 @@ export const ApprovalActions = ({
   const hasCapability = useCan(
     (change?.capability ?? "thread:create") as Capability
   );
-  const mayAlways = useCan("agent:manage");
   const approve = useCallback(() => answer({ approve: true }), [answer]);
-  const always = useCallback(
-    () => answer({ approve: true, always: true }),
-    [answer]
-  );
   const deny = useCallback(() => answer({ approve: false }), [answer]);
 
   if (!canAnswer) {
@@ -85,22 +79,6 @@ export const ApprovalActions = ({
           {yes}
         </Button>
       ) : null}
-      {hasCapability && canAlways && mayAlways ? (
-        <Button
-          onClick={always}
-          size={size}
-          title="Stops asking for this action in this task"
-          variant="secondary"
-        >
-          <Icon icon={CheckmarkCircle02Icon} />
-          <span>
-            Always allow
-            <span className={compact ? "sr-only" : undefined}>
-              {" in this task"}
-            </span>
-          </span>
-        </Button>
-      ) : null}
       <Button onClick={deny} size={size} variant="secondary">
         <Icon icon={Cancel01Icon} />
         {no}
@@ -113,6 +91,14 @@ export const ApprovalActions = ({
           </PeekLink>
         </Button>
       ) : null}
+      {change || compact ? null : (
+        <Button asChild size={size} variant="ghost">
+          <Link to="/settings/ask-first">
+            <Icon icon={HandIcon} />
+            Ask me first…
+          </Link>
+        </Button>
+      )}
       {hasCapability ? (
         note
       ) : (

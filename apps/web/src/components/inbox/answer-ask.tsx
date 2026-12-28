@@ -188,7 +188,7 @@ interface ApprovalAnswerProps {
   capability?: string;
 }
 
-/** Approve / Deny, as in the task (the "Always allow" choice stays there). */
+/** Yes / Not now, as in the task. */
 export const ApprovalAnswer = ({
   approvalId,
   approveLabel,

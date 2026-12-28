@@ -3,6 +3,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { brainOf } from "./agentFiles";
+import { workspaceAskFirst } from "./askFirstLists";
 import type { EscalationRoute } from "./budgetModel";
 import { escalationPrompt, onCallFor } from "./budgetModel";
 import { runErrorSummary } from "./harnessModels";
@@ -47,7 +48,6 @@ import {
   teamMembers,
   workloadOf,
 } from "./teamWorkload";
-import { activeAutoApprove } from "./threadAutoApprove";
 import { ensureCiPoll, sessionChecksSummary } from "./threadCi";
 import {
   agentSessions,
@@ -72,8 +72,9 @@ import {
 import type { GateDecision } from "./threadPermissions";
 import {
   approvalsOff,
-  autoApproved,
-  autoApproveLabel,
+  askFirstCheck,
+  askFirstRefusal,
+  needsYes,
   permissionGate,
   planModeRefusal,
 } from "./threadPermissions";
@@ -762,9 +763,7 @@ export const load = internalQuery({
         sourceLabel: thread.source.label,
         repoFullName: thread.repoFullName,
         permission,
-        alwaysAllowed: (await activeAutoApprove(ctx, thread)).map(
-          autoApproveLabel
-        ),
+        askFirst: await workspaceAskFirst(ctx, thread.organizationId),
         priority: thread.priority ?? "none",
         assignee: assigneeOf(thread, members),
       },
@@ -869,7 +868,7 @@ const actingOrchestrator = async (
 export interface DelegateGate {
   /** An unused `delegate` approval (or a free-form one given after the last delegation). */
   approvalId: Id<"threadActivities"> | null;
-  /** By `approvalId`, or because people always allow it on this thread. */
+  /** By `approvalId`. */
   approved: boolean;
   pendingApproval: boolean;
   /** What the thread's permission mode says about this delegation. */
@@ -953,12 +952,7 @@ export const delegateGate = internalQuery({
           }
         : {}),
       approvalId: match.approvalId,
-      approved:
-        match.approvalId !== null ||
-        (policy === "approval" &&
-          autoApproved(await activeAutoApprove(ctx, thread), {
-            kind: "delegate",
-          })),
+      approved: match.approvalId !== null,
       pendingApproval: match.pending,
       repositoryId,
     };
@@ -971,10 +965,11 @@ export interface PullRequestGate {
   /**
    * An `open_pr` / `mark_ready` approval for this worker, or a free-form one
    * given after the worker's session started (mark_pr_ready: after the PR
-   * opened), not used yet. Or people always allow it on this thread
-   * (`approvalId` null).
+   * opened), not used yet.
    */
   approved: boolean;
+  /** Why it has to ask (the tool's refusal), when it does and isn't approved. */
+  askReason?: string;
   needsApproval: boolean;
   pendingApproval: boolean;
   prNumber?: number;
@@ -993,10 +988,12 @@ export const pullRequestGate = internalQuery({
     actorKey: v.optional(v.string()),
     /** mark_pr_ready: the approval must come after the PR was opened. */
     forReady: v.optional(v.boolean()),
+    /** The call's `ask_first`: an Ask me first line, or "none". */
+    askFirst: v.optional(v.string()),
   },
   handler: async (
     ctx,
-    { threadId, agentKey, actorKey, forReady }
+    { threadId, agentKey, actorKey, forReady, askFirst }
   ): Promise<PullRequestGate | { error: string }> => {
     const thread = await ctx.db.get("threads", threadId);
     const lead = thread
@@ -1047,17 +1044,28 @@ export const pullRequestGate = internalQuery({
       // Free-form approvals (older requests) still cover PRs.
       return row.state === "pending" || resolvedAfter(row, since);
     });
+    const lines =
+      policy === "ask_first"
+        ? await workspaceAskFirst(ctx, thread.organizationId)
+        : [];
+    const needsApproval = needsYes(policy, () =>
+      askFirstCheck({ declared: askFirst, lines })
+    );
+    const approved = match.approvalId !== null;
     return {
       sessionId: session._id,
       prNumber: session.prNumber,
-      needsApproval: policy === "approval",
+      needsApproval,
       approvalId: match.approvalId,
-      approved:
-        match.approvalId !== null ||
-        autoApproved(await activeAutoApprove(ctx, thread), {
-          kind,
-          agent: key,
-        }),
+      approved,
+      ...(needsApproval && !approved && policy === "ask_first"
+        ? {
+            askReason: askFirstRefusal(
+              forReady ? "Marking this PR ready" : "Opening this PR",
+              lines
+            ),
+          }
+        : {}),
       pendingApproval: match.pending,
     };
   },
@@ -1102,8 +1110,21 @@ export const workerMessageGate = internalQuery({
         ? "message_read_only_worker"
         : "message_worker"
     );
-    return policy === "refuse"
-      ? planModeRefusal("messaging a worker that can change code")
+    if (policy === "refuse") {
+      return planModeRefusal("messaging a worker that can change code");
+    }
+    // A worker waiting on a person's yes for its own step gets that answer
+    // from the person, never from an orchestrator.
+    const waiting = agent
+      ? (await recentApprovals(ctx, threadId)).find(
+          (row) =>
+            row.state === "pending" &&
+            row.purpose?.kind === "step" &&
+            sameHandle(row.purpose.agent, agent.key)
+        )
+      : undefined;
+    return waiting
+      ? `@${agent?.key} is waiting for a person's yes on "${waiting.question}". Only a person can answer it; wait with on approval.`
       : null;
   },
 });
