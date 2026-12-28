@@ -122,7 +122,7 @@ const roleArgs = (mark?: unknown) => ({
   modelId: "claude-sonnet-5-5",
   integrationIds: [],
   permission: "read-only",
-  approvals: [],
+  askFirst: [],
   ...(mark ? { mark } : {}),
 });
 

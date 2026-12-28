@@ -14,6 +14,7 @@ import type * as agentMarks from "../agentMarks.js";
 import type * as agentRoles from "../agentRoles.js";
 import type * as apiTokenModel from "../apiTokenModel.js";
 import type * as apiTokens from "../apiTokens.js";
+import type * as askFirst from "../askFirst.js";
 import type * as attachmentModel from "../attachmentModel.js";
 import type * as attachments from "../attachments.js";
 import type * as auditLog from "../auditLog.js";
@@ -257,6 +258,7 @@ declare const fullApi: ApiFromModules<{
   agentRoles: typeof agentRoles;
   apiTokenModel: typeof apiTokenModel;
   apiTokens: typeof apiTokens;
+  askFirst: typeof askFirst;
   attachmentModel: typeof attachmentModel;
   attachments: typeof attachments;
   auditLog: typeof auditLog;

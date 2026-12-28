@@ -1,7 +1,8 @@
 import { v } from "convex/values";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
+import { DEFAULT_ASK_FIRST } from "./askFirst";
 import type { ContainerSize } from "./containerSizes";
 import { isDesktop } from "./harnessFallback";
 import {
@@ -36,7 +37,7 @@ export const DEFAULT_ESCALATIONS: readonly Escalation[] = [
     key: "e1",
     title: "Stuck on a question",
     description:
-      "A worker asks something it can't answer from the repo, logs or docs.",
+      "A worker asks something it can't answer from its task or look up itself.",
     enabled: true,
   },
   {
@@ -47,16 +48,16 @@ export const DEFAULT_ESCALATIONS: readonly Escalation[] = [
   },
   {
     key: "e4",
-    title: "Risky change",
+    title: "Hard to undo",
     description:
-      "A fix touches auth, billing, payments or a database migration.",
+      "A worker wants to do something that can't easily be undone, like deleting or overwriting work.",
     enabled: true,
   },
   {
     key: "e5",
-    title: "Production data",
+    title: "Money or outside contact",
     description:
-      "A worker wants to write to production or run a query over 1M rows.",
+      "A worker wants to spend money or send something to people outside.",
     enabled: true,
   },
   {
@@ -95,7 +96,7 @@ interface SeedOrchestrator {
 }
 
 interface SeedRole {
-  approvals: ApprovalGate[];
+  askFirst: string[];
   /** Research/read-only: basic; coding: standard-1; builds/tests: larger. */
   containerSize: ContainerSize;
   harnessId: "claude-code" | "cursor" | "github-copilot";
@@ -141,7 +142,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     integrationIds: ["sentry", "posthog", "clickhouse", "github"],
     permission: "read-only",
     containerSize: "basic",
-    approvals: ["prod-queries"],
+    askFirst: [...DEFAULT_ASK_FIRST],
   },
   {
     slug: "fixer",
@@ -155,7 +156,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     integrationIds: ["sentry", "github"],
     permission: "open-prs",
     containerSize: "standard-1",
-    approvals: ["migrations", "pr-ready"],
+    askFirst: [...DEFAULT_ASK_FIRST],
   },
   {
     slug: "reviewer",
@@ -169,13 +170,13 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     integrationIds: ["github", "sentry"],
     permission: "read-only",
     containerSize: "standard-2",
-    approvals: [],
+    askFirst: [...DEFAULT_ASK_FIRST],
   },
 ];
 
 /**
- * The desktop app works on folders on the person's computer: no GitHub, no
- * pull requests and no "Marking a PR ready" gate. Its roles say what really
+ * The desktop app works on folders on the person's computer: no GitHub and
+ * no pull requests. Its roles say what really
  * happens there (Handoff saves the worker's branch in the folder and the
  * lead merges it once a person approves; a plain folder changes in place).
  */
@@ -210,7 +211,6 @@ export const seedRoles = (desktop = isDesktop()): readonly SeedRole[] =>
         integrationIds: role.integrationIds.filter((id) => id !== "github"),
         permission:
           role.permission === "open-prs" ? "edit-code" : role.permission,
-        approvals: role.approvals.filter((gate) => gate !== "pr-ready"),
       }))
     : DEFAULT_ROLES;
 
@@ -354,38 +354,155 @@ export const desktopTextPatch = (role: {
   return Object.keys(patch).length > 0 ? patch : undefined;
 };
 
-/** Roles read per call of refreshDesktopRoleText (one desktop workspace). */
+/**
+ * The approval gates earlier seeds and the "New role" form gave each role
+ * (by slug; `pr-ready` is left out everywhere). A role whose gates differ
+ * was edited by a person.
+ */
+const LEGACY_SEED_GATES: Readonly<Record<string, readonly ApprovalGate[]>> = {
+  investigator: ["prod-queries"],
+  fixer: ["migrations"],
+  reviewer: [],
+};
+
+/** A person's own old gate, in the plain words of the ask-first list. */
+const LEGACY_GATE_WORDS: Readonly<Partial<Record<ApprovalGate, string>>> = {
+  migrations: "changing a database's structure",
+  "prod-queries": "touching live production data",
+};
+
+const sameGates = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((gate) => b.includes(gate));
+
+/**
+ * The ask-first list for a role from before it existed (`askFirst` unset):
+ * the defaults, plus the old gates in plain words only when a person
+ * changed them from what the seed or the form gave. Undefined once set.
+ */
+export const askFirstPatch = (role: {
+  approvals?: readonly ApprovalGate[];
+  askFirst?: readonly string[];
+  slug: string;
+}): { approvals: undefined; askFirst: string[] } | undefined => {
+  if (role.askFirst !== undefined) {
+    return;
+  }
+  const gates = (role.approvals ?? []).filter((gate) => gate !== "pr-ready");
+  const edited = !sameGates(gates, LEGACY_SEED_GATES[role.slug] ?? []);
+  const own = edited
+    ? gates.flatMap((gate) => LEGACY_GATE_WORDS[gate] ?? [])
+    : [];
+  return {
+    approvals: undefined,
+    askFirst: [...new Set([...DEFAULT_ASK_FIRST, ...own])],
+  };
+};
+
+/** The old seeded wording of conditions DEFAULT_ESCALATIONS now words generally. */
+const LEGACY_ESCALATION_TEXT: Readonly<
+  Record<string, { description: string; title: string }>
+> = {
+  e1: {
+    title: "Stuck on a question",
+    description:
+      "A worker asks something it can't answer from the repo, logs or docs.",
+  },
+  e4: {
+    title: "Risky change",
+    description:
+      "A fix touches auth, billing, payments or a database migration.",
+  },
+  e5: {
+    title: "Production data",
+    description:
+      "A worker wants to write to production or run a query over 1M rows.",
+  },
+};
+
+/**
+ * An orchestrator's escalations with the old dev-only seeded conditions
+ * reworded (on/off kept). Only conditions whose title and description are
+ * still exactly the old seed's; undefined when nothing changes.
+ */
+export const escalationsPatch = (
+  escalations: readonly Escalation[]
+): Escalation[] | undefined => {
+  let changed = false;
+  const next = escalations.map((item) => {
+    const legacy = LEGACY_ESCALATION_TEXT[item.key];
+    const current = DEFAULT_ESCALATIONS.find(
+      (escalation) => escalation.key === item.key
+    );
+    if (
+      !(legacy && current) ||
+      item.title !== legacy.title ||
+      item.description !== legacy.description
+    ) {
+      return item;
+    }
+    changed = true;
+    return { ...item, title: current.title, description: current.description };
+  });
+  return changed ? next : undefined;
+};
+
+/** Rows read per table per call of refreshDesktopRoleText (one desktop workspace). */
 const DESKTOP_REFRESH_BATCH = 500;
+
+const rolePatch = (
+  role: Doc<"agentRoles">,
+  desktop: boolean
+): Record<string, unknown> | undefined => {
+  const patch = {
+    ...(desktop ? desktopTextPatch(role) : undefined),
+    ...askFirstPatch(role),
+  };
+  return Object.keys(patch).length > 0 ? patch : undefined;
+};
 
 /**
  * Desktop app, on every start (host main.ts): rewords default roles that
- * still carry the cloud seed's GitHub / pull request text. Idempotent;
- * a no-op off the desktop app.
+ * still carry the cloud seed's GitHub / pull request text, gives roles from
+ * before the ask-first list theirs (askFirstPatch) and rewords the old
+ * dev-only escalation conditions (escalationsPatch). Never touches what a
+ * person wrote. Idempotent.
  */
 export const refreshDesktopRoleText = internalMutation({
   args: {},
   returns: v.object({ updated: v.number() }),
   handler: async (ctx) => {
-    if (!isDesktop()) {
-      return { updated: 0 };
-    }
+    const desktop = isDesktop();
     // One local workspace with a handful of roles: a bounded read is plenty.
-    const roles = await ctx.db.query("agentRoles").take(DESKTOP_REFRESH_BATCH);
+    const [roles, orchestrators] = await Promise.all([
+      ctx.db.query("agentRoles").take(DESKTOP_REFRESH_BATCH),
+      ctx.db.query("orchestrators").take(DESKTOP_REFRESH_BATCH),
+    ]);
     const now = Date.now();
-    const changes = roles.flatMap((role) => {
-      const patch = desktopTextPatch(role);
+    const roleChanges = roles.flatMap((role) => {
+      const patch = rolePatch(role, desktop);
       return patch ? [{ role, patch }] : [];
     });
-    await Promise.all(
-      changes.map(({ role, patch }) =>
+    const orchestratorChanges = orchestrators.flatMap((orchestrator) => {
+      const escalations = escalationsPatch(orchestrator.escalations);
+      return escalations ? [{ orchestrator, escalations }] : [];
+    });
+    await Promise.all([
+      ...roleChanges.map(({ role, patch }) =>
         ctx.db.patch("agentRoles", role._id, {
           ...patch,
           revision: role.revision + 1,
           updatedAt: now,
         })
-      )
-    );
-    const updated = changes.length;
+      ),
+      ...orchestratorChanges.map(({ orchestrator, escalations }) =>
+        ctx.db.patch("orchestrators", orchestrator._id, {
+          escalations,
+          revision: orchestrator.revision + 1,
+          updatedAt: now,
+        })
+      ),
+    ]);
+    const updated = roleChanges.length + orchestratorChanges.length;
     return { updated };
   },
 });

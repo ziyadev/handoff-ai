@@ -169,7 +169,7 @@ const seedTeam = async () => {
     modelId: "sonnet",
     integrationIds: [],
     permission: "read",
-    approvals: [],
+    askFirst: [],
     createdAt: NOW,
     createdBy: DANA,
     updatedAt: NOW,

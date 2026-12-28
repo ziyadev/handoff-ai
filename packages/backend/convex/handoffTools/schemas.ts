@@ -45,11 +45,12 @@ export const expectedRevision = z
 
 export const harnessEnum = z.enum(LIVE_HARNESS_IDS);
 export const permissionEnum = z.enum(["read-only", "edit-code", "open-prs"]);
-export const approvalGateEnum = z.enum([
-  "migrations",
-  "prod-queries",
-  "pr-ready",
-]);
+export const askFirstList = z
+  .array(z.string().max(120))
+  .max(10)
+  .describe(
+    'What the role\'s workers stop and ask a person about first, in plain words (e.g. "spending money").'
+  );
 export const permissionModeEnum = z.enum(PERMISSION_MODES);
 export const orchestratorStatusEnum = z.enum(["online", "paused"]);
 export const iconEnum = z.enum(ORCHESTRATOR_ICONS);

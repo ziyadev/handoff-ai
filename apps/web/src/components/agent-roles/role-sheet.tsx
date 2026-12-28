@@ -4,6 +4,7 @@ import { cn } from "cn";
 import type { ChangeEvent } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
+import { AskFirstField } from "#/components/agent-roles/ask-first-field.tsx";
 import {
   EditSheet,
   FormField,
@@ -52,15 +53,12 @@ import type {
   AgentRoleInput,
   AgentRolePatch,
   AgentRoleView,
-  ApprovalGate,
   OrchestratorId,
   OrchestratorView,
   RoleHarnessId,
   RolePermission,
 } from "#/lib/team-types.ts";
 import {
-  approvalGates,
-  approvalInfo,
   emptyRoleInput,
   integrationInfo,
   permissionInfo,
@@ -84,7 +82,7 @@ const inputOf = (role: AgentRoleView): AgentRoleInput => ({
   modelId: role.modelId,
   integrationIds: role.integrationIds,
   permission: role.permission,
-  approvals: role.approvals,
+  askFirst: role.askFirst ?? [],
   mark: role.mark,
   containerSize: role.containerSize ?? DEFAULT_CONTAINER_SIZE,
 });
@@ -327,8 +325,10 @@ const RoleForm = ({
   );
   const setIntegration = (key: string) => (on: boolean) =>
     update({ integrationIds: toggleIn(draft.integrationIds, key, on) });
-  const setApproval = (key: ApprovalGate) => (on: boolean) =>
-    update({ approvals: toggleIn(draft.approvals, key, on) });
+  const setAskFirst = useCallback(
+    (askFirst: string[]) => update({ askFirst }),
+    [update]
+  );
   const setOwner = useCallback(
     (orchestratorId: string) =>
       update({ orchestratorId: orchestratorId as OrchestratorId }),
@@ -449,25 +449,8 @@ const RoleForm = ({
         </ul>
       </SheetSection>
 
-      <SheetSection title="Guardrails">
-        <p className="mb-2 text-sm font-medium">Requires approval for</p>
-        <ul className="overflow-hidden rounded-xl border">
-          {approvalGates.map((gate) => (
-            <ToggleRow
-              control={
-                <Switch
-                  checked={draft.approvals.includes(gate)}
-                  id={`${id}-gate-${gate}`}
-                  onCheckedChange={setApproval(gate)}
-                />
-              }
-              description={approvalInfo[gate].description}
-              id={`${id}-gate-${gate}`}
-              key={gate}
-              title={approvalInfo[gate].label}
-            />
-          ))}
-        </ul>
+      <SheetSection title="Ask me first before…">
+        <AskFirstField onChange={setAskFirst} value={draft.askFirst} />
       </SheetSection>
     </>
   );
@@ -646,8 +629,8 @@ export const RoleSheet = ({
       crumb="Agent roles"
       description={
         readOnly
-          ? "How this worker role runs: instructions, coding agent, model, tools and guardrails."
-          : "Edit how this worker role runs: instructions, coding agent, model, tools and guardrails."
+          ? "How this worker role runs: instructions, coding agent, model, tools and what it asks you first."
+          : "Edit how this worker role runs: instructions, coding agent, model, tools and what it asks you first."
       }
       footerStart={
         shown && canManage ? (

@@ -75,7 +75,10 @@ mock.module("../convex/workspaces", () => ({
 
 const orchestrators = await import("../convex/orchestrators");
 const agentRoles = await import("../convex/agentRoles");
-const { ensureTeam, seedMatchFor } = await import("../convex/teamSeed");
+const { ensureTeam, refreshDesktopRoleText, seedMatchFor } = await import(
+  "../convex/teamSeed"
+);
+const { DEFAULT_ASK_FIRST } = await import("../convex/askFirst");
 const { seedFullTeam } = await import("./fixtures/full-team");
 const { deleteWorkspaceTeam } = await import("../convex/teamCleanup");
 
@@ -218,6 +221,172 @@ describe("seed", () => {
   });
 });
 
+/** Words that tie a guardrail to software work, never in a default. */
+const DEV_WORDS =
+  /\b(?:migrations?|production|prod|pull request|PR|GitHub|deploy|repo|database|logs)\b/iu;
+
+describe("ask first", () => {
+  test("seeded roles ask first about general things, with no old gates", async () => {
+    await ensureTeam(ctx as never, OTHER_ORG, OUTSIDER.userId);
+    for (const role of rowsOf("agentRoles", OTHER_ORG)) {
+      expect(role.askFirst).toEqual([...DEFAULT_ASK_FIRST]);
+      expect(role).not.toHaveProperty("approvals");
+    }
+    expect(DEFAULT_ASK_FIRST.join(" ")).not.toMatch(DEV_WORDS);
+    const [lead] = rowsOf("orchestrators", OTHER_ORG);
+    const escalations = lead?.escalations as {
+      description: string;
+      title: string;
+    }[];
+    for (const item of escalations) {
+      expect(`${item.title} ${item.description}`).not.toMatch(DEV_WORDS);
+    }
+  });
+
+  test("a role's list is trimmed, without blanks or repeats, and capped", async () => {
+    const lead = await bySlug("handoff");
+    const base = {
+      orchestratorId: lead?._id,
+      name: "Editor",
+      purpose: "",
+      instructions: "",
+      harnessId: "claude-code",
+      modelId: "claude-sonnet-5-5",
+      integrationIds: [],
+      permission: "read-only",
+    };
+    const { id } = await run<{ id: string }>(agentRoles.create, {
+      ...base,
+      askFirst: ["  publishing a video ", "", "publishing a video", "buying"],
+    });
+    const row = db.rows("agentRoles").find((item) => item._id === id);
+    expect(row?.askFirst).toEqual(["publishing a video", "buying"]);
+    expect(
+      await errorCode(
+        run(agentRoles.create, {
+          ...base,
+          name: "Too many",
+          askFirst: Array.from({ length: 11 }, (_, index) => `thing ${index}`),
+        })
+      )
+    ).toBe("limit");
+  });
+
+  test("setting the list drops the old gates", async () => {
+    const fixer = await roleBySlug("fixer");
+    await db.patch("agentRoles", fixer?._id ?? "", {
+      approvals: ["migrations"],
+    });
+    await run(agentRoles.update, {
+      id: fixer?._id,
+      expectedRevision: fixer?.revision,
+      patch: { askFirst: ["spending money"] },
+    });
+    const row = db.rows("agentRoles").find((item) => item._id === fixer?._id);
+    expect(row?.askFirst).toEqual(["spending money"]);
+    expect(row).not.toHaveProperty("approvals");
+  });
+
+  test("the start-up refresh replaces old dev gates, keeping only a person's own", async () => {
+    const lead = await bySlug("handoff");
+    const legacy = (slug: string, fields: Record<string, unknown>) =>
+      db.insert("agentRoles", {
+        organizationId: OTHER_ORG,
+        orchestratorId: lead?._id,
+        slug,
+        name: slug,
+        purpose: "",
+        instructions: "",
+        revision: 1,
+        ...fields,
+      });
+    const seeded = await legacy("investigator", {
+      approvals: ["prod-queries"],
+    });
+    const seededFixer = await legacy("fixer", {
+      approvals: ["migrations", "pr-ready"],
+    });
+    const edited = await legacy("reviewer", {
+      approvals: ["migrations", "prod-queries"],
+    });
+    const custom = await legacy("writer", { approvals: ["pr-ready"] });
+    const set = await legacy("editor", {
+      approvals: ["migrations"],
+      askFirst: [],
+    });
+    const orchestratorId = await db.insert("orchestrators", {
+      organizationId: OTHER_ORG,
+      slug: "old-lead",
+      revision: 3,
+      escalations: [
+        {
+          key: "e1",
+          title: "Stuck on a question",
+          description:
+            "A worker asks something it can't answer from the repo, logs or docs.",
+          enabled: true,
+        },
+        {
+          key: "e4",
+          title: "Risky change",
+          description: "Anything touching our billing code.",
+          enabled: true,
+        },
+        {
+          key: "e5",
+          title: "Production data",
+          description:
+            "A worker wants to write to production or run a query over 1M rows.",
+          enabled: false,
+        },
+      ],
+    });
+    const rowOf = (table: string, id: string) =>
+      db.rows(table).find((item) => item._id === id);
+
+    await run(refreshDesktopRoleText);
+
+    for (const id of [seeded, seededFixer, custom]) {
+      expect(rowOf("agentRoles", id)?.askFirst).toEqual([...DEFAULT_ASK_FIRST]);
+      expect(rowOf("agentRoles", id)).not.toHaveProperty("approvals");
+    }
+    expect(rowOf("agentRoles", edited)?.askFirst).toEqual([
+      ...DEFAULT_ASK_FIRST,
+      "changing a database's structure",
+      "touching live production data",
+    ]);
+    // A list a person set is theirs: untouched.
+    expect(rowOf("agentRoles", set)).toMatchObject({
+      askFirst: [],
+      approvals: ["migrations"],
+      revision: 1,
+    });
+    const orchestrator = rowOf("orchestrators", orchestratorId);
+    expect(orchestrator?.revision).toBe(4);
+    expect(orchestrator?.escalations).toEqual([
+      expect.objectContaining({ key: "e1", enabled: true }),
+      // Edited by a person: kept as written.
+      {
+        key: "e4",
+        title: "Risky change",
+        description: "Anything touching our billing code.",
+        enabled: true,
+      },
+      expect.objectContaining({
+        key: "e5",
+        title: "Money or outside contact",
+        enabled: false,
+      }),
+    ]);
+    const reworded = orchestrator?.escalations as { description: string }[];
+    expect(reworded[0]?.description).not.toMatch(DEV_WORDS);
+
+    // Idempotent: nothing left to change.
+    const again = await run<{ updated: number }>(refreshDesktopRoleText);
+    expect(again.updated).toBe(0);
+  });
+});
+
 describe("slugs", () => {
   test("orchestrator and role slugs stay unique per workspace", async () => {
     const first = await run<{ slug: string }>(orchestrators.create, {
@@ -245,7 +414,7 @@ describe("slugs", () => {
       modelId: "claude-sonnet-5-5",
       integrationIds: ["github"],
       permission: "read-only",
-      approvals: [],
+      askFirst: [],
     });
     expect(role.slug).toBe("fixer-2");
   });
@@ -545,7 +714,7 @@ describe("access", () => {
       modelId: "gpt-6.2-sol",
       integrationIds: [],
       permission: "read-only",
-      approvals: [],
+      askFirst: [],
     });
     expect(await errorCode(intoTheirTeam)).toBe("not_found");
     const copyTheirRole = run(orchestrators.create, {
