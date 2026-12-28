@@ -251,6 +251,41 @@ export const devToolsActivePort = (content: string): number | undefined => {
 
 const LINE_BREAK = /\r?\n/u;
 
+const LOCAL_APP_DATA = /^(?<profile>.+?)[\\/]AppData[\\/]Local[\\/]*$/iu;
+
+/**
+ * The environment Chrome starts with. On Windows Chrome finds its default
+ * profile (%LOCALAPPDATA%\\Google\\Chrome\\User Data) through the shell's
+ * known folders, which expand `%USERPROFILE%`. When Handoff's own
+ * environment points USERPROFILE somewhere without `AppData\\Local` (a
+ * sandboxed or redirected home), that lookup fails, Chrome counts the
+ * profile as its default one and refuses remote debugging ("DevTools remote
+ * debugging requires a non-default data directory"), whatever
+ * `--user-data-dir` says. So Chrome gets the user profile LOCALAPPDATA
+ * belongs to. Other platforms: unchanged.
+ */
+export const chromeEnv = (
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv
+): NodeJS.ProcessEnv => {
+  if (platform !== "win32") {
+    return env;
+  }
+  const profile = LOCAL_APP_DATA.exec(envValue(env, "LOCALAPPDATA") ?? "")
+    ?.groups?.profile;
+  if (!profile) {
+    return env;
+  }
+  const out: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() !== "USERPROFILE") {
+      out[key] = value;
+    }
+  }
+  out.USERPROFILE = profile;
+  return out;
+};
+
 /** Playwright's Chromium executable under its browsers folder, if installed. */
 export const findPlaywrightChromium = (dir: string): string | undefined => {
   const names = new Set([
@@ -540,6 +575,7 @@ export class BrowserService {
     try {
       const child = spawn(browser.path, args, {
         detached: true,
+        env: chromeEnv(process.platform, process.env),
         stdio: ["ignore", logFd ?? "ignore", logFd ?? "ignore"],
         windowsHide: false,
       });
@@ -564,8 +600,14 @@ export class BrowserService {
       }
       await sleep(POLL_MS);
     }
+    // Chrome's own reason, when it gave one ("DevTools remote debugging
+    // requires a non-default data directory", a port in use ...).
+    const reason = readText(chromeLog)
+      .split(LINE_BREAK)
+      .find((line) => line.includes("DevTools") || line.includes("devtools"));
     this.lastError =
-      this.lastError ?? `${browser.name} didn't open its debugging port.`;
+      this.lastError ??
+      `${browser.name} didn't open its debugging port.${reason ? ` ${browser.name} says: ${reason.trim()}` : ""}`;
     this.log(
       `browser: ${browser.name} at ${browser.path} ${exit ?? "still running"}; DevToolsActivePort: ${readText(activePortFile) || "none"}; ${chromeLog}: ${readText(chromeLog).slice(-LOG_TAIL)}`
     );

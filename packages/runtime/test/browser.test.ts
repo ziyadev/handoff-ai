@@ -18,6 +18,7 @@ import {
   browserCandidates,
   browserToken,
   chromeArgs,
+  chromeEnv,
   devToolsActivePort,
   envValue,
   safeOpenUrl,
@@ -283,6 +284,34 @@ describe("the Handoff browser on Windows", () => {
     expect(headless).toContain("--headless=new");
     expect(headless).toContain("--no-sandbox");
     expect(headless.at(-1)).toBe("about:blank");
+  });
+
+  test("Chrome gets the user profile its LOCALAPPDATA belongs to", () => {
+    // Handoff's environment may point USERPROFILE at a home without
+    // AppData\\Local: Chrome would then take --user-data-dir for its default
+    // profile and refuse remote debugging.
+    const env = {
+      Path: "C:\\Windows",
+      USERPROFILE: "D:\\sandbox\\home",
+      LOCALAPPDATA: "C:\\Users\\Dana Smith\\AppData\\Local",
+    };
+    const out = chromeEnv("win32", env);
+    expect(out.USERPROFILE).toBe("C:\\Users\\Dana Smith");
+    expect(out.Path).toBe("C:\\Windows");
+    expect(out.LOCALAPPDATA).toBe(env.LOCALAPPDATA);
+    const mixed = chromeEnv("win32", {
+      UserProfile: "D:\\x",
+      LocalAppData: "C:\\Users\\me\\AppData\\Local\\",
+    });
+    expect(mixed).toEqual({
+      LocalAppData: "C:\\Users\\me\\AppData\\Local\\",
+      USERPROFILE: "C:\\Users\\me",
+    });
+    // A LOCALAPPDATA of another shape, or another OS: left as it is.
+    const odd = { USERPROFILE: "D:\\x", LOCALAPPDATA: "E:\\Local" };
+    expect(chromeEnv("win32", odd)).toBe(odd);
+    const linux = { HOME: "/home/me" };
+    expect(chromeEnv("linux", linux)).toBe(linux);
   });
 
   test("DevToolsActivePort is read with either line ending", () => {

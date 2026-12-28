@@ -80,6 +80,15 @@ through the MCP plumbing it already has.** Why:
   - Chrome 136+ refuses remote debugging on the default profile, so the
     Handoff profile is a separate `--user-data-dir`. That is also what keeps
     agents out of the user's own cookies unless they choose "Your Chrome".
+  - On Windows, Chrome decides whether a profile is its default one by
+    looking up `%LOCALAPPDATA%` through the shell, which expands
+    `%USERPROFILE%`. If USERPROFILE points at a home without
+    `AppData\Local` (the e2e's stand-in home, a redirected home), the
+    lookup fails, Chrome treats even a separate `--user-data-dir` as the
+    default profile and never opens the port. Chrome therefore starts with
+    the USERPROFILE that `LOCALAPPDATA` belongs to (`chromeEnv`).
+  - Chrome's warnings go to `<dataDir>/logs/chrome.log`. A start that fails
+    logs Chrome's reason, and Settings shows it.
 - **The runtime proxies `/browser/mcp`.** The Playwright server listens on a
   random loopback port. Harnesses get `http://127.0.0.1:<runtime>/browser/mcp`
   with a token derived from the service secret, so another local process
