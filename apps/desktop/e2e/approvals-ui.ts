@@ -15,6 +15,7 @@ import { join } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import type { Browser, Page } from "playwright";
 import { tableRows } from "./lib/host.ts";
+import { newWindow } from "./lib/windows.ts";
 
 const CONVEX_URL = "http://127.0.0.1:13210";
 const UI_TIMEOUT_MS = 60_000;
@@ -258,7 +259,7 @@ const checkTeamProposal = async (
 };
 
 export const runApprovalChecks = async (check: ApprovalsCheck) => {
-  const page = await check.browser.newPage({
+  const page = await newWindow(check.browser, {
     viewport: WINDOW,
     deviceScaleFactor: 2,
   });

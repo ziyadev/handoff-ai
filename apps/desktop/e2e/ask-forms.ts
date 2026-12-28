@@ -22,6 +22,7 @@ import {
   SHOP_INTRO,
   shopDoneReply,
 } from "./fake-llm.ts";
+import { newWindow } from "./lib/windows.ts";
 
 const WINDOW = { width: 1400, height: 900 };
 const STEP_TIMEOUT_MS = 120_000;
@@ -153,7 +154,7 @@ const inboxForm = async (input: AskFormsInput, view: Page, shots: string) => {
 export const runAskFormChecks = async (input: AskFormsInput) => {
   const shots = process.env.E2E_ASK_SHOTS || join(input.out, "ask-forms");
   mkdirSync(shots, { recursive: true });
-  const view = await input.browser.newPage({
+  const view = await newWindow(input.browser, {
     viewport: WINDOW,
     deviceScaleFactor: 2,
     colorScheme: "dark",

@@ -13,6 +13,7 @@
 import { join } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import type { Browser, Page } from "playwright";
+import { newWindow } from "./lib/windows.ts";
 
 const WINDOW = { width: 1400, height: 900 };
 const STEP_TIMEOUT_MS = 120_000;
@@ -53,7 +54,7 @@ const waitForPeek = async (page: Page, expected?: string) => {
 
 /** A window signed in like the desktop app's, at 2x for the screenshots. */
 const openWindow = async (browser: Browser, openUrl: string) => {
-  const page = await browser.newPage({
+  const page = await newWindow(browser, {
     viewport: WINDOW,
     deviceScaleFactor: 2,
   });
