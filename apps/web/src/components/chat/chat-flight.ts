@@ -1,18 +1,20 @@
+import { LEAD_LOGO_ATTRIBUTE } from "#/components/orchestrator/lead-logo.tsx";
 import { DOCK_EASING, DOCK_MS, dockOffset } from "#/lib/chat-phase.ts";
 
 // The send moment, as DOM animations (Web Animations API). The composer is
 // the same element throughout: it glides from the middle to the bottom
-// (FLIP, transform only). The greeting, the mark and the starters float up
-// and fade from snapshots pinned where they were, and the conversation (the
-// first message, Handoff thinking) fades in just behind the composer.
+// (FLIP, transform only). The greeting, the mark's glow and the starters
+// float up and fade from snapshots pinned where they were, and the
+// conversation (the first message, Handoff thinking) fades in just behind the
+// composer. Handoff's logo itself flies into the first reply (lead-logo.tsx).
 // Everything here runs after the layout has already switched, from
 // snapshots taken just before it.
 
 /** Where things were, taken just before the layout switches. */
 export interface FlightSnapshot {
   dockTop: number;
-  /** Copies of what leaves (greeting, mark, starters), pinned where they were. */
-  leaving: { node: HTMLElement; rect: DOMRect }[];
+  /** Copies of what leaves (greeting, glow, starters), pinned where they were. */
+  leaving: { node: HTMLElement; opacity: number; rect: DOMRect }[];
 }
 
 const GHOST_LAYER_STYLE =
@@ -38,7 +40,9 @@ export const snapshotFlight = (
     if (rect.width === 0 || rect.height === 0) {
       return [];
     }
-    return [{ node: node.cloneNode(true) as HTMLElement, rect }];
+    // A faint part (the mark's glow) fades from its own opacity, not from 1.
+    const opacity = Number(getComputedStyle(node).opacity);
+    return [{ node: node.cloneNode(true) as HTMLElement, opacity, rect }];
   }),
 });
 
@@ -51,6 +55,30 @@ const pin = (layer: HTMLElement, node: HTMLElement, rect: DOMRect) => {
   }
   layer.append(node);
   return node;
+};
+
+/**
+ * What fades in of `root`: all of it, or, around Handoff's logo (which flies
+ * in on its own, lead-logo.tsx), each part beside the logo's branch, so the
+ * logo is never faded with them. Those parts only fade: rising, they would
+ * stretch the chat's scroll area under it for a moment.
+ */
+const fadingParts = (root: HTMLElement): HTMLElement[] => {
+  const logo = `[${LEAD_LOGO_ATTRIBUTE}]`;
+  if (root.matches(logo)) {
+    return [];
+  }
+  if (!root.querySelector(logo)) {
+    // A part that is hidden (the jump-to-latest button) stays hidden.
+    return getComputedStyle(root).opacity === "0" ? [] : [root];
+  }
+  const parts: HTMLElement[] = [];
+  for (const child of root.children) {
+    if (child instanceof HTMLElement) {
+      parts.push(...fadingParts(child));
+    }
+  }
+  return parts;
 };
 
 /**
@@ -78,12 +106,12 @@ export const playFlight = async (
   layer.style.cssText = GHOST_LAYER_STYLE;
   document.body.append(layer);
 
-  for (const { node, rect } of snapshot.leaving) {
+  for (const { node, opacity, rect } of snapshot.leaving) {
     const ghost = pin(layer, node, rect);
     animations.push(
       ghost.animate(
         [
-          { opacity: 1, transform: "none" },
+          { opacity, transform: "none" },
           { opacity: 0, transform: "translateY(-16px)" },
         ],
         { duration: LEAVE_MS, easing: LEAVE_EASING, fill: "forwards" }
@@ -91,14 +119,18 @@ export const playFlight = async (
     );
   }
 
-  for (const node of arriving) {
-    if (node) {
+  for (const root of arriving) {
+    const parts = root ? fadingParts(root) : [];
+    const rises = parts.length === 1 && parts[0] === root;
+    for (const node of parts) {
       animations.push(
         node.animate(
-          [
-            { opacity: 0, transform: "translateY(10px)" },
-            { opacity: 1, transform: "none" },
-          ],
+          rises
+            ? [
+                { opacity: 0, transform: "translateY(10px)" },
+                { opacity: 1, transform: "none" },
+              ]
+            : [{ opacity: 0 }, { opacity: 1 }],
           {
             delay: ARRIVE_DELAY_MS,
             duration: ARRIVE_MS,

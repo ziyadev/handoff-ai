@@ -39,6 +39,7 @@ import {
   useTalkables,
 } from "#/components/chat/composer/talk-to-switcher.tsx";
 import { useAttachments } from "#/components/composer/use-attachments.ts";
+import { LEAD_LOGO_ATTRIBUTE } from "#/components/orchestrator/lead-logo.tsx";
 import { useThreadState } from "#/components/thread/use-thread-state.ts";
 import type { ChatSuggestion } from "#/lib/chat-home.ts";
 import {
@@ -60,6 +61,23 @@ const notReady: FollowUp = () => Promise.resolve(false);
 
 const COLUMN = "mx-auto w-full max-w-[800px] px-6 max-nav:px-4";
 const NO_TASKS: readonly never[] = [];
+
+/**
+ * What of the hero's mark floats away on send: its glow, and the logo too
+ * unless Handoff answers, whose reply the logo flies into (lead-logo.tsx).
+ */
+const heroLeaving = (
+  glow: HTMLElement | null,
+  answerer: Talkable | undefined
+): (HTMLElement | null)[] => {
+  if (answerer?.isLead !== false) {
+    return [glow];
+  }
+  const logo = glow?.parentElement?.querySelector<HTMLElement>(
+    `[${LEAD_LOGO_ATTRIBUTE}]`
+  );
+  return [glow, logo ?? null];
+};
 
 /** The folder a chat looks at, by name. */
 const useFolderName = (id: string | undefined): string | undefined => {
@@ -239,14 +257,17 @@ const ChatSurface = ({
     let snapshot: FlightSnapshot | undefined;
     if (dock && !reducedMotion) {
       snapshot = snapshotFlight(dock, [
-        markRef.current,
+        ...heroLeaving(markRef.current, talk.thinkingAs(body)),
         greetingRef.current,
         startersRef.current,
       ]);
     }
+    // Two commits in one task: the first re-renders the hero, so its logo
+    // measures where it is (motion snapshots on update, not on unmount); the
+    // second swaps the hero for the conversation, whose logo flies from there.
+    flushSync(() => setText(""));
     flushSync(() => {
       setFirstText(body);
-      setText("");
       dispatch({ type: "send", reducedMotion });
     });
     if (dock && snapshot) {
