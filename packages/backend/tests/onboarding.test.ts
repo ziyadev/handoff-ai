@@ -327,7 +327,7 @@ test("more kinds of work each become a team of their own", async () => {
     "Handoff",
     "Marketing content",
   ]);
-  const marketing = teams[1];
+  const [, marketing] = teams;
   const onMarketing = rows("agentRoles")
     .filter((role) => role.orchestratorId === marketing?._id)
     .map((role) => role.slug)
