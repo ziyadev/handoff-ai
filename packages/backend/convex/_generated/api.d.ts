@@ -30,6 +30,8 @@ import type * as auth from "../auth.js";
 import type * as authUser from "../authUser.js";
 import type * as avatars from "../avatars.js";
 import type * as baseHealth from "../baseHealth.js";
+import type * as browser from "../browser.js";
+import type * as browserModel from "../browserModel.js";
 import type * as budgetModel from "../budgetModel.js";
 import type * as chatTargets from "../chatTargets.js";
 import type * as chatTitles from "../chatTitles.js";
@@ -290,6 +292,8 @@ declare const fullApi: ApiFromModules<{
   authUser: typeof authUser;
   avatars: typeof avatars;
   baseHealth: typeof baseHealth;
+  browser: typeof browser;
+  browserModel: typeof browserModel;
   budgetModel: typeof budgetModel;
   chatTargets: typeof chatTargets;
   chatTitles: typeof chatTitles;

@@ -68,6 +68,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   askForms:
     "A person answers an agent's form of questions as their own reply (like typing it in the thread).",
   avatars: "The signed-in user's own profile picture.",
+  browser:
+    "The desktop app's web browser window on this computer (open it to log in, which browser agents use); agents browse through their own browser MCP server, not Handoff tools.",
   chats:
     "The signed-in member's own Home chats with the orchestrator; tasks go through the thread tools.",
   workspaceLogo: "Looks up the workspace's own logo on the web.",

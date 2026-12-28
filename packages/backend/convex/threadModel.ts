@@ -1307,6 +1307,11 @@ export const sessionFields = {
   limitResetsAt: v.optional(v.number()),
   runnerName: v.optional(v.string()),
   cliSessionId: v.optional(v.string()),
+  /**
+   * Sites the session opened in the web browser that the thread was told
+   * about ("used the browser · opened <site>", browserModel.ts), newest last.
+   */
+  browserSites: v.optional(v.array(v.string())),
   costUsd: v.number(),
   startedAt: v.number(),
   updatedAt: v.number(),

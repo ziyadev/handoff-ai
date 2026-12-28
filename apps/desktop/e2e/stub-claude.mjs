@@ -61,6 +61,10 @@ const listSkills = () => {
       : [];
   });
 };
+/** Same as fake-llm.ts BROWSER_VISIT_MARK: the URL to open in the browser. */
+const BROWSER_VISIT = /BROWSER-VISIT:(?<url>\S+)/u;
+/** Where Playwright MCP saved a screenshot (its result text). */
+const BROWSER_SHOT = /\((?<path>\/[^)\s]+\.png)\)/u;
 /** Same as fake-llm.ts PRESENT_FILES_MARK. */
 const PRESENT_FILES_MARK = "PRESENT-FILES";
 /**
@@ -435,16 +439,120 @@ const readStdin = async () => {
   return Buffer.concat(chunks).toString("utf8");
 };
 
-const mcpServer = () => {
+/** The --mcp-config file's servers, by name. */
+const mcpServers = () => {
   const arg = process.argv.find((value) => value.startsWith("--mcp-config="));
   if (!arg) {
-    return;
+    return {};
   }
   const config = JSON.parse(
     readFileSync(arg.slice("--mcp-config=".length), "utf8")
   );
-  const servers = Object.values(config.mcpServers ?? {});
-  return servers.find((server) => typeof server.url === "string");
+  return config.mcpServers ?? {};
+};
+
+/** Handoff's own MCP server (report_result); not the browser. */
+const mcpServer = () =>
+  Object.entries(mcpServers()).find(
+    ([name, server]) => name !== "browser" && typeof server.url === "string"
+  )?.[1];
+
+/** The JSON-RPC result of a (maybe SSE-framed) MCP response. */
+const mcpResult = (text) => {
+  const data = text
+    .split("\n")
+    .find((line) => line.startsWith("data: "))
+    ?.slice("data: ".length);
+  return JSON.parse(data ?? text);
+};
+
+/**
+ * BROWSER-VISIT:<url> (e2e/browser-use.ts): drives the Handoff browser the
+ * way Claude Code does with its `browser` MCP server — navigate, snapshot,
+ * screenshot — and streams the tool calls as Claude Code names them.
+ */
+const visitWithBrowser = async (url) => {
+  const server = mcpServers().browser;
+  note(`browser server: ${server ? server.url : "none"}`);
+  if (!server) {
+    throw new Error("BROWSER-VISIT without a browser MCP server");
+  }
+  const headers = {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+    ...(server.headers ?? {}),
+  };
+  let session;
+  let id = 0;
+  const call = async (method, params) => {
+    id += 1;
+    const response = await fetch(server.url, {
+      method: "POST",
+      headers: {
+        ...headers,
+        ...(session ? { "mcp-session-id": session } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+    });
+    session = response.headers.get("mcp-session-id") ?? session;
+    const text = await response.text();
+    if (!response.ok) {
+      throw new Error(`browser ${method}: ${response.status} ${text}`);
+    }
+    return text ? mcpResult(text) : {};
+  };
+  await call("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "e2e-stub", version: "1" },
+  });
+  await fetch(server.url, {
+    method: "POST",
+    headers: { ...headers, "mcp-session-id": session },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      method: "notifications/initialized",
+    }),
+  });
+  const steps = [
+    ["browser_navigate", { url }],
+    ["browser_snapshot", {}],
+    ["browser_take_screenshot", { type: "png", filename: "menu.png" }],
+  ];
+  const texts = [];
+  for (const [index, [name, input]] of steps.entries()) {
+    const toolId = `toolu_browser_${index}`;
+    emit({
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: toolId,
+            name: `mcp__browser__${name}`,
+            input,
+          },
+        ],
+      },
+    });
+    // biome-ignore lint/performance/noAwaitInLoops: one browser step after the other.
+    const result = await call("tools/call", { name, arguments: input });
+    const text = (result.result?.content ?? [])
+      .map((item) => item.text ?? "")
+      .join("\n");
+    note(`browser ${name}: ${text.slice(0, 300)}`);
+    texts.push(text);
+    emit({
+      type: "user",
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: toolId, content: text }],
+      },
+    });
+  }
+  const shot = BROWSER_SHOT.exec(texts.at(-1) ?? "")?.groups?.path;
+  return shot ? ` Screenshot: [menu.png](${shot})` : "";
 };
 
 const callMcp = async (server, id, method, params) => {
@@ -471,9 +579,10 @@ const callMcp = async (server, id, method, params) => {
 const reportResearch = async (prompt) => {
   const leftovers = readdirSync(process.cwd());
   note(`scratch entries: ${JSON.stringify(leftovers)}`);
-  const presented = prompt.includes(PRESENT_FILES_MARK)
-    ? presentFiles(process.cwd())
-    : "";
+  const visit = BROWSER_VISIT.exec(prompt)?.groups?.url;
+  const presented =
+    (prompt.includes(PRESENT_FILES_MARK) ? presentFiles(process.cwd()) : "") +
+    (visit ? await visitWithBrowser(visit) : "");
   note(`presented: ${presented}`);
   emit({
     type: "assistant",

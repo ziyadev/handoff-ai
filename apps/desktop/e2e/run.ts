@@ -55,6 +55,7 @@ import { chromium } from "playwright";
 import { RUNTIME_URL } from "../host/src/config.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import { runAskFormChecks } from "./ask-forms.ts";
+import { runBrowserChecks } from "./browser-use.ts";
 import {
   AVATAR_MARK,
   CHAT_HI_REPLY,
@@ -711,6 +712,20 @@ try {
   await runSelfUpdateChecks({
     adminKey,
     browser,
+    newThread: async (text) => {
+      await newThread(text);
+      return page.url();
+    },
+    openUrl,
+    out: OUT,
+    role: ROLE,
+    step,
+    web: WEB,
+  });
+
+  await runBrowserChecks({
+    browser,
+    dataDir,
     newThread: async (text) => {
       await newThread(text);
       return page.url();
