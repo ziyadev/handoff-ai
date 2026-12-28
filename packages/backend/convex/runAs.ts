@@ -114,6 +114,29 @@ export const blockedMessage = (input: {
 export const BLOCKED_WAKE_NOTE =
   "Waiting for a person to connect a harness. Don't retry or delegate this again: post once that it is waiting, then wait.";
 
+/**
+ * Added when a run stopped on its sign-in: the person reconnects with the
+ * button Handoff shows, never through the chat.
+ */
+export const SIGN_IN_WAKE_NOTE =
+  "Handoff already shows them a Reconnect button (the blocked-run card and their inbox). Never ask anyone to paste a sign-in or authorization code, token or password into the chat, and never pass on sign-in links from the run's output.";
+
+/** The Google CLIs: one Google sign-in, reconnected in Settings. */
+const GOOGLE_HARNESSES = new Set(["antigravity", "gemini-cli"]);
+
+/** The session's error line for a run whose login was rejected. */
+export const reconnectMessage = (harnessId: string): string =>
+  GOOGLE_HARNESSES.has(harnessId)
+    ? "Google sign-in needed. Reconnect Google in Settings > AI subscription, then continue."
+    : `${harnessLabel(harnessId)} rejected the workspace's login. Reconnect it in Settings > Harnesses, then retry.`;
+
+/** Google's sign-in links in a run's output (shown nowhere: Reconnect instead). */
+const SIGN_IN_LINK = /https:\/\/accounts\.google\.com\/\S+/gu;
+
+/** A run's raw output with sign-in links taken out. */
+export const withoutSignInLinks = (text: string): string =>
+  text.replace(SIGN_IN_LINK, "[sign-in link removed: reconnect in Handoff]");
+
 /** The same when another connected harness can take the work over. */
 export const MOVED_WAKE_NOTE =
   "Another coding agent is connected: delegate the task to the same role again and it runs there.";

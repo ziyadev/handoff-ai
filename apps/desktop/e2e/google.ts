@@ -13,14 +13,26 @@
  * - a role switched to Gemini CLI runs a task: the `gemini` stub gets the
  *   role's model, Handoff's GEMINI.md and MCP settings, and reports back;
  * - a Home chat with Handoff thinking on Gemini 3.1 Pro: the request goes
- *   through the runtime's gateway to the `gemini` CLI and its answer lands.
+ *   through the runtime's gateway to the `gemini` CLI and its answer lands;
+ * - Google's sign-in expiring mid-run (the user's report): the role on
+ *   Antigravity runs a task, `agy` prints Google's sign-in link and waits
+ *   for a code. Handoff stops it at once, the run is blocked ("Google
+ *   sign-in needed", one Reconnect inbox item, no sign-in link anywhere),
+ *   `agy` ran once (no retry loop) and the lead says once to use Reconnect.
+ *   Reconnect signs in from Settings, then a real request through `agy`
+ *   (as a run makes it) shows "Connected · verified", and the run's card
+ *   offers Continue.
  * With `shotsDir`, each view is also saved there at 2x, light and dark.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import type { Browser, Page } from "playwright";
-import { GEMINI_CHAT_REPLY } from "./fake-llm.ts";
+import {
+  GEMINI_CHAT_REPLY,
+  GOOGLE_AUTH_ASK,
+  GOOGLE_AUTH_WAITING,
+} from "./fake-llm.ts";
 import { WEB } from "./lib/host.ts";
 
 export interface GoogleCheck {
@@ -311,6 +323,115 @@ const chatOnGemini = async (page: Page, check: GoogleCheck) => {
   );
 };
 
+const AGY_TURN = "agy turn: mode=sign-in";
+const RECONNECT_ITEM = /^Reconnect Google Antigravity so @/u;
+const NO_LOOP_WAIT_MS = 15_000;
+const PASTE_CODE = /paste.{0,40}code/iu;
+
+const countIn = (text: string, needle: string): number =>
+  text.split(needle).length - 1;
+
+const switchRoleToAntigravity = async (page: Page, check: GoogleCheck) => {
+  check.step(`Google: @${check.role} runs on Google Antigravity`);
+  await page.goto(`${WEB}/agents/${check.role}`);
+  await page.getByRole("button", { name: HOW_IT_RUNS }).click();
+  await page.getByLabel("AI app").click();
+  await page.getByRole("option", { name: "Google Antigravity" }).click();
+  await page.getByText(SAVED_TEXT).first().waitFor({ timeout: 30_000 });
+};
+
+const checkExpiredGoogleSignIn = async (page: Page, check: GoogleCheck) => {
+  const shot = (name: string) =>
+    dualShot(page, check.out, name, check.shotsDir);
+  // Signed in (as by the Antigravity app), but the sign-in expires mid-run.
+  writeFileSync(join(check.agyDir, "agy-signed-in"), "e2e@example.com\n");
+  writeFileSync(join(check.agyDir, "agy-turn-mode"), "sign-in\n");
+  await switchRoleToAntigravity(page, check);
+
+  check.step("Google: a task whose agy asks for a new sign-in mid-run");
+  await page.goto(`${WEB}/threads/new`);
+  await fillTask(page, GOOGLE_AUTH_ASK);
+  await page.getByRole("button", { name: "Hand off" }).click();
+  await page.waitForURL((url) => url.pathname.startsWith("/threads/hnd-"), {
+    timeout: check.timeoutMs,
+  });
+  const threadUrl = page.url();
+  check.step(`thread open: ${threadUrl}`);
+  // Stopped at once (agy would wait two minutes for a code).
+  await page
+    .getByText("Google sign-in needed", { exact: true })
+    .first()
+    .waitFor({ timeout: 90_000 });
+  await page
+    .getByText(GOOGLE_AUTH_WAITING)
+    .first()
+    .waitFor({ timeout: 60_000 });
+  await page.waitForLoadState("networkidle");
+  await shot("g08-google-sign-in-needed");
+
+  check.step("Google: no retry loop: agy ran once, and nothing asks for codes");
+  await page.waitForTimeout(NO_LOOP_WAIT_MS);
+  const turns = countIn(stubLog(check.agyDir), AGY_TURN);
+  if (turns !== 1) {
+    throw new Error(
+      `agy ran ${turns} sign-in turns (expected exactly 1):\n${stubLog(check.agyDir)}`
+    );
+  }
+  if (stubLog(check.agyDir).includes("nobody stopped it")) {
+    throw new Error("Handoff left agy waiting for an authorization code");
+  }
+  const body = (await page.locator("main").textContent()) ?? "";
+  if (body.includes("accounts.google.com")) {
+    throw new Error("the thread shows Google's sign-in link");
+  }
+  if (PASTE_CODE.test(body)) {
+    throw new Error(`the thread asks to paste a code:\n${body}`);
+  }
+
+  check.step("Google: one Reconnect item in the inbox");
+  await page.goto(`${WEB}/inbox`);
+  const items = page.getByText(RECONNECT_ITEM);
+  await items.first().waitFor({ timeout: 30_000 });
+  const count = await items.count();
+  if (count !== 1) {
+    throw new Error(`${count} Reconnect items in the inbox (expected 1)`);
+  }
+  await shot("g09-google-reconnect-inbox");
+
+  check.step("Google: Reconnect opens Handoff's own Google sign-in");
+  await page.goto(threadUrl);
+  await page.getByRole("link", { name: "Reconnect Google" }).first().click();
+  const reconnect = page.getByRole("button", {
+    name: "Reconnect",
+    exact: true,
+  });
+  await reconnect.first().waitFor({ timeout: 30_000 });
+  await page.getByText("Needs reconnect").first().waitFor({ timeout: 10_000 });
+  await shot("g10-google-needs-reconnect");
+
+  // Signed in again: agy answers runs again.
+  writeFileSync(join(check.agyDir, "agy-turn-mode"), "ok\n");
+  await reconnect.first().click();
+  await page
+    .getByText("Connected · verified")
+    .first()
+    .waitFor({ timeout: 90_000 });
+  await shot("g11-google-connected-verified");
+  expectLog(
+    check.agyDir,
+    "agy turn: mode=ok prompt=Reply with the single word OK.",
+    "the sign-in was never verified with a real request"
+  );
+
+  check.step("Google: the blocked run can continue now");
+  await page.goto(threadUrl);
+  await page
+    .getByRole("button", { name: "Continue" })
+    .first()
+    .waitFor({ timeout: 60_000 });
+  await shot("g12-google-run-can-continue");
+};
+
 /** Every Google check, in a 2x window of its own (signed in by `openUrl`). */
 export const runGoogleChecks = async (check: GoogleCheck): Promise<void> => {
   const page = await check.browser.newPage({
@@ -327,6 +448,7 @@ export const runGoogleChecks = async (check: GoogleCheck): Promise<void> => {
     await switchRoleToGemini(page, check);
     await runGeminiTask(page, check);
     await chatOnGemini(page, check);
+    await checkExpiredGoogleSignIn(page, check);
   } catch (error) {
     await page
       .screenshot({ path: join(check.out, "google-failure.png") })

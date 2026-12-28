@@ -95,6 +95,15 @@ export const PICKER_FALLBACK_REPLY =
   "The folder dialog can't open on this computer: type the folder's path here.";
 export const FOLDER_ADDED_REPLY = "Added your folder to Handoff.";
 export const DIRECT_FOLDER_ASK = "Work on the folder called";
+/** A task for the Antigravity role whose Google sign-in expired (google.ts). */
+export const GOOGLE_AUTH_ASK = "Make a poster image for the spring sale";
+/** The lead's one line once the run is blocked on Google's sign-in. */
+export const GOOGLE_AUTH_WAITING =
+  "Waiting for Google to be reconnected; use the Reconnect button, no codes needed.";
+/** What the lead says if the wake didn't carry the no-codes note. */
+const GOOGLE_AUTH_NO_NOTE = "Blocked, but Handoff never said how to reconnect.";
+/** The blocked-run wake's note (packages/backend/convex/runAs.ts). */
+const SIGN_IN_WAKE_PHRASE = "Never ask anyone to paste a sign-in";
 /**
  * A task that needs the person (home-truth.ts): the lead asks a yes/no
  * question with request_human (no choices: Handoff offers Approve /
@@ -601,6 +610,42 @@ const needsYouScript = (request: ChatRequest): ToolCall => {
   return toolCall("wait", { on: "person", reason: "your next ask" });
 };
 
+/**
+ * The Antigravity task: delegate once, wait; when the run is blocked on
+ * Google's sign-in, say once that it waits for Reconnect, then wait on the
+ * person. Never delegates again (the e2e checks agy ran once).
+ */
+const googleAuthScript = (
+  request: ChatRequest,
+  options: FakeLlmOptions
+): ToolCall => {
+  const all = calledTools(request.messages);
+  const turn = turnTools(request.messages);
+  if (!all.includes("delegate")) {
+    return toolCall("delegate", {
+      role: options.role,
+      summary: "Make the spring sale poster",
+      task: GOOGLE_AUTH_ASK,
+    });
+  }
+  if (turn.includes("delegate")) {
+    return toolCall("wait", {
+      on: "worker",
+      agent: `@${options.role}`,
+      reason: `@${options.role} to report`,
+    });
+  }
+  if (!all.includes("post_message")) {
+    const noted = conversationText(request.messages).includes(
+      SIGN_IN_WAKE_PHRASE
+    );
+    return toolCall("post_message", {
+      text: noted ? GOOGLE_AUTH_WAITING : GOOGLE_AUTH_NO_NOTE,
+    });
+  }
+  return toolCall("wait", { on: "person", reason: "Google to be reconnected" });
+};
+
 /** The script: what the orchestrator does next. */
 const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const asked = conversationText(request.messages);
@@ -619,6 +664,9 @@ const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   }
   if (asked.includes(NEEDS_YOU_ASK)) {
     return needsYouScript(request);
+  }
+  if (asked.includes(GOOGLE_AUTH_ASK)) {
+    return googleAuthScript(request, options);
   }
   if (asked.includes(QUEUE_ASK)) {
     return queueScript(request, options);
