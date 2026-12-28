@@ -1,25 +1,28 @@
 import {
-  BotIcon,
   Brain02Icon,
   Clock02Icon,
   KanbanIcon,
   LeftToRightListBulletIcon,
+  Settings02Icon,
+  UserIcon,
 } from "@hugeicons/core-free-icons";
 import type { IconSvgElement } from "@hugeicons/react";
 import { Link } from "@tanstack/react-router";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 
-// The orchestrator page's view tabs (DESIGN.md 5.4 recipe, as links so each
-// view has its own URL): Board, List, Activity, Team, Memory. The strip bleeds to the
-// page edges so the first label still starts on the gutter.
+// A team page's view tabs (DESIGN.md 5.4 recipe, as links so each view has
+// its own URL): Profile (who it is, its agents), Board and List (its tasks),
+// Activity, Memory and Settings. The strip bleeds to the page edges so the
+// first label still starts on the gutter.
 
 export const ORCHESTRATOR_TABS = [
+  "profile",
   "board",
   "list",
   "activity",
-  "team",
   "memory",
+  "settings",
 ] as const;
 export type OrchestratorTab = (typeof ORCHESTRATOR_TABS)[number];
 
@@ -27,11 +30,12 @@ const TAB_META: Record<
   OrchestratorTab,
   { icon: IconSvgElement; label: string }
 > = {
+  profile: { icon: UserIcon, label: "Profile" },
   board: { icon: KanbanIcon, label: "Board" },
   list: { icon: LeftToRightListBulletIcon, label: "List" },
   activity: { icon: Clock02Icon, label: "Activity" },
-  team: { icon: BotIcon, label: "Team" },
   memory: { icon: Brain02Icon, label: "Memory" },
+  settings: { icon: Settings02Icon, label: "Settings" },
 };
 
 const STRIP =
@@ -52,7 +56,7 @@ export const OrchestratorTabs = ({
   slug,
   tab,
 }: OrchestratorTabsProps) => (
-  <nav aria-label="Orchestrator views" className={STRIP}>
+  <nav aria-label="Team views" className={STRIP}>
     {ORCHESTRATOR_TABS.map((value) => {
       const { icon, label } = TAB_META[value];
       const count = counts[value];

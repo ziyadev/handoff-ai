@@ -206,15 +206,13 @@ const isAt = (pathname: string, to: string) =>
   pathname === to || pathname.startsWith(`${to}/`);
 
 /** A record's page lights up the row of the list it belongs to. */
-const RECORD_PAGES: Partial<Record<NavItem["to"], string>> = {
-  "/settings/orchestrators": "/orchestrators",
-  "/settings/agent-roles": "/agents",
+const RECORD_PAGES: Partial<Record<NavItem["to"], readonly string[]>> = {
+  "/teams": ["/orchestrators", "/agents"],
 };
 
-const isRowAt = (pathname: string, to: NavItem["to"]) => {
-  const record = RECORD_PAGES[to];
-  return isAt(pathname, to) || (record !== undefined && isAt(pathname, record));
-};
+const isRowAt = (pathname: string, to: NavItem["to"]) =>
+  isAt(pathname, to) ||
+  (RECORD_PAGES[to] ?? []).some((record) => isAt(pathname, record));
 
 // A task's own page (and a deep link to one) lights up Tasks.
 const NavEntry = ({ badge, item }: { badge?: Badge; item: NavItem }) => {
@@ -238,11 +236,8 @@ const NavEntry = ({ badge, item }: { badge?: Badge; item: NavItem }) => {
   );
 };
 
-/** An orchestrator's or a role's own page belongs to Orchestrators. */
 const isMorePage = (pathname: string) =>
-  workspaceNav.some((item) => isAt(pathname, item.to)) ||
-  isAt(pathname, "/orchestrators") ||
-  isAt(pathname, "/agents");
+  workspaceNav.some((item) => isAt(pathname, item.to));
 
 /**
  * DESIGN.md 8.3 "More": the pages you visit now and then, in a popover. The
@@ -303,7 +298,7 @@ const MoreEntry = ({ badges }: { badges: Badges }) => {
   );
 };
 
-/** The pages behind the desktop sidebar's "Agents & tools" menu. */
+/** The pages behind the desktop sidebar's "Tools" menu. */
 const TOOL_PAGES: NavItem[] = desktopToolSections.flatMap(
   (section) => section.items
 );
@@ -313,10 +308,10 @@ const isToolPage = (pathname: string) =>
 
 /** Settings pages with a row of their own light that row, not Settings. */
 const OWN_ROW_SETTINGS: ReadonlySet<string> = new Set(
-  IS_DESKTOP ? TOOL_PAGES.map((item) => item.to) : ["/settings/orchestrators"]
+  IS_DESKTOP ? TOOL_PAGES.map((item) => item.to) : []
 );
 
-const TOOLS_LABEL = "Agents & tools";
+const TOOLS_LABEL = "Tools";
 
 const ToolsMenuItem = ({ badge, item }: { badge?: Badge; item: NavItem }) => {
   const { pathname } = useLocation();
@@ -343,9 +338,8 @@ const ToolsMenuItem = ({ badge, item }: { badge?: Badge; item: NavItem }) => {
 
 /**
  * Desktop app (DESIGN.md 8.3, desktop): one row above the profile opens the
- * agents and the workspace's tools (Orchestrators, Agent roles, Skills,
- * Sessions, Routines, Connections), so the sidebar itself stays Home, Inbox,
- * Tasks and your chats. It lights up on any of those pages and
+ * workspace's tools (Skills, Routines, Connections, Sessions), so the
+ * sidebar itself stays Home, Inbox, Tasks, Team and your chats. It lights up on any of those pages and
  * shows a live dot while sessions run.
  */
 const AgentsToolsEntry = ({ badges }: { badges: Badges }) => {
@@ -375,7 +369,9 @@ const AgentsToolsEntry = ({ badges }: { badges: Badges }) => {
           {desktopToolSections.map((section, index) => (
             <DropdownMenuGroup key={section.id}>
               {index > 0 ? <DropdownMenuSeparator /> : null}
-              <DropdownMenuLabel>{section.label}</DropdownMenuLabel>
+              {desktopToolSections.length > 1 ? (
+                <DropdownMenuLabel>{section.label}</DropdownMenuLabel>
+              ) : null}
               {section.items.map((item) => (
                 <ToolsMenuItem
                   badge={badges[item.to]}
@@ -482,7 +478,7 @@ const NewThreadButton = ({ onNewThread }: { onNewThread: () => void }) => {
 // viewer's chats. Chats and tasks are different things: the sidebar lists
 // only chats; tasks live on Tasks (its badge counts the ones waiting on you)
 // and in the chat that started them. The footer holds the user menu (8.4)
-// and Settings, and on desktop the "Agents & tools" menu above them.
+// and Settings, and on desktop the "Tools" menu above them.
 export const AppSidebar = ({
   user,
   onSignOut,

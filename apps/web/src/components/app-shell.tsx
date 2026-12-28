@@ -36,6 +36,7 @@ import {
   RecentThreadsProvider,
   useRecentThreads,
 } from "#/components/sidebar/recent-context.tsx";
+import { AgentPeekHost } from "#/components/team/peek/agent-peek-host.tsx";
 import { ThemeToggle } from "#/components/theme-toggle.tsx";
 import { ThreadPeekProvider } from "#/components/thread/thread-peek.tsx";
 import {
@@ -175,7 +176,7 @@ const useCrumbName = (name: string | undefined, isPending: boolean) => {
 
 const OrchestratorsCrumb = () => (
   <Crumb>
-    <Link to="/settings/orchestrators">Orchestrators</Link>
+    <Link to="/teams">Team</Link>
   </Crumb>
 );
 
@@ -619,6 +620,7 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
               </div>
               <MobileTabBar />
             </SidebarInset>
+            <AgentPeekHost />
             <Suspense>
               {paletteOpened ? (
                 <CommandPalette

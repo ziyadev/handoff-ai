@@ -181,9 +181,9 @@ export const NewOrchestratorCard = ({ index }: { index: number }) => (
   <Link
     className="border-border-strong text-fg-2 hover:bg-surface-2 hover:text-foreground animate-rise-in flex min-h-[188px] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed p-3.5 text-sm transition-colors outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-soft)]"
     resetScroll={false}
-    search={{ new: true }}
+    search={{ new: "team" }}
     style={{ animationDelay: `${Math.min(index, MAX_STAGGER) * STAGGER_MS}ms` }}
-    to="/settings/orchestrators"
+    to="/teams"
   >
     <Icon
       aria-hidden="true"

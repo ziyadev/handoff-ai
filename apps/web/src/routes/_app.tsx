@@ -8,13 +8,18 @@ import { currentUserQuery, useCurrentUser } from "#/lib/auth-user.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { useBrowserNotifications } from "#/lib/desktop-notifications.ts";
 import { ONBOARDING_PATH, onboardingStatusQuery } from "#/lib/onboarding.ts";
+import { peekParam } from "#/lib/peek.ts";
 import { storedPreferencesQuery } from "#/lib/preferences.ts";
 import { liveOptions, settle } from "#/lib/route-data.ts";
+import { searchParams } from "#/lib/search-params.ts";
 import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
 // Pathless layout: every signed-in page lives under `routes/_app/`.
 // Signed-out visitors are redirected to /sign-in?redirect=<path>.
 export const Route = createFileRoute("/_app")({
+  // `?peek=role:<slug>` / `?peek=team:<slug>` on any page opens that agent's
+  // or team's peek over it (lib/peek.ts, components/team/peek/).
+  validateSearch: searchParams({ peek: peekParam }),
   beforeLoad: async (args) => {
     requireAuth(args);
     // Desktop: the first run goes through onboarding (routes/onboarding.tsx)
