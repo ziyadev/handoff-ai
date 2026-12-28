@@ -1766,7 +1766,7 @@ export const summarizeChecks = (
  * handoff MCP `report_result` tool, whose summary becomes the update card.
  */
 export const HARNESS_REPORT_RULE =
-  "End every turn by calling the handoff report_result tool with a ≤200-char summary that leads with the result. Don't write a summary in plain text.";
+  "End every turn by calling the handoff report_result tool with a ≤200-char summary that leads with the result, in plain words a non-technical person understands (paths, commands and cell references go in facts or findings). Don't write a summary in plain text. A long deliverable (a plan, calendar, guide, list) goes in a Markdown or spreadsheet file you link by absolute path, never only in your reply. A missing free tool you need: install it yourself, don't ask. Deliver the outcome itself (built, published, a live link), never a how-to guide for the person or a comparison of options: pick the best one. Steps only a person can take (an account, a sign-in, a payment) go to ask_orchestrator, at most 5.";
 
 /**
  * The worker's harness prompt: role instructions, the task and the house

@@ -11,6 +11,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { isResearchThread } from "./orchestratorChat";
+import { taskReviewIssues } from "./taskCards";
 import { leadKey } from "./threadCore";
 import {
   CLOSED_THREAD_STATUSES,
@@ -86,6 +87,10 @@ export const researchAnswered = async (
   ]);
   const reported = Math.max(report ?? 0, update ?? 0);
   if (reported === 0) {
+    return false;
+  }
+  // The status gate: a reviewer's open issues keep it open.
+  if ((await taskReviewIssues(ctx, thread._id)).length > 0) {
     return false;
   }
   const lead = await leadKey(ctx, thread);

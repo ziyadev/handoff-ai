@@ -13,6 +13,11 @@ import { TaskCard } from "#/components/chat/chat-tasks.tsx";
 import type { Talkable } from "#/components/chat/composer/talk-to.ts";
 import { asChatAnswerers } from "#/components/chat/composer/talk-to.ts";
 import { TalkableAvatar } from "#/components/chat/composer/talk-to-switcher.tsx";
+import {
+  ChatSendContext,
+  TaskStatusCard,
+} from "#/components/chat/task-status-card.tsx";
+import { WhereAreWe } from "#/components/chat/where-are-we.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { LeadLogo } from "#/components/orchestrator/lead-logo.tsx";
 import { ChatStyleContext } from "#/components/thread/chat-style.tsx";
@@ -38,6 +43,8 @@ import type { LiveSession } from "#/lib/home-cards.ts";
 import { useLiveSessions } from "#/lib/home-cards.ts";
 import { folderTail } from "#/lib/repo-label.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import type { ChatOverview, TaskCardData } from "#/lib/task-cards.ts";
+import { asksWhereWeAre, taskCardsQuery } from "#/lib/task-cards.ts";
 import type {
   Activity,
   MessageActivity,
@@ -70,7 +77,8 @@ const useScrolled = (node: HTMLElement | null): boolean => {
 const useTaskCards = (
   activities: readonly Activity[],
   tasks: readonly ChatTask[],
-  viewerId: string | undefined
+  viewerId: string | undefined,
+  cards: readonly TaskCardData[] | undefined
 ): { after: Map<string, ReactNode>; rest: ReactNode[] } => {
   const { items: sessions } = useLiveSessions();
   const { data: overview } = useQuery(repositoriesOverviewQuery);
@@ -88,7 +96,18 @@ const useTaskCards = (
         repo.localPath ? folderTail(repo.localPath) : repo.name
       );
     }
-    const card = (task: ChatTask) => (
+    const living = new Map<string, TaskCardData>();
+    for (const item of cards ?? []) {
+      living.set(item.taskId, item);
+    }
+    const card = (task: ChatTask) => {
+      const view = living.get(task._id);
+      if (view) {
+        return <TaskStatusCard card={view} key={task._id} />;
+      }
+      return plainCard(task);
+    };
+    const plainCard = (task: ChatTask) => (
       <TaskCard
         folder={task.repositoryId ? folders.get(task.repositoryId) : undefined}
         key={task._id}
@@ -106,7 +125,49 @@ const useTaskCards = (
       after.set(id, <div key={`tasks-${id}`}>{list.map(card)}</div>);
     }
     return { after, rest: placed.pending.map(card) };
-  }, [activities, overview, sessions, tasks, viewerId]);
+  }, [activities, cards, overview, sessions, tasks, viewerId]);
+};
+
+/** A chat this long gets the summary even with one task. */
+const LONG_CHAT_ROWS = 14;
+const MIN_TASKS_FOR_SUMMARY = 2;
+
+/**
+ * "Where are we?" at the top of a chat with several tasks or a long talk,
+ * open on demand: it opens by itself when the person asks what's happening.
+ */
+const useWhereAreWe = (
+  activities: readonly Activity[],
+  living: { cards: TaskCardData[]; overview: ChatOverview } | null | undefined,
+  viewerId: string | undefined
+) => {
+  const taskCount = living?.cards.length ?? 0;
+  const lastAsk = useMemo(() => {
+    for (let index = activities.length - 1; index >= 0; index -= 1) {
+      const item = activities[index];
+      if (item?.type === "message" && item.authorId === viewerId) {
+        return asksWhereWeAre(item.body) ? item.id : undefined;
+      }
+    }
+  }, [activities, viewerId]);
+  const [open, setOpen] = useState(false);
+  const [openedFor, setOpenedFor] = useState<string | undefined>(undefined);
+  if (lastAsk && lastAsk !== openedFor) {
+    setOpenedFor(lastAsk);
+    setOpen(true);
+  }
+  const toggle = useCallback(() => setOpen((current) => !current), []);
+  const shown =
+    taskCount > 0 &&
+    (taskCount >= MIN_TASKS_FOR_SUMMARY ||
+      activities.length >= LONG_CHAT_ROWS ||
+      lastAsk !== undefined);
+  return {
+    cards: living?.cards,
+    open,
+    overview: shown ? living?.overview : undefined,
+    toggle,
+  };
 };
 
 /**
@@ -233,7 +294,9 @@ export const ChatConversation = ({
     [scrollRef]
   );
   const scrolled = useScrolled(scrollEl);
-  const taskCards = useTaskCards(activities, tasks, viewerId);
+  const { data: living } = useQuery(taskCardsQuery(threadId));
+  const summary = useWhereAreWe(activities, living, viewerId);
+  const taskCards = useTaskCards(activities, tasks, viewerId, summary.cards);
   const openId = useOpeningEntry({ activities, ready, threadId, viewerId });
   const live = useLiveAgents(state.agents, threadId);
   const answerers = useMemo(
@@ -275,6 +338,11 @@ export const ChatConversation = ({
       return sent;
     },
     [ask, cancel, scrollToBottom, sendMessage]
+  );
+  // A first job clicked on a task's card goes out as the person's message.
+  const sendFromCard = useCallback(
+    (text: string) => followUp.current(text),
+    [followUp]
   );
   const onOpenSession = useCallback(
     (_agentId: string, sessionId?: string) => {
@@ -351,50 +419,59 @@ export const ChatConversation = ({
   }
 
   return (
-    <ChatStyleContext.Provider value={chatStyle}>
-      <MentionHandlesProvider participants={faces}>
-        <ThreadRefsProvider selfKey="" texts={refTexts}>
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            <div
-              className="group/head absolute inset-x-0 top-0 z-10"
-              data-scrolled={scrolled || undefined}
-            >
-              {header}
-            </div>
-            <div
-              className="relative min-h-0 flex-1 overflow-y-auto outline-none"
-              ref={attachScroll}
-              tabIndex={-1}
-            >
+    <ChatSendContext value={sendFromCard}>
+      <ChatStyleContext.Provider value={chatStyle}>
+        <MentionHandlesProvider participants={faces}>
+          <ThreadRefsProvider selfKey="" texts={refTexts}>
+            <div className="relative flex min-h-0 flex-1 flex-col">
               <div
-                className={`${column} flex min-h-full flex-col justify-end pt-16 pb-4`}
-                ref={scroll.contentRef}
+                className="group/head absolute inset-x-0 top-0 z-10"
+                data-scrolled={scrolled || undefined}
               >
-                {threadId && ready ? (
-                  <ThreadTimeline
-                    activities={activities}
-                    after={taskCards.after}
-                    byId={state.byId}
-                    onOpenSession={onOpenSession}
-                    openId={openId}
-                    runsFor={state.runsFor}
-                    scroller={scrollEl}
-                    threadId={threadId}
-                  />
-                ) : null}
-                {taskCards.rest}
-                {firstMessage ? <ChatBubble item={firstMessage} /> : null}
-                {typingSlot}
+                {header}
               </div>
+              <div
+                className="relative min-h-0 flex-1 overflow-y-auto outline-none"
+                ref={attachScroll}
+                tabIndex={-1}
+              >
+                <div
+                  className={`${column} flex min-h-full flex-col justify-end pt-16 pb-4`}
+                  ref={scroll.contentRef}
+                >
+                  {summary.overview ? (
+                    <WhereAreWe
+                      onToggle={summary.toggle}
+                      open={summary.open}
+                      overview={summary.overview}
+                    />
+                  ) : null}
+                  {threadId && ready ? (
+                    <ThreadTimeline
+                      activities={activities}
+                      after={taskCards.after}
+                      byId={state.byId}
+                      onOpenSession={onOpenSession}
+                      openId={openId}
+                      runsFor={state.runsFor}
+                      scroller={scrollEl}
+                      threadId={threadId}
+                    />
+                  ) : null}
+                  {taskCards.rest}
+                  {firstMessage ? <ChatBubble item={firstMessage} /> : null}
+                  {typingSlot}
+                </div>
+              </div>
+              <JumpToLatest
+                onClick={jumpToLatest}
+                unreadCount={scroll.unreadCount}
+                visible={!scroll.isAtBottom}
+              />
             </div>
-            <JumpToLatest
-              onClick={jumpToLatest}
-              unreadCount={scroll.unreadCount}
-              visible={!scroll.isAtBottom}
-            />
-          </div>
-        </ThreadRefsProvider>
-      </MentionHandlesProvider>
-    </ChatStyleContext.Provider>
+          </ThreadRefsProvider>
+        </MentionHandlesProvider>
+      </ChatStyleContext.Provider>
+    </ChatSendContext>
   );
 };

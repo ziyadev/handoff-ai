@@ -176,7 +176,7 @@ const directFolder = join(home, "Desktop", DIRECT_FOLDER_NAME);
 /** A plain folder the Home chat names for its task. */
 const CHAT_FOLDER_NAME = "chat-notes";
 /** A task card in the Home chat ("Task HND-3"). */
-const TASK_CARD = /^Task HND-\d+$/u;
+const TASK_CARD = /^Task HND-\d+/u;
 const chatFolder = join(home, "Desktop", CHAT_FOLDER_NAME);
 makeGitRepo(project, "# My project\n");
 makeGitRepo(secondProject, "# Second project\n");
@@ -873,11 +873,15 @@ try {
     .getByRole("link")
     .first();
   await chip.waitFor({ timeout: STEP_TIMEOUT_MS });
-  // The back-report: "[HND-n](…) "<title>" is done: <the task's last words>".
+  // The back-report: one plain line from the task's card, never the lead's
+  // own words (those stay in the task).
   await page
-    .getByText(`is done: ${CHAT_TASK_DONE}`)
+    .getByText(`${CHAT_TASK_TITLE} is finished.`)
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
+  if ((await page.getByText(CHAT_TASK_DONE).count()) > 0) {
+    throw new Error("the task's own words were copied into the chat");
+  }
   await shot("09-chat-task-reported");
   step("the mouse wheel scrolls the chat, also after a menu was open");
   await expectWheelScrolls(page, "chat");
@@ -961,12 +965,19 @@ try {
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("18-research-chat-started");
-  // The task closes by itself and its findings come back to the chat.
+  // The task closes by itself; its card says the result is ready, and the
+  // findings stay in the task (no report dump in the chat).
   await page
-    .getByText(RESEARCH_FINDING)
+    .locator("[data-task-card] [data-card-status='ready']")
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
-  await page.getByText("is done").first().waitFor({ timeout: 30_000 });
+  await page
+    .getByText("is ready to open.")
+    .first()
+    .waitFor({ timeout: 30_000 });
+  if ((await page.getByText(RESEARCH_FINDING).count()) > 0) {
+    throw new Error("the research findings were pasted into the chat");
+  }
   await shot("19-research-chat-summary");
   const researchCalls = llm.calls.slice(callsBefore);
   process.stdout.write(`  research calls: ${researchCalls.join(", ")}\n`);

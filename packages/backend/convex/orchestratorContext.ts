@@ -46,6 +46,7 @@ import {
 } from "./orgChartModel";
 import { ORIGINAL_ASK_MAX, personBrief } from "./sessionBrief";
 import { orchestratorSkillIndex } from "./skillTables";
+import { loadTaskCard } from "./taskCards";
 import { openTeamAsks } from "./teamAsks";
 import { activeOrchestrators } from "./teamModel";
 import type { TeamMember } from "./teamWorkload";
@@ -251,11 +252,17 @@ const chatTasksOf = async (
     .order("desc")
     .take(CHAT_TASKS_MAX);
   return {
-    chatTasks: tasks.map((task) => ({
-      ref: threadKey(task.number),
-      title: task.title,
-      status: task.status,
-    })),
+    chatTasks: await Promise.all(
+      tasks.map(async (task) => {
+        const card = await loadTaskCard(ctx, task);
+        return {
+          ref: threadKey(task.number),
+          title: task.title,
+          status: task.status,
+          stand: `${card.statusLabel}: ${card.next}`,
+        };
+      })
+    ),
   };
 };
 
