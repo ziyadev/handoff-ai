@@ -1,5 +1,7 @@
 import type { TeamTemplateId } from "@handoff/backend/convex/teamTemplateModel";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
+import type { FolderDraft, TriggerDraft } from "#/lib/routine-triggers.ts";
+import { DEFAULT_FOLDER, DEFAULT_TRIGGER } from "#/lib/routine-triggers.ts";
 import type { ScheduleDraft } from "#/lib/routines.ts";
 import { DEFAULT_SCHEDULE } from "#/lib/routines.ts";
 
@@ -19,6 +21,10 @@ export const ROUTINE_TEMPLATE_IDS = [
   "stale-pr-sweep",
   "test-health",
   "changelog",
+  "tidy-downloads",
+  "file-pdfs",
+  "resize-photos",
+  "log-receipts",
 ] as const;
 export type RoutineTemplateId = (typeof ROUTINE_TEMPLATE_IDS)[number];
 
@@ -28,7 +34,24 @@ export interface RoutineTemplate {
   schedule: ScheduleDraft;
   /** One line under the name on the template card. */
   summary: string;
+  /** Event routines: what starts it (unset = the schedule). */
+  trigger?: TriggerDraft;
 }
+
+/** Event templates ("When…"), shown first on the desktop app. */
+export const EVENT_TEMPLATE_IDS: readonly RoutineTemplateId[] = IS_DESKTOP
+  ? ["file-pdfs", "tidy-downloads", "resize-photos", "log-receipts"]
+  : ["log-receipts"];
+
+const folderTrigger = (
+  place: string,
+  folder: Partial<FolderDraft>
+): TriggerDraft => ({
+  ...DEFAULT_TRIGGER,
+  kind: "folder",
+  place,
+  folder: { ...DEFAULT_FOLDER, ...folder },
+});
 
 /** Templates for any kind of work, shown to everyone. */
 const GENERAL_TEMPLATE_IDS: readonly RoutineTemplateId[] = [
@@ -85,7 +108,7 @@ export const shownTemplateIds = ({
     ...GENERAL_TEMPLATE_IDS,
     ...(hasCode ? CODE_TEMPLATE_IDS : []),
   ];
-  const unique = [...new Set(ordered)];
+  const unique = [...new Set([...EVENT_TEMPLATE_IDS.slice(0, 2), ...ordered])];
   const code = hasCode ? CODE_TEMPLATE_IDS.slice(0, 2) : [];
   // With a git repository, keep two code templates on screen.
   const rest = unique.filter((id) => !code.includes(id));
@@ -93,6 +116,43 @@ export const shownTemplateIds = ({
 };
 
 export const routineTemplates: Record<RoutineTemplateId, RoutineTemplate> = {
+  "tidy-downloads": {
+    name: "Tidy my Downloads",
+    summary: "Each new download sorted into a folder by type.",
+    schedule: DEFAULT_SCHEDULE,
+    trigger: folderTrigger("downloads", { fileTypes: "any", settleSeconds: 5 }),
+    prompt:
+      "Sort the new file into a folder inside Downloads that fits what it is (Documents, Images, Installers, Archives, Music, Video, Other), making the folder if it isn't there. Keep the file's name unless it's meaningless (like download (3).pdf), then give it a short clear one. Never delete anything.",
+  },
+  "file-pdfs": {
+    name: "Rename and file PDFs",
+    summary: "New PDFs get a clear name and their own folder.",
+    schedule: DEFAULT_SCHEDULE,
+    trigger: folderTrigger("downloads", { fileTypes: "pdf" }),
+    prompt:
+      'Read the new PDF and work out what it is (invoice, receipt, contract, statement, ticket…), who it\'s from and its date. Rename it to "YYYY-MM Who what.pdf" (e.g. "2026-12 Acme invoice.pdf") and move it into a folder for its kind (Invoices, Receipts, Contracts…), making the folder if needed. Say in one line what you did.',
+  },
+  "resize-photos": {
+    name: "Resize new photos for social posts",
+    summary: "New photos get square and story-sized copies.",
+    schedule: DEFAULT_SCHEDULE,
+    trigger: folderTrigger("pictures", { fileTypes: "images" }),
+    prompt:
+      'Make social-media copies of the new photo: a 1080×1080 square and a 1080×1920 story version, cropped around the subject, saved next to the original in a "Social" folder with -square and -story added to the name. Keep the original as it is.',
+  },
+  "log-receipts": {
+    name: "Log new receipts into my sales table",
+    summary: "Each new receipt becomes a row in your sales table.",
+    schedule: DEFAULT_SCHEDULE,
+    trigger: IS_DESKTOP
+      ? folderTrigger("downloads", {
+          fileTypes: "custom",
+          glob: "*receipt*.{pdf,png,jpg,jpeg}",
+        })
+      : { ...DEFAULT_TRIGGER, kind: "form_entry", formTitle: "Receipts" },
+    prompt:
+      "Read the new receipt and add a row to my sales table with the date, customer, items, amount and payment method. If a field isn't on the receipt, leave it empty and say so. Don't change existing rows.",
+  },
   "inbox-sweep": {
     name: "Daily inbox sweep",
     summary: "New customer messages sorted, with replies drafted.",

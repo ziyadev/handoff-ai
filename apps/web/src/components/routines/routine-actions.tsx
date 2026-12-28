@@ -85,9 +85,12 @@ const useRoutineActions = (routine: RoutineRow, onDeleted?: () => void) => {
       setPending(true);
       try {
         await setEnabled({ routineId, enabled });
-        toast.success(
-          enabled ? `Resumed ${routine.name}` : `Paused ${routine.name}`
-        );
+        const approving =
+          enabled && routine.pauseReason === "awaiting_approval";
+        const resumed = approving
+          ? `Turned on ${routine.name}`
+          : `Resumed ${routine.name}`;
+        toast.success(enabled ? resumed : `Paused ${routine.name}`);
       } catch (error) {
         toast.error(
           routineErrorMessage(
@@ -101,7 +104,7 @@ const useRoutineActions = (routine: RoutineRow, onDeleted?: () => void) => {
         setPending(false);
       }
     },
-    [routine.name, routineId, setEnabled]
+    [routine.name, routine.pauseReason, routineId, setEnabled]
   );
   const pause = useCallback(() => toggle(false), [toggle]);
   const resume = useCallback(() => toggle(true), [toggle]);
@@ -472,7 +475,7 @@ export const ResumeButton = ({ routine }: { routine: RoutineRow }) => {
       variant="secondary"
     >
       <Icon icon={PlayIcon} />
-      Resume
+      {routine.pauseReason === "awaiting_approval" ? "Turn on" : "Resume"}
     </Button>
   );
 };

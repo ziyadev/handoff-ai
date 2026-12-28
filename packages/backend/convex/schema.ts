@@ -48,7 +48,11 @@ import { pendingMessagePartFields } from "./messagePartModel";
 import { orchestratorTurnStatFields } from "./orchestratorHistory";
 import { storedPreferenceFields } from "./preferenceFields";
 import { pictureSourceValidator } from "./profile";
-import { routineFields, routineRunFields } from "./routineModel";
+import {
+  routineFields,
+  routineFileActionFields,
+  routineRunFields,
+} from "./routineModel";
 import { sessionTodoFields } from "./sessionTodoModel";
 import {
   signalEventFields,
@@ -166,12 +170,25 @@ export default defineSchema({
       "ownerUserId",
     ])
     // Overdue active routines (routines.sweep).
-    .index("by_status_and_nextRunAt", ["status", "nextRunAt"]),
+    .index("by_status_and_nextRunAt", ["status", "nextRunAt"])
+    // Event routines: the ones an event reaches (routineEvents.ts) and the
+    // folder routines the desktop host watches (routines.watchList).
+    .index("by_organizationId_and_triggerKind", [
+      "organizationId",
+      "triggerKind",
+    ])
+    .index("by_triggerKind_and_status", ["triggerKind", "status"]),
   routineRuns: defineTable(routineRunFields)
     .index("by_routineId_and_firedAt", ["routineId", "firedAt"])
     .index("by_routineId_and_status", ["routineId", "status"])
+    // One run per event (routines.fireEvent).
+    .index("by_routineId_and_eventKey", ["routineId", "eventKey"])
     // Retention (routines.sweep deletes runs older than 90 days).
     .index("by_firedAt", ["firedAt"]),
+  // Moves and renames agents made in folder routines (routineFiles.ts).
+  routineFileActions: defineTable(routineFileActionFields)
+    .index("by_routineId_and_createdAt", ["routineId", "createdAt"])
+    .index("by_createdAt", ["createdAt"]),
   threadCounters: defineTable(threadCounterFields).index("by_organizationId", [
     "organizationId",
   ]),
