@@ -243,6 +243,12 @@ export const createTaskFromChat = internalMutation({
       : null;
     const parked = args.status === "backlog";
     const lead = await leadKey(ctx, chat);
+    // A chat with a business manager: the manager leads the task itself
+    // (it runs its departments there); any other chat's task is Handoff's.
+    const chatLead = chat.chatRoleId
+      ? null
+      : await ctx.db.get("orchestrators", chat.leadOrchestratorId);
+    const manager = chatLead?.manager === true ? chatLead : null;
     const leadAgent = await ctx.db
       .query("threadAgents")
       .withIndex("by_threadId_and_key", (q) =>
@@ -266,6 +272,9 @@ export const createTaskFromChat = internalMutation({
         ...(parked ? { status: "backlog" as const } : {}),
         // Now: handed to the specialist at once; backlog: when it leaves.
         ...(specialist && !parked ? { orchestratorId: specialist._id } : {}),
+        ...(manager
+          ? { onCreated: (task: Doc<"threads">) => ledByManager(ctx, task, manager) }
+          : {}),
       },
       { key: lead, name: leadAgent?.name ?? "The orchestrator" }
     );
@@ -294,6 +303,33 @@ export const createTaskFromChat = internalMutation({
     };
   },
 });
+
+/**
+ * Makes `manager` the task's lead (its lead row too), before anyone wakes:
+ * a business manager leads the tasks its chat starts.
+ */
+export const ledByManager = async (
+  ctx: MutationCtx,
+  task: Doc<"threads">,
+  manager: Doc<"orchestrators">
+): Promise<Doc<"threads">> => {
+  const row = await ctx.db
+    .query("threadAgents")
+    .withIndex("by_threadId_and_key", (q) => q.eq("threadId", task._id))
+    .first();
+  if (row) {
+    await ctx.db.patch("threadAgents", row._id, {
+      key: manager.slug,
+      orchestratorId: manager._id,
+      name: manager.name,
+      modelId: manager.modelId,
+    });
+  }
+  await ctx.db.patch("threads", task._id, {
+    leadOrchestratorId: manager._id,
+  });
+  return (await ctx.db.get("threads", task._id)) ?? task;
+};
 
 /** A folder argument that is a path rather than a name. */
 const LEADING_AT = /^@/u;

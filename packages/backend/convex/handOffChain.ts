@@ -1,8 +1,10 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import {
+  depthOf,
   handOffTargetIds,
   MAX_HANDOFF_CHAIN,
+  MAX_TEAM_DEPTH,
   MAX_THREAD_TEAMS,
   MAX_WORKING_CHILDREN,
   PATH_SEPARATOR,
@@ -128,7 +130,11 @@ export const handOffProblem = async (
   }
   // The thread's lead is 1; each hand-off adds one level.
   const depth = (from ? chain.length + 1 : 1) + 1;
-  if (depth > MAX_HANDOFF_CHAIN) {
+  // Bad data (a team nested deeper than the org chart allows) stops here too.
+  if (
+    depth > MAX_HANDOFF_CHAIN ||
+    depthOf(teams, target._id) > MAX_TEAM_DEPTH
+  ) {
     return `That goes too deep: work is handed down at most ${MAX_HANDOFF_CHAIN - 1} times on one thread. Do this part with your own roles, or report back.`;
   }
   const existing = agents.find(
