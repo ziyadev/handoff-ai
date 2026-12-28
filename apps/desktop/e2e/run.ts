@@ -54,6 +54,7 @@ import type { Page } from "playwright";
 import { chromium } from "playwright";
 import { RUNTIME_URL } from "../host/src/config.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
+import { runApprovalChecks } from "./approvals-ui.ts";
 import { runAskFormChecks } from "./ask-forms.ts";
 import { runBrowserChecks } from "./browser-use.ts";
 import {
@@ -100,6 +101,7 @@ import {
   makePlainFolder,
 } from "./lib/fake-computer.ts";
 import { adminKeyOf, startHost, WEB } from "./lib/host.ts";
+import { rememberSignIn } from "./lib/windows.ts";
 import { expectPresentedFiles } from "./presented-files.ts";
 import {
   expectChatStrip,
@@ -574,6 +576,8 @@ try {
   await page.waitForURL((url) => !url.pathname.includes("sign-in"), {
     timeout: STEP_TIMEOUT_MS,
   });
+  // The later windows share this session, like the desktop shell's.
+  await rememberSignIn(page);
 
   step("Home is a chat with Handoff");
   await page.goto(`${WEB}/dashboard`);
@@ -733,6 +737,15 @@ try {
     openUrl,
     out: OUT,
     role: ROLE,
+    step,
+    web: WEB,
+  });
+
+  await runApprovalChecks({
+    adminKey,
+    browser,
+    openUrl,
+    out: OUT,
     step,
     web: WEB,
   });

@@ -33,7 +33,6 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { localPathOf } from "#/lib/presented-files.ts";
 import type {
   AgentParticipant,
-  ApprovalChange,
   ChecksState,
   FindingSeverity,
   HandoffActivity,
@@ -96,39 +95,6 @@ export const SignalCard = ({ signal }: { signal: SignalActivity }) => (
       ))}
     </dl>
   </article>
-);
-
-/**
- * A workspace change's diff (server-computed): what it touches, then one
- * row per field, `old -> new`. Shared by the timeline card and the inbox.
- */
-export const ChangeDiff = ({ change }: { change: ApprovalChange }) => (
-  <div className="bg-sunken mt-2 rounded-lg border px-3 py-2">
-    <p className="text-fg-3 text-xs">
-      Changes <span className="text-fg-2 font-medium">{change.target}</span>
-    </p>
-    {change.rows.length > 0 ? (
-      <dl className="mt-1 flex flex-col gap-0.5">
-        {change.rows.map((row) => (
-          <div
-            className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 font-mono text-xs"
-            key={row.field}
-          >
-            <dt className="text-fg-3">{row.field}</dt>
-            <dd className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 [overflow-wrap:anywhere]">
-              <span className="text-fg-3">{row.before}</span>
-              <Icon
-                aria-label="becomes"
-                className="text-fg-4 size-3 shrink-0 self-center"
-                icon={ArrowRight02Icon}
-              />
-              <span className="text-foreground">{row.after}</span>
-            </dd>
-          </div>
-        ))}
-      </dl>
-    ) : null}
-  </div>
 );
 
 const checksTone: Record<ChecksState, { dot: string; label: string }> = {

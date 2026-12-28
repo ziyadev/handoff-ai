@@ -229,6 +229,7 @@ const NeedsAnswer = ({ item }: { item: NeedsYouItem }) => {
     return (
       <ApprovalAnswer
         approvalId={item.approvalId}
+        approveLabel={item.approveLabel}
         capability={item.capability}
       />
     );

@@ -1,9 +1,10 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { InlineMarkdown } from "#/components/markdown.tsx";
 import { ApprovalActions } from "#/components/thread/approval-actions.tsx";
 import { PresenceRow, ROW_EXIT_MS } from "#/components/thread/presence-row.tsx";
 import type { PresenceTiming } from "#/components/thread/use-presence-transition.ts";
 import { usePresenceTransition } from "#/components/thread/use-presence-transition.ts";
+import { plainApproval } from "#/lib/approval-summary.ts";
 import type { ApprovalActivity, Participant } from "#/lib/thread-types.ts";
 
 // The approvals an agent is waiting on whose cards are out of sight, pinned
@@ -24,6 +25,16 @@ const PendingApprovalRow = ({
 }: PendingApprovalRowProps) => {
   const labelId = `${approval.id}-pinned`;
   const show = useCallback(() => onShow(approval.id), [approval.id, onShow]);
+  const plain = useMemo(
+    () =>
+      plainApproval(
+        approval.source ?? {
+          question: approval.question,
+          detail: approval.detail,
+        }
+      ),
+    [approval.source, approval.question, approval.detail]
+  );
 
   return (
     <fieldset
@@ -39,7 +50,7 @@ const PendingApprovalRow = ({
       >
         <span className="text-fg-3">{author?.name ?? "The agent"} asks: </span>
         <span className="font-medium">
-          <InlineMarkdown text={approval.question} />
+          <InlineMarkdown text={plain.headline} />
         </span>
       </button>
       <ApprovalActions
@@ -47,6 +58,9 @@ const PendingApprovalRow = ({
         canAlways={approval.canAlways}
         change={approval.change}
         compact
+        destructive={plain.destructive}
+        no={plain.no}
+        yes={plain.yes}
       />
     </fieldset>
   );

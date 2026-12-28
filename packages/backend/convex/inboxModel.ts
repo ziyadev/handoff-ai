@@ -6,6 +6,10 @@ import {
   routineStatusValidator,
 } from "./routineModel";
 import { orchestratorIconValidator } from "./teamModel";
+import {
+  approvalChangeValidator,
+  approvalPurposeValidator,
+} from "./threadModel";
 
 // The inbox: one row per (recipient, thing that needs them). Rows are written
 // by inboxNotify.ts from hooks in the thread runtime and read by inbox.ts.
@@ -345,6 +349,9 @@ export const needsInputItemValidator = v.object({
   intro: v.optional(v.string()),
   /** A workspace-change approval: the capability the approver needs. */
   capability: v.optional(v.string()),
+  /** An approval: its plain question and yes button (approvalPlain.ts). */
+  headline: v.optional(v.string()),
+  approveLabel: v.optional(v.string()),
 });
 
 /** Live detail joined from the timeline entry / session at read time. */
@@ -373,6 +380,12 @@ export const inboxDetailValidator = v.union(
         capability: v.string(),
       })
     ),
+    /**
+     * What it asks, structured (approvalPlain.describeApproval builds the
+     * plain card from it). `purpose.input` keeps only `instructions`.
+     */
+    purpose: v.optional(approvalPurposeValidator),
+    rawChange: v.optional(approvalChangeValidator),
   }),
   v.object({ kind: v.literal("mention"), body: v.string() }),
   v.object({
