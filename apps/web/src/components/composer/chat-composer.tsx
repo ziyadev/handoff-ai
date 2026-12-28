@@ -285,6 +285,8 @@ export const ChatComposer = ({
           {...textareaProps}
           aria-label={label}
           className="max-h-[40vh] min-h-[calc(1lh+20px)] px-3.5 pt-3.5 pb-1.5 leading-[1.45]"
+          // Arabic or Hebrew typing reads right to left.
+          dir="auto"
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}

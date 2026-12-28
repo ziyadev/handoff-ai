@@ -512,14 +512,17 @@ const Block = ({ block }: { block: MarkdownBlock }) => {
   }
   if (block.type === "heading") {
     return (
-      <p className="font-semibold">
+      <p className="font-semibold" dir="auto">
         <InlineMarkdown text={block.text} />
       </p>
     );
   }
   if (block.type === "quote") {
     return (
-      <blockquote className="text-fg-2 border-l-2 pl-3 whitespace-pre-line">
+      <blockquote
+        className="text-fg-2 border-l-2 pl-3 whitespace-pre-line"
+        dir="auto"
+      >
         <InlineMarkdown text={block.text} />
       </blockquote>
     );
@@ -535,7 +538,7 @@ const Block = ({ block }: { block: MarkdownBlock }) => {
       >
         {block.items.map((item, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: items of a static string never reorder
-          <li key={index}>
+          <li dir="auto" key={index}>
             <InlineMarkdown text={item} />
           </li>
         ))}
@@ -543,7 +546,8 @@ const Block = ({ block }: { block: MarkdownBlock }) => {
     );
   }
   return (
-    <p className="whitespace-pre-line">
+    // dir="auto": Arabic or Hebrew text reads right to left, punctuation and all.
+    <p className="whitespace-pre-line" dir="auto">
       <InlineMarkdown text={block.text} />
     </p>
   );

@@ -171,6 +171,7 @@ describe("chat prompt and tools", () => {
     ...Object.keys(buildInspectTools({} as never, {} as never)),
     "create_task",
     "message_task",
+    "stop_task",
     "add_folder",
     "find_folder",
     "update_thread",
@@ -364,7 +365,11 @@ describe("message_task", () => {
       } as never,
       true
     );
-    expect(Object.keys(tools).sort()).toEqual(["create_task", "message_task"]);
+    expect(Object.keys(tools).sort()).toEqual([
+      "create_task",
+      "message_task",
+      "stop_task",
+    ]);
     const { execute } = tools.message_task as unknown as {
       execute: (input: unknown) => Promise<Record<string, unknown>>;
     };
@@ -380,6 +385,50 @@ describe("message_task", () => {
     const refused = await execute({ task: "HND-404", message: "x" });
     expect(refused.ok).toBe(false);
     expect(turn.actions).toHaveLength(1);
+  });
+});
+
+describe("stop_task", () => {
+  const stop = (chatId: string, task: string) =>
+    run<{ link: string; ref: string; stoppedWorkers: number }>(
+      orchestratorTasks.stopTaskFromChat,
+      { chatId, task }
+    );
+
+  test("cancels the chat's own task and drops its queued turn", async () => {
+    const chatId = await openChat();
+    const created = await startTask(chatId);
+    const stopped = await stop(chatId, created.ref.toLowerCase());
+    expect(stopped).toEqual({
+      ref: created.ref,
+      link: created.link,
+      stoppedWorkers: 0,
+    });
+    expect(threadRow(created.threadId).status).toBe("cancelled");
+    // Stopping twice says it's closed; another chat's task is refused.
+    await expect(stop(chatId, created.ref)).rejects.toThrow("nothing to stop");
+    const otherChat = await openChat();
+    const other = await startTask(otherChat);
+    await expect(stop(chatId, other.ref)).rejects.toThrow("No task");
+    expect(threadRow(other.threadId).status).not.toBe("cancelled");
+  });
+
+  test("the chat prompt says what stop and cancel mean", () => {
+    expect(CHAT_INSTRUCTIONS).toContain("call stop_task");
+  });
+});
+
+describe("chat prompt: everyday people", () => {
+  test("no false 'full autonomy' promise; the mode decides", () => {
+    expect(CHAT_INSTRUCTIONS).not.toContain("full autonomy");
+    expect(CHAT_INSTRUCTIONS).toContain("What agents may do");
+  });
+
+  test("their language, secrets, impossible asks and irreversible steps", () => {
+    expect(CHAT_INSTRUCTIONS).toContain("language the person writes in");
+    expect(CHAT_INSTRUCTIONS).toContain("never repeat it");
+    expect(CHAT_INSTRUCTIONS).toContain("Something nobody here can do");
+    expect(CHAT_INSTRUCTIONS).toContain("anything that can't be undone");
   });
 });
 

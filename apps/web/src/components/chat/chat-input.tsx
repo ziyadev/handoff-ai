@@ -46,6 +46,8 @@ import {
   filterCommands,
   filterMentionables,
   isBigPaste,
+  isTooLongToSend,
+  looksLikeSecret,
   mentionAt,
   mentionedIn,
   NEW_CHAT_PLACEHOLDERS,
@@ -312,6 +314,7 @@ const useChatDraft = (
   const { id: userId } = useViewer();
   const key = chatDraftKey(userId, chatId);
   const restoredFor = useRef<string | null>(null);
+  const restoring = useRef<string | null>(null);
   const latest = useRef({ onChange, text });
   latest.current = { onChange, text };
   useEffect(() => {
@@ -321,14 +324,39 @@ const useChatDraft = (
     restoredFor.current = key;
     const saved = readChatDraft(key);
     if (saved && latest.current.text.length === 0) {
+      restoring.current = saved;
       latest.current.onChange(saved);
     }
   }, [key]);
   useEffect(() => {
-    if (restoredFor.current === key) {
-      writeChatDraft(key, text);
+    if (restoredFor.current !== key) {
+      return;
     }
+    // Until the restored draft is in the box, the empty box isn't a change:
+    // writing it would delete the draft (and clear it in another window).
+    if (restoring.current !== null) {
+      if (text === restoring.current) {
+        restoring.current = null;
+      }
+      return;
+    }
+    writeChatDraft(key, text);
   }, [key, text]);
+  // The same chat in another window: when its draft changes there (sent, so
+  // removed, or edited) and this window still shows the old text, follow it,
+  // so a message sent in one window isn't left behind to be sent twice.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== key || event.oldValue === null) {
+        return;
+      }
+      if (latest.current.text === event.oldValue) {
+        latest.current.onChange(event.newValue ?? "");
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [key]);
 };
 
 interface TrayRoleChipProps {
@@ -476,6 +504,8 @@ export const ChatInput = ({
   const [folderOpen, setFolderOpen] = useState(false);
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  /** The text the "looks like a password" warning was shown for. */
+  const secretWarned = useRef<string | null>(null);
   /** Which own message Up has brought back; null while writing a new one. */
   const recalled = useRef<number | null>(null);
   useChatDraft(chatId, text, onChange);
@@ -699,6 +729,35 @@ export const ChatInput = ({
   );
 
   /**
+   * A message too long to send as text goes in as an attached file (like a
+   * big paste), so Enter never fails on it; the next Enter sends it.
+   */
+  const submit = useCallback(() => {
+    if (isTooLongToSend(text)) {
+      const name = pastedFileName(
+        attachments.attachments.map((item) => item.file.name)
+      );
+      addFiles([new File([text], name, { type: "text/plain" })]);
+      onChange("");
+      toast(`Too long to send as a message, so it's attached as ${name}.`, {
+        description: "Add a line about it if you like, then press Enter.",
+      });
+      return;
+    }
+    // A password or key: say once who sees it; the next Enter sends it.
+    if (looksLikeSecret(text) && secretWarned.current !== text) {
+      secretWarned.current = text;
+      toast.warning("This looks like a password or key.", {
+        description:
+          "Your agents and the AI service will see it. Remove it, or press Enter again to send it anyway. If it's real, change it afterwards.",
+      });
+      return;
+    }
+    secretWarned.current = null;
+    onSubmit();
+  }, [addFiles, attachments.attachments, onChange, onSubmit, text]);
+
+  /**
    * Up in an empty composer brings back the last message sent, further Ups the
    * ones before it, Down the way back.
    */
@@ -864,7 +923,7 @@ export const ChatInput = ({
       onKeyDown={keyDown}
       onPaste={paste}
       onStop={onStop}
-      onSubmit={onSubmit}
+      onSubmit={submit}
       overlay={
         menuOpen ? (
           <ComposerMenu

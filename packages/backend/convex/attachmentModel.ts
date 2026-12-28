@@ -169,13 +169,13 @@ export const attachmentProblem = (
     return `${name} is empty.`;
   }
   if (size > ATTACHMENT_MAX_BYTES) {
-    return `${name} is larger than 20 MB.`;
+    return `${name} is larger than 20 MB. Put it in a folder and name the folder in your message instead: agents can work with files in your folders.`;
   }
   if (ACTIVE_TYPES.has(baseType(contentType))) {
     return `${name}: upload it as plain text.`;
   }
   if (!attachmentKind(name, contentType)) {
-    return `${name}: attach images, PDFs, or text and code files.`;
+    return `${name}: attach images, PDFs, or text and code files. Save it as a PDF first, or put it in a folder and name the folder.`;
   }
   return null;
 };

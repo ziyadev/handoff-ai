@@ -285,6 +285,15 @@ describe("attachment rules", () => {
       "plain text"
     );
   });
+
+  test("a refused file says what to do instead", () => {
+    const big = attachmentProblem("video.pdf", "application/pdf", 50 * 2 ** 20);
+    expect(big).toContain("larger than 20 MB");
+    expect(big).toContain("name the folder");
+    expect(
+      attachmentProblem("pattern.docx", "application/msword", 10)
+    ).toContain("Save it as a PDF");
+  });
 });
 
 describe("upload", () => {

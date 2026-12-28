@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { CHAT_HUMAN_MESSAGE_MAX } from "@handoff/backend/convex/threadModel";
 import {
   BIG_PASTE_CHARS,
   chatDraftKey,
@@ -6,6 +7,8 @@ import {
   filterCommands,
   filterMentionables,
   isBigPaste,
+  isTooLongToSend,
+  looksLikeSecret,
   mentionAt,
   mentionedIn,
   pastedFileName,
@@ -121,4 +124,31 @@ test("Esc stops Handoff unless a composer menu takes it", () => {
   expect(escapeStops({ menuOpen: false, working: true })).toBe(true);
   expect(escapeStops({ menuOpen: true, working: true })).toBe(false);
   expect(escapeStops({ menuOpen: false, working: false })).toBe(false);
+});
+
+test("a message too long to send goes in as a file instead", () => {
+  expect(isTooLongToSend("x".repeat(CHAT_HUMAN_MESSAGE_MAX))).toBe(false);
+  expect(isTooLongToSend("x".repeat(CHAT_HUMAN_MESSAGE_MAX + 1))).toBe(true);
+});
+
+test("passwords and API keys are spotted before they're sent", () => {
+  for (const text of [
+    "my openai key is sk-proj-AbC123xYz987SECRETkey000111222",
+    "token ghp_abcdefghijklmnopqrstuvwxyz0123",
+    "AKIAIOSFODNN7EXAMPLE is the access key",
+    "my gmail password is Hunter2!2026",
+    "Password: correct-horse",
+    "mon mot de passe est soleil123",
+    "-----BEGIN OPENSSH PRIVATE KEY-----",
+  ]) {
+    expect([text, looksLikeSecret(text)]).toEqual([text, true]);
+  }
+  for (const text of [
+    "help me sell my knitted scarves",
+    "I forgot my password, how do I reset it?",
+    "the sk-8 park is closed",
+    "change the password field label",
+  ]) {
+    expect([text, looksLikeSecret(text)]).toEqual([text, false]);
+  }
 });

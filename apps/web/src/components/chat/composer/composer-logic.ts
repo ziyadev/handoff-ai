@@ -1,3 +1,5 @@
+import { CHAT_HUMAN_MESSAGE_MAX } from "@handoff/backend/convex/threadModel";
+
 // Pure helpers of the Home chat composer (chat-input.tsx): the `/` and `@`
 // menus, big pastes, placeholder rotation and per-chat drafts. Kept free of
 // React and the DOM so they are tested on their own (tests/chat-composer.test.ts).
@@ -216,6 +218,33 @@ const LINE_BREAK = /\r\n|\r|\n/u;
 export const isBigPaste = (text: string): boolean =>
   text.length >= BIG_PASTE_CHARS ||
   text.split(LINE_BREAK).length >= BIG_PASTE_LINES;
+
+/**
+ * A typed message too long to send as text (threadModel.ts
+ * CHAT_HUMAN_MESSAGE_MAX): the composer attaches it as a file instead of
+ * letting the send fail.
+ */
+export const isTooLongToSend = (text: string): boolean =>
+  text.length > CHAT_HUMAN_MESSAGE_MAX;
+
+/**
+ * Shapes of real secrets: API keys and tokens with a known prefix, private
+ * keys, and "password is …" / "password: …" in English, French and Spanish.
+ */
+const SECRET_PATTERNS: readonly RegExp[] = [
+  /\b(?:sk|rk|pk)-(?:live-|test-|proj-|ant-)?[A-Za-z0-9_-]{16,}/u,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/u,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/u,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}/u,
+  /\bAKIA[0-9A-Z]{16}\b/u,
+  /\bAIza[0-9A-Za-z_-]{30,}/u,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/u,
+  /\b(?:password|passwd|pwd|mot de passe|contrase(?:ñ|n)a)\s*(?:is|est|es|=|:)\s*\S{4,}/iu,
+];
+
+/** Whether a message seems to carry a password, API key or private key. */
+export const looksLikeSecret = (text: string): boolean =>
+  SECRET_PATTERNS.some((pattern) => pattern.test(text));
 
 /** "Pasted text.txt", then "Pasted text 2.txt"… for the chip's file name. */
 export const pastedFileName = (taken: readonly string[]): string => {
