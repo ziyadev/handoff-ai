@@ -317,9 +317,11 @@ export const MANAGER_CHAT_REPLY =
 export const MANAGER_REPORT =
   "Summer sale is ready: Marketing made the posters and the sale post. Nothing needs you now.";
 export const DEPARTMENT_NAME = "Marketing";
-export const DEPARTMENT_ROLE = "Poster Designer";
+// Not "Poster Designer": the approvals check adds one of those to another
+// team first, and a specialist delegates only to its own team's roles.
+export const DEPARTMENT_ROLE = "Sale Poster Designer";
 const DEPARTMENT_SLUG = "marketing";
-const DEPARTMENT_ROLE_SLUG = "poster-designer";
+const DEPARTMENT_ROLE_SLUG = "sale-poster-designer";
 
 /** The Home chat with the manager: start the task, say so in plain words. */
 const managerChatScript = (request: ChatRequest): Step => {
