@@ -281,10 +281,6 @@ describe("forms: people add entries, agents read them", () => {
     ).rejects.toThrow();
 
     expect(db.rows("artifacts")[0]?.rowCount).toBe(2);
-    expect(db.rows("appEvents").map((event) => event.type)).toEqual([
-      "artifact.row_added",
-      "artifact.row_added",
-    ]);
     expect(wakes.at(-1)?.event.kind).toBe("artifact-row-added");
     expect(wakes.at(-1)?.event.text).toContain("Item: Hat");
 
@@ -529,8 +525,8 @@ describe("checklists: the few steps only the person can do", () => {
     });
   });
 
-  test("ticking steps stores progress, emits events, wakes once all are done", async () => {
-    const { db, ctx, threadId } = await setup();
+  test("ticking steps stores progress and wakes once all are done", async () => {
+    const { ctx, threadId } = await setup();
     const made = await run<{ artifactId: string }>(
       artifacts.createForAgent,
       ctx,
@@ -559,11 +555,6 @@ describe("checklists: the few steps only the person can do", () => {
     });
     expect(wakes.length).toBe(wakesBefore + 1);
     expect(wakes.at(-1)?.event.text).toContain("finished every step");
-    expect(
-      db
-        .rows("appEvents")
-        .filter((event) => event.type === "artifact.step_done")
-    ).toHaveLength(2);
     const progress = await run<string>(artifacts.readForAgent, ctx, {
       actor: { threadId },
       artifactId: made.artifactId,

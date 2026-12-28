@@ -9,7 +9,6 @@ import {
   mutation,
   query,
 } from "./_generated/server";
-import { APP_EVENT_KEEP_MS } from "./appEventModel";
 import type {
   ArtifactContent,
   ArtifactField,
@@ -42,6 +41,7 @@ import {
 import { queueMessageParts } from "./messageParts";
 import { wakeOrchestrator } from "./orchestratorWake";
 import { presentedFileUrl, signFilePath } from "./presentedFiles";
+import { emitArtifactRowAdded } from "./routineEvents";
 import { threadReader } from "./threadAccess";
 import { leadKey, threadAgents } from "./threadCore";
 import { agentDisplayName, isChatThread, threadKey } from "./threadModel";
@@ -59,14 +59,13 @@ import { confirmFor, parseUiBlocks } from "./uiBlockModel";
 // forms under Apps, where they fill in one entry at a time. Agents read
 // them back with read_artifact and a form's entries with
 // query_artifact_rows. An entry added can wake the agent that made the form
-// (`onRowAdded: "tell_agent"`) and always emits `artifact.row_added`
-// (appEvents) for event-based routines.
+// (`onRowAdded: "tell_agent"`) and always emits `artifact.row_added`, which
+// starts "When a form gets a new entry" routines (routineEvents.ts).
 
 const LIST_MAX = 100;
 const THREAD_LIST_MAX = 50;
 const VERSIONS_LISTED = 50;
 const EDIT_COALESCE_MS = 10 * 60 * 1000;
-const EVENT_PRUNE_BATCH = 20;
 const USER_PREFIX = "user:";
 
 /** Who an agent tool call acts as: its thread and (absent = the lead) its key. */
@@ -924,33 +923,19 @@ const entrySummary = (fields: readonly ArtifactField[], values: RowValues) =>
     )
     .join(", ");
 
-/** Records `artifact.row_added` and keeps the event log a week long. */
-const emitRowAdded = async (
-  ctx: MutationCtx,
-  artifact: Doc<"artifacts">,
-  rowId: Id<"artifactRows">,
-  actor: string,
-  summary: string
-) => {
-  const now = Date.now();
-  await ctx.db.insert("appEvents", {
-    organizationId: artifact.organizationId,
-    type: "artifact.row_added",
-    at: now,
-    actor,
-    threadId: artifact.threadId,
-    artifactId: artifact._id,
-    rowId,
-    summary,
-  });
-  const old = await ctx.db
-    .query("appEvents")
-    .withIndex("by_at", (q) => q.lt("at", now - APP_EVENT_KEEP_MS))
-    .take(EVENT_PRUNE_BATCH);
-  for (const row of old) {
-    // biome-ignore lint/performance/noAwaitInLoops: a few old rows per write.
-    await ctx.db.delete("appEvents", row._id);
+/** A row's cells as plain text, by column name (for routines' briefs). */
+const rowTexts = (
+  fields: readonly ArtifactField[],
+  values: RowValues
+): Record<string, string> => {
+  const texts: Record<string, string> = {};
+  for (const field of fields) {
+    const value = values[field.key];
+    if (value !== null && value !== undefined) {
+      texts[field.label] = cellText(field, value);
+    }
   }
+  return texts;
 };
 
 export const addRow = mutation({
@@ -979,13 +964,16 @@ export const addRow = mutation({
       updatedAt: now,
     });
     const line = entrySummary(fields, values);
-    await emitRowAdded(
-      ctx,
-      artifact,
+    // `artifact.row_added`: starts the workspace's "When a form gets a new
+    // entry" routines (routineEvents.ts), the one place it goes.
+    await emitArtifactRowAdded(ctx, {
+      organizationId: artifact.organizationId,
+      artifactId: artifact._id,
+      artifactTitle: artifact.title,
       rowId,
-      actor,
-      `New entry in ${artifact.title}: ${line}`
-    );
+      userId: viewer.userId,
+      values: rowTexts(fields, values),
+    });
     if (artifact.onRowAdded === "tell_agent") {
       await wakeOrchestrator(ctx, artifact.threadId, {
         kind: "artifact-row-added",
@@ -1114,7 +1102,7 @@ export const setStep = mutation({
   args: { artifactId: v.id("artifacts"), step: v.string(), done: v.boolean() },
   returns: v.object({ done: v.number(), total: v.number() }),
   handler: async (ctx, args) => {
-    const { artifact, viewer } = await requireViewable(ctx, args.artifactId);
+    const { artifact } = await requireViewable(ctx, args.artifactId);
     const content = await latestContent(ctx, artifact);
     if (content.kind !== "checklist") {
       return refuse("Only checklists have steps.");
@@ -1141,16 +1129,6 @@ export const setStep = mutation({
     if (!args.done || wasDone) {
       return { done: checked.length, total };
     }
-    const actor = `${USER_PREFIX}${viewer.userId}`;
-    await ctx.db.insert("appEvents", {
-      organizationId: artifact.organizationId,
-      type: "artifact.step_done",
-      at: Date.now(),
-      actor,
-      threadId: artifact.threadId,
-      artifactId: artifact._id,
-      summary: `Ticked off ${step.title} (${checked.length} of ${total})`,
-    });
     const text = stepWake(
       content.notify,
       artifact.title,

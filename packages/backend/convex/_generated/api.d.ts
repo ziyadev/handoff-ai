@@ -19,7 +19,6 @@ import type * as agentMarks from "../agentMarks.js";
 import type * as agentRoles from "../agentRoles.js";
 import type * as apiTokenModel from "../apiTokenModel.js";
 import type * as apiTokens from "../apiTokens.js";
-import type * as appEventModel from "../appEventModel.js";
 import type * as artifactCalls from "../artifactCalls.js";
 import type * as artifactModel from "../artifactModel.js";
 import type * as artifactToolKit from "../artifactToolKit.js";
@@ -295,7 +294,6 @@ declare const fullApi: ApiFromModules<{
   agentRoles: typeof agentRoles;
   apiTokenModel: typeof apiTokenModel;
   apiTokens: typeof apiTokens;
-  appEventModel: typeof appEventModel;
   artifactCalls: typeof artifactCalls;
   artifactModel: typeof artifactModel;
   artifactToolKit: typeof artifactToolKit;

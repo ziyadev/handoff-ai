@@ -6,7 +6,6 @@ import {
   agentFileSnapshotFields,
 } from "./agentFileModel";
 import { apiTokenFields } from "./apiTokenModel";
-import { appEventFields } from "./appEventModel";
 import {
   artifactFields,
   artifactRowFields,
@@ -304,15 +303,6 @@ export default defineSchema({
     "by_threadId_and_authorKey",
     ["threadId", "authorKey"]
   ),
-  // Things that happened that event-based routines can react to
-  // (appEventModel.ts): "artifact.row_added" for now. Pruned after a week.
-  appEvents: defineTable(appEventFields)
-    .index("by_at", ["at"])
-    .index("by_organizationId_and_type_and_at", [
-      "organizationId",
-      "type",
-      "at",
-    ]),
   // The PR head a PR-scoped approval request (open_pr, mark_ready, merge)
   // was filed for: threadOps.requestApproval keeps one pending card per
   // thread, purpose and head.
