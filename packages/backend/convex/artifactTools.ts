@@ -1,0 +1,83 @@
+import type { ToolSet } from "ai";
+import { tool as aiTool } from "ai";
+import type { ActionCtx } from "./_generated/server";
+import type { ArtifactActor, ArtifactToolName, Input } from "./artifactCalls";
+import { artifactCalls } from "./artifactCalls";
+import {
+  ARTIFACT_TOOL_DESCRIPTIONS,
+  artifactToolSchemas,
+} from "./artifactToolKit";
+import type { ToolScope } from "./orchestratorTools";
+import { postAuthorOf, toolErrorMessage } from "./orchestratorTools";
+
+// The artifact and UI-block tools: create_artifact, update_artifact,
+// read_artifact, query_artifact_rows and show_ui. `artifactCalls` runs them
+// for any agent (the orchestrator's tools below; the worker MCP tools in
+// handoffTools/worker.ts call it too); artifactToolKit.ts has the inputs.
+
+/** The orchestrator's artifact tools for one turn. */
+export const buildArtifactTools = (
+  ctx: ActionCtx,
+  scope: ToolScope
+): ToolSet => {
+  const actor: ArtifactActor = {
+    threadId: scope.threadId,
+    ...(postAuthorOf(scope) === undefined
+      ? {}
+      : { authorKey: postAuthorOf(scope) }),
+  };
+  const calls = artifactCalls(ctx, actor, () => scope.turn.posted > 0);
+  const run =
+    <Name extends ArtifactToolName>(
+      name: Name,
+      made?: (result: unknown) => string | null
+    ) =>
+    async (input: Input<Name>) => {
+      scope.turn.toolCalls.push(name);
+      try {
+        const result: unknown = await (
+          calls[name] as (value: Input<Name>) => Promise<unknown>
+        )(input);
+        const action = made?.(result);
+        if (action) {
+          // A turn that made something but said nothing still posts a line
+          // (orchestratorAgent actionNote), and the chip rides on it.
+          scope.turn.actions.push(action);
+        }
+        return result;
+      } catch (error) {
+        return `Refused: ${toolErrorMessage(error)}`;
+      }
+    };
+  const madeLine = (verb: string) => (result: unknown) =>
+    result && typeof result === "object" && "title" in result
+      ? `${verb} "${String(result.title)}".`
+      : null;
+  return {
+    create_artifact: aiTool({
+      description: ARTIFACT_TOOL_DESCRIPTIONS.create_artifact,
+      inputSchema: artifactToolSchemas.create_artifact,
+      execute: run("create_artifact", madeLine("Made")),
+    }),
+    update_artifact: aiTool({
+      description: ARTIFACT_TOOL_DESCRIPTIONS.update_artifact,
+      inputSchema: artifactToolSchemas.update_artifact,
+      execute: run("update_artifact", madeLine("Updated")),
+    }),
+    read_artifact: aiTool({
+      description: ARTIFACT_TOOL_DESCRIPTIONS.read_artifact,
+      inputSchema: artifactToolSchemas.read_artifact,
+      execute: run("read_artifact"),
+    }),
+    query_artifact_rows: aiTool({
+      description: ARTIFACT_TOOL_DESCRIPTIONS.query_artifact_rows,
+      inputSchema: artifactToolSchemas.query_artifact_rows,
+      execute: run("query_artifact_rows"),
+    }),
+    show_ui: aiTool({
+      description: ARTIFACT_TOOL_DESCRIPTIONS.show_ui,
+      inputSchema: artifactToolSchemas.show_ui,
+      execute: run("show_ui", () => "Here's what you can do next."),
+    }),
+  };
+};

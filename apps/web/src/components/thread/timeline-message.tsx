@@ -2,6 +2,7 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { MessageParts } from "#/components/artifacts/message-parts.tsx";
 import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
 import { FilesScope } from "#/components/files/files-scope.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
@@ -249,11 +250,13 @@ const MessageExtras = ({
   chat,
   item,
   streaming,
+  threadId,
 }: {
   chat: boolean;
   item: MessageActivity;
   /** Its text is still running on: files show once it has settled. */
   streaming: boolean;
+  threadId: Id<"threads"> | undefined;
 }) => (
   <>
     {/* A chat shows each task's card once, under the reply that started it
@@ -261,6 +264,14 @@ const MessageExtras = ({
     {chat ? null : <ThreadRefCards text={item.body} />}
     <MessageAttachments activityId={item.id} />
     {streaming ? null : <AttachmentStrip files={item.attachments} />}
+    {streaming ? null : (
+      <MessageParts
+        artifacts={item.artifacts}
+        blocks={item.blocks}
+        chat={chat}
+        threadId={threadId}
+      />
+    )}
   </>
 );
 
@@ -354,6 +365,7 @@ export const MessageRow = memo(
               chat={chat !== null}
               item={item}
               streaming={streaming}
+              threadId={threadId}
             />
           ) : null}
         </FilesScope>

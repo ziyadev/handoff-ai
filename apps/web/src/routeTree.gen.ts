@@ -30,6 +30,7 @@ import { Route as authSignInRouteImport } from './routes/(auth)/sign-in'
 import { Route as authSignUpRouteImport } from './routes/(auth)/sign-up'
 import { Route as authVerifyEmailRouteImport } from './routes/(auth)/verify-email'
 import { Route as AppChatRouteImport } from './routes/_app/_chat'
+import { Route as AppAppsRouteImport } from './routes/_app/apps'
 import { Route as AppHarnessesRouteImport } from './routes/_app/harnesses'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppIntegrationsRouteImport } from './routes/_app/integrations'
@@ -45,6 +46,7 @@ import { Route as InviteInvitationIdRouteImport } from './routes/invite.$invitat
 import { Route as AppChatDashboardRouteImport } from './routes/_app/_chat/dashboard'
 import { Route as AppAgentsIndexRouteImport } from './routes/_app/agents.index'
 import { Route as AppAgentsRoleSlugRouteImport } from './routes/_app/agents.$roleSlug'
+import { Route as AppArtifactsArtifactIdRouteImport } from './routes/_app/artifacts.$artifactId'
 import { Route as AppOrchestratorsIndexRouteImport } from './routes/_app/orchestrators.index'
 import { Route as AppOrchestratorsOrchestratorIdRouteImport } from './routes/_app/orchestrators.$orchestratorId'
 import { Route as AppRoutinesIndexRouteImport } from './routes/_app/routines.index'
@@ -180,6 +182,11 @@ const AppChatRoute = AppChatRouteImport.update({
   id: '/_chat',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAppsRoute = AppAppsRouteImport.update({
+  id: '/apps',
+  path: '/apps',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppHarnessesRoute = AppHarnessesRouteImport.update({
   id: '/harnesses',
   path: '/harnesses',
@@ -253,6 +260,11 @@ const AppAgentsIndexRoute = AppAgentsIndexRouteImport.update({
 const AppAgentsRoleSlugRoute = AppAgentsRoleSlugRouteImport.update({
   id: '/agents/$roleSlug',
   path: '/agents/$roleSlug',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppArtifactsArtifactIdRoute = AppArtifactsArtifactIdRouteImport.update({
+  id: '/artifacts/$artifactId',
+  path: '/artifacts/$artifactId',
   getParentRoute: () => AppRoute,
 } as any)
 const AppOrchestratorsIndexRoute = AppOrchestratorsIndexRouteImport.update({
@@ -434,6 +446,7 @@ export interface FileRoutesByFullPath {
   '/sign-in': typeof authSignInRoute
   '/sign-up': typeof authSignUpRoute
   '/verify-email': typeof authVerifyEmailRoute
+  '/apps': typeof AppAppsRoute
   '/harnesses': typeof AppHarnessesRoute
   '/inbox': typeof AppInboxRoute
   '/integrations': typeof AppIntegrationsRoute
@@ -448,6 +461,7 @@ export interface FileRoutesByFullPath {
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/dashboard': typeof AppChatDashboardRoute
   '/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
+  '/artifacts/$artifactId': typeof AppArtifactsArtifactIdRoute
   '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
@@ -501,6 +515,7 @@ export interface FileRoutesByTo {
   '/sign-in': typeof authSignInRoute
   '/sign-up': typeof authSignUpRoute
   '/verify-email': typeof authVerifyEmailRoute
+  '/apps': typeof AppAppsRoute
   '/harnesses': typeof AppHarnessesRoute
   '/inbox': typeof AppInboxRoute
   '/integrations': typeof AppIntegrationsRoute
@@ -514,6 +529,7 @@ export interface FileRoutesByTo {
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/dashboard': typeof AppChatDashboardRoute
   '/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
+  '/artifacts/$artifactId': typeof AppArtifactsArtifactIdRoute
   '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
@@ -570,6 +586,7 @@ export interface FileRoutesById {
   '/(auth)/sign-up': typeof authSignUpRoute
   '/(auth)/verify-email': typeof authVerifyEmailRoute
   '/_app/_chat': typeof AppChatRouteWithChildren
+  '/_app/apps': typeof AppAppsRoute
   '/_app/harnesses': typeof AppHarnessesRoute
   '/_app/inbox': typeof AppInboxRoute
   '/_app/integrations': typeof AppIntegrationsRoute
@@ -584,6 +601,7 @@ export interface FileRoutesById {
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/_app/_chat/dashboard': typeof AppChatDashboardRoute
   '/_app/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
+  '/_app/artifacts/$artifactId': typeof AppArtifactsArtifactIdRoute
   '/_app/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/_app/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/_app/sessions/$sessionId': typeof AppSessionsSessionIdRoute
@@ -639,6 +657,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/verify-email'
+    | '/apps'
     | '/harnesses'
     | '/inbox'
     | '/integrations'
@@ -653,6 +672,7 @@ export interface FileRouteTypes {
     | '/invite/$invitationId'
     | '/dashboard'
     | '/agents/$roleSlug'
+    | '/artifacts/$artifactId'
     | '/orchestrators/$orchestratorId'
     | '/routines/$routineId'
     | '/sessions/$sessionId'
@@ -706,6 +726,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/verify-email'
+    | '/apps'
     | '/harnesses'
     | '/inbox'
     | '/integrations'
@@ -719,6 +740,7 @@ export interface FileRouteTypes {
     | '/invite/$invitationId'
     | '/dashboard'
     | '/agents/$roleSlug'
+    | '/artifacts/$artifactId'
     | '/orchestrators/$orchestratorId'
     | '/routines/$routineId'
     | '/sessions/$sessionId'
@@ -774,6 +796,7 @@ export interface FileRouteTypes {
     | '/(auth)/sign-up'
     | '/(auth)/verify-email'
     | '/_app/_chat'
+    | '/_app/apps'
     | '/_app/harnesses'
     | '/_app/inbox'
     | '/_app/integrations'
@@ -788,6 +811,7 @@ export interface FileRouteTypes {
     | '/invite/$invitationId'
     | '/_app/_chat/dashboard'
     | '/_app/agents/$roleSlug'
+    | '/_app/artifacts/$artifactId'
     | '/_app/orchestrators/$orchestratorId'
     | '/_app/routines/$routineId'
     | '/_app/sessions/$sessionId'
@@ -997,6 +1021,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppChatRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/apps': {
+      id: '/_app/apps'
+      path: '/apps'
+      fullPath: '/apps'
+      preLoaderRoute: typeof AppAppsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/harnesses': {
       id: '/_app/harnesses'
       path: '/harnesses'
@@ -1100,6 +1131,13 @@ declare module '@tanstack/react-router' {
       path: '/agents/$roleSlug'
       fullPath: '/agents/$roleSlug'
       preLoaderRoute: typeof AppAgentsRoleSlugRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/artifacts/$artifactId': {
+      id: '/_app/artifacts/$artifactId'
+      path: '/artifacts/$artifactId'
+      fullPath: '/artifacts/$artifactId'
+      preLoaderRoute: typeof AppArtifactsArtifactIdRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/orchestrators/': {
@@ -1383,6 +1421,7 @@ const AppSettingsRouteWithChildren = AppSettingsRoute._addFileChildren(
 
 interface AppRouteChildren {
   AppChatRoute: typeof AppChatRouteWithChildren
+  AppAppsRoute: typeof AppAppsRoute
   AppHarnessesRoute: typeof AppHarnessesRoute
   AppInboxRoute: typeof AppInboxRoute
   AppIntegrationsRoute: typeof AppIntegrationsRoute
@@ -1395,6 +1434,7 @@ interface AppRouteChildren {
   AppSkillsRoute: typeof AppSkillsRoute
   AppTeamsRoute: typeof AppTeamsRoute
   AppAgentsRoleSlugRoute: typeof AppAgentsRoleSlugRoute
+  AppArtifactsArtifactIdRoute: typeof AppArtifactsArtifactIdRoute
   AppOrchestratorsOrchestratorIdRoute: typeof AppOrchestratorsOrchestratorIdRoute
   AppRoutinesRoutineIdRoute: typeof AppRoutinesRoutineIdRoute
   AppSessionsSessionIdRoute: typeof AppSessionsSessionIdRoute
@@ -1410,6 +1450,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppChatRoute: AppChatRouteWithChildren,
+  AppAppsRoute: AppAppsRoute,
   AppHarnessesRoute: AppHarnessesRoute,
   AppInboxRoute: AppInboxRoute,
   AppIntegrationsRoute: AppIntegrationsRoute,
@@ -1422,6 +1463,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppSkillsRoute: AppSkillsRoute,
   AppTeamsRoute: AppTeamsRoute,
   AppAgentsRoleSlugRoute: AppAgentsRoleSlugRoute,
+  AppArtifactsArtifactIdRoute: AppArtifactsArtifactIdRoute,
   AppOrchestratorsOrchestratorIdRoute: AppOrchestratorsOrchestratorIdRoute,
   AppRoutinesRoutineIdRoute: AppRoutinesRoutineIdRoute,
   AppSessionsSessionIdRoute: AppSessionsSessionIdRoute,

@@ -12,6 +12,7 @@ import type { FunctionReturnType } from "convex/server";
 import type { ChangeEvent } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
+import { useHasArtifacts } from "#/components/artifacts/artifact-results.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { FileGlyph } from "#/components/files/file-glyph.tsx";
 import { useFileOpener } from "#/components/files/file-opener.ts";
@@ -140,6 +141,7 @@ const TeamFilter = ({
 
 export const ResultsView = () => {
   const now = useNow();
+  const hasArtifacts = useHasArtifacts();
   const { data, isError } = useQuery(resultsQuery);
   const { orchestrators } = useOrchestrators();
   const [query, setQuery] = useState("");
@@ -187,6 +189,10 @@ export const ResultsView = () => {
     return <ResultsSkeleton />;
   }
   if (results.length === 0) {
+    // Things made in Handoff show above (artifact-results.tsx): no "nothing yet".
+    if (hasArtifacts) {
+      return null;
+    }
     return (
       <EmptyState
         description={

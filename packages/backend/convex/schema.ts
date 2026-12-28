@@ -6,6 +6,12 @@ import {
   agentFileSnapshotFields,
 } from "./agentFileModel";
 import { apiTokenFields } from "./apiTokenModel";
+import { appEventFields } from "./appEventModel";
+import {
+  artifactFields,
+  artifactRowFields,
+  artifactVersionFields,
+} from "./artifactModel";
 import {
   attachmentUploadFields,
   threadAttachmentFields,
@@ -38,6 +44,7 @@ import {
   orchestratorMemoryFields,
   orchestratorReflectionFields,
 } from "./memoryModel";
+import { pendingMessagePartFields } from "./messagePartModel";
 import { orchestratorTurnStatFields } from "./orchestratorHistory";
 import { storedPreferenceFields } from "./preferenceFields";
 import { pictureSourceValidator } from "./profile";
@@ -253,6 +260,42 @@ export default defineSchema({
   })
     .index("by_organizationId_and_path", ["organizationId", "path"])
     .index("by_organizationId", ["organizationId"]),
+  // What agents make beside the chat: documents, tables, images, pages,
+  // files and forms (artifactModel.ts, artifacts.ts). A task's or chat's
+  // artifacts, a workspace's newest (Results) and its forms (Apps).
+  artifacts: defineTable(artifactFields)
+    .index("by_threadId_and_updatedAt", ["threadId", "updatedAt"])
+    .index("by_organizationId_and_updatedAt", ["organizationId", "updatedAt"])
+    .index("by_organizationId_and_kind_and_updatedAt", [
+      "organizationId",
+      "kind",
+      "updatedAt",
+    ]),
+  // Every version an agent (or an edit in the panel) made of an artifact.
+  artifactVersions: defineTable(artifactVersionFields).index(
+    "by_artifactId_and_version",
+    ["artifactId", "version"]
+  ),
+  // A form's entries ("Daily sales": one row a day), newest last.
+  artifactRows: defineTable(artifactRowFields).index(
+    "by_artifactId_and_createdAt",
+    ["artifactId", "createdAt"]
+  ),
+  // Artifacts and UI blocks an agent made this turn, waiting for its next
+  // message, update or report to carry them (threadCore.insertActivity).
+  pendingMessageParts: defineTable(pendingMessagePartFields).index(
+    "by_threadId_and_authorKey",
+    ["threadId", "authorKey"]
+  ),
+  // Things that happened that event-based routines can react to
+  // (appEventModel.ts): "artifact.row_added" for now. Pruned after a week.
+  appEvents: defineTable(appEventFields)
+    .index("by_at", ["at"])
+    .index("by_organizationId_and_type_and_at", [
+      "organizationId",
+      "type",
+      "at",
+    ]),
   // The PR head a PR-scoped approval request (open_pr, mark_ready, merge)
   // was filed for: threadOps.requestApproval keeps one pending card per
   // thread, purpose and head.

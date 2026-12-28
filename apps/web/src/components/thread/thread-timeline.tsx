@@ -28,6 +28,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { MessageParts } from "#/components/artifacts/message-parts.tsx";
 import { ActivityChanges } from "#/components/brain/changes-feed.tsx";
 import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
 import { FilesScope } from "#/components/files/files-scope.tsx";
@@ -341,6 +342,12 @@ const Update = ({
       </p>
       <AttachmentStrip files={item.attachments} />
     </FilesScope>
+    <MessageParts
+      artifacts={item.artifacts}
+      blocks={item.blocks}
+      chat={false}
+      threadId={undefined}
+    />
     {item.facts.length > 0 && (
       <dl className="mt-2 grid grid-cols-[minmax(0,112px)_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm">
         {item.facts.map((fact) => (

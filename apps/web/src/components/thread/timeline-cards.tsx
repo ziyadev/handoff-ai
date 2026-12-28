@@ -14,6 +14,7 @@ import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useCallback } from "react";
+import { MessageParts } from "#/components/artifacts/message-parts.tsx";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
 import { FileChip } from "#/components/files/file-chip.tsx";
@@ -534,6 +535,12 @@ export const ReportCard = ({
             <InlineMarkdown text={report.summary} />
           </p>
           <AttachmentStrip files={report.attachments} />
+          <MessageParts
+            artifacts={report.artifacts}
+            blocks={report.blocks}
+            chat={false}
+            threadId={undefined}
+          />
         </div>
         {findingCount > 0 ? (
           <section

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { getFunctionName } from "convex/server";
+import { buildArtifactTools } from "../convex/artifactTools";
 import { FakeDb } from "./fake-db";
 
 // The Home chat (orchestratorChat.ts, orchestratorTasks.ts): the lead's chat
@@ -169,6 +170,7 @@ describe("chat prompt and tools", () => {
   const chatTools = new Set<string>([
     ...toolNamesFor(false),
     ...Object.keys(buildInspectTools({} as never, {} as never)),
+    ...Object.keys(buildArtifactTools({} as never, { turn: {} } as never)),
     "create_task",
     "message_task",
     "add_folder",
