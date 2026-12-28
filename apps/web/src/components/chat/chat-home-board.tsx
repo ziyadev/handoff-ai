@@ -245,6 +245,7 @@ const NeedsRow = ({ item }: { item: NeedsYouItem }) => (
       {item.approvalId ? (
         <ApprovalAnswer
           approvalId={item.approvalId}
+          approveLabel={item.approveLabel}
           capability={item.capability}
         />
       ) : (

@@ -13,7 +13,8 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ChangeEvent, FormEvent, KeyboardEvent, ReactNode } from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { ApprovalSummary } from "#/components/approvals/approval-summary.tsx";
 import { StateBadge } from "#/components/inbox/inbox-row.tsx";
 import type { InboxController } from "#/components/inbox/use-inbox.ts";
 import { InlineMarkdown } from "#/components/markdown.tsx";
@@ -23,11 +24,11 @@ import {
   MessageBody,
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
-import { ChangeDiff } from "#/components/thread/timeline-cards.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
+import { plainApproval } from "#/lib/approval-summary.ts";
 import {
   blockBadge,
   blockTitle,
@@ -99,24 +100,30 @@ const ApprovalBody = ({
   const now = useNow();
   const pending = detail.state === "pending";
   const canAlways = useCanAlways(item, pending);
+  const plain = useMemo(
+    () =>
+      plainApproval({
+        question: detail.question,
+        detail: detail.detail,
+        purpose: detail.purpose,
+        change: detail.rawChange,
+      }),
+    [detail]
+  );
 
   return (
     <>
-      <p className="text-md font-semibold tracking-[-0.01em]">
-        <MessageBody body={detail.question} />
-      </p>
-      {detail.detail ? (
-        <p className="text-fg-2 text-base leading-[1.55]">
-          <MessageBody body={detail.detail} />
-        </p>
-      ) : null}
-      {detail.change ? <ChangeDiff change={detail.change} /> : null}
+      <ApprovalSummary authorName={item.actor.name} plain={plain} size="page" />
       {pending && item.activityId ? (
         <ApprovalActions
           approvalId={item.activityId}
           canAlways={canAlways}
           change={detail.change}
+          destructive={plain.destructive}
+          edit={plain.edit}
+          no={plain.no}
           size="default"
+          yes={plain.yes}
         />
       ) : (
         <div className="flex items-center gap-2 text-sm">
@@ -564,11 +571,15 @@ const SUBJECT_LINK_CLASS =
 /** The thread (key + title) or routine the row is about, as a link. */
 const SubjectLink = ({ item }: { item: InboxView }) => {
   const subject = subjectOf(item);
+  // An approval's heading shows the task by its title only (no HND key).
+  const showKey = item.detail?.kind !== "approval";
   const label = (
     <>
-      <span className="text-fg-3 shrink-0 font-mono text-[12px]">
-        {subject.key}
-      </span>
+      {showKey ? (
+        <span className="text-fg-3 shrink-0 font-mono text-[12px]">
+          {subject.key}
+        </span>
+      ) : null}
       <span className="truncate">{subject.title}</span>
     </>
   );

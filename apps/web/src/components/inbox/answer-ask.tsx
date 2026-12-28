@@ -183,17 +183,22 @@ export const AskAnswer = ({
 
 interface ApprovalAnswerProps {
   approvalId: string;
+  /** The yes button's words ("Yes, add it"); "Approve" by default. */
+  approveLabel?: string;
   capability?: string;
 }
 
 /** Approve / Deny, as in the task (the "Always allow" choice stays there). */
 export const ApprovalAnswer = ({
   approvalId,
+  approveLabel,
   capability,
 }: ApprovalAnswerProps) => (
   <ApprovalActions
     approvalId={approvalId}
     change={capability ? { capability } : undefined}
     compact
+    no={approveLabel && approveLabel !== "Approve" ? "Not now" : "Deny"}
+    yes={approveLabel}
   />
 );

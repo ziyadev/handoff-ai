@@ -54,6 +54,7 @@ import type { Page } from "playwright";
 import { chromium } from "playwright";
 import { RUNTIME_URL } from "../host/src/config.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
+import { runApprovalChecks } from "./approvals-ui.ts";
 import { runBrowserChecks } from "./browser-use.ts";
 import {
   AVATAR_MARK,
@@ -732,6 +733,15 @@ try {
     openUrl,
     out: OUT,
     role: ROLE,
+    step,
+    web: WEB,
+  });
+
+  await runApprovalChecks({
+    adminKey,
+    browser,
+    openUrl,
+    out: OUT,
     step,
     web: WEB,
   });

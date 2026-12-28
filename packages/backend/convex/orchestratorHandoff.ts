@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { internalAction, internalQuery, query } from "./_generated/server";
+import { describeApproval } from "./approvalPlain";
 import { clipSnapshot } from "./auditLog";
 import { errorMessage } from "./handoffTools/actor";
 import { callHandoffTool } from "./handoffTools/call";
@@ -20,7 +21,6 @@ import type {
 import { HANDOFF_AREAS } from "./handoffTools/types";
 import type { HandoffGrant } from "./mcpGrants";
 import { handoffToolAllowed } from "./mcpGrants";
-import { CAPABILITIES } from "./permissions";
 import { teamReader } from "./teamAccess";
 import { clipLine } from "./threadModel";
 import { planModeRefusal } from "./threadPermissions";
@@ -254,12 +254,6 @@ const grantRefusal = (scope: HandoffCallScope, tool: AnyHandoffTool) =>
     ? `Your Handoff grant is read-only, so you can't call ${tool.name}. Tell the team what to change instead.`
     : `Your Handoff grant doesn't include ${tool.name}. Tell the team what to change instead.`;
 
-/** "Applies as soon as someone who can manage agents ... says yes." */
-const approvalDetail = (tool: AnyHandoffTool) => {
-  const label = CAPABILITIES.find(({ id }) => id === tool.capability)?.label;
-  return `Applies right after a yes from someone who can ${label ? label.toLowerCase() : "change it"}.`;
-};
-
 /** The tool's parsed input as plain JSON (storable), or a refusal. */
 const parseInput = (tool: AnyHandoffTool, rawInput: unknown): unknown => {
   try {
@@ -268,6 +262,9 @@ const parseInput = (tool: AnyHandoffTool, rawInput: unknown): unknown => {
     return refuse(errorMessage(error));
   }
 };
+
+/** Tools that add roles: a team card after, one folded approval before. */
+const ROLE_TOOLS_TO_FOLD = new Set(["roles_create", "roles_create_many"]);
 
 interface ChangeGate {
   approvalId: string | null;
@@ -301,6 +298,13 @@ const applyNow = async (
     await ctx.runMutation(internal.threadOps.consumeApproval, {
       activityId: grantedBy.approvalId as Id<"threadActivities">,
     });
+  } else if (ROLE_TOOLS_TO_FOLD.has(tool.name)) {
+    await ctx.runMutation(internal.threadOps.postTeamCreated, {
+      threadId: scope.threadId,
+      authorKey: scope.agentKey,
+      tool: tool.name,
+      input,
+    });
   }
   scope.turn.actions.push(`${clipLine(preview.summary, 160)}.`);
   return {
@@ -325,31 +329,153 @@ const fileApproval = async (
     );
   }
   const { target } = preview;
+  const purpose = {
+    kind: "workspace_change" as const,
+    tool: tool.name,
+    summary: clipLine(preview.summary, QUESTION_MAX),
+    inputHash,
+    input,
+    ...(preview.revision === undefined ? {} : { revision: preview.revision }),
+    capability: tool.capability,
+  };
+  const change = {
+    target: { kind: target.kind, ref: target.ref, label: target.label },
+    before: clipSnapshot(preview.before) ?? {},
+    after: clipSnapshot(preview.after) ?? {},
+  };
+  // People read the plain question (inbox rows, Home, notifications); the
+  // technical summary stays in `purpose.summary` for the agent and the log.
+  const plain = describeApproval({ question: "", detail: "", purpose, change });
   await ctx.runMutation(internal.threadOps.requestApproval, {
     threadId: scope.threadId,
-    question: clipLine(`${preview.summary}?`, QUESTION_MAX),
-    detail: approvalDetail(tool),
+    question: clipLine(plain.headline, QUESTION_MAX),
+    detail: plain.sentence ?? "",
     authorKey: scope.agentKey,
-    purpose: {
-      kind: "workspace_change",
-      tool: tool.name,
-      summary: clipLine(preview.summary, QUESTION_MAX),
-      inputHash,
-      input,
-      ...(preview.revision === undefined ? {} : { revision: preview.revision }),
-      capability: tool.capability,
-    },
-    change: {
-      target: { kind: target.kind, ref: target.ref, label: target.label },
-      before: clipSnapshot(preview.before) ?? {},
-      after: clipSnapshot(preview.after) ?? {},
-    },
+    purpose,
+    change,
   });
   scope.turn.approvalRequested = true;
   return {
     approvalRequested: true,
     summary: preview.summary,
     next: "Approval requested; call wait. It is applied automatically when someone approves, and you'll be woken with the outcome. Don't call it again or say it's done.",
+  };
+};
+
+type RoleInput = Record<string, unknown> & { name?: unknown };
+
+/** The roles a roles_create / roles_create_many input adds (no team field). */
+const rolesOfInput = (tool: string, input: unknown): RoleInput[] => {
+  const record = (input ?? {}) as Record<string, unknown>;
+  if (tool === "roles_create") {
+    const { orchestrator: _team, ...role } = record;
+    return [role];
+  }
+  return Array.isArray(record.roles) ? (record.roles as RoleInput[]) : [];
+};
+
+/** The team a previewed role write lands on (its display name). */
+const previewTeam = (tool: string, preview: ChangePreview): string | null => {
+  const team =
+    tool === "roles_create_many"
+      ? preview.target.label
+      : (preview.after as Record<string, unknown> | undefined)?.team;
+  return typeof team === "string" ? team : null;
+};
+
+/**
+ * A role for a team the asker already has a pending role proposal for joins
+ * that proposal: one approval card for the whole team ("Create your
+ * Marketing team (3 agents)?") instead of one per role. Null when there is
+ * nothing to fold into.
+ */
+const foldIntoRoleProposal = async (
+  ctx: ActionCtx,
+  scope: HandoffCallScope,
+  tool: AnyHandoffTool,
+  input: unknown,
+  preview: ChangePreview
+): Promise<Record<string, unknown> | null> => {
+  if (!ROLE_TOOLS_TO_FOLD.has(tool.name)) {
+    return null;
+  }
+  const pending = await ctx.runQuery(internal.threadOps.pendingRoleProposal, {
+    threadId: scope.threadId,
+    authorKey: scope.agentKey,
+  });
+  const team = previewTeam(tool.name, preview);
+  if (!pending || team === null || pending.teamName !== team) {
+    return null;
+  }
+  const added = rolesOfInput(tool.name, input);
+  const names = new Set(added.map((role) => String(role.name).toLowerCase()));
+  const kept = rolesOfInput(pending.tool, pending.input).filter(
+    (role) => !names.has(String(role.name).toLowerCase())
+  );
+  const orchestrator =
+    (input as Record<string, unknown>).orchestrator ??
+    (pending.input as Record<string, unknown> | null)?.orchestrator;
+  const merged = {
+    ...(orchestrator === undefined ? {} : { orchestrator }),
+    roles: [...kept, ...added],
+  };
+  const many = toolByName("roles_create_many");
+  if (
+    !many ||
+    merged.roles.length < 2 ||
+    !handoffToolAllowed(scope.handoff.grant, many)
+  ) {
+    return null;
+  }
+  const mergedInput = parseInput(many, merged);
+  const previewed = await callHandoffTool(
+    ctx,
+    actorFor(scope),
+    many.name,
+    mergedInput,
+    { mode: "preview" }
+  );
+  if (!(previewed.ok && "preview" in previewed)) {
+    return previewed.ok ? null : refuse(previewed.error);
+  }
+  const next = previewed.preview;
+  const purpose = {
+    kind: "workspace_change" as const,
+    tool: many.name,
+    summary: clipLine(next.summary, QUESTION_MAX),
+    inputHash: await inputHashOf(many.name, mergedInput),
+    input: mergedInput,
+    capability: many.capability,
+  };
+  const change = {
+    target: {
+      kind: next.target.kind,
+      ref: next.target.ref,
+      label: next.target.label,
+    },
+    before: clipSnapshot(next.before) ?? {},
+    after: clipSnapshot(next.after) ?? {},
+  };
+  const plain = describeApproval({ question: "", detail: "", purpose, change });
+  const replaced = await ctx.runMutation(
+    internal.threadOps.replacePendingApproval,
+    {
+      activityId: pending.activityId,
+      question: clipLine(plain.headline, QUESTION_MAX),
+      detail: plain.sentence ?? "",
+      purpose,
+      change,
+    }
+  );
+  if (!replaced) {
+    return null;
+  }
+  scope.turn.approvalRequested = true;
+  return {
+    approvalRequested: true,
+    merged: true,
+    summary: next.summary,
+    next: `Added to the pending approval for ${team}'s team (${merged.roles.length} roles, one card). Add any other role for that team the same way, then call wait. It is applied automatically when someone approves.`,
   };
 };
 
@@ -421,6 +547,10 @@ export const runHandoffWrite = async (
     return refuse(
       "This exact change is already waiting for approval. Call wait until someone answers."
     );
+  }
+  const folded = await foldIntoRoleProposal(ctx, scope, tool, input, preview);
+  if (folded) {
+    return folded;
   }
   return await fileApproval(ctx, scope, tool, input, preview, inputHash);
 };

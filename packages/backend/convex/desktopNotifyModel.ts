@@ -69,9 +69,17 @@ const NEEDS_YOU_TITLES: Partial<Record<InboxKind, string>> = {
   connection: "needs a connection",
 };
 
-/** "HND-12 needs your approval" (the inbox row's title is the body). */
-export const needsYouTitle = (kind: InboxKind, key: string): string =>
-  `${key} ${NEEDS_YOU_TITLES[kind] ?? "needs you"}`;
+/**
+ * "Approval needed · Spring launch" (the task's title, never its key), or
+ * "HND-12 needs your input". The inbox row's title is the body.
+ */
+export const needsYouTitle = (
+  kind: InboxKind,
+  thread: { key: string; title: string }
+): string =>
+  kind === "approval" && thread.title.trim()
+    ? notifyLine(`Approval needed · ${thread.title}`, NOTIFY_TITLE_MAX)
+    : `${thread.key} ${NEEDS_YOU_TITLES[kind] ?? "needs you"}`;
 
 /** The in-app page a click opens: the chat, else the thread. */
 export const notificationPath = (

@@ -22,6 +22,8 @@ export type NeedsYouKind =
 export interface NeedsYouItem {
   /** Pending approval: the approval's timeline row (Approve / Deny act on it). */
   approvalId?: string;
+  /** Pending approval: its yes button, phrased for what it does ("Yes, add it"). */
+  approveLabel?: string;
   /** A workspace-change approval: the capability approving it needs. */
   capability?: string;
   /** An ask's quick replies (one click answers it). */
@@ -54,7 +56,8 @@ export const toNeedsYou = (
   kind: item.kind,
   from: actorParticipant(item.actor),
   fromName: item.actor.name,
-  text: item.title,
+  // An approval reads as its plain question (approvalPlain.ts).
+  text: item.headline ?? item.title,
   threadKey: item.threadKey,
   threadTitle: item.threadTitle,
   threadDocId: item.threadId,
@@ -66,6 +69,7 @@ export const toNeedsYou = (
     ? { approvalId: item.activityId }
     : {}),
   ...(item.capability ? { capability: item.capability } : {}),
+  ...(item.approveLabel ? { approveLabel: item.approveLabel } : {}),
   ...(item.choices ? { choices: item.choices } : {}),
   time: formatAgoAt(item.createdAt, now),
   unread: item.unread,

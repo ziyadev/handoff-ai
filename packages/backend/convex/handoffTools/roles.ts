@@ -224,7 +224,7 @@ export const rolesCreate = writeTool({
   area: "roles",
   title: "Create an agent role",
   description:
-    "Add a worker role to a team: name, purpose, harness and a model that harness can run, permission, ask-first list.",
+    "Add a worker role to a team: name, purpose, harness and a model that harness can run, permission, ask-first list. Adding two or more to one team? Use roles_create_many: one approval for all of them.",
   capability: "agent:manage",
   backs: ["agentRoles:create"],
   input: createInput,
@@ -240,12 +240,106 @@ export const rolesCreate = writeTool({
       target: { kind: "role", ref: input.name, label: input.name },
       summary: `Create role ${input.name} on ${team.name}'s team (${runLabel(fields.harnessId, fields.modelId)})`,
       before: {},
-      after: { team: team.slug, ...roleSnapshot(fields) },
+      after: { team: team.name, ...roleSnapshot(fields) },
     };
   },
   apply: async (ctx, scope, input) => {
     const { fields } = await createFields(ctx, scope, input);
     return await createRole(ctx, teamActor(scope), fields);
+  },
+});
+
+/** Most agents one team proposal adds (one approval card). */
+const MAX_ROLES_AT_ONCE = 12;
+
+const createManyInput = z.object({
+  orchestrator: orchestratorRef
+    .optional()
+    .describe("Team the roles join (default: the lead)."),
+  roles: z
+    .array(createInput.omit({ orchestrator: true }))
+    .min(2)
+    .max(MAX_ROLES_AT_ONCE)
+    .describe("Each new role, as roles_create takes it."),
+});
+
+const createManyFields = async (
+  ctx: QueryCtx,
+  scope: ToolScope,
+  input: z.output<typeof createManyInput>
+) => {
+  const team = await resolveOrchestrator(
+    ctx,
+    scope.organizationId,
+    input.orchestrator ?? "lead"
+  );
+  const roles = input.roles.map((role) => ({
+    orchestratorId: team._id,
+    name: role.name,
+    purpose: role.purpose,
+    instructions: role.instructions ?? "",
+    harnessId: role.harness,
+    modelId: role.model,
+    integrationIds: role.integrations ?? [],
+    permission: role.permission ?? ("edit-code" as const),
+    askFirst: role.askFirst ?? [...DEFAULT_ASK_FIRST],
+  }));
+  return { team, roles };
+};
+
+export const rolesCreateMany = writeTool({
+  name: "roles_create_many",
+  area: "roles",
+  title: "Create several agent roles for one team",
+  description:
+    "Add two or more worker roles to one team with ONE approval (people see one card: the team and its agents). Use it instead of calling roles_create once per role.",
+  capability: "agent:manage",
+  backs: ["agentRoles:create"],
+  input: createManyInput,
+  preview: async (ctx, scope, input) => {
+    const { team, roles } = await createManyFields(ctx, scope, input);
+    const bad = roles.find(
+      (role) => !isHarnessModel(role.harnessId, role.modelId)
+    );
+    if (bad) {
+      throw handoffError(
+        "invalid",
+        `${bad.harnessId} can't run "${bad.modelId}" (role ${bad.name}). Pick one of its models.`
+      );
+    }
+    const names = roles.map((role) => role.name);
+    if (new Set(names.map((name) => name.toLowerCase())).size < names.length) {
+      throw handoffError("invalid", "Two of the roles have the same name.");
+    }
+    const existing = (await activeRoles(ctx, scope.organizationId)).filter(
+      (role) => role.orchestratorId === team._id
+    );
+    return {
+      target: { kind: "team_roles", ref: team.slug, label: team.name },
+      summary: `Create ${roles.length} roles on ${team.name}'s team: ${names.join(", ")}`,
+      before: {},
+      after: {
+        team: team.name,
+        newTeam: existing.length === 0,
+        roles: roles.map((role) => ({
+          name: role.name,
+          purpose: role.purpose,
+          harness: role.harnessId,
+          model: role.modelId,
+          permission: role.permission,
+        })),
+      },
+    };
+  },
+  apply: async (ctx, scope, input) => {
+    const { team, roles } = await createManyFields(ctx, scope, input);
+    const created: { name: string; slug: string }[] = [];
+    for (const fields of roles) {
+      // biome-ignore lint/performance/noAwaitInLoops: one role after another (slugs stay unique).
+      const made = await createRole(ctx, teamActor(scope), fields);
+      created.push({ name: fields.name, slug: made.slug });
+    }
+    return { team: team.slug, created };
   },
 });
 
@@ -314,12 +408,28 @@ const SNAPSHOT_KEYS: Record<string, string> = {
   orchestratorId: "team",
 };
 
-const diffRole = (role: Doc<"agentRoles">, patch: AgentRolePatch) => {
+/** The before/after of a role patch, a team shown by its name (not its id). */
+const diffRole = async (
+  ctx: QueryCtx,
+  role: Doc<"agentRoles">,
+  patch: AgentRolePatch
+) => {
   const before: Record<string, unknown> = {};
   const after: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(patch)) {
+  const teamName = async (id: unknown) => {
+    const teamId =
+      typeof id === "string" ? ctx.db.normalizeId("orchestrators", id) : null;
+    return teamId
+      ? ((await ctx.db.get("orchestrators", teamId))?.name ?? id)
+      : id;
+  };
+  for (const [key, raw] of Object.entries(patch)) {
     const label = SNAPSHOT_KEYS[key] ?? key;
-    const old = (role as Record<string, unknown>)[key];
+    const isTeam = key === "orchestratorId";
+    // biome-ignore lint/performance/noAwaitInLoops: at most one team per patch.
+    const value = isTeam ? await teamName(raw) : raw;
+    const stored = (role as Record<string, unknown>)[key];
+    const old = isTeam ? await teamName(stored) : stored;
     const clip = (item: unknown) =>
       typeof item === "string" ? item.slice(0, INSTRUCTIONS_PREVIEW) : item;
     before[label] = clip(old);
@@ -341,7 +451,7 @@ export const rolesUpdate = writeTool({
   preview: async (ctx, scope, input) => {
     const role = await resolveRole(ctx, scope.organizationId, input.role);
     const patch = await rolePatchFor(ctx, scope, role, input);
-    const { before, after } = diffRole(role, patch);
+    const { before, after } = await diffRole(ctx, role, patch);
     const fields = Object.keys(after);
     return {
       target: { kind: "role", ref: role.slug, label: role.name },
@@ -503,6 +613,7 @@ export const ROLE_TOOLS = [
   rolesList,
   rolesGet,
   rolesCreate,
+  rolesCreateMany,
   rolesUpdate,
   rolesArchive,
   rolesSetThreadOverride,

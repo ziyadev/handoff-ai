@@ -527,6 +527,12 @@ export const toActivity = (
         purpose: row.purpose ? approvalPurposeText(row.purpose) : undefined,
         canAlways: row.canAlways,
         used: row.consumedAt !== undefined,
+        source: {
+          question: row.question,
+          detail: row.detail,
+          purpose: row.purpose,
+          change: row.change,
+        },
         change:
           row.change && row.purpose?.kind === "workspace_change"
             ? {
@@ -560,6 +566,7 @@ export const toActivity = (
         actorId: optionalId(map, row.actorId),
         kind: row.kind,
         plan: row.plan,
+        team: row.team,
         text: row.text,
       };
     case "handoff":

@@ -374,6 +374,73 @@ describe("workspace_change approvals", () => {
     expect(wake?.text).toContain("approved and it was applied");
   });
 
+  test("roles for one team fold into one approval; a yes posts the team card", async () => {
+    const threadId = await insertThread();
+    const role = (name: string) => ({
+      name,
+      purpose: `${name} for the launch`,
+      harness: "claude-code",
+      model: "claude-sonnet-5-5",
+    });
+    const scope = scopeFor(threadId);
+    const first = await tool(scope, "handoff_call", {
+      tool: "roles_create",
+      input: role("Poster Designer"),
+    });
+    expect(first).toMatchObject({ ok: true, approvalRequested: true });
+    // Same turn, same team: joins the pending card instead of a refusal.
+    const second = await tool(scope, "handoff_call", {
+      tool: "roles_create",
+      input: role("Copywriter"),
+    });
+    expect(second).toMatchObject({ ok: true, merged: true });
+    const third = await tool(scopeFor(threadId), "handoff_call", {
+      tool: "roles_create",
+      input: role("Scheduler"),
+    });
+    expect(third).toMatchObject({ ok: true, merged: true });
+    const pending = approvals();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({
+      state: "pending",
+      purpose: { tool: "roles_create_many" },
+    });
+    expect(String(pending[0]?.question)).toContain("3 agents");
+
+    await approveAndApply(pending[0]?._id as string, ADMIN);
+    for (const slug of ["poster-designer", "copywriter", "scheduler"]) {
+      expect(roleBySlug(slug)).toBeDefined();
+    }
+    const card = events().find((event) => event.kind === "team-created");
+    expect(
+      card?.team?.agents.map((agent: { slug: string }) => agent.slug)
+    ).toEqual(["poster-designer", "copywriter", "scheduler"]);
+    expect(card?.text).toContain("approved by Ada");
+  });
+
+  test("an autonomous team's new role still gets its card", async () => {
+    const threadId = await insertThread();
+    const result = await tool(
+      scopeFor(threadId, { autonomous: true }),
+      "handoff_call",
+      {
+        tool: "roles_create",
+        input: {
+          name: "Bookkeeper",
+          purpose: "Keeps the books",
+          harness: "claude-code",
+          model: "claude-sonnet-5-5",
+        },
+      }
+    );
+    expect(result).toMatchObject({ ok: true, applied: true });
+    const card = events().find((event) => event.kind === "team-created");
+    expect(card?.team?.agents).toEqual([
+      { name: "Bookkeeper", slug: "bookkeeper", purpose: "Keeps the books" },
+    ]);
+    expect(card?.text).not.toContain("approved by");
+  });
+
   test("an approver without the capability is refused; the change stays pending", async () => {
     await insertRepo();
     const threadId = await insertThread();
