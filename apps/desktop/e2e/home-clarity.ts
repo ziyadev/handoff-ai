@@ -55,7 +55,8 @@ const WINDOW = { width: 1280, height: 860 };
 const HOST_TIMEOUT_MS = 240_000;
 const APPROVALS_MAX = 8;
 const APPROVE_PAUSE_MS = 4000;
-const APPROVE = /^Approve/u;
+/** An approval's yes, in plain words ("Yes, create the team", "Yes, add it"). */
+const APPROVE = /^Yes, /u;
 /** The chat's first answer to "make me a team": short, no plan. */
 const FIRST_REPLY_MAX = 200;
 const CLAUDE_CODE = /^Claude Code/u;
@@ -184,6 +185,7 @@ const homeChecks = async (page: Page) => {
 /** Approves the marketing lead's workspace changes, one by one, in the Inbox. */
 const approveTeam = async (page: Page) => {
   const chatUrl = page.url();
+  let approved = 0;
   for (let round = 0; round < APPROVALS_MAX; round += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: one approval after the other.
     await page.goto(`${WEB}/inbox`);
@@ -194,6 +196,7 @@ const approveTeam = async (page: Page) => {
       .catch(() => false);
     if (shown) {
       await approve.click();
+      approved += 1;
       await page.waitForTimeout(APPROVE_PAUSE_MS);
     }
     await page.goto(chatUrl);
@@ -203,9 +206,10 @@ const approveTeam = async (page: Page) => {
       .then(() => true)
       .catch(() => false);
     if (ready) {
-      return;
+      break;
     }
   }
+  expect(approved > 0, `the owner OK'd the team in the Inbox (${approved})`);
 };
 
 const teamChecks = async (page: Page) => {

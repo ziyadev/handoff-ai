@@ -88,6 +88,17 @@ jobs:
           mkdir -p "$E2E_OUT"
           bun apps/desktop/e2e/run.ts
 
+      # The Home chat reads at a glance (home-clarity.ts): its own host and
+      # scripted model, about a minute. Linux only.
+      - name: Run the Home clarity test
+        if: matrix.os == 'ubuntu-latest' && matrix.cli == 'path'
+        shell: bash
+        env:
+          E2E_OUT: ${{ runner.temp }}/handoff-e2e-clarity
+        run: |
+          mkdir -p "$E2E_OUT"
+          bun apps/desktop/e2e/home-clarity.ts
+
       - name: Upload screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -97,6 +108,8 @@ jobs:
             ${{ runner.temp }}/handoff-e2e/*.png
             ${{ runner.temp }}/handoff-e2e/*.log
             ${{ runner.temp }}/handoff-e2e/data/logs/**
+            ${{ runner.temp }}/handoff-e2e-clarity/*.png
+            ${{ runner.temp }}/handoff-e2e-clarity/data/logs/**
           if-no-files-found: ignore
 
   # The real Tauri window (not Chromium): the loading page hands over to the
