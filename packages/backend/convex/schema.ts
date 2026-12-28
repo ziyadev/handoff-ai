@@ -561,6 +561,8 @@ export default defineSchema({
     email: v.optional(v.string()),
     /** The kind of work picked during onboarding (teamTemplateModel.ts). */
     work: v.optional(teamTemplateIdValidator),
+    /** More kinds of work picked (each made a team of its own). */
+    moreWork: v.optional(v.array(teamTemplateIdValidator)),
     /** The favourite coding agent picked during onboarding. */
     harnessId: v.optional(
       v.union(

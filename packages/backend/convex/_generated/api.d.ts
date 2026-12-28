@@ -212,6 +212,8 @@ import type * as taskThreads from "../taskThreads.js";
 import type * as teamAccess from "../teamAccess.js";
 import type * as teamActivity from "../teamActivity.js";
 import type * as teamCleanup from "../teamCleanup.js";
+import type * as teamDraft from "../teamDraft.js";
+import type * as teamDraftModel from "../teamDraftModel.js";
 import type * as teamModel from "../teamModel.js";
 import type * as teamSeed from "../teamSeed.js";
 import type * as teamTemplateModel from "../teamTemplateModel.js";
@@ -461,6 +463,8 @@ declare const fullApi: ApiFromModules<{
   teamAccess: typeof teamAccess;
   teamActivity: typeof teamActivity;
   teamCleanup: typeof teamCleanup;
+  teamDraft: typeof teamDraft;
+  teamDraftModel: typeof teamDraftModel;
   teamModel: typeof teamModel;
   teamSeed: typeof teamSeed;
   teamTemplateModel: typeof teamTemplateModel;

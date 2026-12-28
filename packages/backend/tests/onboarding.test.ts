@@ -313,3 +313,28 @@ test("a member who can't manage agents keeps the team as it is", async () => {
       .sort()
   ).toEqual(["fixer", "investigator", "reviewer"]);
 });
+
+test("more kinds of work each become a team of their own", async () => {
+  const { ensureTeam } = await import("../convex/teamSeed");
+  await ensureTeam({ db } as never, ORG, OWNER);
+  await run(onboarding.complete, {
+    name: "Dana",
+    work: "support",
+    moreWork: ["marketing", "support", "marketing"],
+  });
+  const teams = rows("orchestrators");
+  expect(teams.map((team) => team.name)).toEqual([
+    "Handoff",
+    "Marketing content",
+  ]);
+  const marketing = teams[1];
+  const onMarketing = rows("agentRoles")
+    .filter((role) => role.orchestratorId === marketing?._id)
+    .map((role) => role.slug)
+    .sort();
+  expect(onMarketing).toEqual(["content-researcher", "copywriter", "editor"]);
+  expect(await run(onboarding.saved)).toMatchObject({
+    work: "support",
+    moreWork: ["marketing"],
+  });
+});

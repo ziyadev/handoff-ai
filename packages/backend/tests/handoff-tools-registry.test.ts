@@ -53,6 +53,7 @@ const ADMIN_MODULES = [
   "orchestratorMemory",
   "skills",
   "teamTemplates",
+  "teamDraft",
 ] as const;
 
 /** Modules with public writes that aren't workspace administration. */

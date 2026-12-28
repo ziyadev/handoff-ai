@@ -9,7 +9,7 @@ import { GATEWAY_DEFAULT_MODEL, isGatewayMode } from "./llmGateway";
 import { hasCapability, WORKSPACE_NAME_MAX } from "./permissions";
 import { activeRoles, findLead } from "./teamModel";
 import { teamTemplateIdValidator } from "./teamTemplateModel";
-import { applyTeamTemplate } from "./teamTemplates";
+import { applyTeamTemplate, createTemplateTeam } from "./teamTemplates";
 import { followedWorkspaceName } from "./workspaceNames";
 import { resolveActive } from "./workspaces";
 
@@ -93,6 +93,7 @@ export const saved = query({
       email: v.optional(v.string()),
       harnessId: v.optional(onboardingHarnessValidator),
       work: v.optional(teamTemplateIdValidator),
+      moreWork: v.optional(v.array(teamTemplateIdValidator)),
     })
   ),
   handler: async (ctx) => {
@@ -111,6 +112,7 @@ export const saved = query({
       ...(row.email ? { email: row.email } : {}),
       ...(row.harnessId ? { harnessId: row.harnessId } : {}),
       ...(row.work ? { work: row.work } : {}),
+      ...(row.moreWork?.length ? { moreWork: row.moreWork } : {}),
     };
   },
 });
@@ -225,6 +227,8 @@ export const complete = mutation({
     email: v.optional(v.string()),
     harness: v.optional(onboardingHarnessValidator),
     work: v.optional(teamTemplateIdValidator),
+    /** More kinds of work picked: each becomes a team of its own. */
+    moreWork: v.optional(v.array(teamTemplateIdValidator)),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -249,12 +253,17 @@ export const complete = mutation({
     await followWorkspaceName(ctx, current, account?.name ?? "", name);
     const canManageAgents = hasCapability(current.permissions, "agent:manage");
     // The starter team first, so the favourite agent covers its roles too.
+    const actor = { organizationId: current.access.organization.id, userId };
+    const moreWork = [...new Set(args.moreWork ?? [])].filter(
+      (id) => id !== args.work
+    );
     if (args.work && canManageAgents) {
-      await applyTeamTemplate(
-        ctx,
-        { organizationId: current.access.organization.id, userId },
-        args.work
-      );
+      await applyTeamTemplate(ctx, actor, args.work);
+      // Sequential: each team takes the next free slugs and position.
+      for (const id of moreWork) {
+        // biome-ignore lint/performance/noAwaitInLoops: slugs and positions depend on the team before
+        await createTemplateTeam(ctx, actor, id);
+      }
     }
     if (args.harness && canManageAgents) {
       await useHarnessByDefault(
@@ -269,6 +278,7 @@ export const complete = mutation({
       email,
       harnessId: args.harness,
       work: args.work,
+      moreWork: args.work && moreWork.length > 0 ? moreWork : undefined,
     };
     const row = await findRow(ctx, userId);
     if (row) {

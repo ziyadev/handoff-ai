@@ -1,7 +1,7 @@
 import type { Infer } from "convex/values";
 import { v } from "convex/values";
-import type { ContainerSize } from "./containerSizes";
 import { DEFAULT_ASK_FIRST } from "./askFirst";
+import type { ContainerSize } from "./containerSizes";
 import type { RolePermission } from "./teamModel";
 
 // Starter teams for different kinds of work (onboarding's "What kind of
