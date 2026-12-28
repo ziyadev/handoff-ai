@@ -88,17 +88,6 @@ jobs:
           mkdir -p "$E2E_OUT"
           bun apps/desktop/e2e/run.ts
 
-      # The Home chat reads at a glance (home-clarity.ts): its own host and
-      # scripted model, about a minute. Linux only.
-      - name: Run the Home clarity test
-        if: matrix.os == 'ubuntu-latest' && matrix.cli == 'path'
-        shell: bash
-        env:
-          E2E_OUT: ${{ runner.temp }}/handoff-e2e-clarity
-        run: |
-          mkdir -p "$E2E_OUT"
-          bun apps/desktop/e2e/home-clarity.ts
-
       - name: Upload screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -108,8 +97,76 @@ jobs:
             ${{ runner.temp }}/handoff-e2e/*.png
             ${{ runner.temp }}/handoff-e2e/*.log
             ${{ runner.temp }}/handoff-e2e/data/logs/**
-            ${{ runner.temp }}/handoff-e2e-clarity/*.png
-            ${{ runner.temp }}/handoff-e2e-clarity/data/logs/**
+          if-no-files-found: ignore
+
+  # The other end-to-end scripts in apps/desktop/e2e, each with its own
+  # host and scripted model, one Linux runner per script so they run side by
+  # side (a script alone takes 1-15 minutes). Every e2e script runs on some
+  # workflow: these, run.ts above, window-smoke.ts and the nightly stress.ts.
+  scripts:
+    name: Linux ${{ matrix.script }}
+    if: github.event_name != 'schedule' && inputs.suite != 'stress'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        script:
+          - home-clarity
+          - artifacts
+          - todo-progress
+          - when-routines
+          - newcomers
+          - personas
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: bun install --frozen-lockfile
+
+      - name: Cache downloaded binaries (convex-local-backend, bun)
+        uses: actions/cache@v4
+        with:
+          path: apps/desktop/.cache/*.zip
+          key: desktop-downloads-x86_64-unknown-linux-gnu-${{ hashFiles('apps/desktop/scripts/build-resources.ts') }}
+
+      - name: Build resources
+        working-directory: apps/desktop
+        run: bun run build:resources --target x86_64-unknown-linux-gnu
+
+      - name: Install Playwright
+        working-directory: apps/desktop
+        run: |
+          bun add --no-save playwright@1
+          bunx playwright install --with-deps chromium
+
+      - name: Run ${{ matrix.script }}.ts
+        env:
+          E2E_OUT: ${{ runner.temp }}/handoff-${{ matrix.script }}
+          E2E_SHOTS: ${{ runner.temp }}/handoff-${{ matrix.script }}/shots
+        run: |
+          git config --global user.name "Handoff E2E"
+          git config --global user.email e2e@example.com
+          mkdir -p "$E2E_OUT"
+          bun apps/desktop/e2e/${{ matrix.script }}.ts
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-e2e-${{ matrix.script }}
+          path: |
+            ${{ runner.temp }}/handoff-${{ matrix.script }}/**/*.png
+            ${{ runner.temp }}/handoff-${{ matrix.script }}/*.json
+            ${{ runner.temp }}/handoff-${{ matrix.script }}/*.log
+            ${{ runner.temp }}/handoff-${{ matrix.script }}/data/logs/**
           if-no-files-found: ignore
 
   # The real Tauri window (not Chromium): the loading page hands over to the
