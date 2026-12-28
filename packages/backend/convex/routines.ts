@@ -264,6 +264,38 @@ export const get = query({
   },
 });
 
+/**
+ * The routines an agent set up in this thread (create_routine), oldest
+ * first: the chat shows each as one plain "Turn it on?" card.
+ */
+export const proposedIn = query({
+  args: { threadId: v.id("threads") },
+  returns: v.array(routineRowValidator),
+  handler: async (ctx, { threadId }) => {
+    const viewer = await routineViewer(ctx);
+    if (!viewer) {
+      return [];
+    }
+    // A workspace holds at most MAX_ROUTINES: one bounded read.
+    const routines = await ctx.db
+      .query("routines")
+      .withIndex("by_organizationId_and_createdAt", (q) =>
+        q.eq("organizationId", viewer.organizationId)
+      )
+      .take(MAX_ROUTINES);
+    const proposed = routines.filter(
+      (routine) => routine.proposedInThreadId === threadId
+    );
+    if (proposed.length === 0) {
+      return [];
+    }
+    const names = await ownerNamesOf(ctx, viewer.organizationId);
+    return await Promise.all(
+      proposed.map((routine) => routineRow(ctx, viewer, routine, names))
+    );
+  },
+});
+
 /** A routine's run history, newest first. */
 export const runs = query({
   args: {

@@ -113,8 +113,9 @@ const textOf = (
     case "awaiting_approval":
       return {
         title: `Turn on routine ${name}?`,
-        preview:
-          "An agent set it up for you. Open it to check what it does, then turn it on or remove it.",
+        preview: routine.when
+          ? `${routine.when} → ${routine.prompt}`
+          : "Handoff set it up for you. Nothing runs until you turn it on.",
       };
     default:
       return { title: `Routine ${name} paused`, preview: "" };

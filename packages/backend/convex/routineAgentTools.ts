@@ -24,6 +24,7 @@ import type { RoutineTrigger } from "./routineModel";
 import {
   MAX_ROUTINES,
   ROUTINE_NAME_MAX,
+  routineNameOf,
   routineTriggerValidator,
   WHEN_TEXT_MAX,
 } from "./routineModel";
@@ -39,14 +40,19 @@ const WHEN_DESCRIPTION =
   'When it should run, in the person\'s own words: e.g. "when a PDF lands in Downloads", "when I join the office Wi-Fi", "every weekday at 9am", "when a task fails". Handoff works out how to notice it.';
 
 export const createRoutineToolSchema = z.object({
-  name: z.string().min(1).max(ROUTINE_NAME_MAX).describe("Short plain name."),
   instruction: z
     .string()
     .min(1)
     .max(BRIEF_MAX)
     .describe(
-      "What each run does, written as a brief to yourself (each run also gets the event's details)."
+      "What should happen each time, in the person's words (each run also gets the event's details)."
     ),
+  name: z
+    .string()
+    .min(1)
+    .max(ROUTINE_NAME_MAX)
+    .optional()
+    .describe("Leave out: Handoff names it from the two sentences."),
   when: z.string().min(1).max(WHEN_TEXT_MAX).describe(WHEN_DESCRIPTION),
   timezone: z
     .string()
@@ -71,7 +77,7 @@ export const updateRoutineToolSchema = z.object({
 });
 
 export const CREATE_ROUTINE_TOOL_DESCRIPTION =
-  'Set up a routine for the person: work that runs by itself when something happens or on a schedule, said in plain words ("when I join the office Wi-Fi"). It\'s saved switched off: the person gets "Turn on routine …?" and nothing runs until they turn it on.';
+  'Set up a routine for the person: work that runs by itself when something happens or on a schedule, said in plain words ("when I join the office Wi-Fi"). It\'s saved switched off: the person gets one "Turn it on?" card and nothing runs until they say yes.';
 
 export const UPDATE_ROUTINE_TOOL_DESCRIPTION =
   "Change a routine you set up (its name, what it does, or what starts it). It's switched off again until the person turns it back on.";
@@ -304,6 +310,8 @@ const runCreate = async (
 ): Promise<Record<string, unknown>> => {
   options.turn.toolCalls.push("create_routine");
   options.report("Setting up a routine");
+  const name =
+    input.name?.trim() || routineNameOf(input.instruction, input.when);
   try {
     const planned = await planWhen(
       ctx,
@@ -316,7 +324,7 @@ const runCreate = async (
     }
     const saved = await ctx.runMutation(internal.routineAgentTools.propose, {
       threadId: options.threadId,
-      name: input.name,
+      name,
       prompt: input.instruction,
       schedule: planned.schedule,
       timezone: planned.timezone,
@@ -325,13 +333,15 @@ const runCreate = async (
       whenPreview: planned.preview,
     });
     options.turn.actions.push(
-      `Set up the routine ${input.name} (waiting for the person's OK).`
+      `Set up the routine ${name} (waiting for the person's OK).`
     );
+    // The chat shows the routine as one "Turn it on?" card (routines.proposedIn).
     return {
       ok: true,
       routine_id: saved.routineId,
+      name,
       how: planned.preview,
-      next: `Saved switched off. Tell the person in one line that "${input.name}" is ready, what it watches (${planned.preview}), and that they turn it on from their Inbox or Routines page.`,
+      next: "Saved off; the person turns it on from the card under your reply. Say so in one short line.",
     };
   } catch (error) {
     return { ok: false, error: toolErrorMessage(error) };

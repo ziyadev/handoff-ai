@@ -34,6 +34,49 @@ export const SCHEDULED_START_MIN_MS = 60 * 1000;
 /** ...and at most this far ahead. */
 export const SCHEDULED_START_MAX_MS = 365 * 24 * 60 * 60 * 1000;
 
+// ---- Names ---------------------------------------------------------------------
+
+/** A derived name stays this short (a list row, a card title). */
+export const ROUTINE_NAME_SOFT_MAX = 60;
+const TRAILING_STOPS = /[\s.!?…,;:]+$/u;
+const FIRST_LINE = /^[^\n]*/u;
+
+const cleanLine = (text: string): string =>
+  (FIRST_LINE.exec(text.trim())?.[0] ?? "").trim().replace(TRAILING_STOPS, "");
+
+const cutAtWord = (text: string, max: number): string => {
+  if (text.length <= max) {
+    return text;
+  }
+  const cut = text.slice(0, max);
+  const space = cut.lastIndexOf(" ");
+  return (space > max / 2 ? cut.slice(0, space) : cut).replace(
+    TRAILING_STOPS,
+    ""
+  );
+};
+
+/**
+ * A routine's name from the person's two sentences: what should happen and
+ * when ("Tell my team I'm in" + "when I join the office Wi-Fi" -> "Tell my
+ * team I'm in when I join the office Wi-Fi"). A "when" that already says
+ * what to do ("when a PDF lands here, file it") is the name on its own.
+ */
+export const routineNameOf = (what: string, when: string): string => {
+  const action = cleanLine(what);
+  const moment = cleanLine(when);
+  const contains =
+    action !== "" && moment.toLowerCase().includes(action.toLowerCase());
+  let base = `${action} ${moment.charAt(0).toLowerCase()}${moment.slice(1)}`;
+  if (action === "" || contains) {
+    base = moment;
+  } else if (moment === "" || base.length > ROUTINE_NAME_SOFT_MAX) {
+    base = action;
+  }
+  const name = cutAtWord(base.trim(), ROUTINE_NAME_SOFT_MAX);
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
+};
+
 // ---- Routines -------------------------------------------------------------------
 
 export const routineStatusValidator = v.union(
