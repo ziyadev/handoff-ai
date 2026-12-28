@@ -17,10 +17,13 @@ import type {
   RolePermission,
 } from "./teamModel";
 import { findLead, freeSlugs } from "./teamModel";
+import { LEAD_BASE } from "./teamTemplateModel";
 import type { PermissionMode } from "./threadModel";
 
 // The default team a new workspace starts with: one orchestrator, the lead
 // "Handoff", and three roles on Claude Agent (Investigator, Fixer, Reviewer).
+// Onboarding's "What kind of work?" swaps them for another job's starter
+// team while nobody has edited them (teamTemplates.ts).
 // No specialists and no routing rules: people add those when they need them.
 // A role whose harness isn't connected runs on one that is
 // (harnessFallback.ts). Seeded once per workspace: on creation
@@ -116,9 +119,9 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
     name: "Handoff",
     icon: "logo",
     isLead: true,
-    charter:
-      "Triages every request, opens the thread, plans the work and delegates it. Reviews what comes back and owns the final merge. Always the one who talks to people.",
-    scope: ["Triage", "Planning", "Final merge"],
+    // General: a template (teamTemplates.ts) adds its own focus.
+    charter: LEAD_BASE,
+    scope: ["Triage", "Planning", "Checking the work"],
     defaultPermissionMode: "acceptEdits",
     modelId: DEFAULT_ORCHESTRATOR_MODEL,
     escalateTo: "on-call",

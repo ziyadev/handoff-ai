@@ -26,6 +26,7 @@ import type { TurnContext } from "../convex/orchestratorPrompt";
 import {
   baseInstructions,
   buildInstructions,
+  codeWork,
   buildTurnContext,
   buildTurnState,
   CLIP_MARKER,
@@ -1072,7 +1073,7 @@ describe("thread memory tools", () => {
     );
     expect(withRead).toContain(PAST);
     expect(withRead).toContain("haven't read in this thread");
-    expect(withRead).toContain("Same crash as HND-12");
+    expect(withRead).toContain("Same question as HND-12");
     // The bullet sits right after the Plan bullet.
     expect(withRead.indexOf(PAST)).toBeGreaterThan(withRead.indexOf("- Plan:"));
     for (const context of [
@@ -1250,5 +1251,83 @@ describe("team and routing (docs/plans/team-launch.md 2.6)", () => {
       ok: false,
       error: "@sara was assigned by Ziyad.",
     });
+  });
+});
+
+describe("job-agnostic prompts (code rules only for git repositories)", () => {
+  const DEV_TEXT =
+    /pull request|\bPRs?\b|\bCI\b|merge_|open_pull_request|mark_pr_ready|update_branch|rebase/u;
+  const research = (): TurnContext =>
+    baseContext({
+      thread: {
+        ...baseContext().thread,
+        title: "Draft replies to refund emails",
+        sourceLabel: "Home chat",
+        repoFullName: undefined,
+      },
+      repositories: [],
+    });
+
+  test("a thread without a git repository gets no PR, CI or merge rules", () => {
+    const context = research();
+    expect(codeWork(context)).toBe(false);
+    const text = buildInstructions(context);
+    expect(text).not.toMatch(DEV_TEXT);
+    expect(text).toContain("- Scope: do only what the people asked.");
+    expect(text).toContain("read_worker_report");
+  });
+
+  test("a plain folder (no git) gets the plain-folder note, not the code rules", () => {
+    const context = baseContext({
+      thread: { ...baseContext().thread, repoFullName: "local/invoices" },
+      repositories: [
+        {
+          fullName: "local/invoices",
+          defaultBranch: "main",
+          snapshotReady: true,
+          allowedRoles: [],
+          local: true,
+          direct: true,
+          localPath: "/Users/dana/Invoices",
+        },
+      ],
+    });
+    expect(codeWork(context)).toBe(false);
+    const text = buildInstructions(context);
+    expect(text).not.toMatch(DEV_TEXT);
+    expect(text).toContain("their changes are live at once");
+  });
+
+  test("a git repository thread still gets the PR, CI and merge rules", () => {
+    const context = baseContext();
+    expect(codeWork(context)).toBe(true);
+    const text = buildInstructions(context);
+    for (const phrase of [
+      "open_pull_request",
+      "mark_pr_ready",
+      "read_ci_failures",
+      "never merge while changes are requested",
+      "update_branch",
+    ]) {
+      expect(text).toContain(phrase);
+    }
+  });
+
+  test("with no repository picked, a workspace with a git repository keeps the code rules", () => {
+    const context = baseContext({
+      thread: { ...baseContext().thread, repoFullName: undefined },
+    });
+    expect(codeWork(context)).toBe(true);
+    expect(buildInstructions(context)).toContain("open_pull_request");
+  });
+
+  test("a specialist gets its own code rules only for git work", () => {
+    const specialist = { leadKey: "handoff" };
+    expect(
+      buildInstructions({ ...research(), specialist })
+    ).not.toMatch(DEV_TEXT);
+    expect(buildInstructions({ ...baseContext(), specialist })).toContain(
+      "never tell a worker to rebase"
+    );
   });
 });

@@ -352,10 +352,13 @@ describe("delegating without a repository", () => {
       threadKey: "HND-4",
       threadTitle: "Research",
     });
-    expect(prompt).toContain("no repository");
+    expect(prompt).toContain("no project folder");
     expect(prompt).toContain("report_result");
     expect(prompt).not.toContain("work branch");
     expect(prompt).not.toContain("git merge");
+    // Any kind of work: no pull requests or CI, and files it makes are linked.
+    expect(prompt).not.toMatch(/pull request|\bPRs?\b|\bCI\b/u);
+    expect(prompt).toContain("[name](/absolute/path)");
   });
 });
 

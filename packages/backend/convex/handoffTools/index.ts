@@ -111,6 +111,8 @@ const SKILLS_UI =
   "The Skills marketplace page: browsing and installing third-party skills from skills.sh is a person's choice in the app.";
 
 export const EXCLUDED: Readonly<Record<string, string>> = {
+  "teamTemplates:apply":
+    "A person's one-click starter team on the Agents page; agents add or change roles one at a time with the role tools.",
   "skills:search": SKILLS_UI,
   "skills:browse": SKILLS_UI,
   "skills:preview": SKILLS_UI,

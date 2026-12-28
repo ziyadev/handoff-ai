@@ -863,6 +863,7 @@ const turnFiles = (
     harnessId: state.harnessId,
     plan: state.permissionMode === "plan",
     scratch: state.repo.scratch === true,
+    folder: state.repo.direct === true,
   }),
 ];
 
@@ -3267,6 +3268,7 @@ export class RunSession {
       permissionMode: state.permissionMode ?? "bypassPermissions",
       ...(presetId ? { cliSessionId: presetId } : {}),
       ...(state.repo.scratch ? { scratch: true } : {}),
+      ...(state.repo.direct ? { folder: true } : {}),
     });
     let result: StreamResult<void>;
     try {

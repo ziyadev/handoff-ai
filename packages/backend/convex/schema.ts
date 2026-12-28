@@ -1,3 +1,4 @@
+import { teamTemplateIdValidator } from "./teamTemplateModel";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { apiTokenFields } from "./apiTokenModel";
@@ -558,6 +559,8 @@ export default defineSchema({
     completedAt: v.number(),
     /** For their profile only; the account keeps its sign-in address. */
     email: v.optional(v.string()),
+    /** The kind of work picked during onboarding (teamTemplateModel.ts). */
+    work: v.optional(teamTemplateIdValidator),
     /** The favourite coding agent picked during onboarding. */
     harnessId: v.optional(
       v.union(
