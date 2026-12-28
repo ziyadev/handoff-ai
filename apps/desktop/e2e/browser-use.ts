@@ -8,7 +8,14 @@
  * screenshot it took is a presented file, and the Chrome it drove shows the
  * page. Dark screenshots at 2x (E2E_BROWSER_SHOTS, else OUT/browser).
  */
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -166,6 +173,47 @@ const shootDrivenBrowser = async (shots: string, site: string) => {
   }
 };
 
+const commandOutput = (command: string, args: string[]): string => {
+  try {
+    return execFileSync(command, args, { encoding: "utf8", timeout: 30_000 });
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+};
+
+/**
+ * Why the Handoff browser didn't come up, for the CI log: what Chrome wrote
+ * (chrome.log), and on Windows its processes and the ports Windows keeps for
+ * itself (an excluded range refuses a debugging port).
+ */
+const browserDiagnostics = (dataDir: string): string => {
+  const chromeLog = join(dataDir, "logs", "chrome.log");
+  const parts = [
+    `chrome.log:\n${existsSync(chromeLog) ? readFileSync(chromeLog, "utf8").slice(-6000) : "(none)"}`,
+  ];
+  if (process.platform === "win32") {
+    parts.push(
+      commandOutput("powershell", [
+        "-NoProfile",
+        "-Command",
+        "Get-CimInstance Win32_Process -Filter \"name='chrome.exe' or name='msedge.exe'\" | Format-List ProcessId,ParentProcessId,CommandLine",
+      ]),
+      commandOutput("netsh", [
+        "interface",
+        "ipv4",
+        "show",
+        "excludedportrange",
+        "protocol=tcp",
+      ]),
+      commandOutput("netstat", ["-ano", "-p", "TCP"])
+        .split("\n")
+        .filter((line) => line.includes(":19222") || line.includes(":1922"))
+        .join("\n")
+    );
+  }
+  return parts.join("\n");
+};
+
 export const runBrowserChecks = async (check: BrowserCheck) => {
   const shots = process.env.E2E_BROWSER_SHOTS || join(check.out, "browser");
   mkdirSync(shots, { recursive: true });
@@ -197,6 +245,7 @@ export const runBrowserChecks = async (check: BrowserCheck) => {
       .first()
       .waitFor({ timeout: 30_000 });
   } catch (error) {
+    process.stdout.write(`\n${browserDiagnostics(check.dataDir)}\n`);
     await page.screenshot({ path: join(check.out, "browser-failure.png") });
     writeFileSync(
       join(check.out, "browser-failure.html"),

@@ -21,11 +21,14 @@ import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -77,11 +80,18 @@ export interface BrowserServiceOptions {
   serviceSecret: string;
 }
 
-const CDP_WAIT_MS = 20_000;
+/**
+ * How long a starting window may take to open its debugging port. A first
+ * start on a fresh profile (Windows: Defender scans, profile setup) can take
+ * well over 20 s.
+ */
+const CDP_WAIT_MS = 60_000;
 const MCP_WAIT_MS = 30_000;
 const POLL_MS = 200;
 const PROBE_TIMEOUT_MS = 1500;
 const CLOSE_WAIT_MS = 5000;
+/** How much of chrome.log a failed start logs. */
+const LOG_TAIL = 4000;
 
 /** Linux without X11 or Wayland: no screen to show a window on. */
 const noDisplay = (): boolean =>
@@ -108,6 +118,15 @@ const sleep = (ms: number): Promise<void> =>
     setTimeout(resolve, ms);
   });
 
+/** A text file's content, or "" when it can't be read. */
+const readText = (path: string): string => {
+  try {
+    return readFileSync(path, "utf8").trim();
+  } catch {
+    return "";
+  }
+};
+
 const isFile = (path: string): boolean => {
   try {
     return statSync(path).isFile();
@@ -116,11 +135,31 @@ const isFile = (path: string): boolean => {
   }
 };
 
+/**
+ * An environment variable, whatever its case: Windows names them
+ * `ProgramFiles`, `ProgramFiles(x86)`, `LocalAppData`, and an environment
+ * passed as a plain object (not `process.env`) is case-sensitive.
+ */
+export const envValue = (
+  env: NodeJS.ProcessEnv,
+  name: string
+): string | undefined => {
+  const direct = env[name];
+  if (direct) {
+    return direct;
+  }
+  const upper = name.toUpperCase();
+  const key = Object.keys(env).find((item) => item.toUpperCase() === upper);
+  return key ? env[key] || undefined : undefined;
+};
+
 const onPath = (names: readonly string[], env: NodeJS.ProcessEnv): string[] =>
-  (env.PATH ?? "")
+  (envValue(env, "PATH") ?? "")
     .split(delimiter)
     .filter(Boolean)
     .flatMap((dir) => names.map((name) => join(dir, name)));
+
+const TRAILING_SLASHES = /[\\/]+$/u;
 
 /**
  * Chrome / Edge / Chromium installs to try, best first: Chrome (most
@@ -144,10 +183,12 @@ export const browserCandidates = (
   }
   if (platform === "win32") {
     const roots = [
-      env.PROGRAMFILES,
-      env["PROGRAMFILES(X86)"],
-      env.LOCALAPPDATA,
-    ].filter((root): root is string => Boolean(root));
+      envValue(env, "PROGRAMFILES"),
+      envValue(env, "PROGRAMFILES(X86)"),
+      envValue(env, "LOCALAPPDATA"),
+    ]
+      .filter((root): root is string => Boolean(root))
+      .map((root) => root.replace(TRAILING_SLASHES, ""));
     const installs: [string, string][] = [
       ["Google Chrome", "Google\\Chrome\\Application\\chrome.exe"],
       ["Microsoft Edge", "Microsoft\\Edge\\Application\\msedge.exe"],
@@ -167,6 +208,48 @@ export const browserCandidates = (
     onPath(bins, env).map((path) => ({ name, path }))
   );
 };
+
+/**
+ * The command line of the Handoff window. Each flag is one argv element and
+ * never quoted here: `spawn` quotes for Windows' command line itself, so a
+ * profile under `C:\\Users\\Dana Smith` stays one argument (quotes added here
+ * would end up inside the path).
+ */
+export const chromeArgs = (input: {
+  /** Start without a window (Linux with no display, tests). */
+  headless: boolean;
+  port: number;
+  profileDir: string;
+  /** Running as root (Linux containers): Chrome refuses its sandbox. */
+  root: boolean;
+  url?: string;
+}): string[] => [
+  `--user-data-dir=${input.profileDir}`,
+  `--remote-debugging-port=${input.port}`,
+  "--no-first-run",
+  "--no-default-browser-check",
+  "--disable-features=ChromeWhatsNewUI",
+  // Warnings and errors (why the debugging port didn't open, say) go to
+  // stderr, which the runtime keeps in <dataDir>/logs/chrome.log.
+  "--enable-logging=stderr",
+  "--log-level=1",
+  ...(input.headless ? ["--headless=new"] : []),
+  ...(input.root ? ["--no-sandbox"] : []),
+  input.url ?? "about:blank",
+];
+
+/**
+ * The port in a `DevToolsActivePort` file (Chrome writes it into the profile
+ * once the debugging port listens: the port, then the browser's ws path),
+ * or undefined. Tolerates Windows line endings.
+ */
+export const devToolsActivePort = (content: string): number | undefined => {
+  const [first] = content.split(LINE_BREAK);
+  const port = Number(first?.trim());
+  return Number.isInteger(port) && port > 0 && port < 65_536 ? port : undefined;
+};
+
+const LINE_BREAK = /\r?\n/u;
 
 /** Playwright's Chromium executable under its browsers folder, if installed. */
 export const findPlaywrightChromium = (dir: string): string | undefined => {
@@ -435,28 +518,43 @@ export class BrowserService {
       this.writeJsonFile("state.json", {});
     }
     const cdpPort = await this.port();
-    const args = [
-      `--user-data-dir=${this.profileDir}`,
-      `--remote-debugging-port=${cdpPort}`,
-      "--remote-debugging-address=127.0.0.1",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-features=ChromeWhatsNewUI",
-      ...((this.options.headless ?? noDisplay()) ? ["--headless=new"] : []),
-      // Chrome refuses to start as root (containers, some Linux setups).
-      ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
-      url ?? "about:blank",
-    ];
+    const args = chromeArgs({
+      headless: this.options.headless ?? noDisplay(),
+      port: cdpPort,
+      profileDir: this.profileDir,
+      root: process.getuid?.() === 0,
+      url,
+    });
     this.log(`browser: starting ${browser.name} (CDP ${cdpPort})`);
-    const child = spawn(browser.path, args, {
-      detached: true,
-      stdio: "ignore",
-      windowsHide: false,
-    });
-    child.once("error", (error) => {
-      this.lastError = `Couldn't start ${browser.name}: ${error.message}`;
-    });
-    child.unref();
+    const activePortFile = join(this.profileDir, "DevToolsActivePort");
+    rmSync(activePortFile, { force: true });
+    const chromeLog = join(this.options.dataDir, "logs", "chrome.log");
+    let logFd: number | undefined;
+    try {
+      mkdirSync(dirname(chromeLog), { recursive: true });
+      logFd = openSync(chromeLog, "w");
+    } catch {
+      logFd = undefined;
+    }
+    let exit: string | undefined;
+    try {
+      const child = spawn(browser.path, args, {
+        detached: true,
+        stdio: ["ignore", logFd ?? "ignore", logFd ?? "ignore"],
+        windowsHide: false,
+      });
+      child.once("error", (error) => {
+        this.lastError = `Couldn't start ${browser.name}: ${error.message}`;
+      });
+      child.once("exit", (code, signal) => {
+        exit = `exited ${code ?? signal}`;
+      });
+      child.unref();
+    } finally {
+      if (logFd !== undefined) {
+        closeSync(logFd);
+      }
+    }
     const deadline = Date.now() + CDP_WAIT_MS;
     while (Date.now() < deadline) {
       // biome-ignore lint/performance/noAwaitInLoops: polling
@@ -468,6 +566,9 @@ export class BrowserService {
     }
     this.lastError =
       this.lastError ?? `${browser.name} didn't open its debugging port.`;
+    this.log(
+      `browser: ${browser.name} at ${browser.path} ${exit ?? "still running"}; DevToolsActivePort: ${readText(activePortFile) || "none"}; ${chromeLog}: ${readText(chromeLog).slice(-LOG_TAIL)}`
+    );
     throw new Error(this.lastError);
   }
 

@@ -17,6 +17,9 @@ import {
   BrowserService,
   browserCandidates,
   browserToken,
+  chromeArgs,
+  devToolsActivePort,
+  envValue,
   safeOpenUrl,
 } from "../src/local/browser.ts";
 import { startRuntime } from "../src/local/index.ts";
@@ -228,6 +231,68 @@ describe("browser activity", () => {
       name: "Google Chrome",
       path: "/usr/bin/google-chrome",
     });
+  });
+});
+
+describe("the Handoff browser on Windows", () => {
+  test("Chrome and Edge are found from Windows' own variable names", () => {
+    // What a Windows process environment holds (mixed case), passed on as a
+    // plain object: lookups ignore case.
+    const env = {
+      ProgramFiles: "C:\\Program Files",
+      "ProgramFiles(x86)": "C:\\Program Files (x86)\\",
+      LocalAppData: "C:\\Users\\Dana Smith\\AppData\\Local",
+    };
+    const paths = browserCandidates("win32", env).map((item) => item.path);
+    expect(paths[0]).toBe(
+      "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+    );
+    expect(paths).toContain(
+      "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
+    );
+    expect(paths).toContain(
+      "C:\\Users\\Dana Smith\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe"
+    );
+    expect(paths.some((path) => path.includes("\\\\"))).toBe(false);
+    expect(envValue({ Path: "C:\\bin" }, "PATH")).toBe("C:\\bin");
+    expect(envValue({ PATH: "" }, "PATH")).toBeUndefined();
+  });
+
+  test("a profile path with spaces stays one unquoted argument", () => {
+    const profileDir =
+      "C:\\Users\\Dana Smith\\AppData\\Roaming\\Handoff\\browser\\profile";
+    const args = chromeArgs({
+      headless: false,
+      port: 19_222,
+      profileDir,
+      root: false,
+      url: "https://example.com/a b",
+    });
+    expect(args[0]).toBe(`--user-data-dir=${profileDir}`);
+    expect(args).toContain("--remote-debugging-port=19222");
+    expect(args.some((arg) => arg.includes('"'))).toBe(false);
+    expect(args).not.toContain("--headless=new");
+    expect(args).not.toContain("--no-sandbox");
+    expect(args.at(-1)).toBe("https://example.com/a b");
+    const headless = chromeArgs({
+      headless: true,
+      port: 1,
+      profileDir,
+      root: true,
+    });
+    expect(headless).toContain("--headless=new");
+    expect(headless).toContain("--no-sandbox");
+    expect(headless.at(-1)).toBe("about:blank");
+  });
+
+  test("DevToolsActivePort is read with either line ending", () => {
+    expect(devToolsActivePort("19222\n/devtools/browser/abc")).toBe(19_222);
+    expect(devToolsActivePort("19223\r\n/devtools/browser/abc\r\n")).toBe(
+      19_223
+    );
+    expect(devToolsActivePort("")).toBeUndefined();
+    expect(devToolsActivePort("0\n")).toBeUndefined();
+    expect(devToolsActivePort("not a port")).toBeUndefined();
   });
 });
 
