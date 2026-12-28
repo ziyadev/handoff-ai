@@ -3695,31 +3695,20 @@ describe("worker reports (handoff MCP worker tools)", () => {
     expect(
       rows("threadAgents").find((row) => row.key === "fixer")
     ).toMatchObject({
-      status: "needs-you",
+      status: "working",
       activity: "Waiting on @handoff",
     });
     const wake = rows("orchestratorEvents").at(-1);
     expect(wake?.kind).toBe("worker-question");
     expect(String(wake?.text)).toContain("Should EUR round half-even?");
-    // The question also shows in the thread and waits for a person.
-    const [item] = rows("inboxItems").filter((row) => row.kind === "request");
-    expect(item).toMatchObject({
-      actorKey: "fixer",
-      title: "Should EUR round half-even?",
-    });
-    expect(item?.resolvedAt).toBeUndefined();
-    expect(rows("threads").find((row) => row._id === threadId)?.attention).toBe(
-      "needs-you"
-    );
-    // The orchestrator answers the worker: nobody has to any more.
-    await run(threadOps.messageWorker, {
-      threadId,
-      agentKey: "fixer",
-      text: "Yes, half-even.",
-    });
+    expect(String(wake?.text)).toContain("request_human");
+    // The question reaches only the orchestrator: no card, inbox item or flag.
+    expect(rows("inboxItems")).toHaveLength(0);
     expect(
-      rows("inboxItems").find((row) => row.kind === "request")?.resolvedAt
-    ).toBeDefined();
+      rows("threadActivities").some((row) =>
+        String(row.body ?? "").includes("Should EUR round half-even?")
+      )
+    ).toBe(false);
     expect(rows("threads").find((row) => row._id === threadId)?.attention).toBe(
       "none"
     );
