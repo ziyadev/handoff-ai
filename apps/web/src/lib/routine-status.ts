@@ -14,14 +14,45 @@ export const isEventRoutine = (routine: RoutineRow): boolean => {
   return kind !== "schedule" && kind !== "manual";
 };
 
-/** "Weekdays at 09:00 (Europe/Paris)" or "When a PDF is added to Downloads". */
+/**
+ * The person's own "When…" ("When I join the office Wi-Fi"), or for a
+ * routine saved before the box, its trigger in plain words.
+ */
 export const routineWhen = (routine: RoutineRow): string =>
+  routine.when ??
   describeTrigger(
     routine.trigger ?? { kind: "schedule" },
     describeSchedule(routine.schedule, routine.timezone)
   );
 
 export type WatchTone = "ok" | "error" | "off";
+
+/** A check Handoff wrote: "Checking", with what it saw last ("Right now: …"). */
+const checkState = (
+  routine: RoutineRow
+): { label: string; message?: string; tone: WatchTone } => {
+  if (routine.watch?.state === "error") {
+    return {
+      label: "The check isn't working",
+      message: routine.watch.message,
+      tone: "error",
+    };
+  }
+  if (routine.watch?.state === "watching") {
+    return {
+      label: "Checking",
+      ...(routine.watch.message
+        ? { message: `Right now: ${routine.watch.message}` }
+        : {}),
+      tone: "ok",
+    };
+  }
+  return {
+    label: "Starting to check",
+    message: "Handoff starts checking within a few seconds while it's open.",
+    tone: "ok",
+  };
+};
 
 /** "Watching", "Listening", "Can't watch the folder" or "Paused". */
 export const watchState = (
@@ -30,7 +61,11 @@ export const watchState = (
   if (routine.status !== "active") {
     return { label: "Paused", tone: "off" };
   }
-  if (routine.trigger?.kind !== "folder") {
+  const kind = routine.trigger?.kind;
+  if (kind === "script") {
+    return checkState(routine);
+  }
+  if (kind !== "folder") {
     return { label: "Listening", tone: "ok" };
   }
   if (routine.watch?.state === "error") {

@@ -29,6 +29,7 @@ import type {
 import {
   EVENT_RUNS_PER_HOUR_MAX,
   FAILURE_LIMIT,
+  isWatchedTrigger,
   MAX_OPEN_RUNS,
   MAX_ROUTINES,
   MAX_SETTLE_RUNS,
@@ -58,6 +59,7 @@ import {
   toCron,
 } from "./routineSchedule";
 import { cleanTrigger, eventBrief, eventRunLabel } from "./routineTriggers";
+import { clipPreview, clipWhen } from "./routineWhenModel";
 import schema from "./schema";
 import { requirePermissionModeSetter } from "./threadAccess";
 import { requireRepository, workspaceMembers } from "./threadCore";
@@ -438,6 +440,21 @@ const checkTrigger = (trigger: RoutineTrigger): RoutineTrigger => {
   return cleaned.ok;
 };
 
+/** The person's "When…" words and the approved preview, clipped. */
+export const whenFields = (args: {
+  when?: string;
+  whenPreview?: string;
+}): Pick<Doc<"routines">, "when" | "whenPreview"> => {
+  const when = args.when?.trim() ? clipWhen(args.when) : undefined;
+  const preview = args.whenPreview?.trim()
+    ? clipPreview(args.whenPreview)
+    : undefined;
+  return {
+    ...(when ? { when } : {}),
+    ...(preview ? { whenPreview: preview } : {}),
+  };
+};
+
 /** Only schedule routines have a clock: the rest wait for their event. */
 const runsOnSchedule = (routine: { trigger?: RoutineTrigger }) =>
   triggerOf(routine).kind === "schedule";
@@ -646,6 +663,9 @@ export const create = mutation({
     schedule: routineScheduleValidator,
     /** Unset = the schedule. */
     trigger: v.optional(routineTriggerValidator),
+    /** "When…" in the person's words, and the preview they approved. */
+    when: v.optional(v.string()),
+    whenPreview: v.optional(v.string()),
     timezone: v.string(),
     overlap: v.optional(routineOverlapValidator),
     enabled: v.optional(v.boolean()),
@@ -687,6 +707,7 @@ export const create = mutation({
       ownerUserId: actor.userId,
       schedule,
       trigger,
+      ...whenFields(args),
       timezone: args.timezone,
       status: enabled ? "active" : "paused",
       pauseReason: enabled ? undefined : "manual",
@@ -757,11 +778,13 @@ export const update = mutation({
     permissionMode: v.optional(v.union(permissionModeValidator, v.null())),
     schedule: v.optional(routineScheduleValidator),
     trigger: v.optional(routineTriggerValidator),
+    when: v.optional(v.string()),
+    whenPreview: v.optional(v.string()),
     timezone: v.optional(v.string()),
     overlap: v.optional(routineOverlapValidator),
   },
   returns: v.null(),
-  handler: async (ctx, { routineId, ...args }) => {
+  handler: async (ctx, { routineId, when, whenPreview, ...args }) => {
     const { actor, routine } = await requireEditor(ctx, routineId);
     await requirePermissionModeSetter(ctx, args.permissionMode ?? undefined);
     await limitWrites(ctx, actor);
@@ -796,6 +819,9 @@ export const update = mutation({
     }
     if (args.overlap !== undefined) {
       patch.overlap = args.overlap;
+    }
+    if (when !== undefined || whenPreview !== undefined) {
+      Object.assign(patch, whenFields({ when, whenPreview }));
     }
     if (
       args.schedule !== undefined ||
@@ -1335,6 +1361,7 @@ export const deleteRunsBatch = internalMutation({
 
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
+const SECOND_MS = 1000;
 
 /** What became of one event (routines.fireEvent). */
 const fireEventResultValidator = v.object({
@@ -1373,6 +1400,17 @@ const overEventLimit = async (
   now: number
 ): Promise<boolean> => {
   const trigger = triggerOf(routine);
+  if (trigger.kind === "script" && trigger.cooldownSeconds > 0) {
+    const recent = await runsSince(
+      ctx,
+      routine._id,
+      now - trigger.cooldownSeconds * SECOND_MS,
+      1
+    );
+    if (recent > 0) {
+      return true;
+    }
+  }
   if (trigger.kind === "folder") {
     const lastMinute = await runsSince(
       ctx,
@@ -1498,12 +1536,15 @@ export const fireEvent = internalMutation({
     await fireRoutineEvent(ctx, routineId, event, eventKey),
 });
 
-/** Folder routines watched at once, across workspaces (one computer). */
+/** Routines the host watches at once, across workspaces (one computer). */
 const MAX_WATCHED = 200;
 
 /**
- * The active folder routines the desktop host watches (its watcher polls
- * this with the admin key), with the paths their runs may touch.
+ * The active routines the desktop host watches (its watcher polls this with
+ * the admin key): folder routines and written checks (`script`). A check
+ * only reaches the host once a person turned it on (create from the routine
+ * sheet, or Resume on one an agent proposed): awaiting-approval routines
+ * are paused, so they're never listed.
  */
 export const watchList = internalQuery({
   args: {},
@@ -1516,24 +1557,32 @@ export const watchList = internalQuery({
     })
   ),
   handler: async (ctx) => {
-    const routines = await ctx.db
-      .query("routines")
-      .withIndex("by_triggerKind_and_status", (q) =>
-        q.eq("triggerKind", "folder").eq("status", "active")
-      )
-      .take(MAX_WATCHED);
-    return routines.flatMap((routine) =>
-      routine.trigger?.kind === "folder"
-        ? [
-            {
-              routineId: routine._id,
-              name: routine.name,
-              trigger: routine.trigger,
-              updatedAt: routine.updatedAt,
-            },
-          ]
-        : []
-    );
+    const watched: {
+      name: string;
+      routineId: Id<"routines">;
+      trigger: RoutineTrigger;
+      updatedAt: number;
+    }[] = [];
+    for (const kind of ["folder", "script"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: two kinds.
+      const routines = await ctx.db
+        .query("routines")
+        .withIndex("by_triggerKind_and_status", (q) =>
+          q.eq("triggerKind", kind).eq("status", "active")
+        )
+        .take(MAX_WATCHED);
+      for (const routine of routines) {
+        if (routine.trigger && isWatchedTrigger(routine.trigger)) {
+          watched.push({
+            routineId: routine._id,
+            name: routine.name,
+            trigger: routine.trigger,
+            updatedAt: routine.updatedAt,
+          });
+        }
+      }
+    }
+    return watched;
   },
 });
 
