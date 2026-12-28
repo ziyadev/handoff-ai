@@ -217,6 +217,11 @@ export const agentRoleEditableFields = {
    * docs/browser.md). Absent: no.
    */
   browser: v.optional(v.boolean()),
+  /**
+   * The first job it offers the person as a one-click button, written when
+   * the role was made ("Write this week's posts"). Absent: none.
+   */
+  firstJob: v.optional(v.string()),
 };
 
 export const agentRoleFields = {
@@ -301,6 +306,7 @@ export const agentRolePatchValidator = v.object({
   color: v.optional(roleColorValidator),
   containerSize: v.optional(containerSizeValidator),
   browser: v.optional(v.boolean()),
+  firstJob: v.optional(v.string()),
 });
 export type AgentRolePatch = Infer<typeof agentRolePatchValidator>;
 

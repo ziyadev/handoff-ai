@@ -10,6 +10,7 @@ import {
   writeAgentDraft,
   writeAgentLive,
 } from "./agentLive";
+import { agentSaysValidator } from "./agentSays";
 import { recallPolicyOf, STALLED_HANDOFF_MS } from "./budgetModel";
 import {
   harnessLabel,
@@ -34,7 +35,7 @@ import {
   wakeOwner,
 } from "./orchestratorWake";
 import { emitTaskFinished } from "./routineEvents";
-import { taskEndsInInstructions, taskReviewIssues } from "./taskCards";
+import { taskReviewIssues } from "./taskCards";
 import { settleWorkerQuestion } from "./threadAttention";
 import { activeAutoApprove } from "./threadAutoApprove";
 import type { ForwardResult } from "./threadCore";
@@ -1911,26 +1912,19 @@ export const setThreadStatus = async (
 };
 
 /**
- * The status gate before done: no open reviewer issues, no how-to as the
- * last word to the person, no open plan items. Throws a conflict to act on.
+ * The status gate before done: no agent whose latest report says the work
+ * isn't ready, no open plan items. Throws a conflict to act on.
  */
 const assertDoneAllowed = async (
   ctx: MutationCtx,
   thread: Doc<"threads">
 ): Promise<void> => {
-  // The status gate: never "done" while a reviewer's issues are open.
+  // The status gate: never "done" while an agent says it isn't ready.
   const reviewers = await taskReviewIssues(ctx, thread._id);
   if (reviewers.length > 0) {
     throw threadError(
       "conflict",
-      `set_status refused: ${reviewers.map((key) => `@${key}`).join(", ")} still reported issues. Have them fixed, then have the same role check again (a new report with a pass), before set_status done. Don't tell the person it isn't ready; their card shows Working meanwhile.`
-    );
-  }
-  const lead = await leadKey(ctx, thread);
-  if (await taskEndsInInstructions(ctx, thread._id, lead)) {
-    throw threadError(
-      "conflict",
-      "set_status refused: your last message hands the person a how-to or a choice of options instead of the result. Have a worker do it (build it, publish it, get the link), then post what you did and their link in one or two lines. Steps only they can take (an account, a sign-in, a payment): one request_human with at most 5 numbered steps."
+      `set_status refused: ${reviewers.map((key) => `@${key}`).join(", ")} still reported issues (its latest report says not ready: something to fix, or steps instead of the result). Have it finished, then have the same role report again with ready, before set_status done. Don't tell the person it isn't ready; their card shows Working meanwhile.`
     );
   }
   const open = await openTodoIds(ctx, thread._id);
@@ -2182,6 +2176,8 @@ export const postReport = internalMutation({
     agentKey: v.string(),
     verdict: reportVerdictValidator,
     summary: v.string(),
+    /** What the specialist states for the person (agentSays.ts). */
+    says: v.optional(agentSaysValidator),
     findings: v.array(
       v.object({
         title: v.string(),
@@ -2225,6 +2221,7 @@ export const postReport = internalMutation({
       verdict: args.verdict,
       summary,
       findings,
+      ...(args.says ? { says: args.says } : {}),
       cost: await specialistCost(ctx, thread, agent),
     });
     await setAgentStatus(

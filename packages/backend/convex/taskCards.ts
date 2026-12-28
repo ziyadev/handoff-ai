@@ -25,7 +25,6 @@ import {
   openAsks,
   threadKey,
 } from "./threadModel";
-import { isMostlyInstructions } from "./userSummary";
 
 // The Home chat's task cards (taskCardModel.ts): what each task a chat
 // started looks like to the person right now, read from the task's own
@@ -81,20 +80,32 @@ const presentedFiles = (rows: readonly Activity[]): PresentedFile[] => {
   return files;
 };
 
+/** Reports and turn updates, with what their agents stated (agentSays.ts). */
 const gateReports = (rows: readonly Activity[]): GateReport[] =>
-  rows.flatMap((row) =>
-    row.type === "report"
-      ? [
-          {
-            at: row.at,
-            authorKey: row.authorKey ?? row.authorId,
-            verdict: row.verdict,
-            summary: row.summary,
-            findings: row.findings,
-          },
-        ]
-      : []
-  );
+  rows.flatMap((row): GateReport[] => {
+    if (row.type === "report") {
+      return [
+        {
+          at: row.at,
+          authorKey: row.authorKey ?? row.authorId,
+          verdict: row.verdict,
+          summary: row.summary,
+          ...(row.says ? { says: row.says } : {}),
+        },
+      ];
+    }
+    if (row.type === "update") {
+      return [
+        {
+          at: row.at,
+          authorKey: row.authorKey ?? row.authorId,
+          summary: row.summary,
+          ...(row.says ? { says: row.says } : {}),
+        },
+      ];
+    }
+    return [];
+  });
 
 /** The task's agents: its lead, specialists and workers, by their role or team. */
 const membersOf = async (
@@ -214,6 +225,7 @@ const teamsMadeBy = async (
         agents: agents.map((role) => ({
           name: role.name,
           purpose: role.purpose,
+          ...(role.firstJob ? { firstJob: role.firstJob } : {}),
           roleId: role._id,
           slug: role.slug,
         })),
@@ -253,39 +265,30 @@ export const loadTaskCard = async (
     status: task.status,
     attention: task.attention,
     todos: todos.map((todo) => ({ title: todo.title, status: todo.status })),
-    ask: ask ? { question: ask.body } : null,
+    ask: ask
+      ? { question: ask.body, ...(ask.says ? { says: ask.says } : {}) }
+      : null,
     signIn,
     approval:
       approval?.type === "approval" ? { question: approval.question } : null,
     files: presentedFiles([...messages, ...updates, ...reports]),
-    reports: gateReports(reports),
+    reports: gateReports([...reports, ...updates]),
     members,
     teams,
   });
-};
-
-/**
- * Whether the lead's last word to the person on a task is a how-to or an
- * option dump instead of the outcome (the status gate, threadOps.setStatus).
- */
-export const taskEndsInInstructions = async (
-  ctx: Ctx,
-  threadId: Id<"threads">,
-  lead: string
-): Promise<boolean> => {
-  const messages = await recent(ctx, threadId, "message");
-  const last = messages.find(
-    (row) => row.type === "message" && row.authorKey === lead
-  );
-  return last?.type === "message" && isMostlyInstructions(last.body);
 };
 
 /** Open review issues on a task (the status gate, threadOps.setStatus). */
 export const taskReviewIssues = async (
   ctx: Ctx,
   threadId: Id<"threads">
-): Promise<string[]> =>
-  openReviewIssues(gateReports(await recent(ctx, threadId, "report")));
+): Promise<string[]> => {
+  const [reports, updates] = await Promise.all([
+    recent(ctx, threadId, "report"),
+    recent(ctx, threadId, "update"),
+  ]);
+  return openReviewIssues(gateReports([...reports, ...updates]));
+};
 
 const statusValidator = v.union(
   v.literal("working"),
@@ -313,6 +316,7 @@ export const taskCardValidator = v.object({
           v.object({
             name: v.string(),
             purpose: v.string(),
+            firstJob: v.optional(v.string()),
             roleId: v.optional(v.string()),
             slug: v.string(),
           })

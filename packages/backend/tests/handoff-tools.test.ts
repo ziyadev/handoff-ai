@@ -208,6 +208,7 @@ describe("capabilities", () => {
     const result = await call(user(MEMBER), "roles_create", {
       name: "Docs Writer",
       purpose: "Reviews PRs",
+      firstJob: "Review the open PR",
       harness: "claude-code",
       model: "claude-sonnet-5-5",
     });
@@ -255,6 +256,7 @@ describe("roles", () => {
     const input = {
       name: "Docs Writer",
       purpose: "Reviews PRs",
+      firstJob: "Review the open PR",
       harness: "claude-code",
       model: "claude-sonnet-5-5",
     };
@@ -285,6 +287,7 @@ describe("roles", () => {
     const result = await call(user(ADMIN), "roles_create", {
       name: "Docs Writer",
       purpose: "Reviews PRs",
+      firstJob: "Review the open PR",
       harness: "claude-code",
       model: "gpt-6.2-sol",
     });
