@@ -100,6 +100,7 @@ import {
   openFilesWindow,
 } from "./presented-files-ui.ts";
 import { runSessionQueueChecks } from "./session-queue.ts";
+import { expectTeamHub } from "./team-hub-ui.ts";
 import {
   expectWheelScrolls,
   expectWheelUpWhileFollowing,
@@ -1192,6 +1193,13 @@ try {
     throw new Error("the drawn avatar didn't render");
   }
   await shot("13-avatar-saved");
+  await expectTeamHub(browser, {
+    openUrl,
+    out: OUT,
+    role: ROLE,
+    roleName: "Fixer",
+    threadUrl: directThreadUrl,
+  });
   if (!llm.calls.includes("draw_mark")) {
     throw new Error("Generate never asked the model");
   }
