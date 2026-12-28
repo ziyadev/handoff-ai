@@ -333,6 +333,11 @@ const storage = (): Storage | undefined =>
 
 const settingListeners = new Set<() => void>();
 
+/**
+ * On unless turned off: safe by default now that it waits for the person
+ * to be away from the computer (presence.rs), never for Handoff alone to
+ * sit idle.
+ */
 export const readAutoInstall = (): boolean =>
   storage()?.getItem(AUTO_INSTALL_KEY) !== "off";
 
