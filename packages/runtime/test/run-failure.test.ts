@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { classifyRunFailure, parseResetTime } from "../src/run-failure.ts";
+import {
+  classifyRunFailure,
+  GOOGLE_SIGN_IN_NEEDED,
+  isSignInPrompt,
+  parseResetTime,
+  plainLines,
+} from "../src/run-failure.ts";
 import { createTurnParser } from "../src/run-stream.ts";
 
 // Message strings are the ones Claude Code prints (2.1.331 binary strings;
@@ -259,5 +265,47 @@ describe("stream-json failure signals", () => {
       })
     );
     expect(parser.summary().signals).toBeUndefined();
+  });
+});
+
+describe("Google CLIs asking to sign in -> auth, never a retry", () => {
+  const prompts = [
+    // agy without a usable sign-in, like `agy login --no-browser` prints it
+    "The CLI exited with code 1: Please visit https://accounts.google.com/o/oauth2/auth?client_id=x.apps.googleusercontent.com&response_type=code to sign in, then enter the authorization code:",
+    "Enter the authorization code: ",
+    "Waiting for authentication...",
+    "Error: authentication required",
+    "Request had invalid authentication credentials. Expected OAuth 2 access token",
+    GOOGLE_SIGN_IN_NEEDED,
+  ];
+  for (const text of prompts) {
+    test(text.slice(0, 60), () => {
+      expect(classifyRunFailure(text, {}, NOW)).toEqual({ errorCode: "auth" });
+    });
+  }
+
+  test("the CLI's own lines count, the agent's JSON events don't", () => {
+    const agentText = `${JSON.stringify({
+      event: "step_update",
+      step_update: {
+        text_delta:
+          "Draft: Sign in with Google at https://accounts.google.com/o/oauth2/auth to enter the authorization code:",
+      },
+    })}\n`;
+    expect(isSignInPrompt(plainLines(agentText))).toBe(false);
+    expect(
+      isSignInPrompt(
+        plainLines(
+          `${agentText}Open this URL in your browser to sign in:\nhttps://accounts.google.com/o/oauth2/v2/auth?x=1\n`
+        )
+      )
+    ).toBe(true);
+  });
+
+  test("the message for a sign-in never asks to paste a code into the chat", () => {
+    expect(GOOGLE_SIGN_IN_NEEDED).toContain("Reconnect Google");
+    expect(GOOGLE_SIGN_IN_NEEDED).toContain(
+      "Never paste sign-in codes into the chat"
+    );
   });
 });

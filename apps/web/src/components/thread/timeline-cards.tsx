@@ -502,6 +502,7 @@ export const ReportCard = ({
           </p>
           <AttachmentStrip files={report.attachments} />
           <MessageParts
+            activityId={report.id}
             artifacts={report.artifacts}
             blocks={report.blocks}
             chat={false}

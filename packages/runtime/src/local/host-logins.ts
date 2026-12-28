@@ -16,9 +16,14 @@
  *   then `gh auth token`, then a token in `~/.copilot/config.json`.
  * - Google Antigravity CLI (`agy`, Google AI Pro / Ultra): `agy login
  *   --status` (the login lives in the OS keyring, shared with the
- *   Antigravity desktop app). `agy` is also looked for where its installers
- *   put it when that isn't on PATH (google-cli-paths.ts). Runs get the
- *   keyring's session variables, nothing else.
+ *   Antigravity desktop app, or in `~/.gemini/antigravity-cli/` where there
+ *   is no keyring). `agy` is also looked for where its installers put it
+ *   when that isn't on PATH (google-cli-paths.ts). Which keyring slot `agy`
+ *   reads is picked by a marker file in `$HOME/.gemini`, so runs (which get
+ *   their own home) get those markers, its token files and settings copied
+ *   in (ANTIGRAVITY_LOGIN_FILES) plus the keyring's session variables. The
+ *   sign-in only counts when `agy login --status` also passes in such a
+ *   run-like home: what Settings shows is what agents get.
  * - Gemini CLI: `~/.gemini/oauth_creds.json` (Google sign-in; copied into
  *   the run's home for each turn and deleted after it: a refresh there
  *   never invalidates the user's own login), else `GEMINI_API_KEY`, or
@@ -30,6 +35,7 @@
 import { spawn } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -37,6 +43,8 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
+import { ANTIGRAVITY_LOGIN_FILES } from "../mcp.ts";
+import { isSignInPrompt, plainLines } from "../run-failure.ts";
 import { checkGitHubToken } from "../token-probe.ts";
 import type {
   Account,
@@ -60,7 +68,11 @@ import type {
   GoogleCliRunner,
   GoogleCliState,
 } from "./google-cli-provider.ts";
-import { resolveCommand } from "./platform/host-env.ts";
+import {
+  parseAntigravityReply,
+  parseGeminiReply,
+} from "./google-cli-provider.ts";
+import { PASSTHROUGH, resolveCommand } from "./platform/host-env.ts";
 import type { Launch } from "./platform/pipe-exec.ts";
 import { hostLaunch } from "./platform/pipe-exec.ts";
 
@@ -631,6 +643,117 @@ export interface AntigravityHostLogin {
 }
 
 const AGY_STATUS = "agy-status";
+const AGY_RUN_STATUS = "agy-run-status";
+
+/** Variables `agy` reads for its sign-in (keyring, ADC, an API key). */
+const ANTIGRAVITY_VARS = [
+  ...KEYRING_VARS,
+  "AGY_ADC_AUTH",
+  "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+  "GOOGLE_CLOUD_QUOTA_PROJECT",
+  "GOOGLE_CLOUD_LOCATION",
+  "GOOGLE_CLOUD_PROJECT",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "GEMINI_API_KEY",
+  "GOOGLE_GEMINI_BASE_URL",
+];
+
+const MAX_LOGIN_FILE_BYTES = 256 * 1024;
+
+const readSmallFile = (path: string): string | undefined => {
+  try {
+    if (!existsSync(path)) {
+      return;
+    }
+    const text = readFileSync(path, "utf8");
+    return text.length > MAX_LOGIN_FILE_BYTES ? undefined : text;
+  } catch {
+    // Unreadable: treated as missing.
+  }
+};
+
+/** `agy`'s login files from `geminiDir`, as run files (`.gemini/...`). */
+export const antigravityRunFiles = (
+  geminiDir: string
+): { content: string; path: string }[] =>
+  ANTIGRAVITY_LOGIN_FILES.flatMap((relative) => {
+    const content = readSmallFile(join(geminiDir, ...relative.split("/")));
+    return content === undefined
+      ? []
+      : [{ path: `.gemini/${relative}`, content }];
+  });
+
+/** What an Antigravity run gets: `agy`'s login files and variables. */
+const antigravityRunCredential = (ctx: Context): HostRunCredential => ({
+  token: "",
+  env: pickEnv(ctx, ANTIGRAVITY_VARS),
+  // `agy` reads `$HOME/.gemini` (not Gemini CLI's `GEMINI_CLI_HOME`).
+  files: antigravityRunFiles(join(ctx.home, ".gemini")),
+});
+
+/**
+ * The environment of a process in a run-like home: what a run's CLI gets
+ * (host-env.ts's passthrough, its own HOME, the credential's variables),
+ * never the user's real home.
+ */
+export const runLikeEnv = (
+  ctx: { env: Record<string, string | undefined>; path: string },
+  home: string,
+  extra: Record<string, string>
+): Record<string, string> => ({
+  ...stringEnv(
+    Object.fromEntries(PASSTHROUGH.map((name) => [name, ctx.env[name]]))
+  ),
+  HOME: home,
+  USERPROFILE: home,
+  TMPDIR: home,
+  TEMP: home,
+  TMP: home,
+  PATH: ctx.path,
+  ...extra,
+});
+
+/** Writes run files into a run-like home (mode 600). */
+const writeRunFiles = (
+  home: string,
+  files: readonly { content: string; path: string }[]
+): void => {
+  for (const file of files) {
+    const target = join(home, ...file.path.split("/"));
+    mkdirSync(join(target, ".."), { recursive: true, mode: 0o700 });
+    writeFileSync(target, file.content, { mode: 0o600 });
+  }
+};
+
+/**
+ * `agy login --status` the way an agent run sees it: in a fresh home with
+ * only the run's files and variables. This is what decides whether agents
+ * can use the sign-in, not the user's own terminal.
+ */
+const agyRunSignedIn = async (ctx: Context): Promise<boolean> => {
+  if (!findCli(ctx, "agy")) {
+    return false;
+  }
+  const home = mkdtempSync(join(tmpdir(), "handoff-agy-"));
+  try {
+    const credential = antigravityRunCredential(ctx);
+    writeRunFiles(home, credential.files ?? []);
+    const env = runLikeEnv(
+      { env: ctx.env, path: searchPath(ctx) },
+      home,
+      credential.env
+    );
+    const launch = launchOn(ctx, "agy", ["login", "--status"], env);
+    const result = await ctx.run(launch.program, launch.args, {
+      env,
+      timeoutMs: COMMAND_TIMEOUT_MS,
+      verbatim: launch.verbatim,
+    });
+    return result.code === 0;
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+};
 
 /** `agy login --status`: exits 0 when signed in. */
 const agySignedIn = async (ctx: Context): Promise<boolean> => {
@@ -646,10 +769,10 @@ const agySignedIn = async (ctx: Context): Promise<boolean> => {
  * signed-in answer is cached: a sign-in in the app or a terminal shows at
  * once.
  */
-const antigravityLogin = async (
+const antigravitySignIn = async (
   ctx: Context,
   cache?: CommandCache
-): Promise<AntigravityHostLogin | undefined> => {
+): Promise<{ agentReady: boolean; signedIn: boolean }> => {
   const signedIn = await cached(
     cache,
     AGY_STATUS,
@@ -657,6 +780,27 @@ const antigravityLogin = async (
     false
   );
   if (!signedIn) {
+    return { signedIn: false, agentReady: false };
+  }
+  const agentReady = await cached(
+    cache,
+    AGY_RUN_STATUS,
+    async () => ((await agyRunSignedIn(ctx)) ? "yes" : ""),
+    false
+  );
+  return { signedIn: true, agentReady: Boolean(agentReady) };
+};
+
+/**
+ * The Antigravity login agents can run on: signed in on this computer AND
+ * visible from a run's own home (see `agyRunSignedIn`).
+ */
+const antigravityLogin = async (
+  ctx: Context,
+  cache?: CommandCache
+): Promise<AntigravityHostLogin | undefined> => {
+  const { agentReady } = await antigravitySignIn(ctx, cache);
+  if (!agentReady) {
     return;
   }
   const account = googleAccount(ctx);
@@ -772,6 +916,14 @@ const CLI_PROGRAMS: Record<GoogleCliId, string> = {
   "gemini-cli": "gemini",
 };
 
+/** Shown when the CLI is signed in, but not where agent runs look. */
+export const AGENTS_CANT_SEE_SIGN_IN =
+  "Signed in on this computer, but Handoff's agents can't use this sign-in yet. Sign in again here to fix it.";
+
+/** Shown after an agent run found the CLI signed out. */
+export const RUN_ASKED_TO_SIGN_IN =
+  "An agent's run found this sign-in expired. Sign in again here to reconnect.";
+
 /** Whether a Google CLI is installed and signed in on this computer. */
 const googleCliState = async (
   ctx: Context,
@@ -780,14 +932,20 @@ const googleCliState = async (
 ): Promise<GoogleCliState> => {
   const installed = Boolean(findCli(ctx, CLI_PROGRAMS[cli]));
   if (cli === "antigravity") {
-    const login = installed ? await antigravityLogin(ctx, cache) : undefined;
-    const email = login?.account?.email;
+    const sign = installed
+      ? await antigravitySignIn(ctx, cache)
+      : { signedIn: false, agentReady: false };
+    const email = sign.agentReady ? googleAccount(ctx)?.email : undefined;
     return {
       installed,
-      signedIn: Boolean(login),
+      signedIn: sign.agentReady,
       appInstalled: hasAntigravityApp(ctx),
-      ...(login ? { method: "google" as const } : {}),
+      ...(sign.agentReady ? { method: "google" as const } : {}),
       ...(email ? { account: email } : {}),
+      // Signed in for the user's own terminal, but agents can't see it.
+      ...(sign.signedIn && !sign.agentReady
+        ? { problem: AGENTS_CANT_SEE_SIGN_IN }
+        : {}),
     };
   }
   const login = geminiLogin(ctx);
@@ -833,6 +991,7 @@ const googleCliLogin = (
     };
   };
   cache.delete(AGY_STATUS);
+  cache.delete(AGY_RUN_STATUS);
   const login =
     cli === "antigravity"
       ? startCliLogin({
@@ -849,6 +1008,7 @@ const googleCliLogin = (
   login.finished
     .finally(() => {
       cache.delete(AGY_STATUS);
+      cache.delete(AGY_RUN_STATUS);
       rmSync(cwd, { recursive: true, force: true });
     })
     .catch(() => undefined);
@@ -867,8 +1027,10 @@ const googleCliLogout = async (
 ): Promise<void> => {
   if (cli === "antigravity") {
     cache.delete(AGY_STATUS);
+    cache.delete(AGY_RUN_STATUS);
     const result = await runUserCommand(ctx, "agy", ["logout"]);
     cache.delete(AGY_STATUS);
+    cache.delete(AGY_RUN_STATUS);
     if (result.code !== 0) {
       throw new Error(`agy logout failed (exit ${result.code}).`);
     }
@@ -1012,9 +1174,9 @@ const SIGN_IN_HINT: Record<RunHarnessId, string> = {
   cursor:
     "Cursor isn't supported with the logins on this computer yet. Use Claude Code, Codex or GitHub Copilot.",
   antigravity:
-    "Google Antigravity isn't signed in on this computer. Install the Antigravity CLI, run `agy login` in a terminal, then try again.",
+    "Google sign-in needed: the Antigravity CLI isn't signed in for Handoff's agents. Reconnect Google in Settings > AI subscription, then continue.",
   "gemini-cli":
-    "Gemini CLI isn't signed in on this computer. Run `gemini` in a terminal and sign in with Google (or set GEMINI_API_KEY), then try again.",
+    "Google sign-in needed: Gemini CLI isn't signed in for Handoff's agents. Reconnect Google in Settings > AI subscription (or save a Gemini API key there), then continue.",
 };
 
 export const signInHint = (harnessId: RunHarnessId): string =>
@@ -1098,15 +1260,32 @@ const runUserCli = (
   options: {
     /** Extra variables for this run, given its temporary folder. */
     extraEnv?: (cwd: string) => Record<string, string>;
+    /**
+     * Runs it like an agent run instead of as the user: the temporary
+     * folder is its home, with only these files and variables.
+     */
+    runHome?: HostRunCredential;
     signal?: AbortSignal;
     stdin: string;
+    timeoutMs?: number;
   }
-): Promise<CliResult> =>
+): Promise<CliResult & { signInPrompt?: boolean }> =>
   new Promise((resolve) => {
     const cwd = mkdtempSync(join(tmpdir(), "handoff-llm-"));
-    const env = { ...userEnv(ctx), ...options.extraEnv?.(cwd) };
+    let env: Record<string, string>;
+    if (options.runHome) {
+      writeRunFiles(cwd, options.runHome.files ?? []);
+      env = runLikeEnv(
+        { env: ctx.env, path: searchPath(ctx) },
+        cwd,
+        options.runHome.env
+      );
+    } else {
+      env = { ...userEnv(ctx), ...options.extraEnv?.(cwd) };
+    }
     let stdout = "";
     let stderr = "";
+    let signInPrompt = false;
     let settled = false;
     const finish = (code: number): void => {
       if (settled) {
@@ -1116,7 +1295,25 @@ const runUserCli = (
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", stop);
       rmSync(cwd, { recursive: true, force: true });
-      resolve({ code, stdout, stderr });
+      resolve({
+        code,
+        stdout,
+        stderr,
+        ...(signInPrompt ? { signInPrompt } : {}),
+      });
+    };
+    /** A run-like CLI that wants an interactive sign-in is stopped at once. */
+    const watch = (text: string): void => {
+      if (
+        options.runHome &&
+        !signInPrompt &&
+        isSignInPrompt(plainLines(text))
+      ) {
+        signInPrompt = true;
+        stop();
+        // Not waiting for its output to close: whatever it started may hold it.
+        finish(-1);
+      }
     };
     const launch = launchOn(ctx, program, args, env);
     const child = (ctx.spawn ?? spawn)(launch.program, launch.args, {
@@ -1129,17 +1326,21 @@ const runUserCli = (
     const stop = (): void => {
       child.kill();
     };
-    const timer = setTimeout(stop, CLI_REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(stop, options.timeoutMs ?? CLI_REQUEST_TIMEOUT_MS);
     options.signal?.addEventListener("abort", stop, { once: true });
     child.stdout?.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
       if (stdout.length < MAX_CLI_OUTPUT) {
-        stdout += chunk.toString("utf8");
+        stdout += text;
       }
+      watch(text);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
       if (stderr.length < MAX_CONFIG_BYTES) {
-        stderr += chunk.toString("utf8");
+        stderr += text;
       }
+      watch(text);
     });
     child.stdin?.on("error", () => undefined);
     child.stdin?.end(options.stdin);
@@ -1149,6 +1350,122 @@ const runUserCli = (
     });
     child.once("close", (code) => finish(code ?? -1));
   });
+
+const LINES = /\r?\n/u;
+
+export interface GoogleCliCheck {
+  /** One plain sentence for the person. */
+  message: string;
+  ok: boolean;
+}
+
+const VERIFY_TIMEOUT_MS = 120_000;
+const VERIFY_PROMPT = "Reply with the single word OK.";
+
+/** What a failed check says: sign-in, or the CLI's own last words. */
+const verifyFailure = (
+  label: string,
+  result: CliResult & { signInPrompt?: boolean },
+  error: string | undefined
+): GoogleCliCheck => {
+  if (result.signInPrompt || isSignInPrompt(plainLines(result.stderr))) {
+    return {
+      ok: false,
+      message: `${label} asked for a new Google sign-in. Sign in again here.`,
+    };
+  }
+  const detail =
+    error ?? result.stderr.trim().split(LINES).filter(Boolean).at(-1);
+  return {
+    ok: false,
+    message: detail
+      ? `${label} couldn't answer: ${detail.slice(0, 300)}`
+      : `${label} couldn't answer (exit ${result.code}).`,
+  };
+};
+
+/**
+ * A real, tiny request through the CLI exactly as an agent run makes it
+ * (its own home, the run's login files and variables, no terminal): only a
+ * reply counts as "verified". A CLI that starts an interactive sign-in is
+ * stopped and reported, never left waiting.
+ */
+const verifyGoogleCli = async (
+  ctx: Context,
+  cache: CommandCache,
+  cli: GoogleCliId
+): Promise<GoogleCliCheck> => {
+  if (cli === "antigravity") {
+    const label = "The Antigravity CLI";
+    if (!findCli(ctx, "agy")) {
+      return { ok: false, message: `${label} isn't installed.` };
+    }
+    const sign = await antigravitySignIn(ctx, cache);
+    if (!sign.agentReady) {
+      return {
+        ok: false,
+        message: sign.signedIn
+          ? AGENTS_CANT_SEE_SIGN_IN
+          : `${label} isn't signed in.`,
+      };
+    }
+    const result = await runUserCli(
+      ctx,
+      "agy",
+      [
+        "--no-server",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--disable-slash-commands",
+      ],
+      {
+        stdin: `${JSON.stringify({ event: "user", message: { content: VERIFY_PROMPT } })}\n`,
+        runHome: {
+          ...antigravityRunCredential(ctx),
+          env: {
+            ...antigravityRunCredential(ctx).env,
+            AGY_CLI_OSC94: "off",
+            AGY_CLI_GRAPHICS: "off",
+          },
+        },
+        timeoutMs: VERIFY_TIMEOUT_MS,
+      }
+    );
+    const outcome = parseAntigravityReply(result.stdout);
+    return outcome.reply && !result.signInPrompt
+      ? { ok: true, message: "Connected · verified" }
+      : verifyFailure(label, result, outcome.error);
+  }
+  const label = "Gemini CLI";
+  if (!findCli(ctx, "gemini")) {
+    return { ok: false, message: `${label} isn't installed.` };
+  }
+  const login = geminiLogin(ctx);
+  if (!login) {
+    return { ok: false, message: `${label} isn't signed in.` };
+  }
+  const result = await runUserCli(ctx, "gemini", ["--output-format", "json"], {
+    stdin: VERIFY_PROMPT,
+    runHome: {
+      token: "",
+      env: { ...login.env, ...GEMINI_RUN_ENV },
+      files: login.files,
+    },
+    timeoutMs: VERIFY_TIMEOUT_MS,
+  });
+  const outcome = parseGeminiReply(result.stdout);
+  return outcome.reply && !result.signInPrompt
+    ? { ok: true, message: "Connected · verified" }
+    : verifyFailure(label, result, outcome.error);
+};
+
+/** Variables every Gemini CLI run gets: never a browser, a trusted folder. */
+export const GEMINI_RUN_ENV: Record<string, string> = {
+  GEMINI_CLI_TRUST_WORKSPACE: "true",
+  NO_BROWSER: "true",
+};
 
 export const createHostLogins = (
   options: HostLoginOptions = {}
@@ -1233,7 +1550,26 @@ export const createHostLogins = (
       : { connected: false };
   };
 
+  /** Google harnesses a run found signed out (see `HostLogins.markRejected`). */
+  const rejected = new Set<GoogleCliId>();
+  const rejectedCli = (harnessId: HarnessId): GoogleCliId | undefined =>
+    harnessId === "antigravity" || harnessId === "gemini-cli"
+      ? harnessId
+      : undefined;
+  const markRejected = (harnessId: RunHarnessId): void => {
+    const cli = rejectedCli(harnessId);
+    if (cli) {
+      rejected.add(cli);
+      cache.delete(AGY_STATUS);
+      cache.delete(AGY_RUN_STATUS);
+    }
+  };
+
   const status = async (harnessId: HarnessId): Promise<HostLoginStatus> => {
+    const cli = rejectedCli(harnessId);
+    if (cli && rejected.has(cli)) {
+      return { connected: false };
+    }
     if (harnessId === "github-copilot") {
       return await copilotStatus();
     }
@@ -1272,7 +1608,7 @@ export const createHostLogins = (
     },
     antigravity: async () => {
       required(await antigravityLogin(ctx, cache), "antigravity");
-      return { token: "", env: pickEnv(ctx, KEYRING_VARS) };
+      return antigravityRunCredential(ctx);
     },
     "gemini-cli": () => {
       const login = required(geminiLogin(ctx), "gemini-cli");
@@ -1284,7 +1620,8 @@ export const createHostLogins = (
     harnessId: RunHarnessId
   ): Promise<HostRunCredential> => {
     const credential = RUN_CREDENTIALS[harnessId];
-    if (!credential) {
+    const cli = rejectedCli(harnessId);
+    if (!credential || (cli && rejected.has(cli))) {
       throw new Error(signInHint(harnessId));
     }
     return await credential();
@@ -1337,12 +1674,35 @@ export const createHostLogins = (
         ...(program === "gemini" ? { extraEnv: geminiKeyEnv(ctx) } : {}),
       }),
     signedIn: async (cli) => (await status(cli)).connected,
-    state: (cli) => googleCliState(ctx, cache, cli),
-    login: (cli) => googleCliLogin(ctx, cache, cli),
+    state: async (cli) => {
+      const state = await googleCliState(ctx, cache, cli);
+      return rejected.has(cli) && state.signedIn
+        ? { ...state, signedIn: false, problem: RUN_ASKED_TO_SIGN_IN }
+        : state;
+    },
+    login: (cli) => {
+      const login = googleCliLogin(ctx, cache, cli);
+      login.finished
+        .then(() => {
+          if (login.view().status === "done") {
+            rejected.delete(cli);
+          }
+        })
+        .catch(() => undefined);
+      return login;
+    },
     install: (cli) => googleCliInstall(ctx, cli),
     logout: (cli) => googleCliLogout(ctx, cache, cli),
+    verify: async (cli) => {
+      const check = await verifyGoogleCli(ctx, cache, cli);
+      if (check.ok) {
+        rejected.delete(cli);
+      }
+      return check;
+    },
   };
   return {
+    markRejected,
     status,
     runCredential,
     gatewayCredential,

@@ -11,23 +11,35 @@
  *    date filled in); the entries table and totals show them; Apps lists it.
  * 3. "How did sales go today?": Handoff reads the entries
  *    (query_artifact_rows) and answers with the real total.
- * 4. "Give me buttons…": the reply has an Open file button and a Shut down
- *    button. Open file calls the desktop shell's open_path with the file;
- *    Shut down shows a confirm dialog naming what happens; Cancel closes it
- *    and nothing is sent to the shell.
+ * 4. "Give me buttons…": the reply has an Open file button and three "do
+ *    this on my computer" buttons (a command the agent wrote for bash). Open
+ *    file calls the desktop shell's open_path with the file. "Save a note"
+ *    asks once in plain words (the command behind Details), really runs on
+ *    the computer, writes the file and shows what came out; the second click
+ *    just runs. "Delete the note" asks on every click (Cancel keeps the
+ *    file, Yes deletes it); "Shut down" asks and is cancelled.
  * 5. "Put my shop online": Handoff does what it can and leaves a short "Your
  *    steps" checklist in the chat; ticking every step saves the progress.
  *
  * The desktop shell's bridge (`window.__TAURI_INTERNALS__`) is stood in for
- * and records each call, so nothing really opens or shuts down.
+ * and records each call, so nothing really opens. Commands run for real
+ * through the local runtime, in Handoff's own folder.
  *
  * Screenshots go to E2E_OUT: art-01-plan-panel.png, art-02-form-filling.png,
  * art-03-entries.png, art-04-buttons.png, art-05-confirm.png,
- * art-06-checklist.png.
+ * art-06-computer-result.png, art-07-destructive-confirm.png,
+ * art-08-checklist.png.
  *
  * Run: bun apps/desktop/e2e/artifacts.ts (after `bun run build:resources`).
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
@@ -68,6 +80,8 @@ const BUTTONS_REPLY = "Here you go.";
 const ONLINE_REPLY =
   "Your shop's page is built. Three steps need you: they're below.";
 const PUBLISH_REPLY = "Thanks! Publishing your shop's page now.";
+const NOTE_COMMAND =
+  'echo "Remember the milk" > note.txt && echo "Saved note.txt"';
 const TOTAL_LINE = /Price total: \$[\d.,]+/u;
 const ID_IN_RESULT = /"artifactId":"(?<id>[^"]+)"/u;
 const CHAT_URL = /\/chat\//u;
@@ -195,8 +209,31 @@ const buttonsTurn = (turn: string[]): Step => {
               style: "primary",
             },
             {
+              label: "Save a note",
+              action: {
+                kind: "run_on_computer",
+                says: "Save a note that says Remember the milk",
+                command: NOTE_COMMAND,
+                shell: "bash",
+              },
+            },
+            {
+              label: "Delete the note",
+              action: {
+                kind: "run_on_computer",
+                says: "Delete the note",
+                command: "rm note.txt && echo Deleted",
+                shell: "bash",
+              },
+            },
+            {
               label: "Shut down the computer",
-              action: { kind: "power", action: "shutdown" },
+              action: {
+                kind: "run_on_computer",
+                says: "Shut down your computer",
+                command: "shutdown -h now",
+                shell: "bash",
+              },
             },
           ],
         },
@@ -419,9 +456,37 @@ const agentReads = async (page: Page) => {
   note("reply: Good day. Sales: $32.50.");
 };
 
-const buttons = async (page: Page) => {
-  step("Buttons: Open file opens it; Shut down asks first and is cancelled");
-  await say(page, `Please ${BUTTONS_ASK}.`, BUTTONS_REPLY);
+/** The note a "Save a note" click wrote, wherever Handoff's own folder is. */
+const notePath = (): string | undefined =>
+  findFile(dataDir, "note.txt", (path) => path.includes("computer"));
+
+const findFile = (
+  dir: string,
+  name: string,
+  wanted: (path: string) => boolean
+): string | undefined => {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isFile() && entry.name === name && wanted(path)) {
+      return path;
+    }
+    if (entry.isDirectory() && !entry.isSymbolicLink()) {
+      const found = findFile(path, name, wanted);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return undefined;
+};
+
+const clickButton = async (page: Page, name: string) => {
+  const button = page.getByRole("button", { name }).last();
+  await button.scrollIntoViewIfNeeded();
+  await button.click();
+};
+
+const openFileButton = async (page: Page) => {
   const open = page.getByRole("button", { name: "Open the report" }).last();
   await open.waitFor({ timeout: UI_TIMEOUT_MS });
   await open.scrollIntoViewIfNeeded();
@@ -435,30 +500,111 @@ const buttons = async (page: Page) => {
     )
   );
   note(`open_path ${reportPath}`);
+};
 
-  await page
-    .getByRole("button", { name: "Shut down the computer" })
-    .last()
-    .click();
+/** First click: the plain sentence, the command behind Details; then it runs. */
+const saveNote = async (page: Page) => {
+  await clickButton(page, "Save a note");
   const dialog = page.getByRole("alertdialog");
   await dialog
-    .getByRole("heading", { name: "Shut down this computer?" })
+    .getByRole("heading", {
+      name: "Save a note that says Remember the milk?",
+    })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  const command = dialog.getByText(NOTE_COMMAND);
+  if (await command.isVisible()) {
+    throw new Error("the command shows before Details is opened");
+  }
+  await dialog.getByText("Details").click();
+  await command.waitFor({ timeout: UI_TIMEOUT_MS });
+  await shot(page, "05-confirm");
+  await dialog.getByRole("button", { name: "Allow" }).click();
+  await dialog.waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
+  const result = page.locator('[data-computer-result="ok"]').last();
+  await result
+    .getByText("Saved note.txt")
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await result.getByText("Done.").waitFor();
+  await result.scrollIntoViewIfNeeded();
+  await shot(page, "06-computer-result");
+  const path = notePath();
+  if (!(path && readFileSync(path, "utf8") === "Remember the milk\n")) {
+    throw new Error(`the note wasn't written (${path ?? "no file"})`);
+  }
+  note(`confirmed once, ran: ${path}`);
+
+  // Second click: no dialog, it just runs (the note comes back).
+  unlinkSync(path);
+  await clickButton(page, "Save a note");
+  await sleep(SETTLE_MS);
+  if (await dialog.isVisible()) {
+    throw new Error("a harmless button asked again after the first yes");
+  }
+  await until(
+    "the second run to write the note",
+    () => notePath() !== undefined
+  );
+  note("second click ran without asking");
+};
+
+/** A destructive command asks on every click; Cancel runs nothing. */
+const destructiveAsks = async (page: Page) => {
+  const dialog = page.getByRole("alertdialog");
+  for (const round of [1, 2]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one click after another.
+    await clickButton(page, "Delete the note");
+    await dialog
+      .getByRole("heading", { name: "Delete the note?" })
+      .waitFor({ timeout: UI_TIMEOUT_MS });
+    const words = (await dialog.textContent()) ?? "";
+    if (!words.includes("asked every time")) {
+      throw new Error(`the destructive confirm is unclear: ${words}`);
+    }
+    if (round === 1) {
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await dialog.waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
+      await sleep(1000);
+      if (!notePath()) {
+        throw new Error("the note was deleted after Cancel");
+      }
+      note("Delete asked; Cancel left the note alone");
+    } else {
+      await shot(page, "07-destructive-confirm");
+      await dialog.getByRole("button", { name: "Yes, do it" }).click();
+      await dialog.waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
+      await page
+        .locator('[data-computer-result="ok"]')
+        .last()
+        .getByText("Deleted")
+        .waitFor({ timeout: STEP_TIMEOUT_MS });
+      if (notePath()) {
+        throw new Error("the note is still there after Yes");
+      }
+      note("Delete asked again; Yes deleted the note");
+    }
+  }
+
+  await clickButton(page, "Shut down the computer");
+  await dialog
+    .getByRole("heading", { name: "Shut down your computer?" })
     .waitFor({ timeout: UI_TIMEOUT_MS });
   const words = (await dialog.textContent()) ?? "";
-  if (!words.includes("Shut down now")) {
+  if (!words.includes("shuts down")) {
     throw new Error(`the confirm doesn't name what happens: ${words}`);
   }
-  await shot(page, "05-confirm");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await dialog.waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
-  await sleep(1000);
-  const power = (await shellCalls(page)).filter(
-    ([command]) => command === "system_power"
+  note("Shut down asked; Cancel ran nothing");
+};
+
+const buttons = async (page: Page) => {
+  step(
+    "Buttons: Open file opens it; a custom command confirms once and runs; destructive ones always ask"
   );
-  if (power.length > 0) {
-    throw new Error("the shell was told to shut down after Cancel");
-  }
-  note("confirm named it, Cancel sent nothing to the shell");
+  await say(page, `Please ${BUTTONS_ASK}.`, BUTTONS_REPLY);
+  await openFileButton(page);
+  await saveNote(page);
+  await destructiveAsks(page);
 };
 
 const checklist = async (page: Page) => {
@@ -475,7 +621,7 @@ const checklist = async (page: Page) => {
   await list.getByRole("button", { name: "I did it" }).first().click();
   await list.getByText("1 of 3 done").waitFor({ timeout: UI_TIMEOUT_MS });
   await list.scrollIntoViewIfNeeded();
-  await shot(page, "06-checklist");
+  await shot(page, "08-checklist");
   await list.getByRole("button", { name: "I did it" }).first().click();
   await list.getByText("2 of 3 done").waitFor({ timeout: UI_TIMEOUT_MS });
   await list.getByRole("button", { name: "I did it" }).first().click();

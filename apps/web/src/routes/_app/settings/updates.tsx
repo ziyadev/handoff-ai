@@ -8,32 +8,30 @@ import {
 } from "@hugeicons/core-free-icons";
 import { createFileRoute } from "@tanstack/react-router";
 import { cn } from "cn";
-import { useConvex } from "convex/react";
-import { useCallback, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   SettingsNote,
   SettingsPage,
   SettingsRow,
   SettingsSection,
 } from "#/components/settings/settings-page.tsx";
+import {
+  requestUpdateRestart,
+  useRestartState,
+} from "#/components/sidebar/app-update.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Progress } from "#/components/ui/progress.tsx";
+import { Switch } from "#/components/ui/switch.tsx";
 import type { UpdateView } from "#/lib/desktop-updates.ts";
 import {
   checkForUpdates,
   describeUpdate,
-  downloadUpdate,
-  restartToUpdate,
+  setAutoInstall,
   useAppUpdate,
+  useAutoInstall,
 } from "#/lib/desktop-updates.ts";
-import {
-  confirmDropping,
-  pendingSendCount,
-  pendingSendsWarning,
-  waitForSends,
-} from "#/lib/pending-sends.ts";
 import { seo } from "#/lib/seo.ts";
 
 export const Route = createFileRoute("/_app/settings/updates")({
@@ -55,54 +53,33 @@ const toneClass: Record<UpdateView["tone"], string> = {
   error: "text-red",
 };
 
-/** How long "Restart now" waits for unsent messages before asking. */
-const RESTART_SEND_WAIT_MS = 5000;
+/** "checked 2 min ago" stays current while the page is open. */
+const NOW_TICK_MS = 30_000;
+
+const useNow = () => {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), NOW_TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+};
 
 const UpdateActions = ({ view }: { view: UpdateView }) => {
-  const [restarting, setRestarting] = useState(false);
-  const convex = useConvex();
-  const onRestart = useCallback(async () => {
-    setRestarting(true);
-    // A restart drops messages still waiting to send: give them a moment,
-    // then ask.
-    const sent = await waitForSends(convex, RESTART_SEND_WAIT_MS);
-    const count = pendingSendCount(convex);
-    if (
-      !sent &&
-      count > 0 &&
-      !confirmDropping(pendingSendsWarning(count, "restart"))
-    ) {
-      setRestarting(false);
-      return;
-    }
-    await restartToUpdate();
-    setRestarting(false);
-  }, [convex]);
+  const { restarting, waiting } = useRestartState();
   if (view.canRestart) {
     return (
-      <Button disabled={restarting} onClick={onRestart}>
+      <Button disabled={restarting || waiting} onClick={requestUpdateRestart}>
         <Icon icon={RepeatIcon} />
-        {restarting ? "Restarting…" : "Restart now"}
+        {waiting ? "Updates when agents finish" : "Restart to update"}
       </Button>
     );
   }
   return (
-    <>
-      <Button
-        disabled={!view.canCheck}
-        onClick={checkForUpdates}
-        variant={view.canDownload ? "outline" : "default"}
-      >
-        <Icon className={cn(view.busy && "animate-spin")} icon={RefreshIcon} />
-        Check for updates
-      </Button>
-      {view.canDownload ? (
-        <Button onClick={downloadUpdate}>
-          <Icon icon={Download04Icon} />
-          Download & install
-        </Button>
-      ) : null}
-    </>
+    <Button disabled={!view.canCheck} onClick={checkForUpdates}>
+      <Icon className={cn(view.busy && "animate-spin")} icon={RefreshIcon} />
+      Check now
+    </Button>
   );
 };
 
@@ -126,17 +103,23 @@ const UpdateStatusRow = ({ view }: { view: UpdateView }) => (
         value={view.percent}
       />
     )}
-    {view.notes ? (
-      <div className="bg-surface-2 text-fg-2 mt-3 max-h-60 overflow-y-auto rounded-lg px-3 py-2.5 text-sm whitespace-pre-wrap">
-        {view.notes}
-      </div>
+    {view.notes.length > 0 ? (
+      <ul className="bg-surface-2 text-fg-2 mt-3 flex list-disc flex-col gap-1 rounded-lg py-2.5 pr-3 pl-7 text-sm">
+        {view.notes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
     ) : null}
   </div>
 );
 
+const AUTO_INSTALL_ID = "auto-install-updates";
+
 function UpdatesPage() {
   const update = useAppUpdate();
-  const view = update ? describeUpdate(update.status) : null;
+  const now = useNow();
+  const autoInstall = useAutoInstall();
+  const view = update ? describeUpdate(update, now) : null;
   return (
     <SettingsPage
       description="The version of Handoff on this computer, and its updates."
@@ -157,12 +140,23 @@ function UpdatesPage() {
         </SettingsRow>
       </SettingsSection>
       <SettingsSection
-        description="Handoff checks for updates shortly after it starts and every few hours, and downloads them in the background."
+        description="Handoff checks for updates every few minutes and downloads them in the background. Restarting never stops an agent mid-step."
         title="Updates"
       >
         {view ? (
           <>
             <UpdateStatusRow view={view} />
+            <SettingsRow
+              description="When Handoff has sat untouched for 10 minutes and no agent is working, it restarts into the new version and reopens where you were. Otherwise updates install when you quit."
+              htmlFor={AUTO_INSTALL_ID}
+              title="Install updates automatically when idle"
+            >
+              <Switch
+                checked={autoInstall}
+                id={AUTO_INSTALL_ID}
+                onCheckedChange={setAutoInstall}
+              />
+            </SettingsRow>
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <UpdateActions view={view} />
             </div>

@@ -34,7 +34,9 @@
  * it. Last, "Generate" in the agent's avatar picker draws an avatar with the
  * model and the agent keeps it, then About & updates, Appearance and the quick prompt.
  * Early on, a person talks to an agent's session while it works
- * (session-queue.ts): queued messages go in at its turn's end.
+ * (session-queue.ts): queued messages go in at its turn's end. The sidebar
+ * shows the app version and "Update ready", and Restart to update waits for
+ * a working agent (update-ui.ts).
  *
  * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
  */
@@ -113,6 +115,7 @@ import {
 import { runSelfUpdateChecks } from "./self-update.ts";
 import { runSessionQueueChecks } from "./session-queue.ts";
 import { expectTeamHub } from "./team-hub-ui.ts";
+import { runUpdateUiChecks } from "./update-ui.ts";
 import {
   expectWheelScrolls,
   expectWheelUpWhileFollowing,
@@ -703,6 +706,18 @@ try {
   };
 
   await runSessionQueueChecks({
+    bin,
+    browser,
+    newThread: async (text) => {
+      await newThread(text);
+      return page.url();
+    },
+    openUrl,
+    out: OUT,
+    step,
+  });
+
+  await runUpdateUiChecks({
     bin,
     browser,
     newThread: async (text) => {

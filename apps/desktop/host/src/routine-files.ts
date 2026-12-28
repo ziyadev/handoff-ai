@@ -34,9 +34,13 @@ import {
 import type { AgentWrites } from "./agent-writes.ts";
 import { agentWrites } from "./agent-writes.ts";
 import { identityOf } from "./folder-rules.ts";
+import { platformOf } from "./watcher-policy.ts";
+import { runCheck } from "./watcher-sandbox.ts";
 
 export const MOVE_PATH = "/local/routine-files/move";
 export const PLACES_PATH = "/local/routine-files/places";
+/** A test run of a check the trigger builder wrote (watcher-sandbox.ts). */
+export const CHECK_PATH = "/local/routine-watch/check";
 const NAME_MAX = 255;
 const INVALID_NAME = /[<>:"|?*]/u;
 /** Below space: control characters no file name may hold. */
@@ -272,6 +276,46 @@ export const commonPlaces = (
   return { home, places };
 };
 
+const refusal = (status: number, code: string, message: string): Response =>
+  Response.json({ ok: false, code, message }, { status });
+
+/**
+ * `POST /local/routine-watch/check` `{ code, network }`: runs a check once
+ * in the sandbox, so the person sees what it says right now before they
+ * approve it ("Right now: Connected to Home-WiFi").
+ */
+const checkRoute = async (
+  request: Request,
+  serviceSecret: string
+): Promise<Response> => {
+  if (request.method !== "POST") {
+    return refusal(405, "bad_request", "Use POST.");
+  }
+  if (!authorized(request, serviceSecret)) {
+    return refusal(401, "unauthorized", "Missing or invalid token.");
+  }
+  const body: unknown = await request.json().catch(() => null);
+  if (typeof body !== "object" || body === null) {
+    return refusal(400, "bad_request", "Body must be a JSON object.");
+  }
+  const { code, network } = body as Record<string, unknown>;
+  if (typeof code !== "string") {
+    return refusal(400, "bad_request", "code must be a string.");
+  }
+  const outcome = await runCheck({ code, network: network === true });
+  return outcome.ok
+    ? Response.json({
+        ok: true,
+        fired: outcome.fired,
+        ...(outcome.details ? { details: outcome.details } : {}),
+      })
+    : Response.json({
+        ok: false,
+        code: "check_failed",
+        message: outcome.error,
+      });
+};
+
 /** The host's routes for routine file work (runtime extraRoutes). */
 export const routineFileRoutes =
   (serviceSecret: string) =>
@@ -279,7 +323,11 @@ export const routineFileRoutes =
     const { pathname } = new URL(request.url);
     if (pathname === PLACES_PATH) {
       return authorized(request, serviceSecret)
-        ? Response.json({ ok: true, ...commonPlaces() })
+        ? Response.json({
+            ok: true,
+            ...commonPlaces(),
+            platform: platformOf(),
+          })
         : Response.json(
             {
               ok: false,
@@ -288,6 +336,9 @@ export const routineFileRoutes =
             },
             { status: 401 }
           );
+    }
+    if (pathname === CHECK_PATH) {
+      return await checkRoute(request, serviceSecret);
     }
     if (pathname !== MOVE_PATH) {
       return;

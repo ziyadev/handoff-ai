@@ -12,7 +12,6 @@ const COMMANDS: &[&str] = &[
     "open_logs",
     "update_status",
     "check_for_updates",
-    "download_update",
     "restart_to_update",
     "quick_prompt_hide",
     "quick_prompt_dispatch",
@@ -22,8 +21,6 @@ const COMMANDS: &[&str] = &[
     "open_path",
     "reveal_path",
     "open_url",
-    "open_app",
-    "system_power",
 ];
 
 fn main() {

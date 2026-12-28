@@ -1,8 +1,4 @@
-import {
-  ChromeIcon,
-  MessageMultiple01Icon,
-  SentIcon,
-} from "@hugeicons/core-free-icons";
+import { MessageMultiple01Icon, SentIcon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ReactNode } from "react";
@@ -28,10 +24,8 @@ import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
 import { WorkingBadge } from "#/components/teammates/teammate-header.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
-import { Switch } from "#/components/ui/switch.tsx";
 import type { StoredMark } from "#/lib/agent-marks.ts";
 import { resolveMark } from "#/lib/agent-marks.ts";
-import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { AgentRoleView, OrchestratorView } from "#/lib/team-types.ts";
 import { useCan } from "#/lib/workspace.ts";
 
@@ -189,62 +183,6 @@ const AskFirstSection = ({
   );
 };
 
-/**
- * "Can use the web browser" (desktop app): its agents get the Handoff
- * browser (docs/browser.md). Saves as it flips.
- */
-const BrowserAccessSection = ({
-  canManage,
-  role,
-}: {
-  canManage: boolean;
-  role: AgentRoleView;
-}) => {
-  const { save, status } = useTrackedSave(useSaveRole(role));
-  const toggle = useCallback(
-    (browser: boolean) => {
-      save({ browser }).catch(() => undefined);
-    },
-    [save]
-  );
-  const enabled = role.browser === true;
-  return (
-    <ProfileSection actions={<SaveState status={status} />} title="Web browser">
-      <div className="bg-card flex items-start gap-3 rounded-xl border px-3.5 py-3">
-        <span className="bg-surface-2 text-fg-2 mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border">
-          <Icon icon={ChromeIcon} />
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <label
-            className="text-base font-medium"
-            htmlFor={`browser-${role._id}`}
-          >
-            Can use the web browser
-          </label>
-          <span className="text-fg-3 text-sm">
-            {enabled
-              ? "Opens sites, reads pages, fills in forms and takes screenshots in the Handoff browser, which you can watch. It asks you first before sending, posting or buying."
-              : "Off: it works without a browser. Turn on for research, social media or any work on websites."}{" "}
-            <Link
-              className="text-brand underline-offset-3 hover:underline"
-              hash="browser"
-              to="/settings/connections"
-            >
-              Browser settings
-            </Link>
-          </span>
-        </span>
-        <Switch
-          checked={enabled}
-          disabled={!canManage}
-          id={`browser-${role._id}`}
-          onCheckedChange={toggle}
-        />
-      </div>
-    </ProfileSection>
-  );
-};
-
 /** Everything about the agent you read and edit, top to bottom. */
 export const RoleSections = ({
   canManage,
@@ -299,9 +237,6 @@ export const RoleSections = ({
         canManage={canManage}
         target={{ kind: "role", id: role._id }}
       />
-      {IS_DESKTOP ? (
-        <BrowserAccessSection canManage={canManage} role={role} />
-      ) : null}
       <AskFirstSection canManage={canManage} role={role} />
       {work}
       <div className="mt-6">

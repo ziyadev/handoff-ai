@@ -2,6 +2,7 @@
  * Assembles what the Tauri bundle ships (apps/desktop/src-tauri):
  *
  *   resources/host.js               the host (apps/desktop/host), runtime included
+ *   resources/watcher-runner.js     runs one routine check in its sandbox (host watcher-runner.ts)
  *   resources/web/                  TanStack Start server + assets, built for the desktop ports
  *   resources/convex-local-backend  Convex local backend for the target ([.exe])
  *   resources/convex-push.json      prebuilt Convex functions (replayed by the host)
@@ -326,6 +327,24 @@ const bundleHost = async (withoutRuntime: boolean): Promise<void> => {
       process.stderr.write(`${String(entry)}\n`);
     }
     fail("bundling host.js failed");
+  }
+  // Routine checks run in their own process (host watcher-sandbox.ts): one
+  // small file, the same on every OS.
+  say("bundling watcher-runner.js");
+  const runner = await bun.build({
+    entrypoints: [join(DESKTOP, "host/src/watcher-runner.ts")],
+    outdir: RESOURCES,
+    naming: {
+      entry: "watcher-runner.js",
+      chunk: "watcher-chunks/[name]-[hash].js",
+    },
+    target: "bun",
+  });
+  if (!runner.success) {
+    for (const entry of runner.logs) {
+      process.stderr.write(`${String(entry)}\n`);
+    }
+    fail("bundling watcher-runner.js failed");
   }
 };
 

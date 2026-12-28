@@ -254,6 +254,13 @@ export interface HostRunCredential {
  * connecting harnesses itself.
  */
 export interface HostLogins {
+  /**
+   * A run on this harness failed on its sign-in (a Google CLI asked to sign
+   * in again): it counts as signed out, for Settings and new runs, until
+   * the person signs in again in Handoff (or a check verifies it). Runs
+   * never start a sign-in themselves.
+   */
+  markRejected?: (harnessId: RunHarnessId) => void;
   /** Throws an Error with a user-facing message when there is no login. */
   runCredential: (harnessId: RunHarnessId) => Promise<HostRunCredential>;
   status: (harnessId: HarnessId) => Promise<HostLoginStatus>;

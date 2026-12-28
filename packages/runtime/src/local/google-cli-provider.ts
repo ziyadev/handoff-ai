@@ -61,6 +61,11 @@ export interface GoogleCliRunner {
   signedIn: (cli: GoogleCliId) => Promise<boolean>;
   /** Desktop: whether the CLI is installed, signed in, and how. */
   state?: (cli: GoogleCliId) => Promise<GoogleCliState>;
+  /**
+   * Desktop: one real, tiny request through the CLI exactly as an agent run
+   * makes it (its own home, no terminal). Only a reply is "verified".
+   */
+  verify?: (cli: GoogleCliId) => Promise<{ message: string; ok: boolean }>;
 }
 
 export interface GoogleCliState {
@@ -73,6 +78,11 @@ export interface GoogleCliState {
   keySaved?: boolean;
   /** `api_key`: an API key / Vertex AI; no Google sign-out. */
   method?: "google" | "api_key";
+  /**
+   * Signed in for the user's own terminal, but agent runs can't see that
+   * sign-in (then `signedIn` is false): what to do about it.
+   */
+  problem?: string;
   signedIn: boolean;
 }
 

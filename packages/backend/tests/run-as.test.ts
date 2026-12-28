@@ -114,6 +114,7 @@ mock.module("../convex/workerMcp", () => ({
 
 const threads = await import("../convex/threads");
 const threadOps = await import("../convex/threadOps");
+const threadAttention = await import("../convex/threadAttention");
 const threadRuns = await import("../convex/threadRuns");
 const sessions = await import("../convex/sessions");
 const sessionQueue = await import("../convex/sessionQueue");
@@ -125,7 +126,9 @@ const harnessCleanup = await import("../convex/harnessCleanup");
 const auditLog = await import("../convex/auditLog");
 const harnesses = await import("../convex/harnesses");
 const threadCore = await import("../convex/threadCore");
-const { resolveRunAs, blockedMessage } = await import("../convex/runAs");
+const { resolveRunAs, blockedMessage, SIGN_IN_WAKE_NOTE } = await import(
+  "../convex/runAs"
+);
 const { parseRunEvent } = await import("../convex/runProtocol");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
@@ -913,6 +916,69 @@ describe("runs stopped by the harness connection", () => {
     expect(scheduledNamed("threadRuns:stopRun")).toHaveLength(1);
     expect(workerEvents("worker-blocked")).toHaveLength(1);
     expect(workerEvents("worker-failed")).toHaveLength(0);
+  });
+
+  test("Google asking to sign in mid-run: one Reconnect item, no codes, no sign-in link, no retry", async () => {
+    const { sessionId, delegate, threadId } = await running();
+    db.patch("sessions", sessionId, { harnessId: "antigravity" });
+    const link =
+      "https://accounts.google.com/o/oauth2/auth?client_id=x.apps.googleusercontent.com&state=abc";
+    await fail(sessionId, {
+      error: `Google sign-in needed: the agent's Google CLI isn't signed in for Handoff's agents. Open this URL in your browser to sign in: ${link}`,
+      errorCode: "auth",
+    });
+    expect(sessionRow(sessionId)).toMatchObject({
+      state: "failed",
+      errorCode: "needs_reconnect",
+      error:
+        "Google sign-in needed. Reconnect Google in Settings > AI subscription, then continue.",
+    });
+    // The raw output is kept, without the link.
+    const kept = rows("sessionItems")
+      .filter((item) => item.sessionId === sessionId)
+      .map((item) => JSON.stringify(item));
+    expect(kept.join("\n")).toContain("sign-in link removed");
+    expect(kept.join("\n")).not.toContain("accounts.google.com");
+    // The lead is told to wait and never to ask for codes.
+    const [wake] = workerEvents("worker-blocked");
+    expect(JSON.stringify(wake)).toContain(SIGN_IN_WAKE_NOTE);
+    expect(JSON.stringify(wake)).not.toContain("accounts.google.com");
+    expect(workerEvents("worker-failed")).toHaveLength(0);
+    expect(failureItems()).toHaveLength(0);
+    expect(
+      scheduledNamed("harnesses:checkWorkspaceConnection").map(
+        (job) => job.args
+      )
+    ).toEqual([{ organizationId: ORG, harnessId: "antigravity" }]);
+    const items = connectionItems().length;
+    expect(items).toBeGreaterThan(0);
+    // The lead can't add a second "please sign in" ask on top of it.
+    const asked = await run<{ ok: boolean; error?: string }>(
+      threadAttention.requestHuman,
+      {
+        threadId,
+        question: "Google sign-in expired. Please reconnect Google.",
+      }
+    );
+    expect(asked).toMatchObject({ ok: false });
+    expect(asked.error).toContain(
+      "already shows the person a Reconnect button"
+    );
+
+    // A second blocked run on the same thread updates that item in place.
+    await say(threadId, SAM, "Try again please.");
+    await run(threadOps.stopWorker, {
+      threadId,
+      agentKey: sessionRow(sessionId).agentKey,
+    });
+    const second = await delegate("Make the poster again.");
+    await start(second.sessionId);
+    db.patch("sessions", second.sessionId, { harnessId: "antigravity" });
+    await fail(second.sessionId, {
+      error: "Error: authentication required",
+      errorCode: "auth",
+    });
+    expect(connectionItems()).toHaveLength(items);
   });
 
   test("a usage limit stores when it resets and tells the orchestrator to wait", async () => {

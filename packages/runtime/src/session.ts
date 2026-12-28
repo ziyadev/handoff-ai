@@ -140,7 +140,12 @@ import {
   WORKDIR,
 } from "./repo-prep-spec.ts";
 import type { RunErrorClass } from "./run-failure.ts";
-import { classifyRunFailure } from "./run-failure.ts";
+import {
+  classifyRunFailure,
+  GOOGLE_SIGN_IN_NEEDED,
+  isSignInPrompt,
+  plainLines,
+} from "./run-failure.ts";
 import type {
   InFlightTurn,
   RemoteControlEndReason,
@@ -868,6 +873,78 @@ const workTreeFlags = (repo: {
 };
 
 /** Login files and context files the CLI reads this turn (Google CLIs). */
+/** A conversation that had to start over gets the session's history. */
+const withHistory = (
+  state: Pick<SessionState, "conversationLost" | "historySeed">,
+  presetId: string | undefined,
+  turn: number,
+  prompt: string
+): string =>
+  !presetId &&
+  (state.conversationLost === true || turn > 1) &&
+  state.historySeed
+    ? seededPrompt(state.historySeed, prompt)
+    : prompt;
+
+/** The Google CLIs (desktop app only): their own Google sign-in. */
+const isGoogleHarness = (harnessId: RunHarnessId): boolean =>
+  harnessId === "antigravity" || harnessId === "gemini-cli";
+
+/**
+ * A Google CLI that starts its own interactive sign-in (a link, a prompt
+ * for the code) can never finish in a run: `watch` (fed its stdout and
+ * stderr) aborts `signal` at once, and the turn fails as a sign-in
+ * (`auth`), never retried or relayed. Other harnesses are never watched.
+ */
+const signInWatch = (
+  harnessId: RunHarnessId
+): {
+  signal: AbortSignal;
+  wanted: () => boolean;
+  watch: (text: string) => void;
+} => {
+  const google = isGoogleHarness(harnessId);
+  const controller = new AbortController();
+  let wanted = false;
+  return {
+    signal: controller.signal,
+    wanted: () => wanted,
+    watch: (text) => {
+      if (google && !wanted && isSignInPrompt(plainLines(text))) {
+        wanted = true;
+        controller.abort();
+      }
+    },
+  };
+};
+
+const PREFLIGHT_TIMEOUT_MS = 20_000;
+
+/**
+ * Before an Antigravity turn: `agy login --status` exactly as the turn will
+ * run (its home, files and variables). Signed out there, the turn fails as
+ * a sign-in at once, before `agy` could open a browser or wait for a code.
+ * An inconclusive check (timeout, can't start) lets the turn run.
+ */
+const antigravityPreflight = async (
+  container: Container,
+  env: Record<string, string>
+): Promise<void> => {
+  let result: Awaited<ReturnType<typeof runWithTimeout>>;
+  try {
+    result = await runWithTimeout(container, ["agy", "login", "--status"], {
+      cwd: WORKDIR,
+      env,
+      timeoutMs: PREFLIGHT_TIMEOUT_MS,
+    });
+  } catch {
+    return;
+  }
+  if (!result.timedOut && result.exitCode !== 0) {
+    throw new RunFailure(GOOGLE_SIGN_IN_NEEDED, "auth");
+  }
+};
+
 const turnFiles = (
   state: Pick<SessionState, "harnessId" | "permissionMode" | "repo">,
   credential: HostRunCredential
@@ -2659,9 +2736,7 @@ export class RunSession {
       };
       const error = summary.error ?? git.error;
       // Only the CLI's own failure gets a code (never a git push error).
-      const failure = summary.error
-        ? classifyRunFailure(summary.error, summary.signals)
-        : undefined;
+      const failure = this.turnFailure(latest, summary);
       this.post(latest, {
         event: summary.error ? "failed" : "turn-finished",
         result,
@@ -2772,11 +2847,42 @@ export class RunSession {
     }
     // Only the runtime's own coded failures (a missing or dead login).
     const errorCode = error instanceof RunFailure ? error.errorCode : undefined;
+    if (errorCode === "auth") {
+      this.markLoginRejected(state);
+    }
     this.post(this.load() ?? state, {
       event: "failed",
       error: cleanLog(message, secretList, MAX_RUN_ERROR),
       ...(errorCode ? { errorCode } : {}),
     });
+  }
+
+  /**
+   * The code of the CLI's own failure (never a git push error); a sign-in
+   * failure also marks the login rejected (see `markLoginRejected`).
+   */
+  private turnFailure(
+    state: Pick<SessionState, "harnessId">,
+    summary: Pick<TurnSummary, "error" | "signals">
+  ): RunErrorClass | undefined {
+    const failure = summary.error
+      ? classifyRunFailure(summary.error, summary.signals)
+      : undefined;
+    if (failure?.errorCode === "auth") {
+      this.markLoginRejected(state);
+    }
+    return failure;
+  }
+
+  /**
+   * Desktop: a Google CLI that failed on its sign-in counts as signed out
+   * until the person signs in again in Handoff, so the connection shows
+   * "reconnect" and no new run starts (or opens a browser) meanwhile.
+   */
+  private markLoginRejected(state: Pick<SessionState, "harnessId">): void {
+    if (isGoogleHarness(state.harnessId)) {
+      hostLoginsOf(this.env)?.markRejected?.(state.harnessId);
+    }
   }
 
   /**
@@ -3191,8 +3297,8 @@ export class RunSession {
   }
 
   /**
-   * The Handoff browser for this turn (desktop runtime, docs/browser.md):
-   * nothing when the role may not browse. Its token joins the redaction list.
+   * The web browser for this turn (desktop runtime, docs/browser.md):
+   * every agent gets it there; nothing elsewhere. Its token joins the redaction list.
    */
   private browserTurn(
     state: SessionState,
@@ -3204,7 +3310,7 @@ export class RunSession {
       return { args: [], servers: [] };
     }
     // A read-only role's agents may only look.
-    const turn = binding.turn(state.harnessId, plan || state.readOnly === true);
+    const turn = binding.turn(plan || state.readOnly === true);
     if (turn.server) {
       secretList.push(binding.secret);
     }
@@ -3296,16 +3402,9 @@ export class RunSession {
       plan,
       turnFiles(state, credential)
     );
-    // A conversation that had to start over gets the session's history.
-    const firstOfNew =
-      !presetId &&
-      (state.conversationLost === true || turn > 1) &&
-      state.historySeed;
     const spec = turnCommand({
       harnessId: state.harnessId,
-      prompt: firstOfNew
-        ? seededPrompt(state.historySeed ?? "", prompt)
-        : prompt,
+      prompt: withHistory(state, presetId, turn, prompt),
       token: credential.token,
       credentialEnv: { ...mcp.env, ...credential.env },
       cleanEnv: !hostLoginsOf(this.env),
@@ -3316,22 +3415,30 @@ export class RunSession {
       ...(presetId ? { cliSessionId: presetId } : {}),
       ...workTreeFlags(state.repo),
     });
+    const signIn = signInWatch(state.harnessId);
+    const watchSignIn = signIn.watch;
     let result: StreamResult<void>;
     try {
+      if (state.harnessId === "antigravity") {
+        await antigravityPreflight(container, spec.env);
+      }
       result = await runStreaming(container, spec.cmd, {
         cwd: WORKDIR,
         env: spec.env,
-        signal,
+        signal: AbortSignal.any([signal, signIn.signal]),
         stderr: "pipe",
         stderrTailChars: STDERR_TAIL_CHARS,
         timeoutMs: TURN_TIMEOUT_MS,
+        onStderr: watchSignIn,
         ...(spec.stdin === undefined
           ? {}
           : { stdin: new Blob([spec.stdin]).stream() }),
         consume: async (stdout) => {
           const decoder = new TextDecoder();
           for await (const chunk of stdout) {
-            add(parser.feed(decoder.decode(chunk, { stream: true })));
+            const text = decoder.decode(chunk, { stream: true });
+            watchSignIn(text);
+            add(parser.feed(text));
           }
           add(parser.feed(decoder.decode()));
           add(parser.finish());
@@ -3370,7 +3477,9 @@ export class RunSession {
     return {
       ...rest,
       ...(costUsd === undefined ? {} : { costUsd }),
-      error: turnError(summary, result),
+      error: signIn.wanted()
+        ? GOOGLE_SIGN_IN_NEEDED
+        : turnError(summary, result),
       timedOut: result.timedOut,
     };
   }

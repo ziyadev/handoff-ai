@@ -38,6 +38,7 @@ import {
   totalsOf,
   VERSION_NOTE_MAX,
 } from "./artifactModel";
+import { wrongShellReason } from "./computerCommandModel";
 import { queueMessageParts } from "./messageParts";
 import { wakeOrchestrator } from "./orchestratorWake";
 import { presentedFileUrl, signFilePath } from "./presentedFiles";
@@ -51,7 +52,7 @@ import type {
   UiBlock,
   UiBlockInput,
 } from "./uiBlockModel";
-import { confirmFor, parseUiBlocks } from "./uiBlockModel";
+import { confirmFor, parseUiBlocks, withRisk } from "./uiBlockModel";
 
 // Artifacts (artifactModel.ts): agents make them with create_artifact and
 // change them with update_artifact (each change a new version), people see
@@ -518,6 +519,13 @@ const resolveAction = async (
       return refuse(`No routine "${action.routineId}" in this workspace.`);
     }
     return { kind: "run_routine", routineId: routine._id, name: routine.name };
+  }
+  if (action.kind === "run_on_computer") {
+    const wrong = wrongShellReason(action.shell, env.HANDOFF_OS);
+    if (wrong) {
+      return refuse(wrong);
+    }
+    return withRisk(action);
   }
   return action as BlockAction;
 };

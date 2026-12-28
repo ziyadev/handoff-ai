@@ -78,6 +78,15 @@ export type RoutineOverlap = Infer<typeof routineOverlapValidator>;
 // - `task_finished`: a task ends (done or failed).
 // - `inbox_message`: something lands in the owner's Inbox.
 // - `manual`: only "Run now".
+// - `script`: anything else on the person's computer ("when I join the
+//   office Wi-Fi", "when my battery is below 20%"): a small check the
+//   trigger builder wrote (routineWhen.ts), run by the desktop host every
+//   few seconds in a sandbox (apps/desktop/host watcher-sandbox.ts); a run
+//   starts each time it turns true (docs/triggers.md).
+//
+// People never pick a kind: they write "When…" in their own words and the
+// builder picks one of these (routineWhen.ts). The kinds are the built-in
+// detectors it can choose from.
 
 export const ROUTINE_TRIGGER_KINDS = [
   "schedule",
@@ -86,6 +95,7 @@ export const ROUTINE_TRIGGER_KINDS = [
   "task_finished",
   "inbox_message",
   "manual",
+  "script",
 ] as const;
 export type RoutineTriggerKind = (typeof ROUTINE_TRIGGER_KINDS)[number];
 export const routineTriggerKindValidator = v.union(
@@ -94,7 +104,8 @@ export const routineTriggerKindValidator = v.union(
   v.literal("form_entry"),
   v.literal("task_finished"),
   v.literal("inbox_message"),
-  v.literal("manual")
+  v.literal("manual"),
+  v.literal("script")
 );
 
 /** Event kinds: every trigger that isn't a clock or a button. */
@@ -106,7 +117,8 @@ export const routineEventKindValidator = v.union(
   v.literal("folder"),
   v.literal("form_entry"),
   v.literal("task_finished"),
-  v.literal("inbox_message")
+  v.literal("inbox_message"),
+  v.literal("script")
 );
 
 /** Which files a folder routine reacts to. `custom` reads `glob`. */
@@ -169,6 +181,38 @@ export const folderTriggerValidator = v.object({
 });
 export type FolderTrigger = Infer<typeof folderTriggerValidator>;
 
+/** The person's own words for when it runs ("When I join the office Wi-Fi"). */
+export const WHEN_TEXT_MAX = 300;
+/** The plain preview line the builder wrote ("I'll check every 30 s…"). */
+export const WHEN_PREVIEW_MAX = 300;
+/** A watcher's code (the check the builder wrote). */
+export const WATCHER_CODE_MAX = 6000;
+/** How often a watcher checks, in seconds. */
+export const WATCH_EVERY_MIN = 10;
+export const WATCH_EVERY_MAX = 3600;
+export const WATCH_EVERY_DEFAULT = 30;
+/** After a watcher starts a run, the next start waits at least this long. */
+export const WATCH_COOLDOWN_DEFAULT = 60;
+export const WATCH_COOLDOWN_MAX = 24 * 60 * 60;
+
+/**
+ * A check the trigger builder wrote for a condition no built-in detector
+ * covers. The desktop host runs `code` every `everySeconds` in a sandbox
+ * (read-only, no network unless `network`, CPU and time caps, a short list
+ * of read-only system tools) and starts a run each time it turns true.
+ */
+export const scriptTriggerValidator = v.object({
+  kind: v.literal("script"),
+  /** The body of `async (ctx) => { … }`; returns `{ fired, details?, key? }`. */
+  code: v.string(),
+  everySeconds: v.number(),
+  /** The check may fetch web pages (GET only). */
+  network: v.boolean(),
+  /** Seconds after a start before another may start (loop brake). */
+  cooldownSeconds: v.number(),
+});
+export type ScriptTrigger = Infer<typeof scriptTriggerValidator>;
+
 export const taskOutcomeValidator = v.union(
   v.literal("any"),
   v.literal("done"),
@@ -186,7 +230,8 @@ export const routineTriggerValidator = v.union(
   }),
   v.object({ kind: v.literal("task_finished"), outcome: taskOutcomeValidator }),
   v.object({ kind: v.literal("inbox_message") }),
-  v.object({ kind: v.literal("manual") })
+  v.object({ kind: v.literal("manual") }),
+  scriptTriggerValidator
 );
 export type RoutineTrigger = Infer<typeof routineTriggerValidator>;
 
@@ -199,6 +244,12 @@ export const isEventTrigger = (
   trigger: RoutineTrigger
 ): trigger is Extract<RoutineTrigger, { kind: RoutineEventKind }> =>
   trigger.kind !== "schedule" && trigger.kind !== "manual";
+
+/** Triggers the desktop host watches (folders and written checks). */
+export const isWatchedTrigger = (
+  trigger: RoutineTrigger
+): trigger is Extract<RoutineTrigger, { kind: "folder" | "script" }> =>
+  trigger.kind === "folder" || trigger.kind === "script";
 
 /** The host's watcher state for a folder routine (routines.reportWatch). */
 export const watchStateValidator = v.object({
@@ -241,6 +292,8 @@ export const routineEventValidator = v.object({
   outcome: v.optional(v.string()),
   inboxItemId: v.optional(v.id("inboxItems")),
   title: v.optional(v.string()),
+  /** A written check's own words about what it saw ("Joined Office-5G"). */
+  details: v.optional(v.string()),
 });
 export type RoutineEvent = Infer<typeof routineEventValidator>;
 
@@ -263,12 +316,16 @@ export const routineFields = {
   schedule: routineScheduleValidator,
   /** What starts a run; unset = the schedule. */
   trigger: v.optional(routineTriggerValidator),
+  /** "When…" in the person's words (<= WHEN_TEXT_MAX); unset on old routines. */
+  when: v.optional(v.string()),
+  /** What Handoff will do to notice it, in plain words (<= WHEN_PREVIEW_MAX). */
+  whenPreview: v.optional(v.string()),
   /** `trigger.kind`, kept for the indexes; unset = schedule. */
   triggerKind: v.optional(routineTriggerKindValidator),
   /** Events that started a run (event routines). */
   eventsHandled: v.optional(v.number()),
   lastEventAt: v.optional(v.number()),
-  /** Folder routines: what the desktop host's watcher last said. */
+  /** Folder and check routines: what the desktop host's watcher last said. */
   watch: v.optional(watchStateValidator),
   /** An agent saved it (create_routine): its thread. */
   proposedInThreadId: v.optional(v.id("threads")),

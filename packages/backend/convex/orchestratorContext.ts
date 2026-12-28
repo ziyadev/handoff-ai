@@ -6,7 +6,6 @@ import { brainOf } from "./agentFiles";
 import type { EscalationRoute } from "./budgetModel";
 import { escalationPrompt, onCallFor } from "./budgetModel";
 import { chainAbove, chainPath } from "./handOffChain";
-import { isDesktop } from "./harnessFallback";
 import { runErrorSummary } from "./harnessModels";
 import { hasOpenRequest } from "./inboxNotify";
 import { handoffGrantFor } from "./mcpGrants";
@@ -216,7 +215,6 @@ const toContextRole = (role: Doc<"agentRoles">): ContextRole => ({
   modelId: role.modelId,
   permission: role.permission,
   askFirst: role.askFirst ?? [],
-  ...(role.browser && isDesktop() ? { browser: true } : {}),
 });
 
 /**

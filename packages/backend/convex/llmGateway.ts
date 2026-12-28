@@ -81,6 +81,8 @@ export const parseCompletion = (
 };
 
 export interface CompleteTextInput {
+  /** Structured output: the answer is JSON matching this schema. */
+  jsonSchema?: { name: string; schema: Record<string, unknown> };
   /** Output cap (incl. reasoning on models that must reason). */
   maxTokens: number;
   /** Model slug; default: the fast model of the current mode. */
@@ -121,6 +123,14 @@ export const completeText = async (
         temperature: input.temperature ?? 0.2,
         // GLM (OpenRouter) rejects `enabled: false` ("Reasoning is mandatory").
         ...(model.startsWith("z-ai/") ? { reasoning: { effort: "low" } } : {}),
+        ...(input.jsonSchema
+          ? {
+              response_format: {
+                type: "json_schema",
+                json_schema: { ...input.jsonSchema, strict: false },
+              },
+            }
+          : {}),
         usage: { include: true },
         messages: [
           { role: "system", content: input.system },
@@ -166,6 +176,11 @@ const cliValidator = v.object({
   canInstall: v.optional(v.boolean()),
   /** Gemini CLI runs on an API key saved in Settings. */
   keySaved: v.optional(v.boolean()),
+  /**
+   * Signed in for the person's own terminal, but agents can't use it (or a
+   * run found it expired): what to do. `signedIn` is false then.
+   */
+  problem: v.optional(v.string()),
 });
 
 const statusValidator = v.object({
@@ -253,6 +268,7 @@ const toCliView = (value: unknown): typeof cliValidator.type | undefined => {
     ...(account ? { account } : {}),
     ...(value.canInstall === true ? { canInstall: true } : {}),
     ...(value.keySaved === true ? { keySaved: true } : {}),
+    ...(text(value.problem) ? { problem: text(value.problem) } : {}),
   };
 };
 
@@ -284,7 +300,8 @@ const toStatusView = (json: unknown): StatusView => {
 const callAuth = async (
   method: "GET" | "POST",
   path: string,
-  body?: Record<string, unknown>
+  body?: Record<string, unknown>,
+  timeoutMs: number = REQUEST_TIMEOUT_MS
 ): Promise<unknown> => {
   const base = env.HARNESS_WORKER_URL?.replace(TRAILING_SLASHES, "");
   const secret = env.SERVICE_SECRET;
@@ -303,7 +320,7 @@ const callAuth = async (
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
     const failure = gatewayError(
@@ -422,6 +439,50 @@ export const submitLoginCode = action({
         code: trimmed,
       })
     );
+  },
+});
+
+/** A real request through the CLI can take a while (model start-up). */
+const VERIFY_TIMEOUT_MS = 150_000;
+
+const GOOGLE_HARNESS_OF = {
+  "google-antigravity": "antigravity",
+  "google-gemini-cli": "gemini-cli",
+} as const;
+
+/**
+ * Desktop: one tiny real request through a Google CLI exactly as an agent
+ * run makes it, after signing in ("Connected · verified"). The workspace
+ * connection is re-checked either way, so a blocked run's card and the
+ * sidebar follow at once.
+ */
+export const verifyCli = action({
+  args: {
+    provider: v.union(
+      v.literal("google-antigravity"),
+      v.literal("google-gemini-cli")
+    ),
+  },
+  returns: v.object({ ok: v.boolean(), message: v.string() }),
+  handler: async (ctx, { provider }) => {
+    const { organizationId } = await requireManager(ctx);
+    const json = await callAuth(
+      "POST",
+      "/verify",
+      { provider },
+      VERIFY_TIMEOUT_MS
+    );
+    const body = isRecord(json) ? json : {};
+    await ctx.runAction(internal.harnesses.checkWorkspaceConnection, {
+      organizationId,
+      harnessId: GOOGLE_HARNESS_OF[provider],
+    });
+    return {
+      ok: body.ok === true,
+      message:
+        text(body.message) ??
+        (body.ok === true ? "Connected · verified" : "Couldn't verify."),
+    };
   },
 });
 

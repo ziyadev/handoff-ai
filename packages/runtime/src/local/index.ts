@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { LOCAL_REPOS_ENV } from "../local-repo-spec.ts";
 import type { BrowserServiceOptions } from "./browser.ts";
 import { BrowserService } from "./browser.ts";
+import { handleComputerRoute } from "./computer.ts";
 import { createFileAllowlist, handleFileRoute } from "./files.ts";
 import type { HostLoginOptions } from "./host-logins.ts";
 import { createHostLogins } from "./host-logins.ts";
@@ -29,7 +30,7 @@ export interface RuntimeOptions {
    */
   browser?: Pick<
     BrowserServiceOptions,
-    "executablePath" | "headless" | "mcpCli"
+    "executablePath" | "headless" | "mcpCli" | "ownBrowsers"
   >;
   convexSiteUrl: string;
   credKey: string;
@@ -225,6 +226,13 @@ export const startRuntime = async (
       const extra = await options.extraRoutes?.(request);
       if (extra) {
         return extra;
+      }
+      const computer = await handleComputerRoute(request, {
+        dataDir,
+        serviceSecret: options.serviceSecret,
+      });
+      if (computer) {
+        return computer;
       }
       const browserRoute = await browser.handle(request);
       if (browserRoute) {

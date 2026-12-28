@@ -18,8 +18,11 @@ import {
   settingsNav,
   workspaceNav,
 } from "#/components/nav-items.ts";
+import {
+  AppUpdateFooter,
+  AppVersionButton,
+} from "#/components/sidebar/app-update.tsx";
 import { SidebarChats } from "#/components/sidebar/sidebar-chats.tsx";
-import { UpdateReadyEntry } from "#/components/sidebar/update-ready-entry.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
   DropdownMenu,
@@ -475,7 +478,8 @@ const NewThreadButton = ({ onNewThread }: { onNewThread: () => void }) => {
 // only chats; tasks live on Tasks and in the chat that started them. What
 // waits on you is counted on Inbox (nav.counts.needsYou). The footer holds
 // the user menu (8.4) and Settings, and on desktop the "Tools" menu above
-// them.
+// them, the app version next to the gear and the "Update ready" card
+// above the user row.
 export const AppSidebar = ({
   user,
   onSignOut,
@@ -536,12 +540,15 @@ export const AppSidebar = ({
         <SidebarFooter className="gap-0 px-2 pt-1 pb-2">
           <SidebarMenu>
             <AgentsToolsEntry badges={badges} />
-            <UpdateReadyEntry />
           </SidebarMenu>
-          <div className="mt-1 flex flex-row items-center gap-0.5 group-data-[collapsible=icon]:flex-col">
+          <div className="mt-1">
+            <AppUpdateFooter />
+          </div>
+          <div className="flex flex-row items-center gap-0.5 group-data-[collapsible=icon]:flex-col">
             <div className="min-w-0 flex-1 group-data-[collapsible=icon]:flex-none">
               <UserMenu compact onSignOut={onSignOut} user={user} />
             </div>
+            <AppVersionButton />
             <SettingsGear badge={badges["/settings"]} />
           </div>
         </SidebarFooter>
