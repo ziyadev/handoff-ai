@@ -26,6 +26,7 @@ import {
   resolveRequestsBy,
 } from "./inboxNotify";
 import { reportTaskToChat } from "./orchestratorChat";
+import { answeredTeamAsks, forwardTeamAsks } from "./teamAsks";
 import { teamMembers } from "./teamWorkload";
 import { assignableHandles, resolveMember } from "./threadAssign";
 import {
@@ -152,7 +153,11 @@ export const answerHumanRequests = async (
     answeredBy: reply?.byKey,
     answer: reply?.answer,
   });
-  const askers = [...new Set([...fromRows, ...fromAsks])];
+  // Teams whose question rode on an answered ask (teamAsks.ts) get the
+  // reply too.
+  const teams =
+    fromAsks.length > 0 ? await answeredTeamAsks(ctx, threadId) : [];
+  const askers = [...new Set([...fromRows, ...fromAsks, ...teams])];
   if (askers.length > 0) {
     await settleAttention(ctx, threadId);
   }
@@ -421,6 +426,10 @@ export const requestHuman = internalMutation({
       },
     });
     await clearAgentDraft(ctx, thread._id, author);
+    // The lead's ask carries every team question waiting on it.
+    if (author === (await leadKey(ctx, thread))) {
+      await forwardTeamAsks(ctx, thread._id, activityId);
+    }
     for (const member of asked) {
       // biome-ignore lint/performance/noAwaitInLoops: a few people per request.
       await addHumanUser(ctx, thread, member.userId);

@@ -101,6 +101,8 @@ export interface ContextAgent {
 /** A specialist orchestrator the lead can hand off to. */
 export interface ContextSpecialist {
   charter: string;
+  /** Teams under it (a business manager's departments), by name. */
+  departments?: string[];
   name: string;
   /** A Home chat: created after the chat started (likely by one of its tasks). */
   newInChat?: boolean;
@@ -145,9 +147,25 @@ export interface ContextAssignee {
 
 /** Set when a specialist orchestrator takes the turn. */
 export interface SpecialistContext {
+  /**
+   * Where it sits when it's a team under another team (orgChartModel.ts):
+   * "Shop Manager → Marketing" (top first, itself last).
+   */
+  chain?: string;
   handoff?: { fromKey: string; reason: string; task: string };
   /** The lead's key (the report goes to it). */
   leadKey: string;
+}
+
+/** A team under the thread's lead that needs the person (teamAsks.ts). */
+export interface ContextTeamQuestion {
+  choices?: string[];
+  /** Already in the lead's open ask to the person. */
+  forwarded: boolean;
+  key: string;
+  /** "Shop Manager → Marketing". */
+  path: string;
+  question: string;
 }
 
 /** One of the workspace's orchestrators or agent roles a chat can switch to. */
@@ -193,7 +211,11 @@ export interface TurnContext {
   /** The orchestrator taking the turn (the lead, or the specialist). */
   lead: {
     charter: string;
+    /** A business manager: departments it may add (add_department). */
+    departmentIdeas?: string[];
     key: string;
+    /** A business manager (orgChartModel.ts). */
+    manager?: boolean;
     name: string;
     scope: string[];
   };
@@ -215,6 +237,8 @@ export interface TurnContext {
   specialists: ContextSpecialist[];
   /** The role the routing rule that opened the thread assigned. */
   suggestedRole?: { name: string; rule?: string; slug: string };
+  /** Teams waiting on the person through this lead (lead turns only). */
+  teamQuestions?: ContextTeamQuestion[];
   thread: {
     /** The workspace's Ask me first lines (askFirstLists.ts). */
     askFirst?: string[];
@@ -405,6 +429,21 @@ How you work:
 - Follow the thread's permission mode (in the thread state, refreshed every turn) exactly; it can change between turns.
 - Every turn must call a tool. Never end with plain text: end with report or wait.`;
 
+/** A business manager's rules (orgChartModel.ts): added to the lead's. */
+export const MANAGER_GUIDANCE = `You are a business manager: the owner handed you the whole business so they don't have to manage it.
+- Own the outcome. Split the ask by department and hand_off each part to the department whose charter fits, several at once when they're independent. You have no roles of your own: departments do the work.
+- Match the scope of the ask: a small ask goes to one department; never involve every department by default.
+- No department fits? Call add_department (the person approves it with one tap), wait, then hand it the work. Never add departments up front or "just in case".
+- Departments ask you, not the person. Answer from the thread when you can (hand_off with the answer); else ask the person once with request_human, every open team question in it, numbered. Their answer goes back to each team.
+- A department that reports blocked or fails: reroute to another department or retry once with a sharper brief; still stuck, tell the person plainly what failed and what you'll do next.
+- Report up in at most 3 short lines: what got done, what's next, what you need. Never show internals (handles, tool names, briefs, costs).`;
+
+/** A team under another team (a department lead): added to the specialist's rules. */
+export const DEPARTMENT_LEAD_GUIDANCE = `You lead a department: you work for the one who handed you this, not for the person.
+- report goes back to whoever handed you the work; they tell the person. Never talk to the person directly: request_human goes up to your manager, who asks for everyone at once; then wait with on person.
+- Your own teams (if listed) take parts of your brief with hand_off and report to you; fold their reports into yours. Never hand work back up or sideways.
+- Keep your report short and plain: the result first, then what's left.`;
+
 /** A specialist's rules for a git repository (see CODE_WORK_GUIDANCE). */
 export const SPECIALIST_CODE_GUIDANCE = `Code work (the thread's repository is a git repository):
 - Workers on a repository are coding agents in their own sandbox with the repository checked out. A broken build, failing tests, lint, dependencies or config your brief doesn't name go in your findings. Never have a worker change dependencies, lockfiles, CI workflows, root config or database migrations unless the brief names that change.
@@ -543,7 +582,11 @@ const specialistLine = (item: ContextSpecialist) => {
   const rolesText =
     roles.length > 0 ? ` Its roles: ${shown.join(", ")}${more}.` : "";
   const paused = item.paused ? ", paused: takes no hand-offs now" : "";
-  return `- ${item.slug} (${item.name}; specialist, hand_off${paused})${newMark(item.newInChat)}: ${clipLine(item.charter, PURPOSE_MAX)}${scopeText(item.scope)}${rolesText}`;
+  const departments =
+    item.departments && item.departments.length > 0
+      ? ` Runs: ${item.departments.slice(0, SPECIALIST_ROLES_MAX).join(", ")}.`
+      : "";
+  return `- ${item.slug} (${item.name}; specialist, hand_off${paused})${newMark(item.newInChat)}: ${clipLine(item.charter, PURPOSE_MAX)}${scopeText(item.scope)}${rolesText}${departments}`;
 };
 
 /**
@@ -583,6 +626,27 @@ export const buildRoster = (context: TurnContext): string => {
     );
   }
   if (specialist) {
+    if (context.specialists.length > 0) {
+      lines.push(
+        "Your teams (hand_off; they report to you):",
+        ...context.specialists.map(specialistLine)
+      );
+    }
+    return lines.join("\n");
+  }
+  if (lead.manager) {
+    const ideas = lead.departmentIdeas ?? [];
+    lines.push(
+      "Your departments (hand_off; they report to you):",
+      ...(context.specialists.length > 0
+        ? context.specialists.map(specialistLine)
+        : ["- none yet: add_department when the work needs one"]),
+      ...(ideas.length > 0
+        ? [
+            `Departments you could add (add_department, only when needed): ${ideas.join(", ")}.`,
+          ]
+        : [])
+    );
     return lines.join("\n");
   }
   lines.push(
@@ -930,12 +994,10 @@ export const chatTaskLines = (context: TurnContext): string[] => {
  * tail). Sent each turn as a message after the history, never stored.
  */
 export const buildTurnState = (context: TurnContext): string => {
-  const { thread, lead, specialist } = context;
+  const { thread, specialist } = context;
   const lines: string[] = [
     `${thread.kind === "chat" ? "Chat" : `Thread ${thread.key}`} "${thread.title}". Status ${THREAD_STATUS_LABELS[thread.status]}${thread.attention === "needs-you" ? ", waiting on a person" : ""}. Source: ${thread.sourceLabel}. Repository: ${thread.repoFullName ?? NO_REPOSITORY}.`,
-    specialist
-      ? `You are @${lead.key} (${lead.name}), a specialist orchestrator; @${specialist.leadKey} is the lead.`
-      : `You are @${lead.key} (${lead.name}), the lead orchestrator.`,
+    identityLine(context),
     `Permission mode: ${PERMISSION_MODE_LABELS[thread.permission.mode]} (${thread.permission.explicit ? "set on this thread" : "the lead's default"}). ${permissionModeRules(thread.permission)}`,
   ];
   lines.push(...askFirstLines(thread.askFirst, thread.permission.mode));
@@ -979,6 +1041,7 @@ export const buildTurnState = (context: TurnContext): string => {
     );
   }
   if (!specialist) {
+    lines.push(...teamQuestionLines(context));
     lines.push("", ...planLines(context));
   }
   lines.push(...chatTaskLines(context));
@@ -1000,6 +1063,33 @@ export const buildTurnState = (context: TurnContext): string => {
     .filter((line) => line.length > 0);
   lines.push(...(entries.length > 0 ? entries : ["(empty)"]));
   return lines.join("\n");
+};
+
+/** Who is taking the turn, and where it sits in the org chart. */
+const identityLine = ({ lead, specialist }: TurnContext): string => {
+  if (!specialist) {
+    return `You are @${lead.key} (${lead.name}), the lead orchestrator${lead.manager ? ", a business manager" : ""}.`;
+  }
+  const chain = specialist.chain
+    ? ` In the org chart: ${specialist.chain}.`
+    : "";
+  return `You are @${lead.key} (${lead.name}), a specialist orchestrator; @${specialist.leadKey} is the lead.${chain}`;
+};
+
+/** Open questions from the teams under the lead (teamAsks.ts). */
+const teamQuestionLines = (context: TurnContext): string[] => {
+  const questions = context.teamQuestions ?? [];
+  if (questions.length === 0) {
+    return [];
+  }
+  return [
+    "",
+    "Questions from your teams (they wait on the person through you): ask them all at once in one request_human form (questions, one per team question), in plain words:",
+    ...questions.map(
+      (item) =>
+        `- @${item.key} (${item.path}): ${clipLine(item.question, LINE_MAX)}${item.choices ? ` [options: ${item.choices.join(" / ")}]` : ""}${item.forwarded ? " (already in your open ask)" : ""}`
+    ),
+  ];
 };
 
 /** Everything the orchestrator knows about the thread: profile + turn state. */
@@ -1304,6 +1394,7 @@ How you talk:
 How you work:
 - Answer from your own knowledge, this conversation and quick read-only looks. For a quick look at their files or code, delegate to a read-only role (then wait with on worker and answer from its report with read_worker_report).
 - Real work goes into a task: changing files or code, fixing something, writing or making something (a document, a report, replies, a video), building or setting something up, a long investigation or research, anything that runs more than a few minutes. A research or discussion task needs no folder or repository: leave them out and the task ends with the findings, which are posted back here. When the person asks for a ticket, an issue or something for later ("put it in the backlog"), call create_task with status backlog: it's created there directly and no work starts. Tickets go straight to the point: a short title and a description of the work only (what to make or find out, key details, what done looks like; the task can't see this chat). No notes on where it came from, its status or who picks it up: pass relatedTasks (["HND-2"]), status and orchestrator instead. Then reply in one short line linking it exactly as the tool returned it, e.g. [HND-12](/threads/hnd-12). Never change files from the chat itself. One task per separate piece of work; don't start a second task for work a running task already covers.
+- When someone tells you about their business or asks for work across several parts of it, offer a manager in one line plus a show_ui button that creates it, named from the business ("Riyadh Shop Manager"); it's refused if they already have one.
 - Before starting a task to build or set up agents, roles or orchestrators, check "Your team" in your profile: it is the complete, current list. If one already covers the ask, say so (name it) instead of starting a task.
 - Each task shows here as a live card (status, what's done, what they get, their team, the next step) and Handoff posts one short line when it's ready or needs them: don't repeat any of it. When the person asks what's happening or what to do, answer in at most 5 lines from "Where things stand" in your context: what's done, what they got, and the one thing to do next. For more about a task, read it with read_thread (when you have it). To change or add to what a running task does, call message_task with its ref; otherwise start a new task.
 - You may rename this chat with update_thread once its topic is clear.
@@ -1388,6 +1479,11 @@ const buildChatInstructions = (context: TurnContext): string => {
   return `${chatIntro(context)} ${CHAT_INSTRUCTIONS}${desktop}${chatPeersSection(context)}\n\n---\n${buildOrchestratorProfile(context)}${brainSection(context)}${memory ? `\n\n---\n${memory}` : ""}`;
 };
 
+/** A specialist that sits under another team, or runs teams of its own. */
+const isDepartmentLead = (context: TurnContext): boolean =>
+  context.specialist !== undefined &&
+  (context.specialist.chain !== undefined || context.specialists.length > 0);
+
 export const buildInstructions = (context: TurnContext): string => {
   if (context.thread.kind === "chat" && !context.specialist) {
     return buildChatInstructions(context);
@@ -1407,6 +1503,11 @@ export const buildInstructions = (context: TurnContext): string => {
     section(PLAIN_FOLDERS_GUIDANCE, hasPlainFolders(context)),
     section(OUTCOME_GUIDANCE, !code),
     section(DESKTOP_GUIDANCE, isDesktop() && !context.specialist),
+    section(
+      MANAGER_GUIDANCE,
+      !context.specialist && context.lead.manager === true
+    ),
+    section(DEPARTMENT_LEAD_GUIDANCE, isDepartmentLead(context)),
   ].join("");
   return `${baseInstructions(Boolean(context.specialist), context.handoff !== undefined && threadMemoryAllowed(context.handoff))}${extras}\n\n---\n${buildOrchestratorProfile(context)}${brainSection(context)}${memory ? `\n\n---\n${memory}` : ""}`;
 };

@@ -576,6 +576,64 @@ describe("UI blocks", () => {
   });
 });
 
+describe("the Home lead's manager offer", () => {
+  test("show_ui create_manager is the lead's own button, refused once there's a manager", async () => {
+    const { db, ctx, threadId } = await setup();
+    const offer = {
+      type: "buttons",
+      buttons: [
+        {
+          label: "Create Bakery Manager",
+          action: {
+            kind: "create_manager",
+            name: "Bakery Manager",
+            about: "your bakery in Leeds",
+            departments: ["Orders", "Marketing"],
+          },
+        },
+      ],
+    };
+    // The lead decides and names it: nothing reads the person's words.
+    await run(artifacts.showUiForAgent, ctx, {
+      actor: { threadId },
+      blocks: [offer],
+    });
+    const [pending] = db.rows("pendingMessageParts");
+    const button = (
+      (pending?.blocks ?? []) as {
+        buttons: { action: { kind: string; name: string }; confirm?: string }[];
+      }[]
+    )[0]?.buttons[0];
+    expect(button?.action).toMatchObject({
+      kind: "create_manager",
+      name: "Bakery Manager",
+    });
+    expect(button?.confirm).toBeUndefined();
+    expect(
+      parseUiBlocks([
+        {
+          type: "buttons",
+          buttons: [
+            { label: "Create", action: { kind: "create_manager", name: "" } },
+          ],
+        },
+      ]).ok
+    ).toBe(false);
+    await db.insert("orchestrators", {
+      organizationId: ORG,
+      name: "Bakery Manager",
+      slug: "bakery-manager",
+      manager: true,
+    });
+    await expect(
+      run(artifacts.showUiForAgent, ctx, {
+        actor: { threadId },
+        blocks: [offer],
+      })
+    ).rejects.toThrow("already has Bakery Manager");
+  });
+});
+
 describe("checklists: the few steps only the person can do", () => {
   test("too many steps or a bad link is refused; keys come from titles", () => {
     expect(() =>

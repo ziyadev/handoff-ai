@@ -384,6 +384,11 @@ export const toAgent = (
     harness: agent.harnessId ? harnessName(agent.harnessId) : undefined,
     icon: isOrchestrator ? (orchestrator?.icon ?? "shield") : undefined,
     isLead,
+    leadsThread:
+      isOrchestrator &&
+      !isLead &&
+      agent.roleId === undefined &&
+      agent.orchestratorId === context.leadOrchestratorId,
     orchestratorId: isOrchestrator
       ? agent.key
       : (context.ownerKeys.get(agent.orchestratorId) ?? leadKey ?? agent.key),

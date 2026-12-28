@@ -22,7 +22,13 @@ import {
   ASK_QUESTION_TYPES,
   ASK_QUESTIONS_MAX,
 } from "./askFormModel";
+import {
+  DEPARTMENT_AGENTS_MAX,
+  DEPARTMENT_CHARTER_MAX,
+  DEPARTMENT_NAME_MAX,
+} from "./businessManagerModel";
 import { NOTIFY_BODY_MAX, NOTIFY_TITLE_MAX } from "./desktopNotifyModel";
+import { ADD_DEPARTMENT_TOOL } from "./handoffTools/departments";
 import { requireTool } from "./handoffTools/index";
 import { LIVE_HARNESS_IDS } from "./harnessProtocol";
 import { REQUEST_QUESTION_MAX } from "./inboxModel";
@@ -243,6 +249,43 @@ export const orchestratorToolSchemas = {
   }),
   recall_specialist: z.object({
     agent: handle.describe('The specialist orchestrator\'s handle, e.g. "qa".'),
+  }),
+  add_department: z.object({
+    name: z
+      .string()
+      .min(1)
+      .max(DEPARTMENT_NAME_MAX)
+      .describe('Short plain name, e.g. "Website" or "Taxes".'),
+    charter: z
+      .string()
+      .min(1)
+      .max(DEPARTMENT_CHARTER_MAX)
+      .describe(
+        "One or two plain sentences: what this department takes care of for the business."
+      ),
+    agents: z
+      .array(
+        z.object({
+          name: z.string().min(1).max(DEPARTMENT_NAME_MAX),
+          purpose: z
+            .string()
+            .min(1)
+            .max(DEPARTMENT_CHARTER_MAX)
+            .describe("One plain sentence: what this agent does."),
+        })
+      )
+      .min(1)
+      .max(DEPARTMENT_AGENTS_MAX)
+      .describe(
+        `Its specialists (1-${DEPARTMENT_AGENTS_MAX}), e.g. a maker and a checker.`
+      ),
+    reason: z
+      .string()
+      .min(1)
+      .max(200)
+      .describe(
+        'Why now, in the person\'s words, e.g. "you asked me to handle your taxes".'
+      ),
   }),
   report: z.object({
     verdict: z
@@ -550,6 +593,8 @@ export const orchestratorToolDescriptions: Record<
     "Hand part of the work to a specialist orchestrator (e.g. QA, security). It takes its own turns and posts a report; you're woken with it.",
   recall_specialist:
     "Recall a specialist orchestrator you handed work to: stops its workers and pauses it. A later hand_off resumes it.",
+  add_department:
+    "Business managers: add a department (a team lead with its own agents) under you when work needs one you don't have yet. The person approves it with one tap (\"Add a Taxes team under your shop manager?\"); call wait, and you're woken when it exists, then hand_off to it. Only for a real need in this thread, one at a time.",
   report:
     "Finish your hand-off: post your report (verdict, short summary, findings) for the lead and end your turn.",
   link: "Link a GitHub PR/issue, Linear ticket or Sentry issue to the thread.",
@@ -620,6 +665,10 @@ export interface ToolScope {
   describeState: () => Promise<string>;
   /** Handoff workspace tools (grant, permission mode); absent = none this turn. */
   handoff?: HandoffAccess;
+  /** A specialist with teams under it (hand_off / recall_specialist). */
+  hasTeams?: boolean;
+  /** A business manager's own slug (add_department adds teams under it). */
+  managerSlug?: string;
   /** Called before each tool runs (live progress; never throws). */
   onTool?: (name: OrchestratorToolName, input: unknown) => void;
   /** A parked turn (Backlog): `wait` needs no `on` and records nothing. */
@@ -639,10 +688,15 @@ export interface ToolScope {
 export const postAuthorOf = (scope: ToolScope): string | undefined =>
   scope.agentKey ?? scope.speakerKey;
 
-/** Tools only the lead has / only specialists have. */
-const LEAD_ONLY = new Set<OrchestratorToolName>([
+/** Tools a specialist gets only when it has teams of its own (a department lead). */
+const TEAM_LEAD_TOOLS = new Set<OrchestratorToolName>([
   "hand_off",
   "recall_specialist",
+]);
+
+/** Tools only the lead has / only specialists have. */
+const LEAD_ONLY = new Set<OrchestratorToolName>([
+  ...TEAM_LEAD_TOOLS,
   "set_status",
   // Specialists report what they need; changing roles is the lead's call.
   "update_role",
@@ -665,15 +719,27 @@ const THREAD_MEMORY = new Set<OrchestratorToolName>([
   "read_thread",
 ]);
 
-/** The tool names available to the lead (no agentKey) or a specialist. */
+/** Only for a business manager (it grows its own departments). */
+const MANAGER_ONLY = new Set<OrchestratorToolName>(["add_department"]);
+
+/**
+ * The tool names available to the lead (no agentKey) or a specialist. A
+ * specialist with teams under it (a department lead) also hands off to and
+ * recalls them; a business manager also adds departments.
+ */
 export const toolNamesFor = (
   isSpecialist: boolean,
   withHandoff = true,
-  withMemory = true
+  withMemory = true,
+  hierarchy: { hasTeams?: boolean; manager?: boolean } = {}
 ): OrchestratorToolName[] =>
   (Object.keys(orchestratorToolSchemas) as OrchestratorToolName[]).filter(
     (name) =>
-      (isSpecialist ? !LEAD_ONLY.has(name) : !SPECIALIST_ONLY.has(name)) &&
+      (isSpecialist
+        ? !LEAD_ONLY.has(name) ||
+          (hierarchy.hasTeams === true && TEAM_LEAD_TOOLS.has(name))
+        : !SPECIALIST_ONLY.has(name)) &&
+      (hierarchy.manager === true || !MANAGER_ONLY.has(name)) &&
       (withHandoff || !HANDOFF_META.has(name)) &&
       (withMemory || !THREAD_MEMORY.has(name))
   );
@@ -979,6 +1045,21 @@ type Handler<Name extends OrchestratorToolName> = (
   input: ToolInput<Name>
 ) => Promise<Record<string, unknown>>;
 
+/**
+ * A team's ask as one line for its manager: a form's questions are listed
+ * after the message, so the manager can put them in its own form.
+ */
+const teamQuestionText = (
+  question: string,
+  questions: readonly { question: string }[] | undefined
+): string => {
+  const text = normalizeMessage(question);
+  const extra = (questions ?? []).map(
+    (item, index) => `${index + 1}) ${item.question.trim()}`
+  );
+  return extra.length > 0 ? `${text} ${extra.join(" ")}` : text;
+};
+
 export const orchestratorToolHandlers: {
   [Name in OrchestratorToolName]: Handler<Name>;
 } = {
@@ -1279,10 +1360,12 @@ export const orchestratorToolHandlers: {
   hand_off: async (ctx, scope, { orchestrator, summary, task, reason }) => {
     const result = await ctx.runMutation(internal.threadOps.handOff, {
       threadId: scope.threadId,
-      orchestratorSlug: orchestrator.trim(),
+      orchestratorSlug: orchestrator.trim().replace(LEADING_AT, ""),
       summary,
       task,
       reason,
+      // A department lead hands off to its own teams (orgChartModel.ts).
+      ...(scope.agentKey ? { fromKey: scope.agentKey } : {}),
     });
     scope.turn.actions.push(`Asked @${result.agentKey} to take it.`);
     return {
@@ -1296,12 +1379,33 @@ export const orchestratorToolHandlers: {
       {
         threadId: scope.threadId,
         agentKey: withoutAt(agent),
+        ...(scope.agentKey ? { actorKey: scope.agentKey } : {}),
       }
     );
     return {
       recalled: `@${withoutAt(agent)}`,
       stoppedWorkers: result.stopped.map((key) => `@${key}`),
     };
+  },
+  add_department: async (ctx, scope, input) => {
+    if (!scope.managerSlug) {
+      return refuse("Only a business manager adds departments.");
+    }
+    const handoff = requireHandoff(scope);
+    return await runHandoffWrite(
+      ctx,
+      handoffScope(scope, handoff),
+      requireTool(ADD_DEPARTMENT_TOOL),
+      {
+        under: scope.managerSlug,
+        name: input.name,
+        charter: input.charter,
+        agents: input.agents,
+        reason: input.reason,
+      },
+      // One approval, always: growing the business is the person's call.
+      { autonomous: false }
+    );
   },
   report: async (ctx, scope, { verdict, summary, findings, ...fields }) => {
     if (!scope.agentKey) {
@@ -1423,6 +1527,24 @@ export const orchestratorToolHandlers: {
       return refuse(
         `${ALREADY_POSTED} request_human posts your question as this turn's message; ask in your next turn.`
       );
+    }
+    if (scope.agentKey) {
+      // A team under another team asks its manager, not the person
+      // (teamAsks.ts): the thread's lead asks once for every team.
+      const up = await ctx.runMutation(internal.teamAsks.askUp, {
+        threadId: scope.threadId,
+        agentKey: scope.agentKey,
+        question: teamQuestionText(question, questions),
+        ...(choices && choices.length > 0 ? { choices } : {}),
+      });
+      if (up.bubbled) {
+        scope.turn.actions.push(`Asked ${up.to} to check with the person.`);
+        return {
+          askedVia: up.to,
+          note: `${up.to} asks the person for you (with any other team's question) and you're woken with the answer.`,
+          next: "Call wait with on person.",
+        };
+      }
     }
     await scope.beforePost?.();
     const result = await ctx.runMutation(
@@ -1554,7 +1676,8 @@ export const buildOrchestratorTools = (
   const names = toolNamesFor(
     scope.agentKey !== undefined,
     scope.handoff !== undefined && scope.handoff.grant.mode !== "off",
-    scope.handoff !== undefined && threadMemoryAllowed(scope.handoff.grant)
+    scope.handoff !== undefined && threadMemoryAllowed(scope.handoff.grant),
+    { hasTeams: scope.hasTeams, manager: scope.managerSlug !== undefined }
   );
   const tools: ToolSet = {};
   for (const name of names) {

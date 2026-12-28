@@ -22,7 +22,10 @@ import { ChatHeader } from "#/components/chat/chat-header.tsx";
 import { ChatHero } from "#/components/chat/chat-hero.tsx";
 import { ChatHomeBoard } from "#/components/chat/chat-home-board.tsx";
 import type { ChatSettings } from "#/components/chat/chat-input.tsx";
-import { ChatInput } from "#/components/chat/chat-input.tsx";
+import {
+  ChatInput,
+  composerDefaultsQuery,
+} from "#/components/chat/chat-input.tsx";
 import { useNewChatShortcut } from "#/components/chat/chat-list.tsx";
 import type {
   Talkable,
@@ -297,7 +300,19 @@ const useTalkTo = (
       : undefined;
     return item ? targetOf(item) : undefined;
   }, [initialWith, items]);
-  const newChatTarget = picked === undefined ? (fromUrl ?? null) : picked;
+  // A workspace with a business manager talks to it by default.
+  const { data: defaults } = useQuery(composerDefaultsQuery);
+  const managerTarget: TalkTarget | null = defaults?.managerId
+    ? { kind: "orchestrator", orchestratorId: defaults.managerId }
+    : null;
+  const newChatTarget =
+    picked === undefined ? (fromUrl ?? managerTarget) : picked;
+  // Picking Handoff over the manager has to say so (omitted = the manager).
+  const leadId = items.find((item) => item.isLead)?.id;
+  const sentTarget: TalkTarget | null =
+    newChatTarget === null && managerTarget && leadId
+      ? { kind: "orchestrator", orchestratorId: leadId }
+      : newChatTarget;
   const target = chat ? (chat.chatWith as TalkTarget | null) : newChatTarget;
   const value = talkableFor(items, target);
   const answering = chat ? answeringTalkable(items, chat.answering) : value;
@@ -325,7 +340,14 @@ const useTalkTo = (
     },
     [chatId, setOrchestrator]
   );
-  return { answering, items, newChatTarget, pick, thinkingAs, value };
+  return {
+    answering,
+    items,
+    newChatTarget: sentTarget,
+    pick,
+    thinkingAs,
+    value,
+  };
 };
 
 const ChatSurface = ({

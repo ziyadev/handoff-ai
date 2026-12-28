@@ -16,6 +16,7 @@ import {
   AgentCardSkeleton,
   agentStatus,
 } from "#/components/team/agent-card.tsx";
+import { OrgChart } from "#/components/team/org-chart.tsx";
 import { TeamSection } from "#/components/team/team-section.tsx";
 import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import { Button } from "#/components/ui/button.tsx";
@@ -252,6 +253,7 @@ export const TeamPage = ({
   } else if (!pending) {
     body = (
       <div>
+        {query === "" && !workingOnly ? <OrgChart peek={peek} /> : null}
         {groups.map((group) => (
           <TeamSection
             canManage={canManage}

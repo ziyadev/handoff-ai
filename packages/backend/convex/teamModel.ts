@@ -184,6 +184,19 @@ export const orchestratorFields = {
   isLead: v.boolean(),
   position: v.number(),
   ...orchestratorEditableFields,
+  /**
+   * The team this one reports to (orgChartModel.ts): a department under a
+   * business manager, or a sub-team under a department. Unset = a top-level
+   * team. Never on the lead; no cycles; at most MAX_TEAM_DEPTH levels.
+   */
+  parentOrchestratorId: v.optional(v.id("orchestrators")),
+  /**
+   * A business manager (orgChart.createManager): one agent that runs a
+   * whole business through departments it adds when work needs them.
+   */
+  manager: v.optional(v.boolean()),
+  /** Manager only: departments it may add later, in plain words ("Website"). */
+  departmentIdeas: v.optional(v.array(v.string())),
   // Deprecated: budgets are gone. Kept so old rows validate; never read.
   perThreadCapUsd: v.optional(v.number()),
   monthlyCapUsd: v.optional(v.number()),

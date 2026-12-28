@@ -14,6 +14,8 @@ All tables: `organizationId: v.string()`, `createdBy`, `updatedBy` (Better Auth 
 - Escalation: `escalateTo` (`lead | on-call`), `onCallUserId?`, `escalations: v.array({ key, title, description, enabled })` (embedded, max 20).
 - Delegation: `acceptsHandoffs: v.boolean()` on specialists (replaces the lead's `delegatesTo[]`); `recallPolicy?` lead only.
 
+- Org chart: `parentOrchestratorId?` (a team under another team; index `by_parentOrchestratorId`), `manager?` (a business manager: one agent that runs the business), `departmentIdeas?` (departments it may add later). See "Business manager" below.
+
 **`agentRoles`**
 
 - `orchestratorId: v.id("orchestrators")`, `slug`, `name`, `purpose`, `instructions`.
@@ -28,6 +30,8 @@ All tables: `organizationId: v.string()`, `createdBy`, `updatedBy` (Better Auth 
 **Dropped mock fields:** `Orchestrator.roleIds` and `delegatesTo` (derived by index); run data with nothing behind it yet: `monthSpend`, `weekStats`, `AgentRole.stats`, `TriageRule.matches`, `recentDecisions` (UI shows "No activity yet"); `teammates` (use workspace members); Codex harness on roles (parked, remap to a live harness).
 
 **Lifecycle:** archiving a specialist moves its roles to the lead and deletes rules routing to it; the lead can't be archived; archiving a role nulls `assignRoleId` on rules.
+
+**Business manager (org chart):** when someone describes their business or asks for work across it, the Home lead may offer one manager (a show_ui `create_manager` button it names; a click runs `orgChart.createManager`, one per workspace) with no departments; it adds one with `add_department` behind one approval ("Add a Marketing team under Riyadh Shop Manager?"). Teams nest at most `MAX_TEAM_DEPTH` (3) levels, at most 8 under one team, never in a loop, and the lead is never nested (`orgChartModel.ts`). On a thread, a team hands work to its own teams with `hand_off` (at most 4 orchestrators deep, 6 working children, 16 teams per thread, `handOffChain.ts`); reports and cost go up one level at a time; a nested team's `request_human` goes to the thread's lead, which asks the person once for every team (`teamAsks.ts`). Home chats default to the manager and the tasks it starts are led by it. Archiving a team moves its roles and sub-teams to its parent (else the lead) and stops its running work.
 
 ## Indexes, access, limits
 

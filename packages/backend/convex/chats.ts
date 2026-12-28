@@ -17,6 +17,7 @@ import {
   stopResultValidator,
   stopThreadTurn,
 } from "./orchestratorStop";
+import { businessManager } from "./orgChartModel";
 import { findLead } from "./teamModel";
 import type { ThreadActor } from "./threadAccess";
 import {
@@ -171,6 +172,8 @@ export const composerDefaults = query({
     v.object({
       modelId: v.union(v.string(), v.null()),
       permissionMode: permissionModeValidator,
+      /** The business manager a new chat talks to (null = Handoff). */
+      managerId: v.union(v.id("orchestrators"), v.null()),
     })
   ),
   handler: async (ctx) => {
@@ -179,9 +182,11 @@ export const composerDefaults = query({
       return null;
     }
     const lead = await findLead(ctx, actor.organizationId);
+    const manager = await businessManager(ctx, actor.organizationId);
     return {
       modelId: lead?.modelId ?? null,
       permissionMode: CHAT_PERMISSION_MODE,
+      managerId: manager?._id ?? null,
     };
   },
 });
@@ -313,7 +318,10 @@ export const create = mutation({
     permissionMode: v.optional(permissionModeValidator),
     /** The composer's model for the lead in this chat; omitted = the lead's own. */
     modelId: v.optional(v.string()),
-    /** Who the chat talks to (the switcher, an agent's Chat button); omitted = the lead. */
+    /**
+     * Who the chat talks to (the switcher, an agent's Chat button); omitted
+     * = the workspace's business manager when it has one, else the lead.
+     */
     talkTo: v.optional(chatTargetValidator),
   },
   returns: v.object({ chatId: v.id("threads") }),
@@ -326,8 +334,17 @@ export const create = mutation({
       throw threadError("invalid", "Write a message first.");
     }
     await requirePermissionModeSetter(ctx, permissionMode);
-    const chatWith = talkTo
-      ? storedTarget(await resolveChatTarget(ctx, actor.organizationId, talkTo))
+    // Someone with a business manager just talks to it (orgChart.ts).
+    const manager = talkTo
+      ? null
+      : await businessManager(ctx, actor.organizationId);
+    const target: ChatTarget | undefined =
+      talkTo ??
+      (manager
+        ? { kind: "orchestrator", orchestratorId: manager._id }
+        : undefined);
+    const chatWith = target
+      ? storedTarget(await resolveChatTarget(ctx, actor.organizationId, target))
       : null;
     const mentioned = await mentionedChatTarget(
       ctx,

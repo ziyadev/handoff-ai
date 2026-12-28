@@ -63,8 +63,14 @@ export interface NewTeamAgent {
 export interface NewTeam {
   agents: readonly NewTeamAgent[];
   charter: string;
+  /** A business manager's ideas for departments (orgChart.ts). */
+  departmentIdeas?: string[];
   icon: Doc<"orchestrators">["icon"];
+  /** A business manager (orgChart.ts). */
+  manager?: boolean;
   name: string;
+  /** The team it reports to (a department under a manager). */
+  parentOrchestratorId?: Doc<"orchestrators">["_id"];
   scope: string[];
 }
 
@@ -80,6 +86,11 @@ export const createTeam = async (
     charter: team.charter,
     scope: team.scope,
     copyRoleIds: [],
+    ...(team.parentOrchestratorId
+      ? { parentOrchestratorId: team.parentOrchestratorId }
+      : {}),
+    ...(team.manager ? { manager: true } : {}),
+    ...(team.departmentIdeas ? { departmentIdeas: team.departmentIdeas } : {}),
   });
   const runner = workspaceRunner(await activeRoles(ctx, actor.organizationId));
   const slugs = await freeSlugs(

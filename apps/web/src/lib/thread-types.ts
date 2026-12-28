@@ -87,6 +87,11 @@ export interface AgentParticipant {
   isLead?: boolean;
   kind: "orchestrator" | "worker";
   lastActive: string;
+  /**
+   * It leads this thread without being the workspace's lead (a business
+   * manager's task): first in the tree, with its own look.
+   */
+  leadsThread?: boolean;
   /** Orchestrators mid-turn: the step they are on right now. */
   live?: LiveState;
   /** Model display name. */

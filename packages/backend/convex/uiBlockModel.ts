@@ -1,6 +1,12 @@
 import type { Infer } from "convex/values";
 import { v } from "convex/values";
 import { z } from "zod";
+import {
+  DEPARTMENT_NAME_MAX,
+  MANAGER_ABOUT_MAX,
+  MANAGER_IDEAS_MAX,
+  MANAGER_NAME_MAX,
+} from "./businessManagerModel";
 import type { CommandRisk } from "./computerCommandModel";
 import {
   COMMAND_MAX,
@@ -67,6 +73,13 @@ export const blockActionValidator = v.union(
     name: v.string(),
   }),
   v.object({ kind: v.literal("reply"), text: v.string() }),
+  /** The Home lead's offer: one agent that runs the person's business. */
+  v.object({
+    kind: v.literal("create_manager"),
+    name: v.string(),
+    about: v.optional(v.string()),
+    departments: v.optional(v.array(v.string())),
+  }),
   /** Retired, like `open_app`. */
   v.object({
     kind: v.literal("power"),
@@ -191,6 +204,20 @@ export const blockActionSchema = z.discriminatedUnion("kind", [
     routineId: z.string().min(1).describe("A routine's id."),
   }),
   z.object({ kind: z.literal("reply"), text: text(REPLY_MAX) }),
+  z.object({
+    kind: z.literal("create_manager"),
+    name: text(MANAGER_NAME_MAX).describe(
+      'The manager\'s name, from the business: "Riyadh Shop Manager".'
+    ),
+    about: text(MANAGER_ABOUT_MAX)
+      .optional()
+      .describe('The business in their words: "your phone shop in Riyadh".'),
+    departments: z
+      .array(text(DEPARTMENT_NAME_MAX))
+      .max(MANAGER_IDEAS_MAX)
+      .optional()
+      .describe("Departments it will likely need first (names only)."),
+  }),
 ]);
 export type BlockActionInput = z.output<typeof blockActionSchema>;
 
@@ -327,6 +354,8 @@ export const actionSummary = (action: BlockAction): string => {
       return `Runs the routine "${action.name}" now.`;
     case "reply":
       return `Sends "${action.text}" as your reply.`;
+    case "create_manager":
+      return `Creates ${action.name}: one agent that runs your business and adds teams when the work needs them.`;
     default:
       return RETIRED;
   }

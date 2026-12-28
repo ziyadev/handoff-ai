@@ -1,4 +1,5 @@
 import { handoffError } from "./actor";
+import { DEPARTMENT_TOOLS } from "./departments";
 import { MARKETPLACE_SKILL_TOOLS } from "./marketplaceSkills";
 import { MEMORY_TOOLS, SKILL_TOOLS } from "./memory";
 import { ORCHESTRATOR_TOOLS } from "./orchestrators";
@@ -30,6 +31,7 @@ export const HANDOFF_TOOLS: readonly AnyHandoffTool[] = [
   ...ROLE_TOOLS,
   ...REPO_TOOLS,
   ...ORCHESTRATOR_TOOLS,
+  ...DEPARTMENT_TOOLS,
   ...RULE_TOOLS,
   ...SOURCE_TOOLS,
   ...SIGNAL_TOOLS,

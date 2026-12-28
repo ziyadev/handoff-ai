@@ -13,6 +13,7 @@ import {
 import { agentSaysValidator } from "./agentSays";
 import { ASK_FIRST_ITEM_MAX } from "./askFirst";
 import { recallPolicyOf, STALLED_HANDOFF_MS } from "./budgetModel";
+import { agentsBelow, handOffProblem, rolledUpCost } from "./handOffChain";
 import {
   harnessLabel,
   harnessModelLabel,
@@ -41,6 +42,7 @@ import {
 } from "./orchestratorWake";
 import { emitTaskFinished } from "./routineEvents";
 import { taskReviewIssues } from "./taskCards";
+import { clearPendingAsk } from "./teamAsks";
 import { activeRoles, teamRoles } from "./teamModel";
 import { settleWorkerQuestion } from "./threadAttention";
 import type { ForwardResult } from "./threadCore";
@@ -2170,6 +2172,8 @@ export const handOffToSpecialist = async (
     await setAgentStatus(ctx, existing, "working", "Picking up the hand-off");
     await ctx.db.patch("threadAgents", existing._id, {
       delegatedByKey: fromKey,
+      // New work (or the answer to its question): nothing left to ask.
+      pendingAsk: undefined,
     });
   } else {
     await ctx.db.insert("threadAgents", {
@@ -2242,6 +2246,17 @@ export const handOff = internalMutation({
         `hand_off: "${args.orchestratorSlug}" isn't a specialist that takes hand-offs.`
       );
     }
+    const from = args.fromKey
+      ? await findAgent(ctx, thread._id, args.fromKey)
+      : null;
+    const problem = await handOffProblem(ctx, {
+      from: from && isSpecialistAgent(from, thread) ? from : null,
+      target: specialist,
+      thread,
+    });
+    if (problem) {
+      throw threadError("invalid", `hand_off: ${problem}`);
+    }
     const agentKey = await handOffToSpecialist(ctx, thread, specialist, {
       fromKey: await actorKeyOf(ctx, thread, args.fromKey),
       summary: args.summary,
@@ -2268,15 +2283,16 @@ const requireSpecialist = async (
   );
 };
 
-/** A specialist's spend: own model cost + the workers it delegated to. */
+/**
+ * A specialist's spend: its own model cost plus everything below it (its
+ * workers, the teams it handed work to and theirs), so a manager's report
+ * carries the whole department's cost.
+ */
 const specialistCost = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
   agent: Doc<"threadAgents">
-) =>
-  (await threadAgents(ctx, thread._id))
-    .filter((row) => row.kind === "worker" && row.delegatedByKey === agent.key)
-    .reduce((total, row) => total + row.costUsd, agent.costUsd);
+) => rolledUpCost(await threadAgents(ctx, thread._id), agent);
 
 const reportVerdictValidator = v.union(
   v.literal("clear"),
@@ -2359,7 +2375,13 @@ export const postReport = internalMutation({
       findings.length > 0
         ? ` Findings: ${findings.map((finding) => `[${finding.severity}] ${finding.title}${finding.ref ? ` (${finding.ref})` : ""}${finding.detail ? ` - ${clipLine(finding.detail, 200)}` : ""}`).join("; ")}`
         : "";
+    // Up the chain: the team that handed it the work (a department lead
+    // under a manager), else the thread's lead.
+    const to = toKey === lead ? null : await findAgent(ctx, thread._id, toKey);
     await wakeOrchestrator(ctx, thread._id, {
+      ...(to && isSpecialistAgent(to, thread) && to.status !== "paused"
+        ? { agentKey: to.key }
+        : {}),
       kind: "specialist-report",
       text: `@${agent.key} reported (${args.verdict}): ${summary}${findingText}`,
       payload: { agentKey: agent.key, verdict: args.verdict, activityId: id },
@@ -2400,10 +2422,20 @@ const recallSpecialistAgent = async (
   actor: string,
   why?: string
 ): Promise<string[]> => {
-  const workers = (await threadAgents(ctx, thread._id)).filter(
-    (row) => row.kind === "worker" && row.delegatedByKey === agent.key
-  );
+  const all = await threadAgents(ctx, thread._id);
+  // Everything below it: its workers, and the teams it handed work to with
+  // their workers (a recalled department takes its sub-teams with it).
+  const below = agentsBelow(all, agent.key);
+  const workers = below.filter((row) => row.kind === "worker");
   const stopped: string[] = [];
+  for (const team of below.filter(
+    (row) => row.kind === "orchestrator" && row.status !== "paused"
+  )) {
+    // biome-ignore lint/performance/noAwaitInLoops: a few teams, in order.
+    await dropPendingEvents(ctx, thread._id, team.key);
+    await setAgentStatus(ctx, team, "paused", "Recalled");
+    await clearPendingAsk(ctx, team);
+  }
   for (const worker of workers) {
     const session = worker.sessionId
       ? // biome-ignore lint/performance/noAwaitInLoops: few workers, in order.
@@ -2424,6 +2456,70 @@ const recallSpecialistAgent = async (
   return stopped;
 };
 
+/** Busy team rows a removed team leaves behind, per status. */
+const REMOVED_TEAM_ROWS_MAX = 100;
+
+/**
+ * A team was removed (archived) while it had work going: on every open
+ * thread it's recalled (its workers and sub-teams stop) and whoever handed
+ * it the work is woken to take it back or tell the person. Returns the
+ * threads touched.
+ */
+export const releaseRemovedTeam = async (
+  ctx: MutationCtx,
+  team: Doc<"orchestrators">,
+  actorUserId: string
+): Promise<Id<"threads">[]> => {
+  const rows = (
+    await Promise.all(
+      (["working", "needs-you"] as const).map((status) =>
+        ctx.db
+          .query("threadAgents")
+          .withIndex("by_orchestratorId_and_kind_and_status", (q) =>
+            q
+              .eq("orchestratorId", team._id)
+              .eq("kind", "orchestrator")
+              .eq("status", status)
+          )
+          .take(REMOVED_TEAM_ROWS_MAX)
+      )
+    )
+  ).flat();
+  const touched: Id<"threads">[] = [];
+  for (const agent of rows) {
+    // biome-ignore lint/performance/noAwaitInLoops: a few busy threads, in order.
+    const thread = await ctx.db.get("threads", agent.threadId);
+    if (
+      !thread ||
+      CLOSED_THREAD_STATUSES.has(thread.status) ||
+      !isSpecialistAgent(agent, thread)
+    ) {
+      continue;
+    }
+    await recallSpecialistAgent(
+      ctx,
+      thread,
+      agent,
+      `user:${actorUserId}`,
+      "its team was removed"
+    );
+    await clearPendingAsk(ctx, agent);
+    const by = agent.delegatedByKey
+      ? await findAgent(ctx, thread._id, agent.delegatedByKey)
+      : null;
+    await wakeOrchestrator(ctx, thread._id, {
+      ...(by && isSpecialistAgent(by, thread) && by.status !== "paused"
+        ? { agentKey: by.key }
+        : {}),
+      kind: "team-removed",
+      text: `${team.name} (@${agent.key}) was removed from the team while it worked on this, so its work stopped. Take the work back with your own roles or another team, or tell the person plainly what's left.`,
+      payload: { agentKey: agent.key },
+    });
+    touched.push(thread._id);
+  }
+  return touched;
+};
+
 /** The lead recalls a specialist (the recall_specialist tool). */
 export const recallSpecialist = internalMutation({
   args: {
@@ -2436,6 +2532,20 @@ export const recallSpecialist = internalMutation({
     const thread = await requireThreadDoc(ctx, threadId);
     const agent = await requireSpecialist(ctx, thread, agentKey);
     const actor = await actorKeyOf(ctx, thread, actorKey);
+    // A department lead recalls only the teams below it.
+    const acting = actorKey ? await findAgent(ctx, thread._id, actorKey) : null;
+    if (
+      acting &&
+      isSpecialistAgent(acting, thread) &&
+      !agentsBelow(await threadAgents(ctx, thread._id), acting.key).some(
+        (row) => row.key === agent.key
+      )
+    ) {
+      throw threadError(
+        "invalid",
+        `@${agent.key} isn't one of your teams on this thread.`
+      );
+    }
     return {
       stopped: await recallSpecialistAgent(ctx, thread, agent, actor),
     };

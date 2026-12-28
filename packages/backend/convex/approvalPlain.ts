@@ -700,6 +700,67 @@ const describeRoleTool = (
   }
 };
 
+/**
+ * The org chart's writes (handoffTools/departments.ts): "Add a Marketing
+ * team under Riyadh Shop Manager?" with a mini card per agent.
+ */
+const describeOrgChartTool = (
+  tool: string,
+  context: WorkspaceContext
+): Described | null => {
+  const { after, before, label } = context;
+  switch (tool) {
+    case "orchestrators_add_department": {
+      const proposal = describeTeamProposal(context);
+      const under = stringOf(after.under) ?? "your manager";
+      const reason = stringOf(after.reason);
+      return {
+        ...proposal,
+        headline: `Add ${withArticle(`${label} team`)} under ${under}?`,
+        sentence:
+          asSentence(stringOf(after.charter) ?? "") ?? proposal.sentence,
+        // The single card's "Afterwards" line: a department can be removed.
+        facts: [
+          ...(reason
+            ? [{ icon: "when" as const, label: "Why", items: [reason] }]
+            : []),
+          ...undoFact(true),
+        ],
+        yes: "Yes, add it",
+        edit: undefined,
+      };
+    }
+    case "orchestrators_create_manager": {
+      const ideas = listOf(after.departmentIdeas);
+      return {
+        headline: `Create ${quoted(label)} to run your business?`,
+        sentence:
+          "One agent you talk to. It adds teams only when the work needs them, and asks you first.",
+        facts:
+          ideas.length > 0
+            ? [{ icon: "team", label: "Can add later", items: ideas }]
+            : [],
+        details: [],
+        yes: "Yes, create it",
+      };
+    }
+    case "orchestrators_set_parent": {
+      const under = stringOf(after.under);
+      return {
+        headline: under
+          ? `Put ${theTeam(label)} under ${under}?`
+          : `Make ${theTeam(label)} a top-level team?`,
+        sentence: stringOf(before.under)
+          ? "It stops reporting to the team it's under now."
+          : undefined,
+        yes: "Yes, move it",
+      };
+    }
+    default:
+      return null;
+  }
+};
+
 const describeTeamTool = (
   tool: string,
   context: WorkspaceContext
@@ -1002,6 +1063,7 @@ const describeOtherTool = (
 
 const DESCRIBERS = [
   describeRoleTool,
+  describeOrgChartTool,
   describeTeamTool,
   describeRuleTool,
   describeThreadTool,

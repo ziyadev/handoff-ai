@@ -90,6 +90,33 @@ const useRunAction = ({
   const sendChat = useMutation(api.chats.send);
   const runNow = useMutation(api.routines.runNow);
   const runOnComputer = useAction(api.computerActions.run);
+  const createManager = useMutation(api.orgChart.createManager);
+  const setChatWith = useMutation(api.chats.setOrchestrator);
+  /** The Home lead's offer: make the manager, then this chat talks to it. */
+  const manager = useCallback(
+    async (
+      offer: Extract<BlockAction, { kind: "create_manager" }>
+    ): Promise<ActionResult> => {
+      const made = await createManager({
+        name: offer.name,
+        ...(offer.about ? { about: offer.about } : {}),
+        ...(offer.departments ? { departments: offer.departments } : {}),
+      });
+      if (chat && threadId) {
+        await setChatWith({
+          chatId: threadId,
+          target: { kind: "orchestrator", orchestratorId: made.id },
+        });
+      }
+      toast.success(
+        made.existing
+          ? `You're talking to ${made.name}.`
+          : `${made.name} is ready. Tell it what you need.`
+      );
+      return { ok: true };
+    },
+    [chat, createManager, setChatWith, threadId]
+  );
   const reply = useCallback(
     async (text: string): Promise<ActionResult> => {
       if (!threadId) {
@@ -156,11 +183,13 @@ const useRunAction = ({
         }
         case "reply":
           return await reply(action.text);
+        case "create_manager":
+          return await manager(action);
         default:
           return { message: actionSummary(action), ok: false };
       }
     },
-    [navigate, onComputer, panel, reply, runNow]
+    [manager, navigate, onComputer, panel, reply, runNow]
   );
 };
 
