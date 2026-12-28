@@ -100,7 +100,7 @@ export const chatTitleFrom = (text: string): string => {
   return `${head.trimEnd()}…`;
 };
 
-const ownChat = (
+export const ownChat = (
   thread: Doc<"threads"> | null,
   actor: ThreadActor
 ): thread is Doc<"threads"> =>

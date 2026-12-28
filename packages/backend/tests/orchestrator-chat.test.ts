@@ -191,7 +191,9 @@ describe("chat prompt and tools", () => {
   test("no task ceremony, real work goes through create_task", () => {
     expect(CHAT_INSTRUCTIONS).toContain("create_task");
     expect(CHAT_INSTRUCTIONS).not.toContain("set_status");
-    expect(CHAT_INSTRUCTIONS).not.toContain("request_human");
+    // Several facts or a decision: a form, not a numbered list in text.
+    expect(CHAT_INSTRUCTIONS).toContain("request_human questions");
+    expect(CHAT_DROPPED_TOOLS.has("request_human")).toBe(false);
     expect(DESKTOP_CHAT_GUIDANCE).toContain("There is no GitHub here");
     expect(DESKTOP_CHAT_GUIDANCE).toContain(
       "Never ask the person for a folder"

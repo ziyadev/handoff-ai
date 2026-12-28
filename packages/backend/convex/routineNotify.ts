@@ -110,6 +110,12 @@ const textOf = (
         preview:
           "Take it over to keep it running on your Claude subscription, or remove it.",
       };
+    case "awaiting_approval":
+      return {
+        title: `Turn on routine ${name}?`,
+        preview:
+          "An agent set it up for you. Open it to check what it does, then turn it on or remove it.",
+      };
     default:
       return { title: `Routine ${name} paused`, preview: "" };
   }

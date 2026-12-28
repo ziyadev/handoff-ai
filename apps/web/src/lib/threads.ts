@@ -494,8 +494,11 @@ export const toActivity = (
               askedIds: (row.ask.userIds ?? []).map((id) => map(`user:${id}`)),
               answeredById: optionalId(map, row.ask.answeredBy),
               answer: row.ask.answer,
+              ...(row.ask.questions ? { questions: row.ask.questions } : {}),
+              ...(row.ask.answers ? { answers: row.ask.answers } : {}),
             }
           : undefined,
+        ...(row.answersAskId ? { answersAskId: row.answersAskId } : {}),
         attachments: presentedFilesOf(row),
         authorId: map(row.authorId),
         body: row.body,

@@ -51,6 +51,8 @@ export const workspaceRunner = (
 
 export interface NewTeamAgent {
   askFirst: string[];
+  /** Its agents may use the web browser (absent: no). */
+  browser?: boolean;
   containerSize?: TemplateRole["containerSize"];
   instructions: string;
   name: string;
@@ -120,6 +122,7 @@ export const createTeam = async (
           agent.containerSize ??
           (agent.permission === "read-only" ? "basic" : "standard-1"),
         slug: slugs[index] ?? agent.name,
+        ...(agent.browser ? { browser: true } : {}),
         ...runner,
       })
     )

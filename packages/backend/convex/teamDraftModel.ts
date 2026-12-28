@@ -350,3 +350,13 @@ export const cleanInstructions = (answer: string): string => {
   const text = answer.trim().replace(CODE_FENCE, "").replace(ANSWER_PREFIX, "");
   return text.length < 20 ? "" : text.slice(0, DRAFT_INSTRUCTIONS_MAX).trim();
 };
+
+/** Words that say an agent works on the web (`wantsBrowser`). */
+const WEB_WORK =
+  /\b(?:research\w*|web\s?sites?|websites?|online|internet|brows\w*|social|instagram|facebook|linkedin|tiktok|youtube|twitter|competitors?|seo|google|search(?:es|ing)?|look(?:s|ing)? up|sources?)\b/iu;
+
+/**
+ * A new agent gets the web browser when what it does is web work
+ * (researching, social media, competitors). Off otherwise; editable later.
+ */
+export const wantsBrowser = (text: string): boolean => WEB_WORK.test(text);

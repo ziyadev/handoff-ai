@@ -1,5 +1,11 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { CONVEX_SITE_URL, HOST, RUNTIME_PORT } from "./config.ts";
 import { log } from "./log.ts";
+
+/** Under `<resources>`: `@playwright/mcp`'s cli (build-resources.ts). */
+export const BROWSER_MCP_CLI =
+  "browser-tools/node_modules/@playwright/mcp/cli.js";
 
 export interface LocalRuntime {
   stop: () => Promise<void>;
@@ -17,6 +23,8 @@ export const startLocalRuntime = async (opts: {
   credKey: string;
   dataDir: string;
   extraRoutes?: (request: Request) => Promise<Response | undefined>;
+  /** `<resources>`: the bundled browser tools live under it. */
+  resourcesDir?: string;
   serviceSecret: string;
 }): Promise<LocalRuntime | undefined> => {
   if (process.env.HANDOFF_WITHOUT_RUNTIME === "1") {
@@ -27,6 +35,11 @@ export const startLocalRuntime = async (opts: {
     return;
   }
   const { startRuntime } = await import("@handoff/runtime/local");
+  // The Handoff browser's MCP server, shipped in the bundle
+  // (build-resources.ts copyBrowserTools); from source, node_modules.
+  const mcpCli = opts.resourcesDir
+    ? join(opts.resourcesDir, BROWSER_MCP_CLI)
+    : undefined;
   const runtime = await startRuntime({
     port: RUNTIME_PORT,
     hostname: HOST,
@@ -35,6 +48,7 @@ export const startLocalRuntime = async (opts: {
     credKey: opts.credKey,
     convexSiteUrl: CONVEX_SITE_URL,
     log: (message: string) => log("runtime", message),
+    ...(mcpCli && existsSync(mcpCli) ? { browser: { mcpCli } } : {}),
     ...(opts.extraRoutes ? { extraRoutes: opts.extraRoutes } : {}),
   });
   log("runtime", `ready on ${runtime.url}`);

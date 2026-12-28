@@ -14,6 +14,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
+import { AskFormDock } from "#/components/ask/ask-form-dock.tsx";
 import { BusinessManagerOffer } from "#/components/chat/business-manager-offer.tsx";
 import { ChatConversation } from "#/components/chat/chat-conversation.tsx";
 import type { FlightSnapshot } from "#/components/chat/chat-flight.ts";
@@ -638,6 +639,13 @@ const ChatSurface = ({
         ref={dockRef}
         style={layout.dockStyle}
       >
+        {docked ? (
+          <AskFormDock
+            activities={state.activities}
+            byId={state.byId}
+            threadId={chatId}
+          />
+        ) : null}
         <ChatInput
           attachments={attachments}
           chatId={chatId}

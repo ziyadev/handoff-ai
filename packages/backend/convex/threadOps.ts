@@ -34,6 +34,7 @@ import {
   wakeOrchestrator,
   wakeOwner,
 } from "./orchestratorWake";
+import { emitTaskFinished } from "./routineEvents";
 import { clearPendingAsk } from "./teamAsks";
 import { settleWorkerQuestion } from "./threadAttention";
 import { activeAutoApprove } from "./threadAutoApprove";
@@ -1899,6 +1900,13 @@ export const setThreadStatus = async (
     await scheduleReflection(ctx, thread);
     // A task started from a chat tells the chat how it ended.
     await reportTaskToChat(ctx, { ...thread, status }, status);
+    // "When a task finishes" routines (routineEvents.ts).
+    await emitTaskFinished(
+      ctx,
+      { ...thread, status },
+      status,
+      threadKey(thread.number)
+    );
   }
   return true;
 };
