@@ -7,6 +7,7 @@ import {
   rulesAssigningRole,
   updateRole,
 } from "../agentRoles";
+import { DEFAULT_ASK_FIRST } from "../askFirst";
 import { resolveContainerSize } from "../containerSizes";
 import {
   HARNESS_DEFAULT_MODEL,
@@ -32,7 +33,7 @@ import {
   workspaceRepos,
 } from "./refs";
 import {
-  approvalGateEnum,
+  askFirstList,
   expectedRevision,
   harnessEnum,
   orchestratorRef,
@@ -85,7 +86,7 @@ const roleSummary = (
   harness: role.harnessId,
   model: role.modelId,
   permission: role.permission,
-  approvalGates: role.approvals,
+  askFirst: role.askFirst ?? [],
   containerSize: resolveContainerSize(role.containerSize),
   integrations: role.integrationIds,
   repos: reposForRole(repos, role),
@@ -94,7 +95,7 @@ const roleSummary = (
 
 /** The editable fields of a role, for before/after. */
 const roleSnapshot = (role: {
-  approvals: readonly string[];
+  askFirst?: readonly string[];
   harnessId: string;
   instructions: string;
   integrationIds: readonly string[];
@@ -109,7 +110,7 @@ const roleSnapshot = (role: {
   harness: role.harnessId,
   model: role.modelId,
   permission: role.permission,
-  approvalGates: [...role.approvals],
+  askFirst: [...(role.askFirst ?? [])],
   integrations: [...role.integrationIds],
 });
 
@@ -125,7 +126,7 @@ export const rolesList = readTool({
   area: "roles",
   title: "List agent roles",
   description:
-    "Agent roles of the workspace: slug, team, harness/model, permission, approval gates and the repositories each may work on.",
+    "Agent roles of the workspace: slug, team, harness/model, permission, ask-first list and the repositories each may work on.",
   capability: "member",
   input: z.object({
     orchestrator: orchestratorRef
@@ -160,7 +161,7 @@ export const rolesGet = readTool({
   area: "roles",
   title: "Get an agent role",
   description:
-    "One role in full: instructions, harness/model, permission, gates, integrations, repositories and its revision.",
+    "One role in full: instructions, harness/model, permission, ask-first list, integrations, repositories and its revision.",
   capability: "member",
   input: z.object({ role: roleRef }),
   read: async (ctx, scope, input) => {
@@ -188,7 +189,7 @@ const createInput = z.object({
   harness: harnessEnum,
   model: z.string().min(1).describe("Model id the harness can run."),
   permission: permissionEnum.optional().describe("Default edit-code."),
-  approvalGates: z.array(approvalGateEnum).optional(),
+  askFirst: askFirstList.optional(),
   integrations: z.array(z.string()).max(20).optional(),
 });
 
@@ -213,7 +214,7 @@ const createFields = async (
       modelId: input.model,
       integrationIds: input.integrations ?? [],
       permission: input.permission ?? "edit-code",
-      approvals: input.approvalGates ?? [],
+      askFirst: input.askFirst ?? [...DEFAULT_ASK_FIRST],
     },
   };
 };
@@ -223,7 +224,7 @@ export const rolesCreate = writeTool({
   area: "roles",
   title: "Create an agent role",
   description:
-    "Add a worker role to a team: name, purpose, harness and a model that harness can run, permission, gates.",
+    "Add a worker role to a team: name, purpose, harness and a model that harness can run, permission, ask-first list.",
   capability: "agent:manage",
   backs: ["agentRoles:create"],
   input: createInput,
@@ -258,7 +259,7 @@ const updateInput = z.object({
   harness: harnessEnum.optional(),
   model: z.string().min(1).optional(),
   permission: permissionEnum.optional(),
-  approvalGates: z.array(approvalGateEnum).optional(),
+  askFirst: askFirstList.optional(),
   integrations: z.array(z.string()).max(20).optional(),
 });
 
@@ -295,7 +296,7 @@ const rolePatchFor = async (
     purpose: input.purpose,
     instructions: input.instructions,
     permission: input.permission,
-    approvals: input.approvalGates,
+    askFirst: input.askFirst,
     integrationIds: input.integrations,
   };
   for (const [key, value] of Object.entries(simple)) {
@@ -309,7 +310,6 @@ const rolePatchFor = async (
 const SNAPSHOT_KEYS: Record<string, string> = {
   harnessId: "harness",
   modelId: "model",
-  approvals: "approvalGates",
   integrationIds: "integrations",
   orchestratorId: "team",
 };
@@ -333,7 +333,7 @@ export const rolesUpdate = writeTool({
   area: "roles",
   title: "Edit a workspace agent role",
   description:
-    "Change a role for every future run in every thread (harness/model, instructions, gates...). For one thread only, use roles_set_thread_override.",
+    "Change a role for every future run in every thread (harness/model, instructions, ask-first list...). For one thread only, use roles_set_thread_override.",
   capability: "agent:manage",
   backs: ["agentRoles:update"],
   input: updateInput,

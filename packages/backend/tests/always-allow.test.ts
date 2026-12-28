@@ -275,7 +275,7 @@ beforeEach(async () => {
     organizationId: ORG,
     slug: "fixer",
     permission: "edit-code",
-    approvals: [],
+    askFirst: [],
   });
   const sessionId = await db.insert("sessions", {
     threadId,
@@ -465,21 +465,23 @@ describe("resolveApproval with always", () => {
     expect(rules()).toMatchObject([{ tool: LINEAR.bridgedName }]);
   });
 
-  test("a role's pr-ready gate still asks, so it can't be allowed for good", async () => {
+  test("an old role's pr-ready gate no longer asks: always allow covers the PR", async () => {
     await db.patch("agentRoles", fixerRole, { approvals: ["pr-ready"] });
     await db.patch("threads", threadId, { autoApprove: EVERY_KIND });
-    expect(
-      await run(context.pullRequestGate, { threadId, agentKey: "fixer" })
-    ).toMatchObject({ approved: false, needsApproval: true, roleGate: true });
-    // The ask is filed as usual.
-    await run(threadOps.requestApproval, {
+    const gate = await run<Record<string, unknown>>(context.pullRequestGate, {
       threadId,
-      question: "Open it?",
-      detail: "",
-      purpose: { kind: "open_pr", agent: "fixer" },
+      agentKey: "fixer",
     });
-    const [card] = activities("approval");
-    await expect(always(card?._id ?? "")).rejects.toThrow("every time");
+    expect(gate).toMatchObject({ approved: true });
+    expect(gate).not.toHaveProperty("roleGate");
+    await expect(
+      run(threadOps.requestApproval, {
+        threadId,
+        question: "Open it?",
+        detail: "",
+        purpose: { kind: "open_pr", agent: "fixer" },
+      })
+    ).rejects.toThrow("always allow");
   });
 });
 
@@ -713,8 +715,9 @@ describe("timeline canAlways", () => {
     viewer.userId = MEMBER;
     expect(await canAlways()).toEqual([false, false, false]);
     viewer.userId = ADMIN;
+    // An old pr-ready gate on the role no longer blocks it.
     await db.patch("agentRoles", fixerRole, { approvals: ["pr-ready"] });
-    expect(await canAlways()).toEqual([false, false, false]);
+    expect(await canAlways()).toEqual([true, false, false]);
   });
 });
 

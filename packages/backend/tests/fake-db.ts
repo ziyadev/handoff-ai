@@ -264,6 +264,12 @@ export class FakeDb {
         .map((doc) => structuredClone(doc));
     };
     return {
+      // A plain table scan, by creation time (`ctx.db.query(table).take(n)`).
+      ...queryResult(() =>
+        this.rows(table)
+          .toSorted((a, b) => a._creationTime - b._creationTime)
+          .map((doc) => structuredClone(doc))
+      ),
       /**
        * Full-text search: rows matching every `eq` filter where a query word
        * prefixes a word of the search field, most matched words first.

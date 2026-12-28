@@ -31,7 +31,8 @@ import { threadMemoryAllowed } from "./threadSearch";
 // exercise the context builder directly.
 
 export interface ContextRole {
-  approvals: string[];
+  /** What its workers stop and ask about first (plain words). */
+  askFirst: readonly string[];
   harnessId: string;
   /** The role's standing instructions (clipped in the context). */
   instructions?: string;
@@ -467,27 +468,31 @@ export const NEW_IN_CHAT_MARK = " [new: added after this chat started]";
 const newMark = (isNew: boolean | undefined): string =>
   isNew ? NEW_IN_CHAT_MARK : "";
 
-/**
- * The role's approval gates that mean something here: none in Never ask
- * mode, and no `pr-ready` on the desktop app (local folders have no PRs).
- */
-const shownGates = (role: ContextRole, bypass: boolean): string[] =>
+/** Ask-first items shown per roster line (each clipped). */
+const ASK_FIRST_SHOWN = 5;
+const ASK_FIRST_ITEM_CLIP = 40;
+
+/** The role's ask-first list as the roster shows it: none in Never ask mode. */
+const shownAskFirst = (role: ContextRole, bypass: boolean): string[] =>
   bypass
     ? []
-    : role.approvals.filter((gate) => !(gate === "pr-ready" && isDesktop()));
+    : role.askFirst
+        .slice(0, ASK_FIRST_SHOWN)
+        .map((item) => clipLine(item, ASK_FIRST_ITEM_CLIP))
+        .filter((item) => item.length > 0);
 
-/** How the roster's approval gates work (shown when a role has one). */
-export const APPROVAL_GATES_NOTE =
-  "Approval gates: a gated worker stops before that action (migrations: a database schema migration; prod-queries: production data) and asks you with ask_orchestrator. Never approve it yourself: get a person's answer (request_human; a specialist reports the question back instead), then pass it on with message_worker.";
+/** How the roster's ask-first lists work (shown when a role has one). */
+export const ASK_FIRST_NOTE =
+  "Ask first: a worker stops before anything on its role's ask-first list and asks you with ask_orchestrator. Never say yes yourself: get a person's answer (request_human; a specialist reports the question back instead), then pass it on with message_worker.";
 
 const roleLine = (role: ContextRole, bypass: boolean) => {
-  const gateList = shownGates(role, bypass);
-  const gates =
-    gateList.length > 0 ? `; approval gates ${gateList.join(", ")}` : "";
+  const askList = shownAskFirst(role, bypass);
+  const askFirst =
+    askList.length > 0 ? `; ask first: ${askList.join("; ")}` : "";
   const instructions = role.instructions?.trim()
     ? ` Works by: "${clipLine(role.instructions, INSTRUCTIONS_MAX)}"`
     : "";
-  return `- ${role.slug} (${role.name}) [${role.permission}; ${role.harnessId}/${role.modelId}${gates}]${newMark(role.newInChat)}: ${clipLine(role.purpose, PURPOSE_MAX)}${instructions}`;
+  return `- ${role.slug} (${role.name}) [${role.permission}; ${role.harnessId}/${role.modelId}${askFirst}]${newMark(role.newInChat)}: ${clipLine(role.purpose, PURPOSE_MAX)}${instructions}`;
 };
 
 const scopeText = (scope: readonly string[] | undefined): string => {
@@ -540,15 +545,11 @@ export const buildRoster = (context: TurnContext): string => {
         : "- none (tell the team no roles are set up)"
     );
   }
-  // Never ask mode lifts the roles' approval gates (threadPermissions.ts).
+  // Never ask mode lifts the roles' ask-first lists (threadPermissions.ts).
   const bypass = !roleGateApplies(context.thread.permission);
   lines.push(...shown.map((role) => roleLine(role, bypass)));
-  if (
-    shown.some((role) =>
-      shownGates(role, bypass).some((gate) => gate !== "pr-ready")
-    )
-  ) {
-    lines.push(APPROVAL_GATES_NOTE);
+  if (shown.some((role) => shownAskFirst(role, bypass).length > 0)) {
+    lines.push(ASK_FIRST_NOTE);
   }
   const hidden = context.roles.length - shown.length;
   if (hidden > 0) {

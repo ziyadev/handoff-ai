@@ -855,12 +855,6 @@ const consume = async (
   }
 };
 
-/** Says the role's pr-ready gate (team policy) is why it asks. */
-const roleGateNote = (gate: PullRequestGate): string =>
-  gate.roleGate
-    ? " (the role's pr-ready gate is team policy outside Never ask mode)"
-    : "";
-
 const requireHandoff = (scope: ToolScope): HandoffAccess =>
   scope.handoff ?? refuse("Workspace tools aren't available this turn.");
 
@@ -1085,7 +1079,7 @@ export const orchestratorToolHandlers: {
       return refuse(
         gate.pendingApproval
           ? "An approval is still pending (people see it above the composer). Call wait until someone answers, or call request_approval again to re-ask with fresh context."
-          : `Opening this PR needs an approval first${roleGateNote(gate)}: call request_approval with purpose {kind: "open_pr", agent: "${withoutAt(agent)}"}, then wait.`
+          : `Opening this PR needs an approval first: call request_approval with purpose {kind: "open_pr", agent: "${withoutAt(agent)}"}, then wait.`
       );
     }
     const pr = await ctx.runAction(internal.threadRuns.openPullRequest, {
@@ -1123,7 +1117,7 @@ export const orchestratorToolHandlers: {
       return refuse(
         gate.pendingApproval
           ? "An approval is still pending (people see it above the composer). Call wait until someone answers, or call request_approval again to re-ask with fresh context."
-          : `Marking this PR ready needs an approval given after it opened${roleGateNote(gate)}: call request_approval with purpose {kind: "mark_ready", agent: "${withoutAt(agent)}"}, then wait.`
+          : `Marking this PR ready needs an approval given after it opened: call request_approval with purpose {kind: "mark_ready", agent: "${withoutAt(agent)}"}, then wait.`
       );
     }
     const result = await ctx.runAction(
