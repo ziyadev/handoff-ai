@@ -1,4 +1,5 @@
 import type { ConvexReactClient } from "convex/react";
+import { queuedMessageCount } from "#/lib/message-outbox.ts";
 
 // Messages, approvals and other changes wait in the Convex client's memory
 // until the backend takes them (a dropped connection holds them). A full
@@ -8,9 +9,9 @@ import type { ConvexReactClient } from "convex/react";
 
 type Client = Pick<ConvexReactClient, "connectionState">;
 
-/** Changes the backend hasn't confirmed yet. */
+/** Changes the backend hasn't confirmed yet (and messages still in an outbox). */
 export const pendingSendCount = (client: Client): number =>
-  client.connectionState().inflightMutations;
+  client.connectionState().inflightMutations + queuedMessageCount();
 
 /** What to ask before dropping them (`action`: "reload", "restart"). */
 export const pendingSendsWarning = (

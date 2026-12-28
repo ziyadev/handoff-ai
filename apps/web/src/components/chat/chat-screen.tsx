@@ -53,6 +53,7 @@ import {
 } from "#/lib/chat-phase.ts";
 import type { ChatDetail } from "#/lib/chats-api.ts";
 import { chatQuery, chatsApi } from "#/lib/chats-api.ts";
+import { createMessageOutbox, newClientId } from "#/lib/message-outbox.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
 import { folderTail } from "#/lib/repo-label.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
@@ -350,6 +351,13 @@ const useTalkTo = (
   };
 };
 
+/** One chat message as the outbox hands it to `chats.sendMany`. */
+interface OutboxChatMessage {
+  attachmentIds: Id<"threadAttachments">[];
+  clientId: string;
+  text: string;
+}
+
 const ChatSurface = ({
   initialChatId,
   initialWith,
@@ -369,7 +377,7 @@ const ChatSurface = ({
   const attachmentIds = useRef(attachments.attachmentIds);
   attachmentIds.current = attachments.attachmentIds;
   const create = useMutation(chatsApi.create);
-  const send = useMutation(chatsApi.send);
+  const sendMany = useMutation(chatsApi.sendMany);
   const { data: chat } = useQuery(chatQuery(chatId));
   const talk = useTalkTo(chat, initialWith);
 
@@ -400,25 +408,40 @@ const ChatSurface = ({
     },
     [removeSent]
   );
+  // Messages go out in the order typed; a burst typed while one is on its
+  // way goes in one call, and a dropped call is retried (message-outbox.ts).
+  const outbox = useMemo(
+    () =>
+      chatId
+        ? createMessageOutbox({
+            send: async (messages: OutboxChatMessage[]) => {
+              await sendMany({ chatId, messages });
+              return messages.map(() => null);
+            },
+          })
+        : undefined,
+    [chatId, sendMany]
+  );
   const post = useCallback(
     async (body: string): Promise<boolean> => {
-      if (!chatId) {
+      if (!outbox) {
         return false;
       }
       const sentIds = takeAttachments();
-      try {
-        await send({ chatId, text: body, attachmentIds: sentIds });
-        settleAttachments(sentIds, true);
-        return true;
-      } catch (error) {
-        settleAttachments(sentIds, false);
+      const result = await outbox.push({
+        clientId: newClientId(),
+        text: body,
+        attachmentIds: sentIds,
+      });
+      settleAttachments(sentIds, result.ok);
+      if (!result.ok) {
         toast.error(
-          threadErrorMessage(error, "Couldn't send that. Try again.")
+          threadErrorMessage(result.error, "Couldn't send that. Try again.")
         );
-        return false;
       }
+      return result.ok;
     },
-    [chatId, send, settleAttachments, takeAttachments]
+    [outbox, settleAttachments, takeAttachments]
   );
   const options = useMemo(() => ({ post }), [post]);
   const state = useThreadState(chatId ? { id: chatId } : undefined, options);
@@ -504,7 +527,8 @@ const ChatSurface = ({
       setText("");
       followUpRef.current(body).then((sent) => {
         if (!sent) {
-          setText((current) => current || body);
+          // Back in the composer, ahead of anything typed since.
+          setText((current) => (current ? `${body}\n${current}` : body));
         }
       });
       return;

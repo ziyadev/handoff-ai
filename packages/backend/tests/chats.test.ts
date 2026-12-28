@@ -269,6 +269,34 @@ describe("chats", () => {
     });
   });
 
+  test("a burst of messages is stored once each, in order, even when a call is retried", async () => {
+    const chatId = await createChat("spam 0");
+    await run(chats.sendMany, {
+      chatId,
+      messages: [
+        { clientId: "c1", text: "spam 1" },
+        { clientId: "c2", text: "spam 2" },
+      ],
+    });
+    // The connection dropped after the backend took c2: the retry carries
+    // it again, with the ones typed meanwhile.
+    await run(chats.sendMany, {
+      chatId,
+      messages: [
+        { clientId: "c2", text: "spam 2" },
+        { clientId: "c3", text: "spam 3" },
+      ],
+    });
+    await run(chats.send, { chatId, text: "spam 3", clientId: "c3" });
+    const bodies = rows("threadActivities")
+      .filter((row) => row.type === "message")
+      .map((row) => row.body);
+    expect(bodies).toEqual(["spam 0", "spam 1", "spam 2", "spam 3"]);
+    expect(await errorText(run(chats.sendMany, { chatId, messages: [] }))).toBe(
+      "Write a message first."
+    );
+  });
+
   test("a long paste fits in a chat (up to 32k), not in a task", async () => {
     const paste = "log line\n".repeat(2500).trim();
     expect(paste.length).toBeGreaterThan(20_000);
