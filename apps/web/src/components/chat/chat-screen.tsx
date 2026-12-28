@@ -18,11 +18,13 @@ import { ChatConversation } from "#/components/chat/chat-conversation.tsx";
 import type { FlightSnapshot } from "#/components/chat/chat-flight.ts";
 import { playFlight, snapshotFlight } from "#/components/chat/chat-flight.ts";
 import { ChatHeader } from "#/components/chat/chat-header.tsx";
-import { ChatHero } from "#/components/chat/chat-hero.tsx";
-import { ChatHomeBoard } from "#/components/chat/chat-home-board.tsx";
 import type { ChatSettings } from "#/components/chat/chat-input.tsx";
 import { ChatInput } from "#/components/chat/chat-input.tsx";
 import { useNewChatShortcut } from "#/components/chat/chat-list.tsx";
+import {
+  SpotlightBelow,
+  SpotlightTop,
+} from "#/components/chat/chat-spotlight.tsx";
 import type {
   Talkable,
   TalkTarget,
@@ -353,7 +355,7 @@ const ChatSurface = ({
   // Where a message without an @mention goes: the one the chat talks to (an
   // @mention answers only its own message).
   const answeringName = talk.value?.name ?? "Handoff";
-  let placeholder = "Ask anything, or hand off some work…";
+  let placeholder = "What should your team do?";
   if (docked) {
     placeholder = `Reply to ${answeringName}…`;
   } else if (talk.value && !talk.value.isLead) {
@@ -405,7 +407,7 @@ const ChatSurface = ({
             tasks={chat?.tasks ?? NO_TASKS}
           />
         ) : (
-          <ChatHero
+          <SpotlightTop
             className={COLUMN}
             greetingRef={greetingRef}
             markRef={markRef}
@@ -414,9 +416,21 @@ const ChatSurface = ({
         )}
       </div>
       <div
-        className={cn(COLUMN, "shrink-0", docked ? "pb-4" : "pt-1")}
+        className={cn(
+          COLUMN,
+          "relative shrink-0",
+          docked
+            ? "pb-4"
+            : "isolate max-w-[720px] pt-1 [&_textarea]:min-h-[calc(2lh+20px)] [&_textarea]:text-[17px]"
+        )}
         ref={dockRef}
       >
+        {docked ? null : (
+          <div
+            aria-hidden="true"
+            className="from-brand/40 via-brand/15 pointer-events-none absolute -inset-x-6 -inset-y-10 -z-10 rounded-[48px] bg-radial to-transparent blur-3xl"
+          />
+        )}
         <ChatInput
           attachments={attachments}
           chatId={chatId}
@@ -430,6 +444,7 @@ const ChatSurface = ({
           repositoryId={repositoryId}
           sending={sending}
           settings={settings}
+          simple
           switcher={switcher}
           text={text}
           textareaRef={textareaRef}
@@ -443,10 +458,13 @@ const ChatSurface = ({
       </div>
       {docked ? null : (
         <div className="shrink-0 grow-[1.7] basis-0" ref={startersRef}>
-          <ChatHomeBoard
+          <SpotlightBelow
             className={COLUMN}
             onAskFolder={askFolder}
             onPick={pickStarter}
+            onTalkTo={talk.pick}
+            talkables={talk.items}
+            typing={text.trim().length > 0}
           />
         </div>
       )}

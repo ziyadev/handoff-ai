@@ -124,6 +124,11 @@ export interface ChatInputProps {
   sending: boolean;
   /** A new chat's picks (model, permission mode). */
   settings?: ChatSettings;
+  /**
+   * Home's plain composer: one steady hint, and no model or permission
+   * pickers (the workspace defaults apply; Settings changes them).
+   */
+  simple?: boolean;
   /** Who the chat talks to ("Talking to …"), at the end of the footer strip. */
   switcher?: ReactNode;
   text: string;
@@ -250,11 +255,13 @@ const useChatContextUsage = (
 const useRotatingPlaceholder = (
   first: string,
   docked: boolean,
-  idle: boolean
+  idle: boolean,
+  /** Keeps the first hint (the Home launcher). */
+  still: boolean
 ): string => {
   const [tick, setTick] = useState(0);
   useEffect(() => {
-    if (!idle || prefersReducedMotion()) {
+    if (!idle || still || prefersReducedMotion()) {
       return;
     }
     const timer = window.setInterval(
@@ -262,7 +269,7 @@ const useRotatingPlaceholder = (
       PLACEHOLDER_MS
     );
     return () => window.clearInterval(timer);
-  }, [idle]);
+  }, [idle, still]);
   const hints = useMemo(
     () => [
       first,
@@ -274,6 +281,46 @@ const useRotatingPlaceholder = (
   );
   return rotatingPlaceholder(hints, tick);
 };
+
+interface ChatStripProps {
+  changeMode: (mode: PermissionMode | null) => void;
+  changeModel: (modelId: string | null) => void;
+  children: ReactNode;
+  leadModelId: string | null | undefined;
+  modelValue: string | null | undefined;
+  permissionMode: PermissionMode | undefined;
+  /** The Home launcher: the defaults apply, no model or mode pickers. */
+  simple: boolean;
+  usage: ContextUsage | undefined;
+}
+
+/** The strip under the composer: mode, model, folder and who it talks to. */
+const ChatStrip = ({
+  changeMode,
+  changeModel,
+  children,
+  leadModelId,
+  modelValue,
+  permissionMode,
+  simple,
+  usage,
+}: ChatStripProps) => (
+  <ComposerStrip
+    action="send"
+    contextUsage={usage}
+    onPermissionModeChange={changeMode}
+    permissionMode={simple ? undefined : permissionMode}
+  >
+    {simple ? null : (
+      <ChatModelPicker
+        leadModelId={leadModelId}
+        onChange={changeModel}
+        value={modelValue}
+      />
+    )}
+    {children}
+  </ComposerStrip>
+);
 
 /** Keeps the text per chat (and for the new chat) across reloads. */
 const useChatDraft = (
@@ -431,6 +478,7 @@ export const ChatInput = ({
   repositoryId,
   sending,
   settings = NO_SETTINGS,
+  simple = false,
   switcher,
   text,
   textareaRef,
@@ -454,7 +502,8 @@ export const ChatInput = ({
   const shownPlaceholder = useRotatingPlaceholder(
     placeholder,
     docked,
-    text.length === 0
+    text.length === 0,
+    simple
   );
   const folder = useFolderActions(onRepositoryChange);
 
@@ -806,21 +855,19 @@ export const ChatInput = ({
       canSubmit={canSubmit}
       className="w-full"
       footer={
-        <ComposerStrip
-          action="send"
-          contextUsage={usage}
-          onPermissionModeChange={changeMode}
+        <ChatStrip
+          changeMode={changeMode}
+          changeModel={changeModel}
+          leadModelId={defaults?.modelId}
+          modelValue={modelValue}
           permissionMode={permissionMode}
+          simple={simple}
+          usage={usage}
         >
-          <ChatModelPicker
-            leadModelId={defaults?.modelId}
-            onChange={changeModel}
-            value={modelValue}
-          />
           {folderControl}
           {folder.dialog}
           {switcher}
-        </ComposerStrip>
+        </ChatStrip>
       }
       header={
         attachments.attachments.length > 0

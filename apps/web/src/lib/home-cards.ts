@@ -289,10 +289,14 @@ export interface LiveSession {
   /** What a waiting session last did. */
   note?: string;
   participant: AgentParticipant;
+  /** The agent role it was started from. */
+  roleId: string;
   /** Epoch ms; the row's clock counts from it. */
   startedAt: number;
   threadId: string;
   threadKey: string;
+  /** The task's title, in the person's words. */
+  threadTitle: string;
   tone: PipTone;
 }
 
@@ -328,6 +332,8 @@ export const useLiveSessions = (): CardState<LiveSession> & {
             model: summary.model,
             threadId: summary.thread.id,
             threadKey: summary.thread.key,
+            threadTitle: summary.thread.title,
+            roleId: summary.roleId,
             label: display.label,
             tone: display.tone,
             note:

@@ -557,10 +557,7 @@ try {
 
   step("Home is a chat with Handoff");
   await page.goto(`${WEB}/dashboard`);
-  await page
-    .getByRole("heading", { name: "What are we working on?" })
-    .waitFor({ timeout: 30_000 });
-  await page.getByLabel("Message Handoff").waitFor();
+  await page.getByLabel("Message Handoff").waitFor({ timeout: 30_000 });
   await shot("01c-home-chat");
 
   step("the Claude Code login on this computer is used");

@@ -1,17 +1,11 @@
 import {
   Activity01Icon,
   ArrowRight01Icon,
-  BookOpen01Icon,
-  Bug01Icon,
   CheckmarkCircle02Icon,
   Folder01Icon,
   FolderAddIcon,
-  GitCompareIcon,
-  Idea01Icon,
   InboxIcon,
   MessageMultiple01Icon,
-  SparklesIcon,
-  TestTube01Icon,
 } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -27,12 +21,7 @@ import {
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
-import type { ChatSuggestion, SuggestionKind } from "#/lib/chat-home.ts";
-import {
-  homeSuggestions,
-  recentPreview,
-  shortDuration,
-} from "#/lib/chat-home.ts";
+import { recentPreview, shortDuration } from "#/lib/chat-home.ts";
 import { chatLabel } from "#/lib/chats.ts";
 import type { ChatSummary } from "#/lib/chats-api.ts";
 import { chatListQuery } from "#/lib/chats-api.ts";
@@ -47,6 +36,7 @@ import type { Repository } from "#/lib/repositories.ts";
 import { formatAgo, repositoriesOverviewQuery } from "#/lib/repositories.ts";
 
 const MAX_ROWS = 4;
+const TASK_KEY_PREFIX = /^[A-Z]+-\d+\s+/u;
 const SECOND_MS = 1000;
 const NO_CHATS: readonly ChatSummary[] = [];
 const NO_FOLDERS: readonly Repository[] = [];
@@ -161,15 +151,18 @@ const RunningRow = ({
         size={20}
       />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-1.5 text-sm">
-          <span className="truncate font-medium">{session.agent}</span>
-          <span className="text-fg-3 shrink-0 font-mono text-[11.5px]">
-            {session.threadKey}
+        <span className="truncate text-sm">
+          <span className="font-medium">{session.agent}</span>
+          <span className="text-fg-2">
+            {session.tone === "working" ? " is working on " : " paused on "}
           </span>
+          {session.threadTitle}
         </span>
         <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
           <PipDot tone={session.tone} />
-          <span className="truncate">{session.note ?? session.label}</span>
+          <span className="truncate">
+            {session.tone === "working" ? "Working" : "Waiting for you"}
+          </span>
         </span>
       </span>
       <span className="text-fg-3 shrink-0 text-xs tabular-nums">
@@ -240,13 +233,16 @@ const NeedsRow = ({ item }: { item: NeedsYouItem }) => (
     >
       <ParticipantAvatar participant={item.from} size={20} />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm">{item.text}</span>
+        <span className="truncate text-sm">
+          {item.text.replace(TASK_KEY_PREFIX, "")}
+        </span>
         <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
           <span className="text-brand font-medium">
             {needsLabel[item.kind]}
           </span>
-          <span className="font-mono text-[11.5px]">{item.threadKey}</span>
-          <span className="truncate">· {item.time}</span>
+          <span className="truncate">
+            · {item.fromName} · {item.time}
+          </span>
         </span>
       </span>
     </ThreadLink>
@@ -357,7 +353,7 @@ const FolderRow = ({
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-sm font-medium">{name}</span>
           <span className="text-fg-3 truncate text-xs">
-            {folder.localPath ?? folder.fullName}
+            Active {formatAgo(folder.pushedAt ?? folder.addedAt, Date.now())}
           </span>
         </span>
         <span className="text-fg-3 group-hover/row:text-foreground shrink-0 text-xs font-medium opacity-0 transition-opacity duration-140 group-hover/row:opacity-100 group-focus-visible/row:opacity-100">
@@ -387,58 +383,6 @@ const Folders = ({
     </ul>
   </Panel>
 );
-
-// ---- Suggestions -----------------------------------------------------------------
-
-const suggestionIcon: Record<SuggestionKind, AppIcon> = {
-  changes: GitCompareIcon,
-  tests: TestTube01Icon,
-  explain: BookOpen01Icon,
-  needs: InboxIcon,
-  running: Activity01Icon,
-  idea: Idea01Icon,
-};
-
-const ideaIcon: Record<string, AppIcon> = {
-  "Fix a bug": Bug01Icon,
-  "Plan a feature": SparklesIcon,
-  "Explain a folder": BookOpen01Icon,
-  "What's running?": Activity01Icon,
-};
-
-const SuggestionCard = ({
-  onPick,
-  suggestion,
-}: {
-  onPick: (suggestion: ChatSuggestion) => void;
-  suggestion: ChatSuggestion;
-}) => {
-  const pick = useCallback(() => onPick(suggestion), [onPick, suggestion]);
-  const icon =
-    suggestion.kind === "idea"
-      ? (ideaIcon[suggestion.title] ?? Idea01Icon)
-      : suggestionIcon[suggestion.kind];
-  return (
-    <li className="min-w-0">
-      <button
-        className="bg-background/70 hover:border-border-strong hover:bg-surface-2 focus-visible:ring-ring group/idea flex h-full w-full min-w-0 flex-col gap-2 rounded-xl border p-3 text-left backdrop-blur-sm transition-[background-color,border-color,transform] duration-140 outline-none hover:-translate-y-px focus-visible:ring-2"
-        onClick={pick}
-        type="button"
-      >
-        <Icon
-          className="text-fg-3 group-hover/idea:text-brand size-4 transition-colors"
-          icon={icon}
-        />
-        <span className="line-clamp-2 text-sm leading-snug font-medium">
-          {suggestion.title}
-        </span>
-        <span className="text-fg-3 mt-auto truncate text-xs">
-          {suggestion.detail}
-        </span>
-      </button>
-    </li>
-  );
-};
 
 // ---- How it works (a new workspace) ----------------------------------------------
 
@@ -492,24 +436,16 @@ const HowItWorks = () => (
 
 // ---- The board ---------------------------------------------------------------------
 
-interface ChatHomeBoardProps {
-  className?: string;
+interface ActivityBoardProps {
   /** Points the new chat at a folder and focuses the composer. */
   onAskFolder: (repositoryId: string) => void;
-  /** Fills the composer (and the folder, when the idea is about one). */
-  onPick: (suggestion: ChatSuggestion) => void;
 }
 
 /**
- * Under the empty composer: ideas tied to the person's folders and work,
- * what runs, what waits on them, recent chats and folders. A new workspace
- * sees three steps instead.
+ * Behind Home's "Activity" button: what runs, what waits on the person,
+ * recent chats and folders. A new workspace sees three steps instead.
  */
-export const ChatHomeBoard = ({
-  className,
-  onAskFolder,
-  onPick,
-}: ChatHomeBoardProps) => {
+export const ActivityBoard = ({ onAskFolder }: ActivityBoardProps) => {
   const sessions = useLiveSessions();
   const needsYou = useNeedsYou();
   const { data: chatsData } = useQuery(chatListQuery);
@@ -525,18 +461,6 @@ export const ChatHomeBoard = ({
       ),
     [overview]
   );
-  const suggestions = useMemo(
-    () =>
-      homeSuggestions({
-        folders: folders.map((folder) => ({
-          _id: folder._id,
-          name: folderName(folder),
-        })),
-        needsYou: needsYou.items.length,
-        running: sessions.running,
-      }),
-    [folders, needsYou.items.length, sessions.running]
-  );
   const loading =
     chatsData === undefined ||
     foldersPending ||
@@ -548,62 +472,21 @@ export const ChatHomeBoard = ({
     folders.length === 0 &&
     sessions.items.length === 0 &&
     needsYou.items.length === 0;
-  const hasWork = sessions.items.length > 0 || needsYou.items.length > 0;
-  const panels: ReactNode[] = [];
-  if (!(brandNew || loading)) {
-    if (hasWork) {
-      panels.push(
-        <RunningNow
-          isPending={sessions.isPending}
-          key="running"
-          running={sessions.running}
-          sessions={sessions.items}
-        />,
-        <NeedsYou
-          isPending={needsYou.isPending}
-          items={needsYou.items}
-          key="needs"
-        />
-      );
-    }
-    if (chats.length > 0) {
-      panels.push(<RecentChats chats={chats} key="chats" now={now} />);
-    }
-    if (folders.length > 0) {
-      panels.push(
-        <Folders folders={folders} key="folders" onAsk={onAskFolder} />
-      );
-    }
-  }
 
+  if (brandNew) {
+    return <HowItWorks />;
+  }
   return (
-    <div className={cn("flex flex-col gap-3 pt-5 pb-8", className)}>
-      <ul
-        aria-label="Ideas to start with"
-        className="animate-rise-in grid grid-cols-4 gap-2 [animation-delay:60ms] max-[860px]:grid-cols-2"
-      >
-        {suggestions.map((suggestion) => (
-          <SuggestionCard
-            key={suggestion.id}
-            onPick={onPick}
-            suggestion={suggestion}
-          />
-        ))}
-      </ul>
-      {brandNew ? (
-        <div className="animate-rise-in [animation-delay:120ms]">
-          <HowItWorks />
-        </div>
-      ) : null}
-      {panels.length > 0 ? (
-        <div
-          className={cn(
-            "animate-rise-in grid gap-3 [animation-delay:120ms]",
-            panels.length > 1 && "grid-cols-2 max-[760px]:grid-cols-1"
-          )}
-        >
-          {panels}
-        </div>
+    <div className="flex flex-col gap-3">
+      <NeedsYou isPending={needsYou.isPending} items={needsYou.items} />
+      <RunningNow
+        isPending={sessions.isPending}
+        running={sessions.running}
+        sessions={sessions.items}
+      />
+      {chats.length > 0 ? <RecentChats chats={chats} now={now} /> : null}
+      {folders.length > 0 ? (
+        <Folders folders={folders} onAsk={onAskFolder} />
       ) : null}
     </div>
   );
