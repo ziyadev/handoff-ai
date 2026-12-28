@@ -119,6 +119,18 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "agentFiles:undo": BRAIN_UI,
   "agentFiles:addSkill": BRAIN_UI,
   "agentFiles:teach": BRAIN_UI,
+  "teamTemplates:apply":
+    "A person's one-click starter team on the Agents page; agents add or change roles one at a time with the role tools.",
+  "teamTemplates:createFromTemplate":
+    "A person's one-click team from the gallery; agents create orchestrators and roles with the workspace tools.",
+  "teamDraft:create":
+    "Creates the team a person drafted and edited in the New team dialog; agents create orchestrators and roles with the workspace tools.",
+  "teamDraft:addAgent":
+    "The New agent dialog's three-field shortcut; agents add roles with roles_create.",
+  "teamDraft:draft":
+    "Drafts a team for a person to edit in the New team dialog; stores nothing.",
+  "teamDraft:writeInstructions":
+    "Drafts an agent's instructions for a person to edit in the New agent dialog; stores nothing.",
   "skills:search": SKILLS_UI,
   "skills:browse": SKILLS_UI,
   "skills:preview": SKILLS_UI,

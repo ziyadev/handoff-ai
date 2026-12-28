@@ -121,6 +121,35 @@ export const showFilesReply = (folder: string): string => {
 };
 export const DIRECT_NOT_FOUND_REPLY = "find_folder didn't find the folder.";
 
+/** How teamDraftModel.ts's DRAFT_SYSTEM_PROMPT starts. */
+const DRAFT_PROMPT_START = "You design small teams of AI agents";
+/** How teamDraftModel.ts's INSTRUCTIONS_SYSTEM_PROMPT starts. */
+const INSTRUCTIONS_PROMPT_START = "You write instructions for one AI agent";
+/** The team the fast model drafts for any description. */
+export const DRAFTED_TEAM = {
+  name: "Events",
+  charter:
+    "Plans company events end to end: venues, schedules and invitations. Asks a person before booking or paying for anything.",
+  agents: [
+    {
+      name: "Venue scout",
+      purpose: "Finds venues that fit the date, size and budget.",
+      instructions:
+        "Find three venues that fit the brief, with prices, capacity and a link for each. Never book or pay.",
+      makesFiles: false,
+    },
+    {
+      name: "Event planner",
+      purpose: "Writes the plan, schedule and invitations.",
+      instructions:
+        "Write the event plan and run-of-show as documents, and draft the invitations. Don't send anything.",
+      makesFiles: true,
+    },
+  ],
+};
+export const WRITTEN_INSTRUCTIONS =
+  "You write our weekly newsletter from the week's news. Pick the five stories that matter most to our readers and explain each in two sentences. Deliver it as a document with a subject line. Never send it yourself.";
+
 /** How chatTitles.ts's TITLE_SYSTEM_PROMPT starts. */
 const TITLE_PROMPT_START = "You name chat conversations.";
 /** The title the fast model gives every chat. */
@@ -676,6 +705,15 @@ export const startFakeLlm = (options: FakeLlmOptions) => {
         ],
         usage,
       });
+    }
+    const system = String(request.messages[0]?.content ?? "");
+    if (system.startsWith(DRAFT_PROMPT_START)) {
+      calls.push("team_draft");
+      return textJson(request, JSON.stringify(DRAFTED_TEAM));
+    }
+    if (system.startsWith(INSTRUCTIONS_PROMPT_START)) {
+      calls.push("agent_instructions");
+      return textJson(request, WRITTEN_INSTRUCTIONS);
     }
     if (
       String(request.messages[0]?.content ?? "").startsWith(TITLE_PROMPT_START)

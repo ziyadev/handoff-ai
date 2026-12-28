@@ -346,7 +346,7 @@ const checkSplash = async (): Promise<string> => {
 
 /**
  * Goes through the onboarding page like a person: Welcome, a name, Skip the
- * agent (saves it: `onboarding.complete`), then waits for the last step.
+ * kinds of work, Skip the agent (saves it: `onboarding.complete`), then waits for the last step.
  */
 const completeOnboarding = async () => {
   const result = await run(`
@@ -371,7 +371,10 @@ const completeOnboarding = async () => {
     name.dispatchEvent(new Event("input", { bubbles: true }));
     await sleep(300);
     form().requestSubmit();
-    (await until("the agent step", () => byText("Skip"))).click();
+    await until("the work step", () => byText("What will your agents help with?"));
+    byText("Skip").click();
+    await until("the agent step", () => byText("Which AI should they use?"));
+    (await until("the agent's Skip", () => byText("Skip"))).click();
     await until("the last step", () => byText("You're all set"));
     return true;
   `);

@@ -4,8 +4,8 @@ import { cn } from "cn";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import type { AgentStatus } from "#/components/team/agent-card.tsx";
 import { AgentCard, usePeekOnSpace } from "#/components/team/agent-card.tsx";
-import { NewAgentButton } from "#/components/team/create-dialogs.tsx";
 import { PeekLink } from "#/components/team/peek/peek-link.tsx";
+import { NewAgentButton } from "#/components/team-create/new-agent-button.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -116,7 +116,7 @@ export const TeamSection = ({
             </Button>
           ) : null}
           {canManage ? (
-            <NewAgentButton size="sm" teamId={team._id} variant="ghost">
+            <NewAgentButton size="sm" teamSlug={team.slug} variant="ghost">
               <Icon icon={Add01Icon} />
               Add agent
             </NewAgentButton>

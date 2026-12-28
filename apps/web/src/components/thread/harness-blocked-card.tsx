@@ -71,7 +71,7 @@ const bodyText = (input: {
       : "The limit has reset. Continue to pick the run up where it stopped.";
   }
   if (canContinue) {
-    return "A coding agent is connected now. Continue to start this run.";
+    return "An AI agent is connected now. Continue to start this run.";
   }
   if (IS_DESKTOP) {
     return desktopSignInText(input.harnessId);

@@ -2,7 +2,13 @@ import { Add01Icon, Search01Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import type { ChangeEvent } from "react";
-import { useCallback, useDeferredValue, useMemo, useState } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import type { AgentStatus } from "#/components/team/agent-card.tsx";
@@ -10,10 +16,6 @@ import {
   AgentCardSkeleton,
   agentStatus,
 } from "#/components/team/agent-card.tsx";
-import {
-  NewAgentDialog,
-  NewTeamDialog,
-} from "#/components/team/create-dialogs.tsx";
 import { TeamSection } from "#/components/team/team-section.tsx";
 import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import { Button } from "#/components/ui/button.tsx";
@@ -31,6 +33,7 @@ import {
   useCanManageTeam,
   useOrchestrators,
 } from "#/lib/team.ts";
+import { openNewAgent, openNewTeam } from "#/lib/team-create.ts";
 import type { AgentRoleView, OrchestratorView } from "#/lib/team-types.ts";
 import { formatAgoAt } from "#/lib/threads.ts";
 
@@ -188,30 +191,30 @@ export const TeamPage = ({
     [orchestrators, query, roles, statuses, workingByTeam, workingOnly]
   );
 
-  const openDialog = useCallback(
-    (next: TeamPageDialog | undefined, team?: string) => {
-      navigate({
-        to: ".",
-        search: ((prev: Record<string, unknown>) => ({
-          ...prev,
-          new: next,
-          team,
-        })) as never,
-        resetScroll: false,
-      }).catch(() => undefined);
-    },
-    [navigate]
-  );
-  const newTeam = useCallback(() => openDialog("team"), [openDialog]);
-  const newAgent = useCallback(() => openDialog("agent"), [openDialog]);
-  const closeDialog = useCallback(
-    (open: boolean) => {
-      if (!open) {
-        openDialog(undefined);
-      }
-    },
-    [openDialog]
-  );
+  // `?new=team` / `?new=agent[&team=<slug>]` (old Settings links, bookmarks)
+  // open the app-wide create dialogs (<TeamCreateHost>), then leave the URL.
+  useEffect(() => {
+    if (!dialog) {
+      return;
+    }
+    if (dialog === "team") {
+      openNewTeam();
+    } else {
+      openNewAgent(dialogTeam);
+    }
+    navigate({
+      to: ".",
+      search: ((prev: Record<string, unknown>) => ({
+        ...prev,
+        new: undefined,
+        team: undefined,
+      })) as never,
+      replace: true,
+      resetScroll: false,
+    }).catch(() => undefined);
+  }, [dialog, dialogTeam, navigate]);
+  const newTeam = useCallback(() => openNewTeam(), []);
+  const newAgent = useCallback(() => openNewAgent(), []);
   const typeFilter = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => setFilter(event.target.value),
     []
@@ -228,9 +231,6 @@ export const TeamPage = ({
   const subtitle = pending
     ? "Your AI teams and the agents on them."
     : `${orchestrators.length === 1 ? "1 team" : `${orchestrators.length} teams`} · ${roles.length === 1 ? "1 agent" : `${roles.length} agents`}${workingCount > 0 ? ` · ${workingCount} working now` : ""}`;
-  const dialogTeamId = orchestrators.find(
-    (team) => team.slug === dialogTeam
-  )?._id;
 
   let body = <TeamSkeleton />;
   if (!pending && groups.length === 0) {
@@ -321,16 +321,6 @@ export const TeamPage = ({
         </p>
       </div>
       {body}
-      {dialog === "team" ? (
-        <NewTeamDialog onOpenChange={closeDialog} open />
-      ) : null}
-      {dialog === "agent" ? (
-        <NewAgentDialog
-          defaultTeamId={dialogTeamId}
-          onOpenChange={closeDialog}
-          open
-        />
-      ) : null}
     </AppPage>
   );
 };

@@ -24,12 +24,13 @@ describe("closed statuses", () => {
 });
 
 describe("status labels", () => {
-  test("a folderless task in review has findings, not a PR, to look at", () => {
-    expect(statusLabelFor("review", "In review", true)).toBe("Findings ready");
-  });
-
-  test("repo tasks and other statuses keep their label", () => {
-    expect(statusLabelFor("review", "In review", false)).toBe("In review");
+  test("one wording, with or without a folder", () => {
+    expect(statusLabelFor("review", "Ready for you", true)).toBe(
+      "Ready for you"
+    );
+    expect(statusLabelFor("review", "Ready for you", false)).toBe(
+      "Ready for you"
+    );
     expect(statusLabelFor("done", "Done", true)).toBe("Done");
   });
 });

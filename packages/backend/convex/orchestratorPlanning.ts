@@ -66,12 +66,12 @@ export const PLANNING_TOOL_DESCRIPTIONS = {
   update_thread:
     "Change this thread's title and/or brief (the goal people read first). Only when a person asks, or the brief is clearly out of date after what they told you.",
   schedule_start:
-    "Schedule this Backlog thread to start (move to Todo) at a time the person asked for. Runs as them. Repeat the resolved local time in your reply.",
+    "Schedule this Backlog thread to start (move to To do) at a time the person asked for. Runs as them. Repeat the resolved local time in your reply.",
   cancel_scheduled_start: "Cancel this thread's scheduled start.",
   set_priority:
     "Set this Backlog thread's priority when the person asks (urgent, high, medium, low; none clears it).",
   start_thread:
-    "Move this Backlog thread to Todo so work starts now, as the person who asked. ONLY when their latest message explicitly asks to start now or move it to Todo.",
+    "Move this Backlog thread to To do so work starts now, as the person who asked. ONLY when their latest message explicitly asks to start now or move it to To do.",
 } as const;
 
 /** Runs one planning mutation and records the move for the turn. */
@@ -208,7 +208,7 @@ export const buildPlanningTools = (
               internal.threadPlanning.startByRequest,
               callArgs(options)
             ),
-          () => "Moved the thread to Todo."
+          () => "Moved the thread to To do."
         ),
     }),
   };

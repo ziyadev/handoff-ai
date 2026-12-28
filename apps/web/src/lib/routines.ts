@@ -90,7 +90,7 @@ export const scheduleKindLabel: Record<RoutineScheduleKind, string> = {
   daily: "Daily",
   weekdays: "Weekdays",
   weekly: "Weekly",
-  custom: "Custom cron",
+  custom: "Advanced schedule",
 };
 
 export const routineStatusLabel: Record<RoutineStatus, string> = {

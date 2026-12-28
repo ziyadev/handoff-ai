@@ -8,7 +8,9 @@ export type SlashCommandId =
   | "browse"
   | "clear"
   | "folder"
+  | "new-agent"
   | "new-chat"
+  | "new-team"
   | "task";
 
 export interface SlashCommand {
@@ -27,7 +29,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     id: "task",
     name: "task",
     label: "New task",
-    hint: "Hand a piece of work to a coding agent",
+    hint: "Hand a piece of work to an AI agent",
     keywords: ["start", "agent", "work", "handoff"],
   },
   {
@@ -50,6 +52,20 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     label: "Attach files",
     hint: "Images, logs, documents",
     keywords: ["file", "image", "upload", "screenshot"],
+  },
+  {
+    id: "new-team",
+    name: "team",
+    label: "New team…",
+    hint: "Describe a job, get a team of agents for it",
+    keywords: ["team", "create", "agents", "department"],
+  },
+  {
+    id: "new-agent",
+    name: "agent",
+    label: "New agent…",
+    hint: "Add one agent to a team",
+    keywords: ["agent", "create", "role", "teammate"],
   },
   {
     id: "clear",
@@ -111,6 +127,8 @@ export const filterCommands = (
   if (needle.length === 0) {
     return [...commands];
   }
+  // `/agent` runs New agent even though "agent" finds New task too.
+  const named: SlashCommand[] = [];
   const prefix: SlashCommand[] = [];
   const inside: SlashCommand[] = [];
   for (const command of commands) {
@@ -119,13 +137,15 @@ export const filterCommands = (
       ...command.label.toLowerCase().split(" "),
       ...command.keywords,
     ];
-    if (words.some((word) => word.startsWith(needle))) {
+    if (command.name.startsWith(needle)) {
+      named.push(command);
+    } else if (words.some((word) => word.startsWith(needle))) {
       prefix.push(command);
     } else if (command.label.toLowerCase().includes(needle)) {
       inside.push(command);
     }
   }
-  return [...prefix, ...inside];
+  return [...named, ...prefix, ...inside];
 };
 
 export interface Mentionable {
