@@ -154,7 +154,7 @@ const requireViewer = async (ctx: ActionCtx): Promise<string> => {
   return organizationId;
 };
 
-const searchCatalog = async (
+export const searchCatalog = async (
   ctx: ActionCtx,
   text: string
 ): Promise<CatalogSkill[]> => {
@@ -514,6 +514,87 @@ const checkTarget = async (
   }
 };
 
+export type SkillDownloadFields = typeof downloadFields.type;
+
+/** The workspace's copy of a skill, if it has one. */
+export const packageOf = async (
+  ctx: QueryCtx,
+  organizationId: string,
+  skillId: string
+): Promise<Doc<"skillPackages"> | null> =>
+  await ctx.db
+    .query("skillPackages")
+    .withIndex("by_organizationId_and_skillId", (q) =>
+      q.eq("organizationId", organizationId).eq("skillId", skillId)
+    )
+    .first();
+
+/** The workspace's copy of a skill, stored from `download` when it's new. */
+export const ensurePackage = async (
+  ctx: MutationCtx,
+  actor: { organizationId: string; userId: string },
+  args: {
+    download?: SkillDownloadFields;
+    installs: number;
+    name: string;
+    skillId: string;
+  }
+): Promise<Doc<"skillPackages">> => {
+  const { organizationId, userId } = actor;
+  const existing = await packageOf(ctx, organizationId, args.skillId);
+  if (existing) {
+    return existing;
+  }
+  if (!args.download) {
+    throw teamError("invalid", "The skill's files are missing.");
+  }
+  const count = (await packagesOf(ctx, organizationId)).length;
+  if (count >= MAX_PACKAGES) {
+    throw teamError(
+      "limit",
+      `A workspace can install up to ${MAX_PACKAGES} skills.`
+    );
+  }
+  const { files, ...meta } = args.download;
+  const id = await ctx.db.insert("skillPackages", {
+    organizationId,
+    skillId: args.skillId,
+    name: args.name.slice(0, 128) || args.download.slug,
+    installs: args.installs,
+    fetchedAt: Date.now(),
+    addedBy: userId,
+    ...meta,
+    paths: files.map((file) => file.path),
+  });
+  await ctx.db.insert("skillFiles", { organizationId, packageId: id, files });
+  const pkg = await ctx.db.get("skillPackages", id);
+  if (!pkg) {
+    throw teamError("not_found", "Skill not found.");
+  }
+  return pkg;
+};
+
+/** A skill's folder from skills.sh, ready to store. */
+export const downloadSkill = async (
+  skillId: string
+): Promise<SkillDownloadFields> => {
+  const [owner = "", repo = ""] = skillId.split("/");
+  const slug = skillId.split("/").at(-1) ?? skillId;
+  const parsed = parseDownloadResponse(
+    await fetchJson(downloadUrl(baseUrl(), skillId)),
+    slug
+  );
+  return {
+    source: `${owner}/${repo}`,
+    slug,
+    dirName: parsed.dirName,
+    description: parsed.description,
+    hash: parsed.hash,
+    files: parsed.files,
+    totalBytes: parsed.totalBytes,
+  };
+};
+
 /**
  * Makes `targets` exactly the roles/orchestrators that have the skill:
  * stores the package when it's new (`download` is required then), adds
@@ -550,42 +631,12 @@ export const applySkillTargets = async (
     await checkTarget(ctx, organizationId, target);
   }
   const now = Date.now();
-  let pkg = await ctx.db
-    .query("skillPackages")
-    .withIndex("by_organizationId_and_skillId", (q) =>
-      q.eq("organizationId", organizationId).eq("skillId", args.skillId)
-    )
-    .first();
+  const pkg =
+    wanted.size === 0
+      ? await packageOf(ctx, organizationId, args.skillId)
+      : await ensurePackage(ctx, actor, args);
   if (!pkg) {
-    if (wanted.size === 0) {
-      return { added: 0, removed: 0, packageId: null };
-    }
-    if (!args.download) {
-      throw teamError("invalid", "The skill's files are missing.");
-    }
-    const count = (await packagesOf(ctx, organizationId)).length;
-    if (count >= MAX_PACKAGES) {
-      throw teamError(
-        "limit",
-        `A workspace can install up to ${MAX_PACKAGES} skills.`
-      );
-    }
-    const { files, ...meta } = args.download;
-    const id = await ctx.db.insert("skillPackages", {
-      organizationId,
-      skillId: args.skillId,
-      name: args.name.slice(0, 128) || args.download.slug,
-      installs: args.installs,
-      fetchedAt: now,
-      addedBy: userId,
-      ...meta,
-      paths: files.map((file) => file.path),
-    });
-    await ctx.db.insert("skillFiles", { organizationId, packageId: id, files });
-    pkg = await ctx.db.get("skillPackages", id);
-  }
-  if (!pkg) {
-    throw teamError("not_found", "Skill not found.");
+    return { added: 0, removed: 0, packageId: null };
   }
   const packageId = pkg._id;
   const current = await ctx.db
@@ -684,21 +735,7 @@ export const setTargets = action({
     });
     let download: typeof downloadFields.type | undefined;
     if (!stored && args.targets.length > 0) {
-      const [owner = "", repo = ""] = args.skillId.split("/");
-      const slug = args.skillId.split("/").at(-1) ?? args.skillId;
-      const parsed = parseDownloadResponse(
-        await fetchJson(downloadUrl(baseUrl(), args.skillId)),
-        slug
-      );
-      download = {
-        source: `${owner}/${repo}`,
-        slug,
-        dirName: parsed.dirName,
-        description: parsed.description,
-        hash: parsed.hash,
-        files: parsed.files,
-        totalBytes: parsed.totalBytes,
-      };
+      download = await downloadSkill(args.skillId);
     }
     return await ctx.runMutation(internal.skills.storeTargets, {
       ...args,

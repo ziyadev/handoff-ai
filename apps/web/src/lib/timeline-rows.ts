@@ -297,8 +297,13 @@ export const unseenCount = (
 
 /** This many bookkeeping entries in a row fold into one line. */
 const FOLD_FROM = 3;
-/** Events a person should notice. */
-const LOUD_EVENTS = new Set(["escalated", "plan-finished", "stopped"]);
+/** Events a person should notice (an agent changing its own files included). */
+const LOUD_EVENTS = new Set([
+  "escalated",
+  "plan-finished",
+  "stopped",
+  "self-update",
+]);
 
 export type QuietActivity = Extract<Activity, { type: "delegation" | "event" }>;
 

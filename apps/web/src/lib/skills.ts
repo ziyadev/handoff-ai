@@ -215,3 +215,63 @@ export const useSkillPreview = (skillId: string | undefined) => {
     retry: 1,
   });
 };
+
+/** One agent, by exactly one of its ids: an agent role or an orchestrator. */
+export type SkillOwner =
+  | { orchestratorId?: never; roleId: string }
+  | { orchestratorId: string; roleId?: never };
+
+export const ownerTarget = (
+  owner: SkillOwner
+): { id: string; kind: "orchestrator" | "role" } =>
+  owner.roleId === undefined
+    ? { kind: "orchestrator", id: owner.orchestratorId }
+    : { kind: "role", id: owner.roleId };
+
+/** `/skills?for=role:<id>`: the Skills page adds to that agent in one click. */
+export const skillForParam = (owner: SkillOwner): string => {
+  const { kind, id } = ownerTarget(owner);
+  return `${kind}:${id}`;
+};
+
+export const parseSkillFor = (value: string | undefined): SkillOwner | null => {
+  const [kind, id] = (value ?? "").split(":");
+  if (!id) {
+    return null;
+  }
+  if (kind === "role") {
+    return { roleId: id };
+  }
+  return kind === "orchestrator" ? { orchestratorId: id } : null;
+};
+
+const NOT_SLUG = /[^a-z0-9]+/gu;
+const EDGE_DASHES = /^-+|-+$/gu;
+const SLUG_MAX = 64;
+const LINE_BREAKS = /\s+/gu;
+
+/** "Refund reply!" → "refund-reply": the skill's folder name. */
+export const skillSlug = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(NOT_SLUG, "-")
+    .replace(EDGE_DASHES, "")
+    .slice(0, SLUG_MAX)
+    .replace(EDGE_DASHES, "");
+
+/** A SKILL.md: front matter (name, when to use it), then the steps. */
+export const skillFile = (slug: string, when: string, steps: string): string =>
+  `---\nname: ${slug}\ndescription: ${when.replace(LINE_BREAKS, " ").trim()}\n---\n\n${steps.trim()}\n`;
+
+/** What "Draft from a finished task" posts on that task for its lead. */
+export const draftSkillMessage = (agentName: string, name: string): string => {
+  const slug = skillSlug(name);
+  const folder = slug
+    ? `skills/${slug}/SKILL.md`
+    : "a new skills/<name>/SKILL.md";
+  return `Turn what worked in this task into a skill for ${agentName}: write ${folder} with write_agent_file (agent: "${agentName}"). Front matter with a name and one line on when to use it, then the steps someone would follow next time. Then tell me in 2-4 lines what you saved.`;
+};
+
+/** Written in this workspace (by a person or an agent), not from skills.sh. */
+export const isCustomSkill = (skillId: string): boolean =>
+  skillId.startsWith("custom/");

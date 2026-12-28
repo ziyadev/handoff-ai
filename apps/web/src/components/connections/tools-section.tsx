@@ -34,6 +34,11 @@ const matches = (item: IntegrationWithConnection, needle: string): boolean =>
     .toLowerCase()
     .includes(needle);
 
+/** Everyday apps before developer tools in the suggestions. */
+const DEV_CATEGORIES = new Set(["dev-tools", "observability", "cloud"]);
+const devOnly = (item: IntegrationWithConnection): number =>
+  item.categories.every((category) => DEV_CATEGORIES.has(category)) ? 1 : 0;
+
 /** Connected first, then what can be connected, then what can't yet. */
 const rank = (item: IntegrationWithConnection): number => {
   if (item.connection) {
@@ -53,12 +58,18 @@ const shownTools = (
       .sort((a, b) => rank(a) - rank(b));
   }
   if (showAll) {
-    return [...integrations].sort((a, b) => rank(a) - rank(b));
+    return [...integrations].sort(
+      (a, b) => rank(a) - rank(b) || devOnly(a) - devOnly(b)
+    );
   }
   return [
     ...integrations.filter((item) => item.connection),
     ...integrations
-      .filter((item) => item.featured && item.status === "available")
+      .filter(
+        (item) =>
+          item.featured && item.status === "available" && !item.connection
+      )
+      .sort((a, b) => devOnly(a) - devOnly(b))
       .slice(0, SUGGESTED),
   ];
 };
@@ -133,9 +144,9 @@ export const ToolsSection = ({
           />
         </div>
       }
-      description="Optional. Let agents use Linear, Sentry, Slack and more."
+      description="Optional. Connect an app once and your agents can read and act in it: notes, tickets, customers, data."
       id="tools"
-      title="Tools"
+      title="Apps your agents can use"
     >
       {shown.length > 0 ? (
         <ConnectionRows label="Tools">

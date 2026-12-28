@@ -727,6 +727,8 @@ export const EVENT_KINDS = [
   "plan-finished",
   // A person stopped the orchestrator's turn (orchestratorStop.ts).
   "stopped",
+  // An agent changed its own setup or its team's (selfUpdates.ts).
+  "self-update",
 ] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 export const eventKindValidator = v.union(
@@ -742,7 +744,8 @@ export const eventKindValidator = v.union(
   v.literal("escalated"),
   v.literal("plan-started"),
   v.literal("plan-finished"),
-  v.literal("stopped")
+  v.literal("stopped"),
+  v.literal("self-update")
 );
 
 /** Plan counts on a plan-started / plan-finished event. */

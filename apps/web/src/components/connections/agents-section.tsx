@@ -91,11 +91,11 @@ interface AgentsSectionProps {
 
 const sectionDescription = (canManage: boolean): string => {
   if (IS_DESKTOP) {
-    return "They do the work with the logins on this computer. Sign in once in a terminal and Handoff picks it up.";
+    return "The AI that does your agents' work, with the accounts signed in on this computer. Sign in once; every agent uses it.";
   }
   return canManage
-    ? "They do the work, on your own plan. One is enough; everyone here can use it."
-    : "They do the work. An admin connects them for everyone here.";
+    ? "The AI that does your agents' work, on your own plan. One is enough; everyone here can use it."
+    : "The AI that does your agents' work. An admin connects it for everyone here.";
 };
 
 export const AgentsSection = ({
@@ -119,9 +119,9 @@ export const AgentsSection = ({
     <ConnectionSection
       description={sectionDescription(canManage)}
       id="agents"
-      title="AI agents"
+      title="AI accounts"
     >
-      <ConnectionRows label="AI agents">
+      <ConnectionRows label="AI accounts">
         {usable.map((harness) => (
           <AgentRow canManage={canManage} harness={harness} key={harness.id} />
         ))}

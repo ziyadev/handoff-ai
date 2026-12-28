@@ -1,11 +1,12 @@
 import { api } from "@handoff/backend/convex/_generated/api";
-import { Add01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
+import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { SkillTile } from "#/components/skills/skill-parts.tsx";
+import { SkillPicker } from "#/components/skills/skill-picker.tsx";
 import { ProfileSection } from "#/components/team/profile/profile-section.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -18,9 +19,8 @@ import {
 } from "#/lib/skills.ts";
 
 // An agent's or a team's skills as chips: the name opens the skill, ✕
-// removes it at once. "Add skill" goes to the Skills page (the in-place
-// picker belongs to the Skills work: swap the link for `<SkillPicker>` when
-// it ships, same spot).
+// removes it at once. "Add skill" (`<SkillPicker>`) adds one in place: from
+// the workspace, skills.sh, or written new.
 
 const SkillChip = ({
   canManage,
@@ -109,12 +109,12 @@ export const SkillChips = ({
     <ProfileSection
       actions={
         canManage ? (
-          <Button asChild size="sm" variant="ghost">
-            <Link to="/skills">
-              <Icon icon={Add01Icon} />
-              Add skill
-            </Link>
-          </Button>
+          <SkillPicker
+            {...(target.kind === "role"
+              ? { roleId: target.id }
+              : { orchestratorId: target.id })}
+            variant="ghost"
+          />
         ) : null
       }
       count={rows.length > 0 ? rows.length : undefined}

@@ -502,6 +502,88 @@ const directFolderScript = (
   return toolCall("wait", { on: "person", reason: "your next ask" });
 };
 
+export const SELF_UPDATE_ASK =
+  "Loved the Fern video. Update yourself with this feedback";
+export const SELF_UPDATE_SKILL = "fern-documentary";
+export const SELF_UPDATE_AGENT_LINE =
+  "Collect two reference clips before you start.";
+/** A note the lead saves the old way (memory_save); the host's startup move puts it in MEMORY.md. */
+export const LEGACY_MEMORY_TITLE = "Fern intro length";
+export const LEGACY_MEMORY_LINE = `- ${LEGACY_MEMORY_TITLE}: Keep the intro under ten seconds.`;
+export const SELF_UPDATE_REPLY =
+  "Updated myself: USER.md has your pacing notes, I added the fern-documentary skill, and the fixer's AGENT.md now says to collect references first.";
+const SELF_UPDATE_SKILL_MD = `---
+name: ${SELF_UPDATE_SKILL}
+description: Use when making a documentary-style explainer video
+---
+
+1. Cold open with the strongest shot.
+2. Narrate in short, calm lines; no music under narration.`;
+
+/**
+ * "Update yourself": the lead changes its own files in this turn (USER.md,
+ * a new skill, its team member's AGENT.md), never by delegating, then says
+ * in a few lines what changed and waits.
+ */
+const selfUpdateScript = (
+  request: ChatRequest,
+  options: FakeLlmOptions
+): ToolCall => {
+  const all = calledTools(request.messages);
+  if (all.includes("delegate")) {
+    throw new Error("a self-update was delegated");
+  }
+  const writes = all.filter((name) => name === "write_agent_file").length;
+  const reason = "Feedback on the Fern video";
+  // An older habit: one note through the workspace memory tool.
+  if (!all.includes("handoff_call")) {
+    return toolCall("handoff_call", {
+      tool: "memory_save",
+      input: {
+        kind: "fact",
+        title: LEGACY_MEMORY_TITLE,
+        body: "Keep the intro under ten seconds.",
+        orchestrator: "handoff",
+      },
+    });
+  }
+  if (writes === 0) {
+    return toolCall("write_agent_file", {
+      path: "USER.md",
+      content:
+        "- Likes the Fern documentary style: calm pacing, no music under narration.",
+      reason,
+    });
+  }
+  if (!all.includes("edit_agent_file")) {
+    return toolCall("edit_agent_file", {
+      path: "USER.md",
+      find: "calm pacing",
+      replace: "calm pacing, short lines",
+      reason,
+    });
+  }
+  if (writes === 1) {
+    return toolCall("write_agent_file", {
+      path: `skills/${SELF_UPDATE_SKILL}/SKILL.md`,
+      content: SELF_UPDATE_SKILL_MD,
+      reason,
+    });
+  }
+  if (writes === 2) {
+    return toolCall("write_agent_file", {
+      agent: options.role,
+      path: "AGENT.md",
+      content: `${SELF_UPDATE_AGENT_LINE}\n\nFix what the task asks, run the tests, report what you changed.`,
+      reason,
+    });
+  }
+  if (!all.includes("post_message")) {
+    return toolCall("post_message", { text: SELF_UPDATE_REPLY });
+  }
+  return toolCall("wait", { on: "person", reason: "your next ask" });
+};
+
 /** Asks the person a yes/no question, then goes ahead once answered. */
 const needsYouScript = (request: ChatRequest): ToolCall => {
   const all = calledTools(request.messages);
@@ -540,6 +622,9 @@ const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   }
   if (asked.includes(QUEUE_ASK)) {
     return queueScript(request, options);
+  }
+  if (asked.includes(SELF_UPDATE_ASK)) {
+    return selfUpdateScript(request, options);
   }
   if (asked.includes(PICK_FOLDER_ASK)) {
     return pickFolderScript(request);

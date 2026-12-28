@@ -105,6 +105,7 @@ import {
   expectThreadStrip,
   openFilesWindow,
 } from "./presented-files-ui.ts";
+import { runSelfUpdateChecks } from "./self-update.ts";
 import { runSessionQueueChecks } from "./session-queue.ts";
 import { expectTeamHub } from "./team-hub-ui.ts";
 import {
@@ -704,6 +705,20 @@ try {
     openUrl,
     out: OUT,
     step,
+  });
+
+  await runSelfUpdateChecks({
+    adminKey,
+    browser,
+    newThread: async (text) => {
+      await newThread(text);
+      return page.url();
+    },
+    openUrl,
+    out: OUT,
+    role: ROLE,
+    step,
+    web: WEB,
   });
 
   step("a path typed in a thread: the orchestrator adds that folder");

@@ -28,6 +28,7 @@ import {
   WEB_URL,
 } from "./config.ts";
 import {
+  moveMemoryIntoFiles,
   pushFunctions,
   runFunction,
   setDeploymentEnv,
@@ -241,6 +242,21 @@ const start = async (): Promise<void> => {
     (error: unknown) =>
       log("host", `refreshing role text failed: ${errorMessage(error)}`)
   );
+  // Notes agents saved the old way move into their MEMORY.md (agent files).
+  // Nobody runs migrations by hand on desktop; it is safe on every start and
+  // pages through the rest in the background, so startup doesn't wait.
+  moveMemoryIntoFiles(backend.adminKey)
+    .then((moved) => {
+      if (moved > 0) {
+        log("host", `moved ${moved} memory notes into MEMORY.md`);
+      }
+    })
+    .catch((error: unknown) =>
+      log(
+        "host",
+        `moving memory into agent files failed: ${errorMessage(error)}`
+      )
+    );
 
   status("Starting the agent runtime");
   runtime = await startLocalRuntime({

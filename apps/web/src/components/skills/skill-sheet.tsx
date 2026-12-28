@@ -38,6 +38,7 @@ import type { CatalogSkill, InstalledSkill } from "#/lib/skills.ts";
 import {
   githubUrl,
   installedSkillsQuery,
+  isCustomSkill,
   isOfflineError,
   savedSummary,
   skillErrorMessage,
@@ -309,6 +310,7 @@ const SkillDetail = ({ skill }: { skill: CatalogSkill }) => {
   const canManage = useCanManageTeam();
   const { data: installedList } = useQuery(installedSkillsQuery);
   const installed = installedList?.find((item) => item.skillId === skill.id);
+  const custom = isCustomSkill(skill.id);
   return (
     <>
       <div className="flex h-(--topbar-h) shrink-0 items-center gap-1 border-b pr-2.5 pl-4">
@@ -326,16 +328,18 @@ const SkillDetail = ({ skill }: { skill: CatalogSkill }) => {
             {skill.name}
           </span>
         </nav>
-        <Button asChild size="icon-sm" variant="ghost">
-          <a
-            aria-label="Open on skills.sh (new tab)"
-            href={skillsShUrl(skill.id)}
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            <Icon icon={LinkSquare02Icon} />
-          </a>
-        </Button>
+        {custom ? null : (
+          <Button asChild size="icon-sm" variant="ghost">
+            <a
+              aria-label="Open on skills.sh (new tab)"
+              href={skillsShUrl(skill.id)}
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              <Icon icon={LinkSquare02Icon} />
+            </a>
+          </Button>
+        )}
         <SheetClose asChild>
           <Button aria-label="Close" size="icon-sm" variant="ghost">
             <Icon icon={Cancel01Icon} />
@@ -351,15 +355,21 @@ const SkillDetail = ({ skill }: { skill: CatalogSkill }) => {
                 {skill.name}
               </SheetTitle>
               <div className="text-fg-2 mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
-                <a
-                  className="hover:text-foreground inline-flex items-center gap-1 font-mono text-xs underline-offset-3 hover:underline"
-                  href={githubUrl(skill.source)}
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  <Icon className="size-3.5" icon={GithubIcon} />
-                  {skill.source}
-                </a>
+                {custom ? (
+                  <span className="text-fg-3 text-xs">
+                    Written in this workspace
+                  </span>
+                ) : (
+                  <a
+                    className="hover:text-foreground inline-flex items-center gap-1 font-mono text-xs underline-offset-3 hover:underline"
+                    href={githubUrl(skill.source)}
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  >
+                    <Icon className="size-3.5" icon={GithubIcon} />
+                    {skill.source}
+                  </a>
+                )}
                 {skill.installs > 0 ? (
                   <InstallCount count={skill.installs} />
                 ) : null}
@@ -374,10 +384,12 @@ const SkillDetail = ({ skill }: { skill: CatalogSkill }) => {
                 Ask a workspace admin to add skills to agents.
               </p>
             )}
-            <span className="text-fg-3 text-xs">
-              From skills.sh. Review third-party instructions before you add
-              them.
-            </span>
+            {custom ? null : (
+              <span className="text-fg-3 text-xs">
+                Community skill from skills.sh. Review its instructions before
+                you add it.
+              </span>
+            )}
           </div>
         </header>
         <SkillPreview skillId={skill.id} />

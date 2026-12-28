@@ -27,7 +27,7 @@ const emptyText = (overview: RepositoriesOverview | null): string => {
     return "Pick or create a workspace first.";
   }
   return overview.canManage
-    ? "No folders yet. Add a project folder on this computer: agents work on a copy and bring their changes back as a branch."
+    ? "No folders yet. Add a folder your agents should work in: documents, a project, anything on this computer."
     : "No folders yet. Ask an admin to add one.";
 };
 
@@ -91,9 +91,9 @@ export const LocalFoldersSection = ({
           </Button>
         ) : null
       }
-      description="Project folders on this computer. Agents work on their own copy and push a branch back into the folder."
+      description="Agents can read and change files here. In a git folder they work on a copy and bring their changes back as a branch."
       id="github"
-      title="Project folders"
+      title="Folders on this computer"
     >
       {repositories.length > 0 ? (
         <ConnectionRows label="Folders">
