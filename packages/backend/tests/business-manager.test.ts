@@ -59,13 +59,13 @@ const { runTool, newTurnState, toolNamesFor } = await import(
 const { buildInstructions, buildTurnContext, MANAGER_GUIDANCE } = await import(
   "../convex/orchestratorPrompt"
 );
-const { detectBusiness, managerDraft, managerName } = await import(
-  "../convex/businessManagerModel"
-);
+const { detectBusiness, managerDraft, managerName, managerOffer } =
+  await import("../convex/businessManagerModel");
 const { MAX_TEAM_DEPTH, MAX_HANDOFF_CHAIN } = await import(
   "../convex/orgChartModel"
 );
 const { ensureTeam } = await import("../convex/teamSeed");
+const { describeApproval } = await import("../convex/approvalPlain");
 const { permissionsFromCapabilities, CAPABILITY_IDS } = await import(
   "../convex/permissions"
 );
@@ -335,6 +335,20 @@ describe("business manager setup", () => {
     expect(detectBusiness("We run a small bakery")?.kind).toBe("bakery");
     expect(detectBusiness("Fix the login redirect loop")).toBeNull();
     expect(detectBusiness("Write a poem about a shop")).toBeNull();
+    // A running chat offers a manager for a business, or an ask spanning
+    // several areas; one-area asks and code asks get no offer.
+    expect(managerOffer("I own a bakery")?.name).toBe("Bakery Manager");
+    expect(
+      managerOffer(
+        "post the sale on Instagram, update the website and check the stock"
+      )
+    ).toEqual({
+      name: "Business Manager",
+      areas: ["Marketing", "Website", "Operations"],
+      ideas: ["Marketing", "Website", "Operations"],
+    });
+    expect(managerOffer("write an Instagram post for the sale")).toBeNull();
+    expect(managerOffer("Fix the login redirect loop")).toBeNull();
     const created = await run<{ name: string; id: string }>(
       orgChart.createManager,
       { description: "I have a phone shop in Riyadh" }
@@ -492,6 +506,19 @@ describe("stress: the shop manager runs a hierarchy", () => {
     expect(approval.question).toBe(
       "Add a Taxes team under Riyadh Shop Manager?"
     );
+    // In plain words: a mini card per agent, "Yes, add it", no field names.
+    const plain = describeApproval(approval as never);
+    expect(plain.headline).toBe("Add a Taxes team under Riyadh Shop Manager?");
+    expect(plain.agents.map((agent) => agent.name)).toEqual([
+      "Bookkeeper",
+      "Tax Checker",
+    ]);
+    expect(plain.agents[0]?.purpose).toBe("Sorts receipts and sales.");
+    expect(plain.yes).toBe("Yes, add it");
+    expect(plain.facts[0]?.items).toEqual([
+      "you asked me to handle your taxes",
+    ]);
+    expect(JSON.stringify(plain)).not.toContain("takes care of");
     expect(rows("orchestrators").some((row) => row.name === "Taxes")).toBe(
       false
     );

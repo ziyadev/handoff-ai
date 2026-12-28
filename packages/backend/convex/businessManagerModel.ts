@@ -225,3 +225,75 @@ export const departmentPreset = (name: string): DepartmentPreset | undefined =>
   DEPARTMENT_PRESETS.find(
     (preset) => preset.name.toLowerCase() === name.trim().toLowerCase()
   );
+
+/** Words that put an ask in a department's area. */
+const AREA_WORDS: readonly { area: string; words: RegExp }[] = [
+  {
+    area: "Marketing",
+    words:
+      /\b(?:marketing|posts?|posters?|ads?|advert\w*|instagram|tiktok|facebook|social media|promot\w*|campaign|newsletter|flyers?)\b/iu,
+  },
+  {
+    area: "Website",
+    words:
+      /\b(?:website|web ?site|site|online store|landing page|web page|seo)\b/iu,
+  },
+  {
+    area: "Operations",
+    words:
+      /\b(?:stock|inventory|orders?|suppliers?|shipping|deliver\w*|track\w*|daily numbers|expenses?)\b/iu,
+  },
+  {
+    area: "Customer service",
+    words:
+      /\b(?:customers?|support|complaints?|reviews?|whatsapp|replies|messages from)\b/iu,
+  },
+  {
+    area: "Analytics",
+    words:
+      /\b(?:analytics|reports?|sales numbers|revenue|dashboard|metrics)\b/iu,
+  },
+  {
+    area: "Finance",
+    words: /\b(?:tax(?:es)?|accounting|invoices?|bookkeep\w*|payroll)\b/iu,
+  },
+  {
+    area: "Hiring",
+    words: /\b(?:hire|hiring|recruit\w*|cashier|staff|job post)\b/iu,
+  },
+];
+
+/** Asks that touch this many areas are a manager's job. */
+export const MANY_AREAS = 3;
+
+/** The departments an ask touches, in a stable order. */
+export const areasIn = (text: string): string[] =>
+  AREA_WORDS.filter(({ words }) => words.test(text)).map(({ area }) => area);
+
+export interface ManagerOffer {
+  /** The areas a several-area ask touches (empty for a described business). */
+  areas: string[];
+  ideas: string[];
+  name: string;
+}
+
+/**
+ * Whether to offer "Create a manager for your business" for what someone
+ * wrote: they described their business, or asked for something spanning
+ * several areas (marketing, the website, stock...). Null otherwise.
+ */
+export const managerOffer = (text: string): ManagerOffer | null => {
+  const info = detectBusiness(text);
+  if (info) {
+    return {
+      name: managerName(info),
+      ideas: departmentIdeasFor(info),
+      areas: [],
+    };
+  }
+  const areas = areasIn(text);
+  if (areas.length < MANY_AREAS) {
+    return null;
+  }
+  return { name: "Business Manager", ideas: areas, areas };
+};

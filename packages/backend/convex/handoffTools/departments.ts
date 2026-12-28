@@ -82,11 +82,16 @@ export const orchestratorsAddDepartment = writeTool({
       },
       summary: `Add a ${department.name} team under ${parent.name}`,
       before: {},
+      // approvalPlain.ts reads these: one mini card per agent.
       after: {
         team: department.name,
-        "takes care of": department.charter,
-        agents: department.agents.map((agent) => agent.name),
-        ...(input.reason?.trim() ? { why: input.reason.trim() } : {}),
+        charter: department.charter,
+        under: parent.name,
+        roles: department.agents.map((agent) => ({
+          name: agent.name,
+          purpose: agent.purpose,
+        })),
+        ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
       },
     };
   },
@@ -134,7 +139,7 @@ export const orchestratorsCreateManager = writeTool({
       before: {},
       after: {
         manager: name,
-        "can add later": draft?.departmentIdeas ?? [],
+        departmentIdeas: draft?.departmentIdeas ?? [],
       },
     });
   },
@@ -190,8 +195,13 @@ export const orchestratorsSetParent = writeTool({
       summary: parent
         ? `Put ${child.name} under ${parent.name}`
         : `Make ${child.name} a top-level team`,
-      before: { under: child.parentOrchestratorId ?? null },
-      after: { under: parent?.slug ?? null },
+      before: {
+        under: child.parentOrchestratorId
+          ? ((await ctx.db.get("orchestrators", child.parentOrchestratorId))
+              ?.name ?? null)
+          : null,
+      },
+      after: { under: parent?.name ?? null },
       revision: child.revision,
     };
   },

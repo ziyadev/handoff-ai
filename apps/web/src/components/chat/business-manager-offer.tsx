@@ -1,10 +1,6 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
-import {
-  departmentIdeasFor,
-  detectBusiness,
-  managerName,
-} from "@handoff/backend/convex/businessManagerModel";
+import { managerOffer } from "@handoff/backend/convex/businessManagerModel";
 import { Store01Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { useMutation } from "convex/react";
@@ -16,8 +12,9 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { toastTeamError, useCanManageTeam } from "#/lib/team.ts";
 
 // "Create a manager for your business" (orgChart.createManager): when what
-// someone types describes their business ("I have a phone shop in
-// Riyadh"), offer ONE agent that runs it. It starts with no departments and
+// someone types or sends describes their business ("I have a phone shop in
+// Riyadh") or spans several areas (posts, the website and stock), offer ONE
+// agent that runs it. It starts with no departments and
 // adds them, behind your yes, when the work needs them.
 
 interface BusinessManagerOfferProps {
@@ -38,8 +35,8 @@ export const BusinessManagerOffer = ({
   const [dismissed, setDismissed] = useState<string>();
   // One manager per workspace is the offer; a second one is a team like any.
   const { data: defaults } = useQuery(composerDefaultsQuery);
-  const info = detectBusiness(text);
-  const name = info ? managerName(info) : undefined;
+  const offer = managerOffer(text);
+  const name = offer?.name;
   const dismiss = useCallback(() => setDismissed(name), [name]);
   const create = useCallback(async () => {
     setCreating(true);
@@ -54,10 +51,14 @@ export const BusinessManagerOffer = ({
     }
   }, [createManager, onCreated, text]);
   const hasManager = Boolean(defaults?.managerId);
-  if (!(info && name && canManage) || hasManager || dismissed === name) {
+  if (!(offer && name && canManage) || hasManager || dismissed === name) {
     return null;
   }
-  const ideas = departmentIdeasFor(info).slice(0, 4);
+  const ideas = offer.ideas.slice(0, 4);
+  const line =
+    offer.areas.length > 0
+      ? `This touches ${ideas.join(", ")}. ${name} can run all of it for you and add a team for each part when it's needed.`
+      : `${name} runs everything for you and adds teams like ${ideas.join(", ")} only when the work needs them.`;
   return (
     <section
       aria-label="Create a manager for your business"
@@ -71,10 +72,7 @@ export const BusinessManagerOffer = ({
           <p className="text-sm font-medium">
             Create a manager for your business?
           </p>
-          <p className="text-fg-2 text-sm">
-            {name} runs everything for you and adds teams like{" "}
-            {ideas.join(", ")} only when the work needs them.
-          </p>
+          <p className="text-fg-2 text-sm">{line}</p>
         </div>
         <div className="flex items-center gap-1">
           <Button onClick={dismiss} size="sm" variant="ghost">

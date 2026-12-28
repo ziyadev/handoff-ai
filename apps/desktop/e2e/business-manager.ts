@@ -2,8 +2,8 @@
  * The business manager (run.ts, last: it changes who new chats talk to).
  * In a 2x dark window:
  * - Home: the owner types BUSINESS_SAY and gets the offer "Create a manager
- *   for your business"; one click makes "Riyadh Shop Manager", and the
- *   chat talks to it from then on.
+ *   for your business"; sent, the running chat offers it too. One click
+ *   makes "Riyadh Shop Manager", and the chat talks to it from then on.
  * - The owner asks for a summer sale. The manager starts a task, asks once
  *   to add a Marketing team under it (the approval card), hands Marketing
  *   the posters; Marketing gives them to its Poster Designer. The task's
@@ -42,7 +42,10 @@ interface BusinessManagerInput {
 
 const settle = (view: Page) => view.waitForTimeout(SETTLE_MS);
 
-/** Home: the offer, the manager, and the chat that talks to it. */
+/**
+ * Home: typing the business offers a manager; so does the running chat
+ * once it's sent. The chat hands over to the manager, which starts the work.
+ */
 const homeOffer = async (
   input: BusinessManagerInput,
   view: Page,
@@ -59,6 +62,15 @@ const homeOffer = async (
   await offer.waitFor({ timeout: UI_TIMEOUT_MS });
   await settle(view);
   await view.screenshot({ path: join(shots, "01-home-manager-offer.png") });
+
+  step("sent anyway: the running chat offers the manager too");
+  await message.press("Enter");
+  await view.waitForURL((url) => url.pathname.startsWith("/chat/"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  await offer.waitFor({ timeout: STEP_TIMEOUT_MS });
+  await settle(view);
+  await view.screenshot({ path: join(shots, "02-chat-manager-offer.png") });
   await offer.getByRole("button", { name: `Create ${MANAGER_NAME}` }).click();
   await offer.waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
   await view
@@ -70,15 +82,12 @@ const homeOffer = async (
   step("the owner just talks to the manager; it starts the work");
   await message.fill(MANAGER_ASK);
   await message.press("Enter");
-  await view.waitForURL((url) => url.pathname.startsWith("/chat/"), {
-    timeout: STEP_TIMEOUT_MS,
-  });
   await view
     .getByText(MANAGER_CHAT_REPLY)
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await settle(view);
-  await view.screenshot({ path: join(shots, "02-home-chat-manager.png") });
+  await view.screenshot({ path: join(shots, "03-home-chat-manager.png") });
 };
 
 /** The task: one approval adds Marketing; breadcrumbs; the plain report. */
@@ -101,9 +110,9 @@ const managerTask = async (
   await card.scrollIntoViewIfNeeded();
   await settle(view);
   await view.screenshot({
-    path: join(shots, "03-add-department-approval.png"),
+    path: join(shots, "04-add-department-approval.png"),
   });
-  await card.getByRole("button", { name: "Approve" }).click();
+  await card.getByRole("button", { name: "Yes, add it" }).click();
 
   step("Marketing takes the posters to its designer: breadcrumbs show who");
   const trail = view.getByRole("list", { name: "Who handed work to whom" });
@@ -116,7 +125,7 @@ const managerTask = async (
     .first()
     .waitFor({ timeout: UI_TIMEOUT_MS });
   await settle(view);
-  await view.screenshot({ path: join(shots, "04-task-breadcrumbs.png") });
+  await view.screenshot({ path: join(shots, "05-task-breadcrumbs.png") });
 
   step("the manager reports up in plain words");
   await view
@@ -124,7 +133,7 @@ const managerTask = async (
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await settle(view);
-  await view.screenshot({ path: join(shots, "05-task-manager-report.png") });
+  await view.screenshot({ path: join(shots, "06-task-manager-report.png") });
 };
 
 /** The Team page: manager → Marketing → Poster Designer. */
@@ -151,8 +160,8 @@ const orgChart = async (
     .first()
     .waitFor({ timeout: UI_TIMEOUT_MS });
   await settle(view);
-  await chart.screenshot({ path: join(shots, "06-team-org-chart.png") });
-  await view.screenshot({ path: join(shots, "07-team-page.png") });
+  await chart.screenshot({ path: join(shots, "07-team-org-chart.png") });
+  await view.screenshot({ path: join(shots, "08-team-page.png") });
   // A name opens its peek, like everywhere else.
   await chart.getByRole("link", { name: DEPARTMENT_NAME }).first().click();
   await view.waitForURL((url) => url.search.includes("peek=team"), {
