@@ -46,7 +46,10 @@ const RUNS_ON = IS_DESKTOP
 
 type Confirm = "delete" | "take-over" | null;
 
-const useRoutineActions = (routine: RoutineRow, onDeleted?: () => void) => {
+export const useRoutineActions = (
+  routine: RoutineRow,
+  onDeleted?: () => void
+) => {
   const navigate = useNavigate();
   const runNowMutation = useMutation(api.routines.runNow);
   const setEnabled = useMutation(api.routines.setEnabled);
