@@ -282,8 +282,8 @@ export const usePaletteGroups = ({
           {
             id: "connect",
             label: IS_DESKTOP
-              ? "Add a folder, coding agent or MCP server…"
-              : "Connect a coding agent, GitHub or MCP server…",
+              ? "Add a folder, AI agent or MCP server…"
+              : "Connect a AI agent, GitHub or MCP server…",
             icon: ConnectIcon,
             search:
               "harness repository folder integration claude cursor copilot",

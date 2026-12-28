@@ -27,7 +27,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     id: "task",
     name: "task",
     label: "New task",
-    hint: "Hand a piece of work to a coding agent",
+    hint: "Hand a piece of work to a AI agent",
     keywords: ["start", "agent", "work", "handoff"],
   },
   {

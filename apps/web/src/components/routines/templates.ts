@@ -6,6 +6,9 @@ import { DEFAULT_SCHEDULE } from "#/lib/routines.ts";
 // routine sheet (`?new=true&template=<id>`).
 
 export const ROUTINE_TEMPLATE_IDS = [
+  "weekly-summary",
+  "morning-brief",
+  "follow-up-sweep",
   "dependency-audit",
   "stale-pr-sweep",
   "test-health",
@@ -21,15 +24,50 @@ export interface RoutineTemplate {
   summary: string;
 }
 
+/** Templates for any kind of work, shown to everyone. */
+const GENERAL_TEMPLATE_IDS: readonly RoutineTemplateId[] = [
+  "weekly-summary",
+  "morning-brief",
+  "follow-up-sweep",
+];
+
 /**
- * The desktop app works on local folders: no pull requests, so its templates
- * leave work on a branch and skip the PR sweep.
+ * Code templates, only for a workspace with a git repository. The desktop
+ * app works on local folders: no pull requests, so its templates leave work
+ * on a branch and skip the PR sweep.
  */
-export const shownTemplateIds: readonly RoutineTemplateId[] = IS_DESKTOP
+const CODE_TEMPLATE_IDS: readonly RoutineTemplateId[] = IS_DESKTOP
   ? ["dependency-audit", "test-health", "changelog"]
   : ["dependency-audit", "stale-pr-sweep", "changelog"];
 
+/** The template cards for a workspace (code ones once it has a git repo). */
+export const shownTemplateIds = (hasCode: boolean): RoutineTemplateId[] =>
+  hasCode
+    ? [...GENERAL_TEMPLATE_IDS, ...CODE_TEMPLATE_IDS]
+    : [...GENERAL_TEMPLATE_IDS];
+
 export const routineTemplates: Record<RoutineTemplateId, RoutineTemplate> = {
+  "weekly-summary": {
+    name: "Weekly summary",
+    summary: "What got done this week, what's stuck and what's next.",
+    schedule: { ...DEFAULT_SCHEDULE, kind: "weekly", days: [5], time: "16:00" },
+    prompt:
+      "Summarize the work our team finished in Handoff in the last 7 days, what is still open or stuck, and what needs a decision from us. Keep it to one page, most important first.",
+  },
+  "morning-brief": {
+    name: "Morning news brief",
+    summary: "The top news on a topic you follow, with sources.",
+    schedule: { ...DEFAULT_SCHEDULE, kind: "weekdays", time: "08:00" },
+    prompt:
+      "Research the most important news from the last 24 hours about our industry. Give me five short points, each with a source link and one line on why it matters to us.",
+  },
+  "follow-up-sweep": {
+    name: "Weekly follow-ups",
+    summary: "The open loops that need a nudge, and who owes what.",
+    schedule: { ...DEFAULT_SCHEDULE, kind: "weekly", days: [1], time: "09:00" },
+    prompt:
+      "Go through our tasks from the last two weeks and list every open loop: unanswered questions, drafts waiting for review and promised follow-ups. For each one, say who it's waiting on and suggest the next step.",
+  },
   "dependency-audit": {
     name: "Weekly dependency audit",
     summary: "Upgrades safe dependencies and flags the risky ones.",

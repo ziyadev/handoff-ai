@@ -1,4 +1,3 @@
-import { teamTemplateIdValidator } from "./teamTemplateModel";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { apiTokenFields } from "./apiTokenModel";
@@ -57,6 +56,7 @@ import {
   orchestratorFields,
   orchestratorRuleFields,
 } from "./teamModel";
+import { teamTemplateIdValidator } from "./teamTemplateModel";
 import {
   agentLiveFields,
   orchestratorEventFields,

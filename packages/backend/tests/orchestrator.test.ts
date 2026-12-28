@@ -26,10 +26,10 @@ import type { TurnContext } from "../convex/orchestratorPrompt";
 import {
   baseInstructions,
   buildInstructions,
-  codeWork,
   buildTurnContext,
   buildTurnState,
   CLIP_MARKER,
+  codeWork,
   EVENTS_TOTAL_MAX,
   expandEventText,
   formatEvents,
@@ -1254,9 +1254,10 @@ describe("team and routing (docs/plans/team-launch.md 2.6)", () => {
   });
 });
 
+const DEV_TEXT =
+  /pull request|\bPRs?\b|\bCI\b|merge_|open_pull_request|mark_pr_ready|update_branch|rebase/u;
+
 describe("job-agnostic prompts (code rules only for git repositories)", () => {
-  const DEV_TEXT =
-    /pull request|\bPRs?\b|\bCI\b|merge_|open_pull_request|mark_pr_ready|update_branch|rebase/u;
   const research = (): TurnContext =>
     baseContext({
       thread: {
@@ -1323,9 +1324,9 @@ describe("job-agnostic prompts (code rules only for git repositories)", () => {
 
   test("a specialist gets its own code rules only for git work", () => {
     const specialist = { leadKey: "handoff" };
-    expect(
-      buildInstructions({ ...research(), specialist })
-    ).not.toMatch(DEV_TEXT);
+    expect(buildInstructions({ ...research(), specialist })).not.toMatch(
+      DEV_TEXT
+    );
     expect(buildInstructions({ ...baseContext(), specialist })).toContain(
       "never tell a worker to rebase"
     );

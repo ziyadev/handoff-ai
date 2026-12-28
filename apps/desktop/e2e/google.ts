@@ -203,7 +203,7 @@ const switchRoleToGemini = async (page: Page, check: GoogleCheck) => {
   check.step(`Google: @${check.role} runs on Gemini CLI from now on`);
   await page.goto(`${WEB}/agents/${check.role}`);
   await page.getByRole("button", { name: "Edit role" }).click();
-  await page.getByLabel("Coding agent").click();
+  await page.getByLabel("AI agent").click();
   await page.getByRole("option", { name: "Gemini CLI" }).click();
   await page.getByLabel("Model").click();
   await page

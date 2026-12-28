@@ -13,9 +13,9 @@ const statusColor: Record<ThreadStatus, string> = {
 
 export const statusLabel: Record<ThreadStatus, string> = {
   backlog: "Backlog",
-  todo: "Todo",
+  todo: "To do",
   progress: "In progress",
-  review: "In review",
+  review: "Ready for review",
   done: "Done",
   failed: "Failed",
   cancelled: "Cancelled",

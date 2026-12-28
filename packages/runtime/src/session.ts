@@ -853,6 +853,17 @@ const withMessage = (
     : {}),
 });
 
+/** Which system prompt the turn gets: a scratch space, a plain folder or git. */
+const workTreeFlags = (repo: {
+  direct?: boolean;
+  scratch?: boolean;
+}): { folder?: true; scratch?: true } => {
+  if (repo.scratch) {
+    return { scratch: true };
+  }
+  return repo.direct ? { folder: true } : {};
+};
+
 /** Login files and context files the CLI reads this turn (Google CLIs). */
 const turnFiles = (
   state: Pick<SessionState, "harnessId" | "permissionMode" | "repo">,
@@ -3267,8 +3278,7 @@ export class RunSession {
       ...(state.model ? { model: state.model } : {}),
       permissionMode: state.permissionMode ?? "bypassPermissions",
       ...(presetId ? { cliSessionId: presetId } : {}),
-      ...(state.repo.scratch ? { scratch: true } : {}),
-      ...(state.repo.direct ? { folder: true } : {}),
+      ...workTreeFlags(state.repo),
     });
     let result: StreamResult<void>;
     try {

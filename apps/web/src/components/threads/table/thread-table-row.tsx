@@ -157,9 +157,6 @@ const ThreadCell = ({
         className="max-sm:mt-[3px] @xl:hidden"
         status={listStatusGlyph[thread.status]}
       />
-      <span className="text-fg-3 shrink-0 font-mono text-[12px] tabular-nums max-sm:mt-[3px]">
-        {thread.key}
-      </span>
       <span
         className={cn(
           "decoration-border-strong min-w-0 truncate text-base underline-offset-3 group-hover:underline max-sm:line-clamp-2 max-sm:whitespace-normal @7xl:max-w-[62%] @7xl:shrink-0",
@@ -168,6 +165,10 @@ const ThreadCell = ({
         )}
       >
         {thread.title}
+      </span>
+      {/* The key is secondary: the title says what the work is. */}
+      <span className="text-fg-3 shrink-0 font-mono text-[12px] tabular-nums max-sm:hidden">
+        {thread.key}
       </span>
       {isFolderless(thread) ? (
         // The Repo column shows it on wide tables.

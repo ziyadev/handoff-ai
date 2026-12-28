@@ -186,7 +186,7 @@ const StatusControl = ({
   threadKey,
 }: {
   attention: "none" | "needs-you";
-  /** No folder or repository: "In review" reads "Findings ready". */
+  /** No folder or repository: "Ready for review" reads "Result ready". */
   folderless: boolean;
   /** An agent on the thread is working right now. */
   live: boolean;

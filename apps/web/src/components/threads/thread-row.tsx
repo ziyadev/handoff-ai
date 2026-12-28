@@ -83,7 +83,7 @@ const StatusBadge = ({ thread }: { thread: ThreadListItem }) => {
     return <Badge variant="red">Failed</Badge>;
   }
   if (thread.status === "review") {
-    return <Badge variant="blue">In review</Badge>;
+    return <Badge variant="blue">Ready for review</Badge>;
   }
   return null;
 };
@@ -178,9 +178,6 @@ export const ThreadRow = ({ thread }: { thread: ThreadListItem }) => {
               className="max-sm:mt-[3px]"
               status={listStatusGlyph[thread.status]}
             />
-            <span className="text-fg-3 shrink-0 font-mono text-[12px] max-sm:mt-[3px]">
-              {thread.key}
-            </span>
             <span
               className={cn(
                 "decoration-border-strong truncate underline-offset-3 group-hover:underline max-sm:line-clamp-2 max-sm:whitespace-normal",
@@ -189,6 +186,9 @@ export const ThreadRow = ({ thread }: { thread: ThreadListItem }) => {
               )}
             >
               {thread.title}
+            </span>
+            <span className="text-fg-3 shrink-0 font-mono text-[12px] max-sm:hidden">
+              {thread.key}
             </span>
             <span className="shrink-0 max-sm:hidden">
               <StatusBadge thread={thread} />

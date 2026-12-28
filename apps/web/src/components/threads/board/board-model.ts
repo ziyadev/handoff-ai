@@ -47,9 +47,9 @@ export interface BoardColumnDef {
 
 export const BOARD_COLUMNS: readonly BoardColumnDef[] = [
   { status: "backlog", label: "Backlog", sort: "priority" },
-  { status: "todo", label: "Todo", sort: "priority" },
+  { status: "todo", label: "To do", sort: "priority" },
   { status: "progress", label: "In progress", sort: "priority" },
-  { status: "review", label: "In review", sort: "priority" },
+  { status: "review", label: "Ready for review", sort: "priority" },
   { status: "done", label: "Done", sort: "recent", recentDays: 14 },
   {
     status: "failed",
@@ -69,9 +69,9 @@ export const CANCELLED_COLUMN: BoardColumnDef = {
 /** Board names of every status (the "Move to" menu). */
 export const boardStatusLabel: Record<ThreadStatus, string> = {
   backlog: "Backlog",
-  todo: "Todo",
+  todo: "To do",
   progress: "In progress",
-  review: "In review",
+  review: "Ready for review",
   done: "Done",
   failed: "Failed",
   cancelled: "Cancelled",

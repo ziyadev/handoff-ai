@@ -25,11 +25,15 @@ describe("closed statuses", () => {
 
 describe("status labels", () => {
   test("a folderless task in review has findings, not a PR, to look at", () => {
-    expect(statusLabelFor("review", "In review", true)).toBe("Findings ready");
+    expect(statusLabelFor("review", "Ready for review", true)).toBe(
+      "Result ready"
+    );
   });
 
   test("repo tasks and other statuses keep their label", () => {
-    expect(statusLabelFor("review", "In review", false)).toBe("In review");
+    expect(statusLabelFor("review", "Ready for review", false)).toBe(
+      "Ready for review"
+    );
     expect(statusLabelFor("done", "Done", true)).toBe("Done");
   });
 });

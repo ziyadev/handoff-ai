@@ -19,6 +19,7 @@ import {
 } from "#/components/routines/templates.ts";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import { prefetch } from "#/lib/route-data.ts";
 import type { RoutineId } from "#/lib/routines.ts";
 import { routinesQuery, toSchedule } from "#/lib/routines.ts";
@@ -74,30 +75,37 @@ const NoRoutines = ({
   canCreate: boolean;
   onCreate: () => void;
   onTemplate: (id: RoutineTemplateId) => void;
-}) => (
-  <EmptyState
-    description={
-      canCreate
-        ? "Run an agent on a schedule. Each run opens a thread, so you review the work like any other. Start from a template or from scratch."
-        : "Routines run an agent on a schedule and open a thread each time. Ask a workspace admin for permission to start threads to create one."
-    }
-    icon={RepeatIcon}
-    title="No routines yet"
-  >
-    {canCreate ? (
-      <div className="flex w-full max-w-[820px] flex-col items-center gap-3">
-        <div className="grid w-full grid-cols-3 gap-3 max-md:grid-cols-1">
-          {shownTemplateIds.map((id) => (
-            <TemplateCard id={id} key={id} onPick={onTemplate} />
-          ))}
+}) => {
+  const { data: overview } = useQuery(repositoriesOverviewQuery);
+  const hasCode = (overview?.repositories ?? []).some(
+    (repository) => !repository.plainFolder
+  );
+  const templateIds = shownTemplateIds(hasCode);
+  return (
+    <EmptyState
+      description={
+        canCreate
+          ? "Run an agent on a schedule. Each run opens a thread, so you review the work like any other. Start from a template or from scratch."
+          : "Routines run an agent on a schedule and open a thread each time. Ask a workspace admin for permission to start threads to create one."
+      }
+      icon={RepeatIcon}
+      title="No routines yet"
+    >
+      {canCreate ? (
+        <div className="flex w-full max-w-[820px] flex-col items-center gap-3">
+          <div className="grid w-full grid-cols-3 gap-3 max-md:grid-cols-1">
+            {templateIds.map((id) => (
+              <TemplateCard id={id} key={id} onPick={onTemplate} />
+            ))}
+          </div>
+          <Button onClick={onCreate} size="sm" variant="secondary">
+            Start from scratch
+          </Button>
         </div>
-        <Button onClick={onCreate} size="sm" variant="secondary">
-          Start from scratch
-        </Button>
-      </div>
-    ) : null}
-  </EmptyState>
-);
+      ) : null}
+    </EmptyState>
+  );
+};
 
 function RoutinesPageRoute() {
   return (

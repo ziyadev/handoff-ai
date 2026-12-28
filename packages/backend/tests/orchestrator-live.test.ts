@@ -52,7 +52,7 @@ describe("live labels", () => {
     ).toBe("Linking feedbackr#20");
     expect(liveLabelFor("thread_state", {}).label).toBe("Checking the thread");
     expect(liveLabelFor("set_status", { status: "review" }).label).toBe(
-      "Moving the thread to In review"
+      "Moving the thread to Ready for review"
     );
     expect(liveLabelFor("unknown_tool", {}).label).toBe("Working");
   });

@@ -9,7 +9,7 @@ import type { ThreadStatus } from "#/lib/thread-types.ts";
 import { useCan } from "#/lib/workspace.ts";
 
 interface FindingsClosedProps {
-  /** The agents' answer; "Show findings" scrolls to it. */
+  /** The agents' answer; "Show result" scrolls to it. */
   findingsId: string | undefined;
   onReveal: (id: string) => void;
   onSetStatus: (status: ThreadStatus) => void;
@@ -18,7 +18,7 @@ interface FindingsClosedProps {
 
 const closedText = (status: ThreadStatus, hasFindings: boolean): string => {
   if (status === "done") {
-    return hasFindings ? "Closed — findings above" : "Closed";
+    return hasFindings ? "Closed — result above" : "Closed";
   }
   return status === "failed" ? "Closed — it failed" : "Closed — cancelled";
 };
@@ -60,7 +60,7 @@ export const FindingsClosed = ({
       </span>
       {findingsId ? (
         <Button onClick={reveal} size="sm" variant="ghost">
-          Show findings
+          Show result
         </Button>
       ) : null}
       {canEdit ? (

@@ -1,6 +1,8 @@
 // Pure helpers of the Home chat's page: the suggestions under the empty
 // composer, short durations, and where each task's card sits in a chat.
 
+import type { TeamTemplateId } from "@handoff/backend/convex/teamTemplateModel";
+import { TEAM_TEMPLATES } from "@handoff/backend/convex/teamTemplateModel";
 import { CHAT_SUGGESTIONS, chatPreview } from "./chats.ts";
 
 const SECOND_MS = 1000;
@@ -24,6 +26,8 @@ export interface ChatSuggestion {
   kind: SuggestionKind;
   /** The folder the chat should look at, when it is about one. */
   repositoryId?: string;
+  /** A starter for this kind of work (its icon). */
+  template?: TeamTemplateId;
   /** What it fills the composer with. */
   text: string;
   title: string;
@@ -31,6 +35,8 @@ export interface ChatSuggestion {
 
 export interface SuggestionFolder {
   _id: string;
+  /** A git repository (false: a plain folder, no history or tests). */
+  code?: boolean;
   name: string;
 }
 
@@ -41,32 +47,88 @@ interface SuggestionInput {
   needsYou: number;
   /** Agent sessions working now. */
   running: number;
+  /** The kind of work picked in onboarding (its starter ideas). */
+  work?: TeamTemplateId;
 }
 
-const GENERIC_DETAIL: Record<string, string> = {
-  "Explain a folder": "Get the lay of a project",
-  "Fix a bug": "Describe it, Handoff hands it off",
-  "Plan a feature": "Think it through together",
-  "What's running?": "Ask about your agents",
-};
+const RUNNING_IDEA = "What's running?";
 
 const genericSuggestions = (): ChatSuggestion[] =>
   CHAT_SUGGESTIONS.map((suggestion) => ({
     id: `idea-${suggestion.label}`,
     kind: "idea",
     title: suggestion.label,
-    detail: GENERIC_DETAIL[suggestion.label] ?? "",
+    detail: suggestion.detail,
     text: suggestion.text,
   }));
 
+/** The ideas for the person's kind of work, then "What's running?". */
+const ideasFor = (work: TeamTemplateId | undefined): ChatSuggestion[] => {
+  if (!work) {
+    return genericSuggestions();
+  }
+  const running = genericSuggestions().filter(
+    (idea) => idea.title === RUNNING_IDEA
+  );
+  return [
+    ...TEAM_TEMPLATES[work].starters.map(
+      (starter): ChatSuggestion => ({
+        id: `idea-${work}-${starter.title}`,
+        kind: "idea",
+        template: work,
+        title: starter.title,
+        detail: starter.detail,
+        text: starter.text,
+      })
+    ),
+    ...running,
+  ];
+};
+
+/** What to suggest about the most recent folder (git: history and tests). */
+const firstFolderIdeas = (folder: SuggestionFolder): ChatSuggestion[] => {
+  if (folder.code === false) {
+    return [
+      {
+        id: `explain-${folder._id}`,
+        kind: "explain",
+        title: `Summarize what's in ${folder.name}`,
+        detail: folder.name,
+        repositoryId: folder._id,
+        text: `Take a look at ${folder.name} and summarize what's in it.`,
+      },
+    ];
+  }
+  return [
+    {
+      id: `changes-${folder._id}`,
+      kind: "changes",
+      title: `Summarize what changed in ${folder.name}`,
+      detail: folder.name,
+      repositoryId: folder._id,
+      text: `Summarize what changed recently in ${folder.name}.`,
+    },
+    {
+      id: `tests-${folder._id}`,
+      kind: "tests",
+      title: `Fix failing tests in ${folder.name}`,
+      detail: folder.name,
+      repositoryId: folder._id,
+      text: `Run the tests in ${folder.name} and fix whatever fails.`,
+    },
+  ];
+};
+
 /**
- * Up to four starters tied to what the person has: their folders, what waits
- * on them and what runs. Falls back to general ideas for a new workspace.
+ * Up to four starters tied to what the person has: their folders (history
+ * and tests only for git repositories), what waits on them, what runs, and
+ * ideas for their kind of work. A new workspace gets those ideas alone.
  */
 export const homeSuggestions = ({
   folders,
   needsYou,
   running,
+  work,
 }: SuggestionInput): ChatSuggestion[] => {
   const picks: ChatSuggestion[] = [];
   const [first, second] = folders;
@@ -80,24 +142,7 @@ export const homeSuggestions = ({
     });
   }
   if (first) {
-    picks.push(
-      {
-        id: `changes-${first._id}`,
-        kind: "changes",
-        title: `Summarize what changed in ${first.name}`,
-        detail: first.name,
-        repositoryId: first._id,
-        text: `Summarize what changed recently in ${first.name}.`,
-      },
-      {
-        id: `tests-${first._id}`,
-        kind: "tests",
-        title: `Fix failing tests in ${first.name}`,
-        detail: first.name,
-        repositoryId: first._id,
-        text: `Run the tests in ${first.name} and fix whatever fails.`,
-      }
-    );
+    picks.push(...firstFolderIdeas(first));
   }
   if (second) {
     picks.push({
@@ -118,18 +163,18 @@ export const homeSuggestions = ({
       text: "What are my agents working on right now?",
     });
   }
-  for (const idea of genericSuggestions()) {
-    if (picks.length >= MAX_SUGGESTIONS) {
-      break;
-    }
-    const taken =
-      (idea.title === "Explain a folder" && first !== undefined) ||
-      (idea.title === "What's running?" && running > 0);
-    if (!taken) {
-      picks.push(idea);
-    }
-  }
-  return picks.slice(0, MAX_SUGGESTIONS);
+  // The person's own kind of work keeps at least one idea on screen.
+  const ideas = ideasFor(work).filter(
+    (idea) =>
+      !(
+        (idea.title === "Explain a folder" && first !== undefined) ||
+        (idea.title === RUNNING_IDEA && running > 0)
+      )
+  );
+  // A picked kind of work always keeps its first idea on screen.
+  const reserved = work && ideas.length > 0 ? 1 : 0;
+  const context = picks.slice(0, MAX_SUGGESTIONS - reserved);
+  return [...context, ...ideas].slice(0, MAX_SUGGESTIONS);
 };
 
 /** A short duration: "8s", "4m", "1h 12m". */

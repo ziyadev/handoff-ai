@@ -153,18 +153,17 @@ const desktopPermissionInfo: Record<
 > = {
   "read-only": {
     label: "Read-only",
-    description:
-      "Reads your files and runs read-only commands. Never changes files.",
+    description: "Reads and researches. Never changes your files.",
   },
   "edit-code": {
-    label: "Can edit code",
+    label: "Can make and change files",
     description:
-      "Edits and runs tests. Works on its own branch in a git folder, or changes a plain folder directly.",
+      "Writes documents, files and code. Changes a plain folder directly, or works on its own branch in a git folder.",
   },
   "open-prs": {
-    label: "Can edit code",
+    label: "Can make and change files",
     description:
-      "Edits and runs tests. Works on its own branch in a git folder, or changes a plain folder directly.",
+      "Writes documents, files and code. Changes a plain folder directly, or works on its own branch in a git folder.",
   },
 };
 

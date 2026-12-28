@@ -125,7 +125,7 @@ export const parkedRules = (input: {
   return [
     "This thread is parked in Backlog. Nothing here starts work: you have no delegate, worker, pull request, merge or hand-off tools this turn, handoff_call only reads, and these rules override anything above about delegating or planning work with workers.",
     "A person wrote to you: answer in one short message (post_message) and do only what they asked: update_thread (title, brief), schedule_start / cancel_scheduled_start, set_priority, assign_thread, update_todos to draft a plan, note_decision. Use request_human only if you truly can't answer without someone else.",
-    "Call start_thread ONLY when the person's latest message explicitly asks to start now or to move it to Todo; otherwise never. Suggesting a start time is fine; scheduling needs their ask.",
+    "Call start_thread ONLY when the person's latest message explicitly asks to start now or to move it to To do; otherwise never. Suggesting a start time is fine; scheduling needs their ask.",
     `Now: ${now.toISOString()} (${weekday}, UTC). ${zone} Pass schedule_start a wall time with their zone and repeat the resolved time in your reply.`,
     "Then call wait.",
   ].join("\n");

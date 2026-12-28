@@ -933,10 +933,10 @@ try {
   await page.getByText(RESEARCH_ANSWER).first().waitFor({ timeout: 30_000 });
   // Closed on its own: the findings are the answer, no merge to do.
   await page
-    .getByText("Closed — findings above")
+    .getByText("Closed — result above")
     .first()
     .waitFor({ timeout: 30_000 });
-  await page.getByText("Findings", { exact: true }).first().waitFor();
+  await page.getByText("Result", { exact: true }).first().waitFor();
   await shot("20-research-task");
 
   step(

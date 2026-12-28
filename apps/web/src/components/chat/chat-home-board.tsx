@@ -2,7 +2,6 @@ import {
   Activity01Icon,
   ArrowRight01Icon,
   BookOpen01Icon,
-  Bug01Icon,
   CheckmarkCircle02Icon,
   Folder01Icon,
   FolderAddIcon,
@@ -10,6 +9,8 @@ import {
   Idea01Icon,
   InboxIcon,
   MessageMultiple01Icon,
+  PencilEdit02Icon,
+  Search01Icon,
   SparklesIcon,
   TestTube01Icon,
 } from "@hugeicons/core-free-icons";
@@ -42,9 +43,11 @@ import type {
   NeedsYouKind,
 } from "#/lib/home-cards.ts";
 import { useLiveSessions, useNeedsYou } from "#/lib/home-cards.ts";
+import { onboardingSavedQuery } from "#/lib/onboarding.ts";
 import { folderTail } from "#/lib/repo-label.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { formatAgo, repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import { TEMPLATE_ICONS } from "#/lib/team-templates.ts";
 
 const MAX_ROWS = 4;
 const SECOND_MS = 1000;
@@ -400,10 +403,20 @@ const suggestionIcon: Record<SuggestionKind, AppIcon> = {
 };
 
 const ideaIcon: Record<string, AppIcon> = {
-  "Fix a bug": Bug01Icon,
-  "Plan a feature": SparklesIcon,
-  "Explain a folder": BookOpen01Icon,
+  "Research a topic": Search01Icon,
+  "Draft something": PencilEdit02Icon,
+  "Plan a project": SparklesIcon,
   "What's running?": Activity01Icon,
+};
+
+const suggestionIconOf = (suggestion: ChatSuggestion): AppIcon => {
+  if (suggestion.template) {
+    return TEMPLATE_ICONS[suggestion.template];
+  }
+  if (suggestion.kind === "idea") {
+    return ideaIcon[suggestion.title] ?? Idea01Icon;
+  }
+  return suggestionIcon[suggestion.kind];
 };
 
 const SuggestionCard = ({
@@ -414,10 +427,7 @@ const SuggestionCard = ({
   suggestion: ChatSuggestion;
 }) => {
   const pick = useCallback(() => onPick(suggestion), [onPick, suggestion]);
-  const icon =
-    suggestion.kind === "idea"
-      ? (ideaIcon[suggestion.title] ?? Idea01Icon)
-      : suggestionIcon[suggestion.kind];
+  const icon = suggestionIconOf(suggestion);
   return (
     <li className="min-w-0">
       <button
@@ -445,7 +455,7 @@ const SuggestionCard = ({
 const STEPS = [
   {
     title: "Ask in plain words",
-    text: "A question, a bug, a feature. No setup, no forms.",
+    text: "A question, a report, a fix. No setup, no forms.",
   },
   {
     title: "Handoff plans it",
@@ -513,6 +523,7 @@ export const ChatHomeBoard = ({
   const sessions = useLiveSessions();
   const needsYou = useNeedsYou();
   const { data: chatsData } = useQuery(chatListQuery);
+  const { data: saved } = useQuery(onboardingSavedQuery);
   const { data: overview, isPending: foldersPending } = useQuery(
     repositoriesOverviewQuery
   );
@@ -530,12 +541,14 @@ export const ChatHomeBoard = ({
       homeSuggestions({
         folders: folders.map((folder) => ({
           _id: folder._id,
+          code: !folder.plainFolder,
           name: folderName(folder),
         })),
         needsYou: needsYou.items.length,
         running: sessions.running,
+        ...(saved?.work ? { work: saved.work } : {}),
       }),
-    [folders, needsYou.items.length, sessions.running]
+    [folders, needsYou.items.length, saved?.work, sessions.running]
   );
   const loading =
     chatsData === undefined ||

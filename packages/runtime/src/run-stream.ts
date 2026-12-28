@@ -104,6 +104,8 @@ export interface TurnInput {
   credentialEnv?: Record<string, string>;
   /** Extra flags (MCP config, `mcp.ts`), placed before any prompt argument. */
   extraArgs?: readonly string[];
+  /** A plain folder without git (RUN_FOLDER_SYSTEM_PROMPT). */
+  folder?: boolean;
   harnessId: RunHarnessId;
   model?: string;
   /** Absent = bypassPermissions. */
@@ -111,8 +113,6 @@ export interface TurnInput {
   prompt: string;
   /** Repo secrets; credential vars and the fixed vars below always win. */
   repoEnv: Record<string, string>;
-  /** A plain folder without git (RUN_FOLDER_SYSTEM_PROMPT). */
-  folder?: boolean;
   /** No repository: an empty scratch workspace (RUN_SCRATCH_SYSTEM_PROMPT). */
   scratch?: boolean;
   token: string;

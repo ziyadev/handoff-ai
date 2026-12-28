@@ -20,6 +20,8 @@ import {
   turnCommand,
 } from "../src/run-stream.ts";
 
+const DEV_WORDS = /pull request|\bPRs?\b|\bCI\b|branch|rebase|merge/iu;
+
 // A session without a repository (a research task): `repo: { scratch: true }`
 // runs in an empty scratch work tree, with no clone, branch, commit or push,
 // and a system prompt without git rules.
@@ -82,12 +84,13 @@ describe("scratch repo", () => {
   });
 
   test("work without git never hears about branches, pull requests or CI", () => {
-    const devWords = /pull request|\bPRs?\b|\bCI\b|branch|rebase|merge/iu;
-    expect(RUN_SCRATCH_SYSTEM_PROMPT).not.toMatch(devWords);
-    expect(RUN_FOLDER_SYSTEM_PROMPT).not.toMatch(devWords);
+    expect(RUN_SCRATCH_SYSTEM_PROMPT).not.toMatch(DEV_WORDS);
+    expect(RUN_FOLDER_SYSTEM_PROMPT).not.toMatch(DEV_WORDS);
     // Files it makes are deliverables (a video, a document), linked by path.
     expect(RUN_SCRATCH_SYSTEM_PROMPT).toContain("[name](/absolute/path)");
-    expect(RUN_SCRATCH_SYSTEM_PROMPT).not.toContain("nothing in it is delivered");
+    expect(RUN_SCRATCH_SYSTEM_PROMPT).not.toContain(
+      "nothing in it is delivered"
+    );
   });
 
   test("a plain folder turn runs with the folder prompt, not the git one", () => {

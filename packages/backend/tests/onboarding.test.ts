@@ -46,6 +46,13 @@ mock.module("../convex/workspaces", () => ({
           }
         : null
     ),
+  // Pulled in by teamTemplates.ts (teamAccess); onboarding never calls them.
+  requireActive: () => {
+    throw new ConvexError("not used here");
+  },
+  requirePermission: () => {
+    throw new ConvexError("not used here");
+  },
 }));
 
 const onboarding = await import("../convex/onboarding");
@@ -235,4 +242,74 @@ test("a member without agent:manage finishes without changing the team", async (
     "claude-code"
   );
   expect(rows("userOnboarding")[0]?.harnessId).toBe("github-copilot");
+});
+
+test("the kind of work swaps the untouched coding agents for its starter team", async () => {
+  const { ensureTeam } = await import("../convex/teamSeed");
+  const { TEAM_TEMPLATES } = await import("../convex/teamTemplateModel");
+  await ensureTeam({ db } as never, ORG, OWNER);
+  // A person's own role stays, edited or not.
+  await insertRole("claude-code", "claude-sonnet-5-5", "Mine");
+  await run(onboarding.complete, {
+    name: "Dana",
+    work: "support",
+    harness: "codex",
+  });
+  const active = rows("agentRoles").filter((role) => !role.archivedAt);
+  expect(active.map((role) => role.slug).sort()).toEqual(
+    ["help-writer", "mine", "reply-writer", "triage"].sort()
+  );
+  // The starter roles run on the favourite agent too.
+  for (const role of active) {
+    expect(role.harnessId).toBe("codex");
+  }
+  const [lead] = rows("orchestrators");
+  expect(lead?.charter).toBe(TEAM_TEMPLATES.support.lead.charter);
+  expect(rows("userOnboarding")[0]?.work).toBe("support");
+  expect(await run(onboarding.saved)).toMatchObject({ work: "support" });
+});
+
+test("software keeps the coding team; an edited role or charter is never replaced", async () => {
+  const { ensureTeam } = await import("../convex/teamSeed");
+  await ensureTeam({ db } as never, ORG, OWNER);
+  const fixer = rows("agentRoles").find((role) => role.slug === "fixer");
+  await db.patch("agentRoles", fixer?._id as never, {
+    instructions: "My own way of fixing.",
+  });
+  const [lead] = rows("orchestrators");
+  await db.patch("orchestrators", lead?._id as never, {
+    charter: "Our own charter.",
+  });
+  await run(onboarding.complete, { name: "Dana", work: "marketing" });
+  const active = rows("agentRoles")
+    .filter((role) => !role.archivedAt)
+    .map((role) => role.slug)
+    .sort();
+  expect(active).toEqual(
+    ["content-researcher", "copywriter", "editor", "fixer"].sort()
+  );
+  expect(rows("orchestrators")[0]?.charter).toBe("Our own charter.");
+
+  db = new FakeDb();
+  await ensureTeam({ db } as never, ORG, OWNER);
+  await run(onboarding.complete, { name: "Dana", work: "software" });
+  expect(
+    rows("agentRoles")
+      .filter((role) => !role.archivedAt)
+      .map((role) => role.slug)
+      .sort()
+  ).toEqual(["fixer", "investigator", "reviewer"]);
+});
+
+test("a member who can't manage agents keeps the team as it is", async () => {
+  const { ensureTeam } = await import("../convex/teamSeed");
+  await ensureTeam({ db } as never, ORG, OWNER);
+  viewer = MEMBER_VIEWER;
+  await run(onboarding.complete, { name: "Sam", work: "finance" });
+  expect(
+    rows("agentRoles")
+      .filter((role) => !role.archivedAt)
+      .map((role) => role.slug)
+      .sort()
+  ).toEqual(["fixer", "investigator", "reviewer"]);
 });
