@@ -2,6 +2,7 @@ import {
   Add01Icon,
   ArrowExpand01Icon,
   ArrowLeftRightIcon,
+  BotIcon,
   CellularNetworkIcon,
   ComputerIcon,
   ComputerTerminal01Icon,
@@ -36,15 +37,16 @@ import { Kbd } from "#/components/ui/kbd.tsx";
 import { useSidebar } from "#/components/ui/sidebar.tsx";
 import { useAppearanceSettings } from "#/lib/appearance.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
+import { withPeek } from "#/lib/peek.ts";
 import { flattenSections, useThreadSearch } from "#/lib/recent-threads.ts";
 import { isLive, useWorkspaceSessions } from "#/lib/sessions.ts";
 import {
+  useAgentRoles,
   useCanManageTeam,
   useOrchestrators,
   useSetOrchestratorStatus,
 } from "#/lib/team.ts";
 import type { OrchestratorView } from "#/lib/team-types.ts";
-import { NEW_ROLE_ID } from "#/lib/team-types.ts";
 import { useThemePreference } from "#/lib/theme.ts";
 import { THEME_PRESETS, THEMES } from "#/lib/themes.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
@@ -136,6 +138,7 @@ export const usePaletteGroups = ({
   const { selectTheme } = useAppearanceSettings();
   const { toggleSidebar } = useSidebar();
   const { orchestrators } = useOrchestrators();
+  const { roles } = useAgentRoles();
   const canManageTeam = useCanManageTeam();
   const setOrchestratorStatus = useSetOrchestratorStatus();
   const { data: workspaces } = useQuery(workspacesQuery);
@@ -154,9 +157,9 @@ export const usePaletteGroups = ({
           setOrchestratorStatus({ id: item._id, status: "paused" })
         )
       );
-      toast.success("Orchestrators paused");
+      toast.success("Teams paused");
     } catch {
-      toast.error("Couldn't pause every orchestrator");
+      toast.error("Couldn't pause every team");
     }
   }, [activeOrchestrators, setOrchestratorStatus]);
 
@@ -241,44 +244,56 @@ export const usePaletteGroups = ({
             ? [
                 {
                   id: "pause-agents",
-                  label: "Pause all orchestrators",
+                  label: "Pause all teams",
                   icon: PauseIcon,
                   run: pauseAll,
                 },
               ]
             : []),
-          {
-            id: "create-orchestrator",
-            label: "Create orchestrator",
-            icon: Add01Icon,
-            search: "specialist security release qa",
-            run: () =>
-              navigate({
-                to: "/settings/orchestrators",
-                search: { new: true },
-              }),
-          },
+          ...(canManageTeam
+            ? [
+                {
+                  id: "create-team",
+                  label: "New team",
+                  icon: Add01Icon,
+                  search: "create orchestrator specialist",
+                  run: () =>
+                    navigate({ to: "/teams", search: { new: "team" } }),
+                },
+                {
+                  id: "create-agent",
+                  label: "New agent",
+                  icon: Add01Icon,
+                  search: "create agent role worker",
+                  run: () =>
+                    navigate({ to: "/teams", search: { new: "agent" } }),
+                },
+              ]
+            : []),
           ...orchestrators.map((orchestrator) => ({
             id: `orchestrator-${orchestrator._id}`,
             label: `Go to ${orchestrator.name}`,
             agent: orchestrator,
-            search: orchestrator.scope.join(" "),
+            search: `team ${orchestrator.scope.join(" ")}`,
             run: () =>
               navigate({
                 to: "/orchestrators/$orchestratorId",
                 params: { orchestratorId: orchestrator.slug },
               }),
           })),
-          {
-            id: "create-agent-role",
-            label: "Create agent role",
-            icon: Add01Icon,
+          // Agents peek over the page you are on.
+          ...roles.map((role) => ({
+            id: `role-${role._id}`,
+            label: role.name,
+            icon: BotIcon,
+            search: `agent ${role.purpose}`,
             run: () =>
               navigate({
-                to: "/settings/agent-roles",
-                search: { role: NEW_ROLE_ID },
+                to: ".",
+                search: withPeek({ kind: "role", slug: role.slug }) as never,
+                resetScroll: false,
               }),
-          },
+          })),
           {
             id: "connect",
             label: IS_DESKTOP
@@ -411,6 +426,7 @@ export const usePaletteGroups = ({
       onNewThread,
       orchestrators,
       onOpenShortcuts,
+      roles,
       pauseAll,
       searching,
       selectTheme,

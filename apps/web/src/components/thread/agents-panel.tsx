@@ -17,6 +17,8 @@ import {
 } from "#/components/sessions/remote-control.tsx";
 import { SessionPowerButton } from "#/components/sessions/session-power.tsx";
 import { WorkspaceInviteDialog } from "#/components/settings/workspace/workspace-invite-dialog.tsx";
+import { PeekLink } from "#/components/team/peek/peek-link.tsx";
+import { usePeekTarget } from "#/components/team/peek/use-peek-target.ts";
 import {
   LiveStatus,
   liveOf,
@@ -586,6 +588,33 @@ const RowPower = ({
   );
 };
 
+/**
+ * The row's avatar peeks the agent (its profile, editable in place) over the
+ * thread; the rest of the row still opens its session.
+ */
+const AgentAvatarPeek = ({
+  agent,
+  children,
+}: {
+  agent: AgentParticipant;
+  children: ReactNode;
+}) => {
+  const target = usePeekTarget(agent);
+  if (!target) {
+    return children;
+  }
+  return (
+    <PeekLink
+      aria-label={`About ${agent.name}`}
+      className="relative z-[1] block rounded-full outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+      peek={target}
+      title={`About ${agent.name}`}
+    >
+      {children}
+    </PeekLink>
+  );
+};
+
 const AgentRow = ({
   agent,
   as: Root = "li",
@@ -646,9 +675,11 @@ const AgentRow = ({
             />
           ) : null}
           <span className="relative row-span-3 mt-[3px] self-start">
-            <AvatarWithPip tone={display.tone}>
-              <ParticipantAvatar participant={agent} showState size={26} />
-            </AvatarWithPip>
+            <AgentAvatarPeek agent={agent}>
+              <AvatarWithPip tone={display.tone}>
+                <ParticipantAvatar participant={agent} showState size={26} />
+              </AvatarWithPip>
+            </AgentAvatarPeek>
             {driving ? <DriverBadge viewer={viewer} /> : null}
           </span>
           <span className="flex h-5 min-w-0 items-center gap-2">

@@ -5,6 +5,8 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
 import { FilesScope } from "#/components/files/files-scope.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
+import { PeekLink } from "#/components/team/peek/peek-link.tsx";
+import { usePeekTarget } from "#/components/team/peek/use-peek-target.ts";
 import { AgentOrb } from "#/components/thread/agent-orb.tsx";
 import { AskCard } from "#/components/thread/ask-card.tsx";
 import { useChatStyle } from "#/components/thread/chat-style.tsx";
@@ -62,6 +64,24 @@ const SendingHint = () => {
   ) : null;
 };
 
+/** An agent's name peeks its profile; a person's is plain text. */
+const AuthorName = ({ author }: { author: Participant | undefined }) => {
+  const agent = author && author.kind !== "human" ? author : undefined;
+  const target = usePeekTarget(agent);
+  const name = author?.name ?? "Unknown";
+  if (!target) {
+    return <span className="text-sm font-semibold">{name}</span>;
+  }
+  return (
+    <PeekLink
+      className="rounded-sm text-sm font-semibold underline-offset-3 outline-none hover:underline focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+      peek={target}
+    >
+      {name}
+    </PeekLink>
+  );
+};
+
 /**
  * Avatar column + name/time header, the shared shape of every authored item.
  * An item that continues the one above it (`continued`) has neither: its time
@@ -115,9 +135,7 @@ export const Authored = ({
           </p>
         ) : (
           <p className="mb-0.5 flex flex-wrap items-baseline gap-x-1.5">
-            <span className="text-sm font-semibold">
-              {author?.name ?? "Unknown"}
-            </span>
+            <AuthorName author={author} />
             {tag ? (
               <span className="text-fg-3 text-xs max-sm:hidden">{tag}</span>
             ) : null}
