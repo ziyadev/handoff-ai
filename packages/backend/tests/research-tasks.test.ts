@@ -384,8 +384,9 @@ describe("closing a research task", () => {
     expect(await run(taskResearch.closeIfAnswered, { threadId })).toBe(true);
     expect(rowOf("threads", threadId).status).toBe("done");
     const report = String(messagesOf(chatId).at(-1)?.body);
-    expect(report).toContain(`${link} "Research orchestrators" is done`);
-    expect(report).toContain("Lead plus workers");
+    // One plain line: the findings stay in the task (its card links it).
+    expect(report).toBe(`${link} Research orchestrators is finished.`);
+    expect(report).not.toContain("Lead plus workers");
     // Done once: running it again changes nothing.
     expect(await run(taskResearch.closeIfAnswered, { threadId })).toBe(false);
   });

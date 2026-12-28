@@ -38,7 +38,7 @@ const { CHAT_INSTRUCTIONS, DESKTOP_CHAT_GUIDANCE } = await import(
 const { buildTaskTools, CHAT_MESSAGE_WAKE } = await import(
   "../convex/orchestratorTasks"
 );
-const { checkChatMessage, taskUpdateText, CHAT_MESSAGE_MAX } = await import(
+const { checkChatMessage, CHAT_MESSAGE_MAX } = await import(
   "../convex/orchestratorChat"
 );
 const { effectivePermissionMode } = await import("../convex/threadPermissions");
@@ -235,13 +235,15 @@ describe("chat prompt and tools", () => {
     ).toBe("plan");
   });
 
-  test("the back-report line links the task", () => {
-    expect(
-      taskUpdateText({ number: 12, title: "Fix login" }, "done", "Merged.")
-    ).toBe('[HND-12](/threads/hnd-12) "Fix login" is done: Merged.');
-    expect(taskUpdateText({ number: 3, title: "X" }, "needs-person")).toBe(
-      '[HND-3](/threads/hnd-3) "X" needs your input.'
+  test("the chat prompt keeps replies short, plain and in documents", () => {
+    expect(CHAT_INSTRUCTIONS).toContain("Keep replies to about 5 short lines");
+    expect(CHAT_INSTRUCTIONS).toContain("it is a document");
+    expect(CHAT_INSTRUCTIONS).toContain("ask everything you need at once");
+    expect(CHAT_INSTRUCTIONS).toContain(
+      "Never re-ask what they already told you"
     );
+    expect(CHAT_INSTRUCTIONS).toContain("Setup problems");
+    expect(CHAT_INSTRUCTIONS).toContain("Where things stand");
   });
 });
 
@@ -403,8 +405,9 @@ describe("back-reporting", () => {
     });
     const after = messagesOf(chatId);
     expect(after.length).toBe(before + 1);
+    // The card's plain line, never the lead's own words or a report.
     expect(after.at(-1)?.body).toBe(
-      `${created.link} "Fix the login loop" is done: Fixed the redirect and merged it.`
+      `${created.link} Fix the login loop is finished.`
     );
     // No wake for the chat's orchestrator: no ping-pong.
     expect(eventsOf(chatId).length).toBe(chatEvents);
@@ -423,7 +426,103 @@ describe("back-reporting", () => {
       threadId: created.threadId,
       question: "Which login page, the admin one or the customer one?",
     });
-    expect(messagesOf(chatId).at(-1)?.body).toContain("needs your input");
+    expect(messagesOf(chatId).at(-1)?.body).toBe(
+      `${created.link} Fix the login loop has a question for you.`
+    );
+  });
+
+  test("a setup question never reaches the person", async () => {
+    const chatId = await openChat();
+    const created = await startTask(chatId);
+    const before = messagesOf(chatId).length;
+    const result = await run<{ ok: boolean; error?: string }>(
+      threadAttention.requestHuman,
+      {
+        threadId: created.threadId,
+        question:
+          "A free tool it needs, Bun, is missing on your computer. Should I have a worker install it?",
+      }
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("setup problem");
+    expect(messagesOf(chatId).length).toBe(before);
+  });
+
+  test("done is refused while the last word is a how-to, until the result is posted", async () => {
+    const chatId = await openChat();
+    const created = await startTask(chatId);
+    const lead = (body: string, at: number) =>
+      db.insert("threadActivities", {
+        threadId: created.threadId,
+        organizationId: ORG,
+        at,
+        type: "message",
+        authorKey: "handoff",
+        authorId: "handoff",
+        body,
+      });
+    lead(
+      "Option 1: Netlify. 1. Go to netlify.com 2. Sign up. Option 2: Cloudflare Pages. Alternatively GitHub Pages.",
+      Date.now()
+    );
+    await expect(
+      run(threadOps.setStatus, { threadId: created.threadId, status: "done" })
+    ).rejects.toThrow("how-to or a choice of options");
+    lead(
+      "Your site is live: https://riyadh-shop.pages.dev. I put it on Cloudflare: free and fast.",
+      Date.now() + 1
+    );
+    await run(threadOps.setStatus, {
+      threadId: created.threadId,
+      status: "done",
+    });
+    expect(messagesOf(chatId).at(-1)?.body).toBe(
+      `${created.link} Fix the login loop is finished.`
+    );
+  });
+
+  test("done is refused while a reviewer's issues are open, and nothing is posted", async () => {
+    const chatId = await openChat();
+    const created = await startTask(chatId);
+    const before = messagesOf(chatId).length;
+    db.insert("threadActivities", {
+      threadId: created.threadId,
+      organizationId: ORG,
+      at: Date.now(),
+      type: "report",
+      authorKey: "reviewer",
+      authorId: "reviewer",
+      toId: "handoff",
+      cost: 0,
+      verdict: "clear",
+      summary: "Still NOT ready: the money issues stand.",
+      findings: [],
+    });
+    await expect(
+      run(threadOps.setStatus, { threadId: created.threadId, status: "done" })
+    ).rejects.toThrow("still reported issues");
+    expect(messagesOf(chatId).length).toBe(before);
+    // The reviewer checks again and passes: done goes through.
+    db.insert("threadActivities", {
+      threadId: created.threadId,
+      organizationId: ORG,
+      at: Date.now() + 1,
+      type: "report",
+      authorKey: "reviewer",
+      authorId: "reviewer",
+      toId: "handoff",
+      cost: 0,
+      verdict: "clear",
+      summary: "All good now.",
+      findings: [],
+    });
+    await run(threadOps.setStatus, {
+      threadId: created.threadId,
+      status: "done",
+    });
+    expect(messagesOf(chatId).at(-1)?.body).toBe(
+      `${created.link} Fix the login loop is finished.`
+    );
   });
 
   test("a plain task reports nowhere", async () => {
