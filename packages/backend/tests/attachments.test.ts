@@ -62,6 +62,8 @@ const {
   ATTACHMENT_MAX_BYTES,
   attachmentKind,
   attachmentProblem,
+  FOLDER_HINT,
+  tooManyFilesText,
   uploadContentType,
 } = await import("../convex/attachmentModel");
 
@@ -284,6 +286,31 @@ describe("attachment rules", () => {
     expect(attachmentProblem("page.html", "text/html", 10)).toContain(
       "plain text"
     );
+  });
+
+  test("a refused file says what to do instead", () => {
+    const big = attachmentProblem("video.pdf", "application/pdf", 50 * 2 ** 20);
+    expect(big).toContain("larger than 20 MB");
+    expect(big).toContain(FOLDER_HINT);
+    expect(
+      attachmentProblem("pattern.docx", "application/msword", 10)
+    ).toContain("Save it as a PDF");
+    // Audio and video get no "save it as a PDF" advice: a folder instead.
+    const audio = attachmentProblem("episode.mp3", "audio/mpeg", 10) ?? "";
+    expect(audio).toContain("audio files can't be attached");
+    expect(audio).not.toContain("PDF");
+    expect(attachmentProblem("vlog.mp4", "", 10)).toContain(
+      "videos can't be attached"
+    );
+    expect(attachmentProblem("archive.zip", "application/zip", 10)).toContain(
+      FOLDER_HINT
+    );
+  });
+
+  test("too many files says how many went and what to do", () => {
+    const text = tooManyFilesText(10, 30);
+    expect(text).toContain("10 of your 30 were attached");
+    expect(text).toContain("folder");
   });
 });
 

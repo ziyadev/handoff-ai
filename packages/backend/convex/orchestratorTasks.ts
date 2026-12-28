@@ -35,12 +35,13 @@ import {
   threadError,
   threadKey,
 } from "./threadModel";
-import { takesHandoffs } from "./threadOps";
+import { haltThreadWork, setThreadStatus, takesHandoffs } from "./threadOps";
 import { CHAT_PERMISSION_MODE } from "./threadPermissions";
 import { createManualThread } from "./threads";
+import { settleTodosOnClose } from "./threadTodos";
 
 export const CREATE_TASK_TOOL_DESCRIPTION =
-  "Start a task: a separate thread where you (as the task's lead) and your workers do real work (changing code, fixing a bug, building something, or researching / investigating something that takes more than a quick look). It runs on its own with full autonomy; the person follows it on the Tasks page and you'll post here when it's done or needs them. A task needs no folder or repository: research, questions, planning and discussion run without one (the agents work in a scratch space and the task closes with their findings). Pass folder or repository only when the person named one or the work clearly changes files in a specific project. Returns the task's ref and path: link it in your reply as [ref](path).";
+  "Start a task: a separate thread where you (as the task's lead) and your workers do real work (changing code, fixing a bug, building something, or researching / investigating something that takes more than a quick look). It runs on its own under this chat's \"What agents may do\" setting (by default it asks the person before sending, publishing, deleting or spending); the person follows it on the Tasks page and you'll post here when it's done or needs them. A task needs no folder or repository: research, questions, planning and discussion run without one (the agents work in a scratch space and the task closes with their findings). Pass folder or repository only when the person named one or the work clearly changes files in a specific project. Returns the task's ref and path: link it in your reply as [ref](path).";
 
 const TITLE_MAX = 120;
 const BRIEF_MAX = 8000;
@@ -457,6 +458,47 @@ export type MessageTaskInput = z.infer<typeof messageTaskToolSchema>;
 export const CHAT_MESSAGE_WAKE = "chat-message";
 
 /**
+ * The open task `task` (a ref like "HND-12") started from chat `chatId`.
+ * Refused (naming `tool`) outside a chat, for a task of another chat, an
+ * unknown ref or a closed task.
+ */
+const openTaskOfChat = async (
+  ctx: MutationCtx,
+  args: { chatId: Id<"threads">; task: string },
+  tool: "message_task" | "stop_task"
+): Promise<Doc<"threads">> => {
+  const chat = await ctx.db.get("threads", args.chatId);
+  if (!(chat && isChatThread(chat))) {
+    throw threadError("invalid", `${tool} works only in a chat.`);
+  }
+  const number = parseThreadKey(args.task);
+  const task =
+    number === null
+      ? null
+      : await ctx.db
+          .query("threads")
+          .withIndex("by_organizationId_and_number", (q) =>
+            q.eq("organizationId", chat.organizationId).eq("number", number)
+          )
+          .unique();
+  if (!task || task.parentChatId !== chat._id) {
+    throw threadError(
+      "not_found",
+      `No task "${args.task.slice(0, 40)}" was started from this chat. Use a ref listed under "Tasks started from this chat".`
+    );
+  }
+  if (CLOSED_THREAD_STATUSES.has(task.status)) {
+    throw threadError(
+      "invalid",
+      tool === "message_task"
+        ? `${threadKey(task.number)} is closed. Start a new task with create_task instead.`
+        : `${threadKey(task.number)} is closed already: nothing to stop.`
+    );
+  }
+  return task;
+};
+
+/**
  * Posts `message` in task `task` (a ref like "HND-12") started from chat
  * `chatId`, as the task's lead, and wakes that lead. Refused for a task of
  * another chat, an unknown ref or a closed task.
@@ -469,33 +511,8 @@ export const messageTaskFromChat = internalMutation({
   },
   returns: v.object({ ref: v.string(), link: v.string() }),
   handler: async (ctx, args) => {
-    const chat = await ctx.db.get("threads", args.chatId);
-    if (!(chat && isChatThread(chat))) {
-      throw threadError("invalid", "message_task works only in a chat.");
-    }
-    const number = parseThreadKey(args.task);
-    const task =
-      number === null
-        ? null
-        : await ctx.db
-            .query("threads")
-            .withIndex("by_organizationId_and_number", (q) =>
-              q.eq("organizationId", chat.organizationId).eq("number", number)
-            )
-            .unique();
-    if (!task || task.parentChatId !== chat._id) {
-      throw threadError(
-        "not_found",
-        `No task "${args.task.slice(0, 40)}" was started from this chat. Use a ref listed under "Tasks started from this chat".`
-      );
-    }
+    const task = await openTaskOfChat(ctx, args, "message_task");
     const ref = threadKey(task.number);
-    if (CLOSED_THREAD_STATUSES.has(task.status)) {
-      throw threadError(
-        "invalid",
-        `${ref} is closed. Start a new task with create_task instead.`
-      );
-    }
     const body = args.message.trim().slice(0, MESSAGE_MAX);
     if (!body) {
       throw threadError("invalid", "The message is empty.");
@@ -543,7 +560,68 @@ const runMessageTask = async (
   }
 };
 
-/** The lead's create_task and message_task tools, in a chat only. */
+// ---- stop_task -----------------------------------------------------------------
+
+export const STOP_TASK_TOOL_DESCRIPTION =
+  'Stop a running task you started from this chat (listed under "Tasks started from this chat") when the person says stop, cancel or never mind about it: its agents stop and it moves to Cancelled. What it already changed stays changed. Only after this call may you say the task was stopped.';
+
+export const stopTaskToolSchema = z.object({
+  task: z.string().min(1).max(40).describe('The task\'s ref, like "HND-12".'),
+});
+
+export type StopTaskInput = z.infer<typeof stopTaskToolSchema>;
+
+/**
+ * Stops task `task` started from chat `chatId` the way a person closing it
+ * does: Cancelled, open plan items cancelled, its workers stopped and its
+ * queued turns dropped (haltThreadWork `stop`). Refused like message_task.
+ */
+export const stopTaskFromChat = internalMutation({
+  args: { chatId: v.id("threads"), task: v.string() },
+  returns: v.object({
+    ref: v.string(),
+    link: v.string(),
+    stoppedWorkers: v.number(),
+  }),
+  handler: async (ctx, args) => {
+    const task = await openTaskOfChat(ctx, args, "stop_task");
+    const author = await leadKey(ctx, task);
+    await setThreadStatus(ctx, task, "cancelled", author);
+    await settleTodosOnClose(ctx, task._id, "cancelled");
+    const halted = await haltThreadWork(ctx, task._id, author, "stop", true);
+    return {
+      ref: threadKey(task.number),
+      link: taskLink(task.number),
+      stoppedWorkers: halted.stopped.length,
+    };
+  },
+});
+
+const runStopTask = async (
+  ctx: ActionCtx,
+  options: McpBridgeOptions,
+  input: StopTaskInput
+): Promise<Record<string, unknown>> => {
+  options.turn.toolCalls.push("stop_task");
+  options.report(`Stopping ${input.task.trim().toUpperCase()}`);
+  try {
+    const stopped = await ctx.runMutation(
+      internal.orchestratorTasks.stopTaskFromChat,
+      { chatId: options.threadId, task: input.task }
+    );
+    options.turn.actions.push(`Stopped ${stopped.link}.`);
+    return {
+      ok: true,
+      ref: stopped.ref,
+      link: stopped.link,
+      next: `Tell the person in one sentence that ${stopped.link} was stopped, and what it already did that stays.`,
+    };
+  } catch (error) {
+    return { ok: false, error: toolErrorMessage(error) };
+  }
+};
+
+/** The lead's create_task, message_task and stop_task tools, in a chat only. */
 export const buildTaskTools = (
   ctx: ActionCtx,
   options: McpBridgeOptions,
@@ -562,6 +640,11 @@ export const buildTaskTools = (
       description: MESSAGE_TASK_TOOL_DESCRIPTION,
       inputSchema: messageTaskToolSchema,
       execute: async (input) => await runMessageTask(ctx, options, input),
+    }),
+    stop_task: aiTool({
+      description: STOP_TASK_TOOL_DESCRIPTION,
+      inputSchema: stopTaskToolSchema,
+      execute: async (input) => await runStopTask(ctx, options, input),
     }),
   };
 };
