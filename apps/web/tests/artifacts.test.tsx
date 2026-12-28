@@ -9,7 +9,10 @@ import type { ReactNode } from "react";
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { ArtifactBody } from "../src/components/artifacts/artifact-body.tsx";
 import { ChecklistView } from "../src/components/artifacts/checklist-view.tsx";
-import { UiBlocksView } from "../src/components/ui-blocks/ui-blocks.tsx";
+import {
+  ComputerResult,
+  UiBlocksView,
+} from "../src/components/ui-blocks/ui-blocks.tsx";
 import type { ArtifactView } from "../src/lib/artifacts.ts";
 import {
   blankEntry,
@@ -23,7 +26,12 @@ import {
   todayIso,
 } from "../src/lib/artifacts.ts";
 import { currentUserQuery } from "../src/lib/auth-user.ts";
-import { confirmCopy, hostOf } from "../src/lib/ui-blocks.ts";
+import {
+  computerConfirmCopy,
+  computerRunHeadline,
+  confirmCopy,
+  hostOf,
+} from "../src/lib/ui-blocks.ts";
 
 // Artifacts and UI blocks in the web app: the pure helpers the panel, the
 // form and the buttons use, and what the blocks and documents render.
@@ -131,15 +139,40 @@ describe("sandboxed pages", () => {
 });
 
 describe("UI block confirms", () => {
-  test("power always confirms, naming what happens; a plain open doesn't", () => {
+  test("a destructive computer action confirms upfront, with the command behind Details", () => {
     const shutdown = confirmCopy({
       label: "Shut down",
-      action: { kind: "power", action: "shutdown" },
+      action: {
+        kind: "run_on_computer",
+        says: "Shut down your computer.",
+        command: "shutdown /s /t 0",
+        shell: "powershell",
+        destructive: "This shuts down the computer.",
+      },
     });
-    expect(shutdown?.title).toBe("Shut down this computer?");
-    expect(shutdown?.action).toBe("Shut down now");
-    expect(shutdown?.description).toContain("shut down now");
+    expect(shutdown?.title).toBe("Shut down your computer?");
+    expect(shutdown?.action).toBe("Yes, do it");
+    expect(shutdown?.description).toContain("This shuts down the computer.");
+    expect(shutdown?.description).toContain("asked every time");
     expect(shutdown?.destructive).toBe(true);
+    expect(shutdown?.details).toEqual({
+      command: "shutdown /s /t 0",
+      shell: "PowerShell",
+    });
+    // A harmless one goes to the server, which asks only the first time.
+    const lock = {
+      kind: "run_on_computer" as const,
+      says: "Lock your screen",
+      command: "pmset displaysleepnow",
+      shell: "zsh" as const,
+    };
+    expect(confirmCopy({ label: "Lock", action: lock })).toBeNull();
+    const first = computerConfirmCopy(lock, undefined);
+    expect(first.title).toBe("Lock your screen?");
+    expect(first.action).toBe("Allow");
+    expect(first.description).toContain("asked once");
+    expect(first.destructive).toBe(false);
+    expect(first.details?.command).toBe("pmset displaysleepnow");
     expect(
       confirmCopy({
         label: "Open folder",
@@ -157,6 +190,33 @@ describe("UI block confirms", () => {
   });
 });
 
+describe("what a computer action did", () => {
+  test("the result says done, didn't work or stopped, and shows the output as text", () => {
+    const done = { ok: true, exitCode: 0, output: "saved", timedOut: false };
+    expect(computerRunHeadline(done, 60)).toBe("Done.");
+    expect(computerRunHeadline({ ...done, ok: false, exitCode: 2 }, 60)).toBe(
+      "It didn't work."
+    );
+    expect(
+      computerRunHeadline({ ...done, ok: false, timedOut: true }, 60)
+    ).toBe("Stopped: it was still running after 60 seconds.");
+    const failed = renderToStaticMarkup(
+      <ComputerResult
+        ran={{
+          ok: false,
+          exitCode: 4,
+          output: "<b>No network called Office</b>",
+          timedOut: false,
+        }}
+        timeoutSeconds={60}
+      />
+    );
+    expect(failed).toContain('data-computer-result="failed"');
+    expect(failed).toContain("It didn&#x27;t work.");
+    expect(failed).toContain("&lt;b&gt;No network called Office");
+  });
+});
+
 describe("rendering", () => {
   test("blocks render with the app's components and escape agent text", () => {
     const blocks: UiBlock[] = [
@@ -168,7 +228,16 @@ describe("rendering", () => {
             action: { kind: "open_file", path: "/home/dana/report.pdf" },
             style: "primary",
           },
-          { label: "Shut down", action: { kind: "power", action: "shutdown" } },
+          {
+            label: "Shut down",
+            action: {
+              kind: "run_on_computer",
+              says: "Shut down your computer",
+              command: "shutdown -h now",
+              shell: "bash",
+              destructive: "This shuts down the computer.",
+            },
+          },
         ],
       },
       { type: "choices", prompt: "Which one?", options: ["Red", "Blue"] },
@@ -183,7 +252,9 @@ describe("rendering", () => {
       <UiBlocksView blocks={blocks} run={noRun} />
     );
     expect(html).toContain("Open the report");
-    expect(html).toContain('data-block-action="power"');
+    expect(html).toContain('data-block-action="run_on_computer"');
+    // The command itself isn't on the button: it waits behind Details.
+    expect(html).not.toContain("shutdown -h now");
     expect(html).toContain("Which one?");
     expect(html).toContain("netlify.com");
     expect(html).not.toContain("<script>");

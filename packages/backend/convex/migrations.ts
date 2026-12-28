@@ -197,6 +197,14 @@ export const dropRoleBudgets = migrations.define({
       : { budgetPerSessionUsd: undefined },
 });
 
+// The per-agent "Can use the web browser" switch is gone: every agent gets
+// the browser on the desktop app. Clears the old flag. Idempotent.
+export const dropRoleBrowserFlag = migrations.define({
+  table: "agentRoles",
+  migrateOne: (_ctx, doc) =>
+    doc.browser === undefined ? undefined : { browser: undefined },
+});
+
 export const dropOrchestratorBudgets = migrations.define({
   table: "orchestrators",
   migrateOne: (_ctx, doc) => {
@@ -455,4 +463,5 @@ export const runAll = migrations.runner([
   internal.migrations.dropOrchestratorBudgets,
   internal.migrations.dropThreadBudgets,
   internal.migrations.memoryToFiles,
+  internal.migrations.dropRoleBrowserFlag,
 ]);

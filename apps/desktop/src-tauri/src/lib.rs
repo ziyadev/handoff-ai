@@ -426,9 +426,7 @@ pub fn run() {
             quick::quick_prompt_ready,
             files::open_path,
             files::reveal_path,
-            actions::open_url,
-            actions::open_app,
-            actions::system_power
+            actions::open_url
         ])
         .setup(|app| {
             let handle = app.handle().clone();

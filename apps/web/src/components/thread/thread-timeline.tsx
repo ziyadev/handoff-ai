@@ -350,6 +350,7 @@ const Update = ({
       <AttachmentStrip files={item.attachments} />
     </FilesScope>
     <MessageParts
+      activityId={item.id}
       artifacts={item.artifacts}
       blocks={item.blocks}
       chat={false}

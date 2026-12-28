@@ -8,13 +8,18 @@
  *   Chrome or Edge: Playwright's Chromium, installed on request into
  *   `<dataDir>/tools/ms-playwright`.
  * - One Playwright MCP server (`@playwright/mcp`, shipped with the app, run
- *   with the app's bun), HTTP on a loopback port, attached to that window
- *   over CDP (or to the user's own Chrome in `my-chrome` mode). Every agent
- *   shares its browser context, so they share the logins.
+ *   with the app's bun), HTTP on a loopback port. Handoff picks the browser
+ *   itself, nothing to set: the user's own Chrome or Edge, with their
+ *   logins, when it already allows remote debugging (it wrote
+ *   `DevToolsActivePort` and the port answers; Playwright attaches with
+ *   `remote-debugging://chrome`); otherwise the Handoff window above, over
+ *   CDP, with Chromium downloaded on the first need when the computer has
+ *   no Chrome or Edge. Every agent shares its browser context, so they
+ *   share the logins.
  * - `/browser/mcp`: the agents' endpoint. Needs the bearer `browserToken`;
  *   proxies to the MCP server and starts the window before the first tool
  *   call, so a run that never browses never opens one.
- * - `/browser/status|open|settings|install` (service secret): Settings >
+ * - `/browser/status|open|install` (service secret): Settings >
  *   Connections > Browser.
  */
 import type { ChildProcess } from "node:child_process";
@@ -33,22 +38,30 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
+import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import type { BrowserMode, BrowserTurn } from "../browser-spec.ts";
+import type { BrowserTurn } from "../browser-spec.ts";
 import {
   BROWSER_MCP_PATH,
   BROWSER_TOKEN_LABEL,
   browserTurn,
-  isBrowserMode,
 } from "../browser-spec.ts";
-import { badRequest, errorResponse, isAuthorized, readJson } from "../http.ts";
-import type { RunHarnessId } from "../types.ts";
+import { errorResponse, isAuthorized, readJson } from "../http.ts";
 
 export interface DetectedBrowser {
   /** "Google Chrome", "Microsoft Edge", "Chromium" ... */
   name: string;
   path: string;
+}
+
+/** The user's everyday Chrome / Edge: its profile folder and channel. */
+export interface OwnBrowser {
+  /** Playwright's channel (`remote-debugging://<channel>`). */
+  channel: "chrome" | "msedge";
+  /** Its user data folder, where it writes `DevToolsActivePort`. */
+  dir: string;
+  name: string;
 }
 
 export interface BrowserStatus {
@@ -58,11 +71,14 @@ export interface BrowserStatus {
   installing: boolean;
   /** Why the last start failed, in plain words. */
   lastError?: string;
-  mode: BrowserMode;
   /** Where the Handoff browser keeps its logins. */
   profileDir: string;
   /** The Handoff browser window is open (CDP answers). */
   running: boolean;
+  /** Which browser agents use now: the user's own, or the Handoff window. */
+  using: "handoff" | "yours";
+  /** The user's own browser agents use now ("Google Chrome"), if any. */
+  yours: string | null;
 }
 
 export interface BrowserServiceOptions {
@@ -77,6 +93,8 @@ export interface BrowserServiceOptions {
   log?: (message: string) => void;
   /** `@playwright/mcp`'s cli.js (the desktop host passes the bundled one). */
   mcpCli?: string;
+  /** Where to look for the user's own browser (tests); this computer's otherwise. */
+  ownBrowsers?: readonly OwnBrowser[];
   serviceSecret: string;
 }
 
@@ -102,6 +120,9 @@ const PORT_TRIES = 50;
 /** Old screenshots go past this (Playwright MCP's own eviction). */
 const OUTPUT_MAX_BYTES = 1024 * 1024 * 1024;
 const MAX_URL_LENGTH = 2048;
+/** How long a look for the user's own browser stays good. */
+const OWN_BROWSER_TTL_MS = 10_000;
+const PORT_PROBE_MS = 300;
 
 /** Bearer token agents send to `/browser/mcp`. */
 export const browserToken = (serviceSecret: string): string =>
@@ -207,6 +228,95 @@ export const browserCandidates = (
   return linux.flatMap(([name, bins]) =>
     onPath(bins, env).map((path) => ({ name, path }))
   );
+};
+
+/**
+ * The user's everyday Chrome and Edge profile folders, best first (the same
+ * places Playwright's `remote-debugging://` looks).
+ */
+export const ownBrowserDirs = (
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+  home: string
+): OwnBrowser[] => {
+  if (platform === "darwin") {
+    const support = join(home, "Library", "Application Support");
+    return [
+      {
+        name: "Google Chrome",
+        channel: "chrome",
+        dir: join(support, "Google", "Chrome"),
+      },
+      {
+        name: "Microsoft Edge",
+        channel: "msedge",
+        dir: join(support, "Microsoft Edge"),
+      },
+    ];
+  }
+  if (platform === "win32") {
+    const local =
+      envValue(env, "LOCALAPPDATA") ?? join(home, "AppData", "Local");
+    return [
+      {
+        name: "Google Chrome",
+        channel: "chrome",
+        dir: join(local, "Google", "Chrome", "User Data"),
+      },
+      {
+        name: "Microsoft Edge",
+        channel: "msedge",
+        dir: join(local, "Microsoft", "Edge", "User Data"),
+      },
+    ];
+  }
+  const config =
+    env.CHROME_CONFIG_HOME || env.XDG_CONFIG_HOME || join(home, ".config");
+  return [
+    {
+      name: "Google Chrome",
+      channel: "chrome",
+      dir: join(config, "google-chrome"),
+    },
+    {
+      name: "Microsoft Edge",
+      channel: "msedge",
+      dir: join(config, "microsoft-edge"),
+    },
+  ];
+};
+
+/** Something listens on the loopback port. */
+const portOpen = (port: number): Promise<boolean> =>
+  new Promise((resolve) => {
+    const socket = createConnection(port, "127.0.0.1");
+    const done = (open: boolean) => {
+      socket.destroy();
+      resolve(open);
+    };
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+    socket.setTimeout(PORT_PROBE_MS, () => done(false));
+  });
+
+/**
+ * The first of the user's browsers that allows remote debugging right now:
+ * it wrote `DevToolsActivePort` (Chrome 144+ does once "Allow remote
+ * debugging" is on at chrome://inspect) and the port answers.
+ */
+export const findOwnBrowser = async (
+  candidates: readonly OwnBrowser[]
+): Promise<OwnBrowser | undefined> => {
+  for (const candidate of candidates) {
+    const port = devToolsActivePort(
+      readText(join(candidate.dir, "DevToolsActivePort"))
+    );
+    // biome-ignore lint/performance/noAwaitInLoops: the first that answers, in order
+    if (port && (await portOpen(port))) {
+      return candidate;
+    }
+  }
+  return undefined;
 };
 
 /**
@@ -391,7 +501,7 @@ export class BrowserService {
   private readonly toolsDir: string;
   private readonly token: string;
   private readonly log: (message: string) => void;
-  private mode: BrowserMode;
+  private own: { at: number; found: OwnBrowser | undefined } | null = null;
   private cdpPort: number | undefined;
   private mcp: { child: ChildProcess; endpoint: string; port: number } | null =
     null;
@@ -413,8 +523,9 @@ export class BrowserService {
     this.token = browserToken(options.serviceSecret);
     this.log = options.log ?? (() => undefined);
     mkdirSync(this.profileDir, { recursive: true });
-    const settings = this.readJsonFile("settings.json");
-    this.mode = isBrowserMode(settings.mode) ? settings.mode : "handoff";
+    // Retired: "Agents use" (handoff / my-chrome / claude-chrome). Handoff
+    // picks the browser itself now.
+    rmSync(join(this.dir, "settings.json"), { force: true });
     const state = this.readJsonFile("state.json");
     this.cdpPort =
       typeof state.cdpPort === "number" && state.cdpPort > 0
@@ -427,11 +538,9 @@ export class BrowserService {
     this.runtimeUrl = url;
   }
 
-  /** What one turn gets (runs of a role that may use the browser). */
-  turn(harnessId: RunHarnessId, plan: boolean): BrowserTurn {
+  /** What one turn gets (every agent's runs on this computer). */
+  turn(plan: boolean): BrowserTurn {
     return browserTurn({
-      harnessId,
-      mode: this.mode,
       plan,
       token: this.token,
       url: `${this.runtimeUrl}${BROWSER_MCP_PATH}`,
@@ -505,25 +614,30 @@ export class BrowserService {
     return await probe(`${cdpUrl(this.cdpPort)}/json/version`);
   }
 
+  /** The user's own browser when it allows remote debugging (cached briefly). */
+  async ownBrowser(): Promise<OwnBrowser | undefined> {
+    if (this.own && Date.now() - this.own.at < OWN_BROWSER_TTL_MS) {
+      return this.own.found;
+    }
+    const found = await findOwnBrowser(
+      this.options.ownBrowsers ??
+        ownBrowserDirs(process.platform, process.env, homedir())
+    );
+    this.own = { at: Date.now(), found };
+    return found;
+  }
+
   async status(): Promise<BrowserStatus> {
+    const yours = await this.ownBrowser();
     return {
-      mode: this.mode,
+      using: yours ? "yours" : "handoff",
+      yours: yours?.name ?? null,
       browser: this.detect(),
       running: await this.running(),
       installing: this.installing !== null,
       profileDir: this.profileDir,
       ...(this.lastError ? { lastError: this.lastError } : {}),
     };
-  }
-
-  async setMode(mode: BrowserMode): Promise<void> {
-    if (mode === this.mode) {
-      return;
-    }
-    this.mode = mode;
-    this.writeJsonFile("settings.json", { mode });
-    // The next call starts the MCP server attached to the other browser.
-    await this.stopMcp();
   }
 
   /** Starts the Handoff window (no-op when it is open). */
@@ -540,10 +654,15 @@ export class BrowserService {
     if (await this.running()) {
       return;
     }
+    if (!this.detect()) {
+      // No Chrome or Edge here: download Chromium now, once.
+      this.log("browser: no Chrome or Edge, downloading Chromium");
+      await this.install();
+    }
     const browser = this.detect();
     if (!browser) {
       this.lastError =
-        "No Chrome or Edge on this computer. Install Chromium in Settings > Connections > Browser.";
+        "No Chrome or Edge on this computer, and Chromium couldn't be downloaded. Check the connection and try again.";
       throw new Error(this.lastError);
     }
     const port = await this.port();
@@ -688,9 +807,11 @@ export class BrowserService {
     );
   }
 
+  /** Where the MCP server attaches: the user's own browser, else the window. */
   private async endpoint(): Promise<string> {
-    return this.mode === "my-chrome"
-      ? "remote-debugging://chrome"
+    const own = await this.ownBrowser();
+    return own
+      ? `remote-debugging://${own.channel}`
       : cdpUrl(await this.port());
   }
 
@@ -839,8 +960,8 @@ export class BrowserService {
     try {
       if (
         body &&
-        this.mode !== "my-chrome" &&
-        new TextDecoder().decode(body).includes('"tools/call"')
+        new TextDecoder().decode(body).includes('"tools/call"') &&
+        !(await this.ownBrowser())
       ) {
         // The first tool call opens the window (visible: the user sees it).
         await this.ensureWindow();
@@ -898,15 +1019,6 @@ export class BrowserService {
       }
       if (pathname === "/browser/open") {
         await this.open(safeOpenUrl(record.url));
-        return Response.json({ ok: true, ...(await this.status()) });
-      }
-      if (pathname === "/browser/settings") {
-        if (!isBrowserMode(record.mode)) {
-          return badRequest(
-            "mode must be handoff, my-chrome or claude-chrome."
-          );
-        }
-        await this.setMode(record.mode);
         return Response.json({ ok: true, ...(await this.status()) });
       }
       if (pathname === "/browser/install") {

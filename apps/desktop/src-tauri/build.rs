@@ -22,8 +22,6 @@ const COMMANDS: &[&str] = &[
     "open_path",
     "reveal_path",
     "open_url",
-    "open_app",
-    "system_power",
 ];
 
 fn main() {
