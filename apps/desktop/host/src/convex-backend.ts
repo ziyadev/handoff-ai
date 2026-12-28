@@ -31,9 +31,11 @@ import { isPortFree, sleep, waitUntil } from "./net.ts";
  * heavy work (renders, Blender, builds) can starve the backend of CPU, so a
  * 50 ms mutation that waited for a core failed as "timed out" (a worker's
  * final report, a lead's first turn). Wall time stretches under load, the
- * work doesn't: a few seconds of headroom keeps them from failing.
+ * work doesn't: headroom keeps them from failing. A company running 50
+ * tasks at once on four cores still hit 5 s (an orchestrator turn's context
+ * and tools, the agents' MCP handshake), and each such failure costs a turn.
  */
-const UDF_TIMEOUT_SECONDS = "5";
+const UDF_TIMEOUT_SECONDS = "15";
 
 /**
  * How often the backend runs a mutation again after a write conflict (OCC)

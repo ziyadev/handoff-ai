@@ -686,6 +686,32 @@ const typeAndSend = async (box: Locator, text: string, what: string) => {
   return false;
 };
 
+const MESSAGES_LAND_MS = 20_000;
+
+/**
+ * Waits until messages with these bodies are in the database. A composer
+ * empties at once; a page left (reloaded, closed) while its sends are still
+ * on their way loses them, so the test waits like a person who sees them in
+ * the thread.
+ */
+const messagesLanded = async (dataDir: string, bodies: string[]) => {
+  const until = Date.now() + MESSAGES_LAND_MS;
+  while (Date.now() < until) {
+    // biome-ignore lint/performance/noAwaitInLoops: polling a few rows.
+    const rows = await allRows(dataDir, "threadActivities").catch(
+      (): Record<string, unknown>[] => []
+    );
+    const stored = new Set(
+      rows.filter((row) => row.type === "message").map((row) => row.body)
+    );
+    if (bodies.every((body) => stored.has(body))) {
+      return true;
+    }
+    await new Promise((done) => setTimeout(done, 1000));
+  }
+  return false;
+};
+
 /** Opens `url`; a busy host may drop a request, so try again (counted). */
 const pageLoadFailures: string[] = [];
 const openPage = async (page: Page, url: string) => {
@@ -722,7 +748,11 @@ const QUEUE_GAP_MS = 300;
  * A chat on Home in the one window people have, and more messages typed
  * while its first turn still runs (it "thinks" CHAT_THINK_MS).
  */
-const browserChat = async (page: Page, index: number): Promise<ChatPlan> => {
+const browserChat = async (
+  page: Page,
+  index: number,
+  dataDir: string
+): Promise<ChatPlan> => {
   const [first, ...more] = chatTexts(index);
   await openPage(page, `${WEB}/dashboard`);
   await composer(page).waitFor({ timeout: 60_000 });
@@ -738,6 +768,14 @@ const browserChat = async (page: Page, index: number): Promise<ChatPlan> => {
       throw new Error(`${message.id} stayed in the composer`);
     }
     await page.waitForTimeout(QUEUE_GAP_MS);
+  }
+  if (
+    !(await messagesLanded(
+      dataDir,
+      chatTexts(index).map((each) => each.text)
+    ))
+  ) {
+    throw new Error(`chat ${index}: a sent message never reached the backend`);
   }
   return { ids: chatTexts(index).map((each) => each.id), url: page.url() };
 };
@@ -786,10 +824,12 @@ const startChats = async (
   const inBrowser: ChatPlan[] = [];
   for (let index = 0; index < browserChats; index += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: one window, one chat at a time.
-    const plan = await browserChat(page, index).catch((error): ChatPlan => {
-      env.check(false, `chat ${index}: ${String(error).split("\n")[0]}`);
-      return { ids: [], url: "" };
-    });
+    const plan = await browserChat(page, index, env.dataDir).catch(
+      (error): ChatPlan => {
+        env.check(false, `chat ${index}: ${String(error).split("\n")[0]}`);
+        return { ids: [], url: "" };
+      }
+    );
     inBrowser.push(plan);
   }
   return [...inBrowser, ...(await viaApi)];
@@ -823,8 +863,16 @@ const answerAsk = async (people: People, task: Planned) => {
       await box.waitFor({ timeout: 60_000 });
       return await typeAndSend(box, coAnswer(task.id), "task");
     })().catch(() => false);
+    // The box empties at once; the answer counts once the backend has it
+    // (leaving the page while it is still on its way loses it).
+    const landed =
+      typed && (await messagesLanded(people.env.dataDir, [coAnswer(task.id)]));
     people.env.check(typed, `${task.id}: answered in the browser`);
-    if (typed) {
+    people.env.check(
+      landed || !typed,
+      `${task.id}: the answer typed in the browser reached the backend`
+    );
+    if (landed) {
       return;
     }
     await page
