@@ -7,7 +7,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { useAction } from "convex/react";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import type {
@@ -125,6 +125,38 @@ type CliCheck =
   | { status: "checking" }
   | { message: string; status: "ok" | "error" };
 
+/**
+ * The last check per CLI, shared by every place that shows its row (the
+ * Settings list and the agent panel over it), so they never disagree.
+ */
+const checks = new Map<GoogleCliProviderId, CliCheck | null>();
+const checkListeners = new Set<() => void>();
+const setSharedCheck = (id: GoogleCliProviderId, next: CliCheck | null) => {
+  checks.set(id, next);
+  for (const listener of checkListeners) {
+    listener();
+  }
+};
+const subscribeChecks = (listener: () => void) => {
+  checkListeners.add(listener);
+  return () => {
+    checkListeners.delete(listener);
+  };
+};
+
+const useSharedCheck = (id: GoogleCliProviderId) => {
+  const check = useSyncExternalStore(
+    subscribeChecks,
+    () => checks.get(id) ?? null,
+    () => null
+  );
+  const setCheck = useCallback(
+    (next: CliCheck | null) => setSharedCheck(id, next),
+    [id]
+  );
+  return [check, setCheck] as const;
+};
+
 /** Starting, running and finishing a Google CLI's install and sign-in. */
 const useGoogleCli = (
   id: GoogleCliProviderId,
@@ -138,7 +170,7 @@ const useGoogleCli = (
   const [run, setRun] = useState<LoginView | null>(null);
   const [starting, setStarting] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
-  const [check, setCheck] = useState<CliCheck | null>(null);
+  const [check, setCheck] = useSharedCheck(id);
   const { refresh } = gateway;
 
   const changed = useCallback(async () => {
@@ -167,7 +199,7 @@ const useGoogleCli = (
       });
     }
     await changed();
-  }, [changed, id, verifyCli]);
+  }, [changed, id, setCheck, verifyCli]);
 
   const signIn = useCallback(async () => {
     setStarting(true);
@@ -239,12 +271,13 @@ const useGoogleCli = (
   const signOut = useCallback(async () => {
     try {
       await logout({ provider: id });
+      setCheck(null);
       toast.success("Signed out");
       await changed();
     } catch (error) {
       toast.error(errorMessage(error, "Couldn't sign out."));
     }
-  }, [changed, id, logout]);
+  }, [changed, id, logout, setCheck]);
 
   const saveKey = useCallback(
     async (apiKey: string) => {
@@ -263,7 +296,7 @@ const useGoogleCli = (
 
   const cancel = useCallback(() => setRun(null), []);
   const dismissError = useCallback(() => setInstallError(null), []);
-  const dismissCheck = useCallback(() => setCheck(null), []);
+  const dismissCheck = useCallback(() => setCheck(null), [setCheck]);
 
   return {
     busy: starting || run !== null || check?.status === "checking",

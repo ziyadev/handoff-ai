@@ -193,7 +193,8 @@ const checkAntigravitySignIn = async (page: Page, check: GoogleCheck) => {
   await openPage.waitFor({ timeout: 10_000 });
   await openPage.scrollIntoViewIfNeeded();
   await shot("g02c-antigravity-signing-in");
-  await rowSays(page, "Signed in", 60_000);
+  // Signed in, then a real agent turn proves runs can use it.
+  await rowSays(page, "Connected · verified", 60_000);
   await page
     .getByText("Waiting for you to sign in in your browser…")
     .waitFor({ state: "detached", timeout: 10_000 });
@@ -226,8 +227,10 @@ const switchRoleToGemini = async (page: Page, check: GoogleCheck) => {
     .waitFor({ timeout: 10_000 });
   await shot("g03-role-gemini-models");
   await page.getByRole("option", { name: "Gemini 3.1 Pro" }).click();
+  // Picking the AI app already saved it (with its default model), and
+  // "Saved" shows only for a moment, gone after the two-theme shots: the
+  // summary line, read from the stored role, is the proof.
   await shot("g04-role-set-to-gemini");
-  await page.getByText(SAVED_TEXT).first().waitFor({ timeout: 30_000 });
   await page
     .getByRole("button", { name: RUNS_ON_GEMINI })
     .waitFor({ timeout: 30_000 });
@@ -343,8 +346,14 @@ const switchRoleToAntigravity = async (page: Page, check: GoogleCheck) => {
 const checkExpiredGoogleSignIn = async (page: Page, check: GoogleCheck) => {
   const shot = (name: string) =>
     dualShot(page, check.out, name, check.shotsDir);
-  // Signed in (as by the Antigravity app), but the sign-in expires mid-run.
+  // Signed in again (as by the Antigravity app) and checked in Settings...
   writeFileSync(join(check.agyDir, "agy-signed-in"), "e2e@example.com\n");
+  writeFileSync(join(check.agyDir, "agy-turn-mode"), "ok\n");
+  await page.goto(`${WEB}/settings/ai-subscription`);
+  await rowSays(page, "Signed in", 60_000);
+  await antigravityRow(page).getByRole("button", { name: "Check" }).click();
+  await rowSays(page, "Connected · verified", 60_000);
+  // ...but the sign-in expires: the next run's agy asks to sign in again.
   writeFileSync(join(check.agyDir, "agy-turn-mode"), "sign-in\n");
   await switchRoleToAntigravity(page, check);
 
