@@ -82,5 +82,7 @@ files. Guardrails (permission, Ask me first, approvals, tool grants) are not
 files and stay out of reach. Every change is in `agentFileChanges` with
 before/after and Undo; a thread gets one "updated AGENT.md · added skill …"
 line per turn. People see them in `<BrainFiles>`, `<ChangesFeed>` and
-`<TeachAction>` (apps/web/src/components/brain). `migrations:runAll` moves
-old memory facts and lessons into MEMORY.md.
+`<TeachAction>` (apps/web/src/components/brain). Old memory facts and
+lessons move into MEMORY.md with `migrations:runAll` (cloud) or
+`migrations:memoryToFilesNow`, which the desktop host runs on every start.
+With files, the prompt tells agents to learn into them, not `memory_save`.

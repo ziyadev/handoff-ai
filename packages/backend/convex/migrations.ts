@@ -380,20 +380,61 @@ const WHITESPACE_RUN = /\s+/gu;
 // An orchestrator's own facts and lessons become lines of its MEMORY.md
 // (agentFileModel.ts) and are archived (restorable in the Memory tab).
 // Shared entries stay where they are; ones that don't fit stay too.
+const memoryRowToFile = async (
+  ctx: MutationCtx,
+  doc: Doc<"orchestratorMemories">
+): Promise<boolean> => {
+  if (doc.archived || doc.kind === "skill" || !doc.orchestratorId) {
+    return false;
+  }
+  const orchestrator = await ctx.db.get("orchestrators", doc.orchestratorId);
+  if (!orchestrator || orchestrator.archivedAt) {
+    return false;
+  }
+  const line = `- ${doc.title}: ${doc.body.replace(WHITESPACE_RUN, " ").trim()}`;
+  return await appendMemoryLine(ctx, orchestrator, line);
+};
+
 export const memoryToFiles = migrations.define({
   table: "orchestratorMemories",
   migrateOne: async (ctx, doc) => {
-    if (doc.archived || doc.kind === "skill" || !doc.orchestratorId) {
-      return;
-    }
-    const orchestrator = await ctx.db.get("orchestrators", doc.orchestratorId);
-    if (!orchestrator || orchestrator.archivedAt) {
-      return;
-    }
-    const line = `- ${doc.title}: ${doc.body.replace(WHITESPACE_RUN, " ").trim()}`;
-    if (await appendMemoryLine(ctx, orchestrator, line)) {
+    if (await memoryRowToFile(ctx, doc)) {
       return { archived: true, updatedAt: Date.now() };
     }
+  },
+});
+
+const MEMORY_BATCH = 100;
+
+/**
+ * The same move, safe to run again and again: the desktop host calls it on
+ * every start (nobody runs migrations by hand there), so notes saved the old
+ * way land in MEMORY.md too. One page per run; it schedules the next.
+ */
+export const memoryToFilesNow = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  returns: v.object({ moved: v.number(), done: v.boolean() }),
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db
+      .query("orchestratorMemories")
+      .paginate({ cursor: cursor ?? null, numItems: MEMORY_BATCH });
+    let moved = 0;
+    for (const doc of page.page) {
+      // biome-ignore lint/performance/noAwaitInLoops: each row appends to the same MEMORY.md in order.
+      if (await memoryRowToFile(ctx, doc)) {
+        await ctx.db.patch("orchestratorMemories", doc._id, {
+          archived: true,
+          updatedAt: Date.now(),
+        });
+        moved += 1;
+      }
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.migrations.memoryToFilesNow, {
+        cursor: page.continueCursor,
+      });
+    }
+    return { moved, done: page.isDone };
   },
 });
 

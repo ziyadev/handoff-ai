@@ -27,9 +27,12 @@ const model = await import("../convex/agentFileModel");
 const { ensureTeam } = await import("../convex/teamSeed");
 const { buildFileTools } = await import("../convex/agentFileTools");
 const { newTurnState } = await import("../convex/orchestratorTools");
-const { buildInstructions } = await import("../convex/orchestratorPrompt");
+const { buildInstructions, buildMemorySection } = await import(
+  "../convex/orchestratorPrompt"
+);
 const { buildHarnessPrompt } = await import("../convex/threadModel");
 const { WORKER_TOOL_NAMES } = await import("../convex/handoffTools/worker");
+const migrationsModule = await import("../convex/migrations");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
 type Row = Record<string, unknown> & { _id: string };
@@ -485,6 +488,43 @@ test("learnedSince counts each agent's changes, without undone ones", async () =
   ]);
 });
 
+test("the desktop startup move puts old memory into MEMORY.md, once", async () => {
+  const memory = (title: string, extra: Record<string, unknown> = {}) =>
+    db.insert("orchestratorMemories", {
+      organizationId: ORG,
+      orchestratorId: studioId,
+      kind: "fact",
+      title,
+      key: title.toLowerCase(),
+      body: "Keep  intros\nunder ten seconds.",
+      searchText: title,
+      author: "agent",
+      createdBy: "agent:video-studio",
+      updatedBy: "agent:video-studio",
+      createdAt: 1,
+      updatedAt: 1,
+      revision: 1,
+      useCount: 0,
+      pinned: false,
+      archived: false,
+      ...extra,
+    });
+  await memory("Intro length");
+  await memory("Shared note", { orchestratorId: undefined });
+  const run = handler(migrationsModule.memoryToFilesNow);
+  expect(await run(inner, {})).toEqual({ moved: 1, done: true });
+  expect(await run(inner, {})).toEqual({ moved: 0, done: true });
+  const file = rows("agentFiles").find(
+    (row) => row.ownerId === studioId && row.path === "MEMORY.md"
+  ) as Row;
+  expect(String(file.content).split("\n")).toEqual([
+    "- Intro length: Keep intros under ten seconds.",
+  ]);
+  const left = rows("orchestratorMemories");
+  expect(left.find((row) => row.title === "Intro length")?.archived).toBe(true);
+  expect(left.find((row) => row.title === "Shared note")?.archived).toBe(false);
+});
+
 describe("prompts", () => {
   const context = {
     agents: [],
@@ -525,6 +565,18 @@ describe("prompts", () => {
     ]) {
       expect(text).toContain(part);
     }
+  });
+
+  test("with files, learning goes to the files, not memory_save", () => {
+    const withHandoff = { ...context, handoff: { mode: "all", tools: [] } };
+    const text = buildMemorySection(withHandoff as never);
+    expect(text).toContain("add a line right away with edit_agent_file");
+    expect(text).not.toContain("save it right away with memory_save");
+    const old = buildMemorySection({
+      ...withHandoff,
+      brain: undefined,
+    } as never);
+    expect(old).toContain("save it right away with memory_save");
   });
 
   test("the worker prompt carries USER.md, MEMORY.md and names real tools", () => {

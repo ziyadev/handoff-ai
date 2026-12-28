@@ -691,6 +691,7 @@ try {
   });
 
   await runSelfUpdateChecks({
+    adminKey,
     browser,
     newThread: async (text) => {
       await newThread(text);

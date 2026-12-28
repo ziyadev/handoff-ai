@@ -14,7 +14,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import type { Browser, Page } from "playwright";
+import { moveMemoryIntoFiles } from "../host/src/convex-admin.ts";
 import {
+  LEGACY_MEMORY_LINE,
   SELF_UPDATE_AGENT_LINE,
   SELF_UPDATE_ASK,
   SELF_UPDATE_REPLY,
@@ -27,6 +29,8 @@ const STEP_TIMEOUT_MS = 180_000;
 const LINE = /updated USER\.md · added skill fern-documentary · updated /u;
 
 interface SelfUpdateCheck {
+  /** The local backend's admin key (the host's startup calls use it). */
+  adminKey: string;
   browser: Browser;
   /** Starts a task thread with this text on the main page; its URL. */
   newThread: (text: string) => Promise<string>;
@@ -125,6 +129,28 @@ const checkBrain = async (
   await shot("role-recent-changes");
 };
 
+/**
+ * The note the lead saved the old way (memory_save) moves into its MEMORY.md
+ * with the call the host makes on every start, and only once.
+ */
+const checkMemoryMove = async (check: SelfUpdateCheck, page: Page) => {
+  check.step("old memory moves into MEMORY.md (the host's startup call)");
+  const moved = await moveMemoryIntoFiles(check.adminKey);
+  if (moved < 1) {
+    throw new Error("the startup call moved no memory notes");
+  }
+  if ((await moveMemoryIntoFiles(check.adminKey)) !== 0) {
+    throw new Error("a second startup call moved notes again");
+  }
+  await page.goto(`${check.web}/orchestrators/handoff#brain`);
+  await page.getByText("MEMORY.md", { exact: true }).first().click();
+  await page
+    .locator("textarea")
+    .filter({ hasText: LEGACY_MEMORY_LINE })
+    .last()
+    .waitFor({ timeout: 30_000 });
+};
+
 export const runSelfUpdateChecks = async (check: SelfUpdateCheck) => {
   const shotsDir = process.env.E2E_SELF_SHOTS || join(check.out, "self-update");
   mkdirSync(shotsDir, { recursive: true });
@@ -134,6 +160,7 @@ export const runSelfUpdateChecks = async (check: SelfUpdateCheck) => {
   try {
     await checkThread(check, page, threadUrl, shotsDir);
     await checkBrain(check, page, shotsDir);
+    await checkMemoryMove(check, page);
   } catch (error) {
     await page.screenshot({ path: join(check.out, "self-update-failure.png") });
     writeFileSync(

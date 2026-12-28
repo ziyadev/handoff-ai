@@ -468,6 +468,9 @@ export const SELF_UPDATE_ASK =
 export const SELF_UPDATE_SKILL = "fern-documentary";
 export const SELF_UPDATE_AGENT_LINE =
   "Collect two reference clips before you start.";
+/** A note the lead saves the old way (memory_save); the host's startup move puts it in MEMORY.md. */
+export const LEGACY_MEMORY_TITLE = "Fern intro length";
+export const LEGACY_MEMORY_LINE = `- ${LEGACY_MEMORY_TITLE}: Keep the intro under ten seconds.`;
 export const SELF_UPDATE_REPLY =
   "Updated myself: USER.md has your pacing notes, I added the fern-documentary skill, and the fixer's AGENT.md now says to collect references first.";
 const SELF_UPDATE_SKILL_MD = `---
@@ -493,6 +496,18 @@ const selfUpdateScript = (
   }
   const writes = all.filter((name) => name === "write_agent_file").length;
   const reason = "Feedback on the Fern video";
+  // An older habit: one note through the workspace memory tool.
+  if (!all.includes("handoff_call")) {
+    return toolCall("handoff_call", {
+      tool: "memory_save",
+      input: {
+        kind: "fact",
+        title: LEGACY_MEMORY_TITLE,
+        body: "Keep the intro under ten seconds.",
+        orchestrator: "handoff",
+      },
+    });
+  }
   if (writes === 0) {
     return toolCall("write_agent_file", {
       path: "USER.md",
