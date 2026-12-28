@@ -6,6 +6,7 @@ import { dropCachedToken } from "#/lib/auth-functions.ts";
 import { requireAuth } from "#/lib/auth-guard.ts";
 import { currentUserQuery, useCurrentUser } from "#/lib/auth-user.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
+import { useBrowserNotifications } from "#/lib/desktop-notifications.ts";
 import { ONBOARDING_PATH, onboardingStatusQuery } from "#/lib/onboarding.ts";
 import { storedPreferencesQuery } from "#/lib/preferences.ts";
 import { liveOptions, settle } from "#/lib/route-data.ts";
@@ -54,6 +55,8 @@ export const Route = createFileRoute("/_app")({
 
 function AppLayout() {
   const user = useCurrentUser();
+  // Outside the desktop app: queued notifications as Web Notifications.
+  useBrowserNotifications();
   const handleSignOut = useCallback(() => {
     signOut();
   }, []);

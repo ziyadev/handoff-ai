@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop-notifications",
+  "description": "The web app on 127.0.0.1:14000 may check and ask for the computer's permission to show notifications (Settings > General > Desktop notifications). Notifications themselves are shown by the shell from the host (src/notify.rs), never by the page. Nothing else.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:14000/*"]
+  },
+  "permissions": [
+    "notification:allow-is-permission-granted",
+    "notification:allow-request-permission"
+  ]
+}

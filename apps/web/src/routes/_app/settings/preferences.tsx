@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { PageData } from "#/components/page-data.tsx";
 import { DataLocationSection } from "#/components/settings/data-location.tsx";
 import {
@@ -18,6 +18,11 @@ import {
 } from "#/components/ui/select.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
+import type { NotifyPermission } from "#/lib/desktop-notifications.ts";
+import {
+  notificationPermission,
+  requestNotificationPermission,
+} from "#/lib/desktop-notifications.ts";
 import type { Preferences } from "#/lib/preferences.ts";
 import {
   DATE_FORMATS,
@@ -105,6 +110,60 @@ const PrefSwitch = ({ prefKey }: { prefKey: SwitchKey }) => {
       id={prefKey}
       onCheckedChange={onChange}
     />
+  );
+};
+
+const DESKTOP_NOTIFY_DESCRIPTION =
+  "A notification on this computer when an agent needs your approval or input, or finishes a long job you're waiting on. Only while Handoff isn't in front.";
+
+const permissionNote = (permission: NotifyPermission): string | null => {
+  if (permission === "denied") {
+    return IS_DESKTOP
+      ? "Notifications are blocked for Handoff in your system settings."
+      : "Notifications are blocked for this site in your browser settings.";
+  }
+  if (permission === "unsupported") {
+    return "This browser can't show notifications.";
+  }
+  return null;
+};
+
+// "Desktop notifications": turning it on asks the OS (desktop app) or the
+// browser for permission the first time.
+const DesktopNotifySwitch = () => {
+  const { preferences, setPreferences } = usePreferences();
+  const [permission, setPermission] = useState<NotifyPermission>("default");
+  useEffect(() => {
+    notificationPermission()
+      .then(setPermission)
+      .catch(() => undefined);
+  }, []);
+  const onChange = useCallback(
+    async (checked: boolean) => {
+      await setPreferences({ notifyDesktop: checked });
+      if (checked && permission === "default") {
+        setPermission(await requestNotificationPermission());
+      }
+    },
+    [permission, setPreferences]
+  );
+  const note = preferences.notifyDesktop ? permissionNote(permission) : null;
+  return (
+    <SettingsRow
+      description={
+        note
+          ? `${DESKTOP_NOTIFY_DESCRIPTION} ${note}`
+          : DESKTOP_NOTIFY_DESCRIPTION
+      }
+      htmlFor="notifyDesktop"
+      title="Desktop notifications"
+    >
+      <Switch
+        checked={preferences.notifyDesktop}
+        id="notifyDesktop"
+        onCheckedChange={onChange}
+      />
+    </SettingsRow>
   );
 };
 
@@ -216,6 +275,7 @@ function PreferencesPage() {
         description="What marks your inbox unread. Turned off, items still land in your inbox already read, and pending approvals stay in your To-do."
         title="Notifications"
       >
+        <DesktopNotifySwitch />
         <SettingsRow
           description="When someone or an agent @mentions you."
           htmlFor="notifyMentions"

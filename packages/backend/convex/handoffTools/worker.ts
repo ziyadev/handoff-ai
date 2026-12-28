@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { internal } from "../_generated/api";
+import { NOTIFY_BODY_MAX, NOTIFY_TITLE_MAX } from "../desktopNotifyModel";
 import { workerFeedbackText } from "../prFeedback";
 import {
   FINDING_DETAIL_MAX,
@@ -87,6 +88,21 @@ const askInput = z.object({
     .min(1)
     .max(QUESTION_MAX)
     .describe("One clear question the orchestrator can answer."),
+});
+
+export const notifyInput = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(NOTIFY_TITLE_MAX)
+    .describe('Short headline, e.g. "Long test run finished".'),
+  body: z
+    .string()
+    .trim()
+    .min(1)
+    .max(NOTIFY_BODY_MAX)
+    .describe("One or two sentences: what happened and what you need."),
 });
 
 const REVIEW_COMMENTS_MAX = 20;
@@ -197,6 +213,30 @@ export const askOrchestrator: AnyHandoffTool = workerTool({
   },
 });
 
+export const notifyUser: AnyHandoffTool = workerTool({
+  name: "notify_user",
+  title: "Notify the person on this computer",
+  description:
+    "Send the people on this thread a desktop notification (Windows, macOS, Linux) that opens the thread when clicked. Shown only while Handoff is in the background, at most one per thread per minute. Use it only when a person's attention is really needed now or a long job they are waiting on finished. Never for routine progress, a plain answer or anything FYI; for a question use ask_orchestrator.",
+  input: notifyInput,
+  handler: async (ctx, actor, raw) => {
+    const input = parseToolInput(notifyUser, raw) as z.output<
+      typeof notifyInput
+    >;
+    if (actor.kind !== "worker") {
+      throw new Error("Only a worker session can do that.");
+    }
+    const result = await ctx.runMutation(
+      internal.desktopNotify.notifyFromAgent,
+      { threadId: actor.threadId, title: input.title, body: input.body }
+    );
+    if (!result.ok) {
+      throw new Error(result.message);
+    }
+    return result.message;
+  },
+});
+
 const NO_CI_FAILURES = "No CI failure detail recorded yet.";
 
 const workerActorOf = (actor: Parameters<AnyHandoffTool["handler"]>[1]) => {
@@ -262,6 +302,7 @@ export const WORKER_TOOLS: readonly AnyHandoffTool[] = [
   getPrFeedback,
   getCiFailures,
   submitReview,
+  notifyUser,
 ];
 
 export const WORKER_TOOL_NAMES = WORKER_TOOLS.map((tool) => tool.name);

@@ -8,6 +8,7 @@
 //! docs/desktop-local-design.md.
 
 mod files;
+mod notify;
 mod quick;
 mod startup;
 mod tray;
@@ -201,6 +202,10 @@ fn handle_stdout(app: &AppHandle, line: &str) {
         startup::on_ready(app, &url);
     } else if let Some(url) = line.strip_prefix(ONBOARDING_PREFIX) {
         *host.onboarding_next.lock().unwrap() = Url::parse(url.trim()).ok();
+    } else if line.starts_with(notify::NOTIFY_PREFIX) {
+        if let Some(payload) = notify::parse(line) {
+            notify::show(app, payload);
+        }
     } else if let Some(text) = line.strip_prefix(STATUS_PREFIX) {
         host.remember(text);
         *host.status.lock().unwrap() = Some(text.to_owned());
@@ -404,6 +409,7 @@ pub fn run() {
         .manage(updater::Updates::default())
         .manage(quick::Quick::default())
         .manage(tray::Tray::default())
+        .manage(notify::Notifications::default())
         .invoke_handler(tauri::generate_handler![
             host_state,
             restart_host,
@@ -422,6 +428,8 @@ pub fn run() {
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+            // A click on an agent's notification opens its thread (notify.rs).
+            notify::listen(&handle);
             // Before the tray: its menu shows the shortcut.
             quick::register_shortcut(&handle);
             if let Err(error) = tray::build(&handle) {
