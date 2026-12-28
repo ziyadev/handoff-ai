@@ -62,7 +62,7 @@
         "https://github.com/ziyadev/handoff-ai/releases/latest/download/latest.json"
       ],
       "windows": {
-        "installMode": "passive"
+        "installMode": "quiet"
       }
     }
   }

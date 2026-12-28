@@ -289,7 +289,7 @@ const storage = (): Storage | undefined =>
 const settingListeners = new Set<() => void>();
 
 export const readAutoInstall = (): boolean =>
-  storage()?.getItem(AUTO_INSTALL_KEY) !== "off";
+  storage()?.getItem(AUTO_INSTALL_KEY) === "on";
 
 export const setAutoInstall = (on: boolean) => {
   storage()?.setItem(AUTO_INSTALL_KEY, on ? "on" : "off");
@@ -389,7 +389,7 @@ export const describeUpdate = (reply: UpdateReply, now: number): UpdateView => {
         canRestart: true,
         notes: releaseBullets(status.notes),
         percent: PERCENT,
-        summary: `Version ${status.version} is ready. Restart to update, or it installs when Handoff is idle or quits.`,
+        summary: `Version ${status.version} is ready. Restart to update, or it installs quietly the next time Handoff starts.`,
       };
     case "error":
       return {
