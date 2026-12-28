@@ -25,6 +25,7 @@ import {
   MANAGER_REPORT,
   MANAGER_TASK_TITLE,
 } from "./fake-llm.ts";
+import { newWindow } from "./lib/windows.ts";
 
 const WINDOW = { width: 1400, height: 900 };
 const STEP_TIMEOUT_MS = 180_000;
@@ -178,7 +179,7 @@ export const runBusinessManagerChecks = async (input: BusinessManagerInput) => {
   const shots =
     process.env.E2E_MANAGER_SHOTS || join(input.out, "business-manager");
   mkdirSync(shots, { recursive: true });
-  const view = await input.browser.newPage({
+  const view = await newWindow(input.browser, {
     viewport: WINDOW,
     deviceScaleFactor: 2,
     colorScheme: "dark",
