@@ -6,7 +6,12 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { internalMutation, mutation, query } from "./_generated/server";
+import {
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+} from "./_generated/server";
 import { errorMessage, memberPermissions } from "./handoffTools/actor";
 import { isDesktop } from "./harnessFallback";
 import type { PermissionMap } from "./permissions";
@@ -15,22 +20,30 @@ import { rateLimiter } from "./ratelimits";
 import { DAY_MS, ROUTINE_RUN_RETENTION_DAYS } from "./retention";
 import { cancelRoutineJob, deleteRoutine } from "./routineCleanup";
 import type {
+  RoutineEvent,
   RoutinePauseReason,
   RoutineRunRow,
   RoutineRunViewStatus,
+  RoutineTrigger,
 } from "./routineModel";
 import {
+  EVENT_RUNS_PER_HOUR_MAX,
   FAILURE_LIMIT,
+  isWatchedTrigger,
   MAX_OPEN_RUNS,
   MAX_ROUTINES,
   MAX_SETTLE_RUNS,
   MAX_SWEEP_FIRES,
   ROUTINE_NAME_MAX,
   ROUTINE_RUN_ERROR_MAX,
+  routineEventValidator,
   routineOverlapValidator,
   routineRunRowValidator,
   routineRunTriggerValidator,
+  routineTriggerValidator,
   SWEEP_GRACE_MS,
+  triggerOf,
+  watchStateValidator,
 } from "./routineModel";
 import {
   notifyRoutineSkipped,
@@ -45,6 +58,8 @@ import {
   scheduleError,
   toCron,
 } from "./routineSchedule";
+import { cleanTrigger, eventBrief, eventRunLabel } from "./routineTriggers";
+import { clipPreview, clipWhen } from "./routineWhenModel";
 import schema from "./schema";
 import { requirePermissionModeSetter } from "./threadAccess";
 import { requireRepository, workspaceMembers } from "./threadCore";
@@ -144,6 +159,7 @@ const runRow = async (
     status: liveRunStatus(run, thread),
     reason: run.reason,
     error: run.error,
+    event: run.event,
     thread: thread
       ? {
           _id: thread._id,
@@ -415,6 +431,34 @@ const checkSchedule = (schedule: RoutineSchedule, timezone: string) => {
   }
 };
 
+/** The stored trigger, or the reason it can't be saved. */
+const checkTrigger = (trigger: RoutineTrigger): RoutineTrigger => {
+  const cleaned = cleanTrigger(trigger, { desktop: isDesktop() });
+  if ("error" in cleaned) {
+    throw threadError("invalid", cleaned.error);
+  }
+  return cleaned.ok;
+};
+
+/** The person's "When…" words and the approved preview, clipped. */
+export const whenFields = (args: {
+  when?: string;
+  whenPreview?: string;
+}): Pick<Doc<"routines">, "when" | "whenPreview"> => {
+  const when = args.when?.trim() ? clipWhen(args.when) : undefined;
+  const preview = args.whenPreview?.trim()
+    ? clipPreview(args.whenPreview)
+    : undefined;
+  return {
+    ...(when ? { when } : {}),
+    ...(preview ? { whenPreview: preview } : {}),
+  };
+};
+
+/** Only schedule routines have a clock: the rest wait for their event. */
+const runsOnSchedule = (routine: { trigger?: RoutineTrigger }) =>
+  triggerOf(routine).kind === "schedule";
+
 const checkRepository = async (
   ctx: MutationCtx,
   organizationId: string,
@@ -461,9 +505,12 @@ type NextFire = Pick<Doc<"routines">, "nextRunAt" | "nextRunJobId"> &
  */
 const scheduleNext = async (
   ctx: MutationCtx,
-  routine: Pick<Doc<"routines">, "_id" | "schedule" | "timezone">,
+  routine: Pick<Doc<"routines">, "_id" | "schedule" | "timezone" | "trigger">,
   from: number
 ): Promise<NextFire> => {
+  if (!runsOnSchedule(routine)) {
+    return STOPPED;
+  }
   const [next] = nextRuns(routine.schedule, routine.timezone, from, 1);
   if (next === undefined) {
     return { ...STOPPED, status: "error", pauseReason: "schedule_invalid" };
@@ -498,19 +545,33 @@ const startRoutineRun = async (
   ctx: MutationCtx,
   routine: Doc<"routines">,
   run: {
+    event?: RoutineEvent;
+    eventKey?: string;
     scheduledFor?: number;
     trigger: Doc<"routineRuns">["trigger"];
     triggeredBy?: string;
   }
 ): Promise<{ key: string; threadId: Id<"threads"> }> => {
   const now = Date.now();
+  const trigger = triggerOf(routine);
+  const label = run.event
+    ? eventRunLabel(run.event)
+    : runDate(now, routine.timezone);
+  // A folder routine works on the computer's files (move_file), not in a
+  // repository: none unless the person picked one.
+  const repositoryId =
+    trigger.kind === "folder"
+      ? (routine.repositoryId ?? null)
+      : routine.repositoryId;
   const created = await createManualThread(
     ctx,
     { organizationId: routine.organizationId, userId: routine.ownerUserId },
     {
-      title: `${routine.name} · ${runDate(now, routine.timezone)}`,
-      brief: routine.prompt,
-      repositoryId: routine.repositoryId,
+      title: `${routine.name} · ${label}`.slice(0, 120),
+      brief: run.event
+        ? eventBrief(routine.prompt, run.event, trigger, BRIEF_MAX)
+        : routine.prompt,
+      repositoryId,
       orchestratorId: routine.orchestratorId,
       priority: routine.priority,
       permissionMode: routine.permissionMode,
@@ -528,16 +589,64 @@ const startRoutineRun = async (
     status: "started",
     threadId: created.threadId,
     triggeredBy: run.triggeredBy,
+    ...(run.event ? { event: run.event } : {}),
+    ...(run.eventKey ? { eventKey: run.eventKey } : {}),
   });
   const fresh = await ctx.db.get("routines", routine._id);
   await ctx.db.patch("routines", routine._id, {
     lastRunAt: now,
     runCount: (fresh?.runCount ?? routine.runCount) + 1,
+    ...(run.event
+      ? {
+          lastEventAt: now,
+          eventsHandled:
+            (fresh?.eventsHandled ?? routine.eventsHandled ?? 0) + 1,
+        }
+      : {}),
   });
   return created;
 };
 
 // ---- Public writes -------------------------------------------------------------------
+
+type NewRoutine = Omit<
+  Doc<"routines">,
+  "_creationTime" | "_id" | "triggerKind" | "nextRunAt" | "nextRunJobId"
+>;
+
+/**
+ * Inserts a routine (its `triggerKind` kept for the indexes) and, when it
+ * starts active on a schedule, schedules its first fire.
+ */
+export const insertRoutine = async (
+  ctx: MutationCtx,
+  fields: NewRoutine
+): Promise<Id<"routines">> => {
+  const { trigger, ...rest } = fields;
+  const routineId = await ctx.db.insert("routines", {
+    ...rest,
+    ...(trigger && trigger.kind !== "schedule"
+      ? { trigger, triggerKind: trigger.kind }
+      : {}),
+  });
+  if (fields.status === "active") {
+    await ctx.db.patch(
+      "routines",
+      routineId,
+      await scheduleNext(
+        ctx,
+        {
+          _id: routineId,
+          schedule: fields.schedule,
+          timezone: fields.timezone,
+          trigger,
+        },
+        fields.createdAt
+      )
+    );
+  }
+  return routineId;
+};
 
 /**
  * Saves a routine owned by the caller. `priority: "none"` = unset;
@@ -552,6 +661,11 @@ export const create = mutation({
     priority: v.optional(threadPriorityValidator),
     permissionMode: v.optional(permissionModeValidator),
     schedule: routineScheduleValidator,
+    /** Unset = the schedule. */
+    trigger: v.optional(routineTriggerValidator),
+    /** "When…" in the person's words, and the preview they approved. */
+    when: v.optional(v.string()),
+    whenPreview: v.optional(v.string()),
     timezone: v.string(),
     overlap: v.optional(routineOverlapValidator),
     enabled: v.optional(v.boolean()),
@@ -565,6 +679,7 @@ export const create = mutation({
     const prompt = cleanPrompt(args.prompt);
     const schedule = normalizeSchedule(args.schedule);
     checkSchedule(schedule, args.timezone);
+    const trigger = args.trigger ? checkTrigger(args.trigger) : undefined;
     await checkRepository(ctx, actor.organizationId, args.repositoryId);
     await checkOrchestrator(ctx, actor.organizationId, args.orchestratorId);
     const existing = await ctx.db
@@ -581,7 +696,7 @@ export const create = mutation({
     }
     const enabled = args.enabled ?? true;
     const now = Date.now();
-    const routineId = await ctx.db.insert("routines", {
+    const routineId = await insertRoutine(ctx, {
       organizationId: actor.organizationId,
       name,
       prompt,
@@ -591,6 +706,8 @@ export const create = mutation({
       permissionMode: args.permissionMode,
       ownerUserId: actor.userId,
       schedule,
+      trigger,
+      ...whenFields(args),
       timezone: args.timezone,
       status: enabled ? "active" : "paused",
       pauseReason: enabled ? undefined : "manual",
@@ -600,17 +717,6 @@ export const create = mutation({
       createdAt: now,
       updatedAt: now,
     });
-    if (enabled) {
-      await ctx.db.patch(
-        "routines",
-        routineId,
-        await scheduleNext(
-          ctx,
-          { _id: routineId, schedule, timezone: args.timezone },
-          now
-        )
-      );
-    }
     return { routineId };
   },
 });
@@ -620,24 +726,39 @@ export const create = mutation({
  * rescheduled, except when a fire is due (`nextRunAt <= now`): that job
  * stays, reads the new schedule and computes the next slot from it.
  */
-const retime = async (
+export const retime = async (
   ctx: MutationCtx,
   routine: Doc<"routines">,
-  args: { schedule?: RoutineSchedule; timezone?: string }
+  args: {
+    schedule?: RoutineSchedule;
+    timezone?: string;
+    trigger?: RoutineTrigger;
+  }
 ): Promise<Partial<Doc<"routines">>> => {
   const schedule = normalizeSchedule(args.schedule ?? routine.schedule);
   const timezone = args.timezone ?? routine.timezone;
   checkSchedule(schedule, timezone);
+  const trigger = args.trigger ? checkTrigger(args.trigger) : routine.trigger;
+  const triggerFields: Partial<Doc<"routines">> =
+    trigger && trigger.kind !== "schedule"
+      ? { trigger, triggerKind: trigger.kind }
+      : { trigger: undefined, triggerKind: undefined };
+  const kindChanged = triggerOf({ trigger }).kind !== triggerOf(routine).kind;
   const now = Date.now();
   const fireDue = routine.nextRunAt !== undefined && routine.nextRunAt <= now;
-  if (routine.status !== "active" || fireDue) {
-    return { schedule, timezone };
+  if (routine.status !== "active" || (fireDue && !kindChanged)) {
+    return { schedule, timezone, ...triggerFields };
   }
   await cancelRoutineJob(ctx, routine);
   return {
     schedule,
     timezone,
-    ...(await scheduleNext(ctx, { _id: routine._id, schedule, timezone }, now)),
+    ...triggerFields,
+    ...(await scheduleNext(
+      ctx,
+      { _id: routine._id, schedule, timezone, trigger },
+      now
+    )),
   };
 };
 
@@ -656,11 +777,14 @@ export const update = mutation({
     priority: v.optional(threadPriorityValidator),
     permissionMode: v.optional(v.union(permissionModeValidator, v.null())),
     schedule: v.optional(routineScheduleValidator),
+    trigger: v.optional(routineTriggerValidator),
+    when: v.optional(v.string()),
+    whenPreview: v.optional(v.string()),
     timezone: v.optional(v.string()),
     overlap: v.optional(routineOverlapValidator),
   },
   returns: v.null(),
-  handler: async (ctx, { routineId, ...args }) => {
+  handler: async (ctx, { routineId, when, whenPreview, ...args }) => {
     const { actor, routine } = await requireEditor(ctx, routineId);
     await requirePermissionModeSetter(ctx, args.permissionMode ?? undefined);
     await limitWrites(ctx, actor);
@@ -696,7 +820,14 @@ export const update = mutation({
     if (args.overlap !== undefined) {
       patch.overlap = args.overlap;
     }
-    if (args.schedule !== undefined || args.timezone !== undefined) {
+    if (when !== undefined || whenPreview !== undefined) {
+      Object.assign(patch, whenFields({ when, whenPreview }));
+    }
+    if (
+      args.schedule !== undefined ||
+      args.timezone !== undefined ||
+      args.trigger !== undefined
+    ) {
       Object.assign(patch, await retime(ctx, routine, args));
     }
     await ctx.db.patch("routines", routine._id, patch);
@@ -1114,6 +1245,8 @@ export const startRun = internalMutation({
     trigger: routineRunTriggerValidator,
     scheduledFor: v.optional(v.number()),
     triggeredBy: v.optional(v.string()),
+    event: v.optional(routineEventValidator),
+    eventKey: v.optional(v.string()),
   },
   returns: v.object({ threadId: v.id("threads"), key: v.string() }),
   handler: async (ctx, { routineId, ...run }) => {
@@ -1220,6 +1353,263 @@ export const deleteRunsBatch = internalMutation({
         routineId,
       });
     }
+    return null;
+  },
+});
+
+// ---- Event routines -------------------------------------------------------------------
+
+const HOUR_MS = 3_600_000;
+const MINUTE_MS = 60_000;
+const SECOND_MS = 1000;
+
+/** What became of one event (routines.fireEvent). */
+const fireEventResultValidator = v.object({
+  status: v.union(
+    v.literal("started"),
+    v.literal("duplicate"),
+    v.literal("inactive"),
+    v.literal("skipped"),
+    v.literal("failed")
+  ),
+  threadId: v.optional(v.id("threads")),
+  message: v.optional(v.string()),
+});
+type FireEventResult = typeof fireEventResultValidator.type;
+
+/** Runs this routine started since `since` (bounded by `cap`). */
+const runsSince = async (
+  ctx: MutationCtx,
+  routineId: Id<"routines">,
+  since: number,
+  cap: number
+): Promise<number> =>
+  (
+    await ctx.db
+      .query("routineRuns")
+      .withIndex("by_routineId_and_firedAt", (q) =>
+        q.eq("routineId", routineId).gte("firedAt", since)
+      )
+      .take(cap)
+  ).filter((run) => run.trigger === "event" && run.status !== "skipped").length;
+
+/** Over the folder's per-minute cap or the hourly brake. */
+const overEventLimit = async (
+  ctx: MutationCtx,
+  routine: Doc<"routines">,
+  now: number
+): Promise<boolean> => {
+  const trigger = triggerOf(routine);
+  if (trigger.kind === "script" && trigger.cooldownSeconds > 0) {
+    const recent = await runsSince(
+      ctx,
+      routine._id,
+      now - trigger.cooldownSeconds * SECOND_MS,
+      1
+    );
+    if (recent > 0) {
+      return true;
+    }
+  }
+  if (trigger.kind === "folder") {
+    const lastMinute = await runsSince(
+      ctx,
+      routine._id,
+      now - MINUTE_MS,
+      trigger.maxPerMinute + 1
+    );
+    if (lastMinute >= trigger.maxPerMinute) {
+      return true;
+    }
+  }
+  const lastHour = await runsSince(
+    ctx,
+    routine._id,
+    now - HOUR_MS,
+    EVENT_RUNS_PER_HOUR_MAX + 1
+  );
+  return lastHour >= EVENT_RUNS_PER_HOUR_MAX;
+};
+
+const fireRoutineEvent = async (
+  ctx: MutationCtx,
+  routineId: Id<"routines">,
+  event: RoutineEvent,
+  eventKey: string | undefined
+): Promise<FireEventResult> => {
+  const routine = await ctx.db.get("routines", routineId);
+  if (routine?.status !== "active" || triggerOf(routine).kind !== event.kind) {
+    return { status: "inactive" };
+  }
+  if (eventKey) {
+    const seen = await ctx.db
+      .query("routineRuns")
+      .withIndex("by_routineId_and_eventKey", (q) =>
+        q.eq("routineId", routine._id).eq("eventKey", eventKey)
+      )
+      .first();
+    if (seen) {
+      return { status: "duplicate", threadId: seen.threadId };
+    }
+  }
+  const pauseReason = await ownerPauseReason(ctx, routine);
+  if (pauseReason) {
+    await ctx.db.patch("routines", routine._id, {
+      status: "paused",
+      pauseReason,
+      updatedAt: Date.now(),
+    });
+    await notifyRoutineStopped(ctx, routine, pauseReason);
+    return { status: "inactive" };
+  }
+  const now = Date.now();
+  const { failures } = await settleRuns(ctx, routine);
+  if (failures >= FAILURE_LIMIT) {
+    await failOut(ctx, routine, failures);
+    return { status: "inactive" };
+  }
+  if (await overEventLimit(ctx, routine, now)) {
+    await ctx.db.insert("routineRuns", {
+      routineId: routine._id,
+      organizationId: routine.organizationId,
+      trigger: "event",
+      firedAt: now,
+      endedAt: now,
+      status: "skipped",
+      reason: "rate_limited",
+      event,
+      ...(eventKey ? { eventKey } : {}),
+    });
+    return { status: "skipped", message: "Too many runs: slowed down." };
+  }
+  try {
+    const started: { threadId: Id<"threads"> } = await ctx.runMutation(
+      internal.routines.startRun,
+      {
+        routineId: routine._id,
+        trigger: "event",
+        event,
+        ...(eventKey ? { eventKey } : {}),
+      }
+    );
+    return { status: "started", threadId: started.threadId };
+  } catch (error) {
+    const message = runError(error);
+    await ctx.db.insert("routineRuns", {
+      routineId: routine._id,
+      organizationId: routine.organizationId,
+      trigger: "event",
+      firedAt: now,
+      endedAt: now,
+      status: "failed",
+      reason: "start_error",
+      error: message,
+      event,
+      ...(eventKey ? { eventKey } : {}),
+    });
+    const failed = failures + 1;
+    if (failed >= FAILURE_LIMIT) {
+      await failOut(ctx, routine, failed);
+    } else {
+      await ctx.db.patch("routines", routine._id, {
+        consecutiveFailures: failed,
+      });
+    }
+    return { status: "failed", message };
+  }
+};
+
+/**
+ * One event for one routine (the desktop host's folder watcher, or
+ * routineEvents.emitRoutineEvent): a no-op unless the routine is active
+ * with that trigger; the same `eventKey` never starts two runs. Starts a
+ * run whose brief carries what happened.
+ */
+export const fireEvent = internalMutation({
+  args: {
+    routineId: v.id("routines"),
+    event: routineEventValidator,
+    eventKey: v.optional(v.string()),
+  },
+  returns: fireEventResultValidator,
+  handler: async (ctx, { routineId, event, eventKey }) =>
+    await fireRoutineEvent(ctx, routineId, event, eventKey),
+});
+
+/** Routines the host watches at once, across workspaces (one computer). */
+const MAX_WATCHED = 200;
+
+/**
+ * The active routines the desktop host watches (its watcher polls this with
+ * the admin key): folder routines and written checks (`script`). A check
+ * only reaches the host once a person turned it on (create from the routine
+ * sheet, or Resume on one an agent proposed): awaiting-approval routines
+ * are paused, so they're never listed.
+ */
+export const watchList = internalQuery({
+  args: {},
+  returns: v.array(
+    v.object({
+      routineId: v.id("routines"),
+      name: v.string(),
+      trigger: routineTriggerValidator,
+      updatedAt: v.number(),
+    })
+  ),
+  handler: async (ctx) => {
+    const watched: {
+      name: string;
+      routineId: Id<"routines">;
+      trigger: RoutineTrigger;
+      updatedAt: number;
+    }[] = [];
+    for (const kind of ["folder", "script"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: two kinds.
+      const routines = await ctx.db
+        .query("routines")
+        .withIndex("by_triggerKind_and_status", (q) =>
+          q.eq("triggerKind", kind).eq("status", "active")
+        )
+        .take(MAX_WATCHED);
+      for (const routine of routines) {
+        if (routine.trigger && isWatchedTrigger(routine.trigger)) {
+          watched.push({
+            routineId: routine._id,
+            name: routine.name,
+            trigger: routine.trigger,
+            updatedAt: routine.updatedAt,
+          });
+        }
+      }
+    }
+    return watched;
+  },
+});
+
+/** The host's watcher says how watching a folder goes (only on a change). */
+export const reportWatch = internalMutation({
+  args: {
+    routineId: v.id("routines"),
+    state: watchStateValidator.fields.state,
+    message: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { routineId, state, message }) => {
+    const routine = await ctx.db.get("routines", routineId);
+    if (!routine) {
+      return null;
+    }
+    const clipped = message?.slice(0, ROUTINE_RUN_ERROR_MAX);
+    if (routine.watch?.state === state && routine.watch.message === clipped) {
+      return null;
+    }
+    await ctx.db.patch("routines", routineId, {
+      watch: {
+        state,
+        at: Date.now(),
+        ...(clipped ? { message: clipped } : {}),
+      },
+    });
     return null;
   },
 });

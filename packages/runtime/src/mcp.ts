@@ -564,8 +564,30 @@ export const mcpWriteInput = (setup: McpTurnSetup): string =>
     ...(setup.cursorDeny ? { cursorDeny: setup.cursorDeny } : {}),
   });
 
+/**
+ * What `agy` reads from `~/.gemini` to find its sign-in, relative to it: the
+ * session marker that picks the keyring slot (`antigravity-unified-session`;
+ * without it `agy` reads the legacy slot, empty for a newer sign-in, and
+ * acts signed out), the token files and their marker used where there is no
+ * keyring (WSL, SSH, containers, `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`), its
+ * installation id and settings (`modelProvider`), and the ADC switch.
+ */
+export const ANTIGRAVITY_LOGIN_FILES = [
+  "antigravity-unified-session",
+  "antigravity-cli/antigravity-oauth-token",
+  "antigravity-cli/antigravity-oauth-token-unified",
+  "antigravity-cli/antigravity-oauth-token-unified-session",
+  "antigravity-cli/installation_id",
+  "antigravity-cli/settings.json",
+  "config/config.json",
+  "google_accounts.json",
+] as const;
+
 /** Login files a turn may have been given (HostRunCredential `files`). */
-export const LOGIN_FILES = [`${AGENT_HOME}/.gemini/oauth_creds.json`];
+export const LOGIN_FILES = [
+  `${AGENT_HOME}/.gemini/oauth_creds.json`,
+  ...ANTIGRAVITY_LOGIN_FILES.map((file) => `${AGENT_HOME}/.gemini/${file}`),
+];
 
 /** Deletes every MCP config (and login) file a turn may have written. */
 export const mcpCleanupCommand = (): string[] => [

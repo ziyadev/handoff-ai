@@ -106,6 +106,8 @@ export const pauseReasonText: Record<RoutinePauseReason, string> = {
   owner_lost_permission:
     "Paused because its owner can no longer start threads.",
   failures: "Stopped after 3 failed runs in a row.",
+  awaiting_approval:
+    "An agent suggested this routine. It starts once you turn it on.",
 };
 
 export const runStatusLabel: Record<RoutineRunViewStatus, string> = {
@@ -119,6 +121,7 @@ export const runStatusLabel: Record<RoutineRunViewStatus, string> = {
 export const runTriggerLabel: Record<RoutineRunTrigger, string> = {
   schedule: "Scheduled",
   manual: "Manual",
+  event: "Event",
 };
 
 /**
@@ -141,6 +144,9 @@ export const runReasonText = (run: RoutineRunRow): string | null => {
   if (reason === "over_budget") {
     // Old runs only: budgets are gone and nothing skips for cost any more.
     return "Skipped — monthly budget reached";
+  }
+  if (reason === "rate_limited") {
+    return "Skipped — too many events at once (it handles the rest as they settle)";
   }
   if (reason === "start_error") {
     return `Failed to start: ${run.error ?? "unknown error"}`;
@@ -209,8 +215,6 @@ export interface ScheduleDraft {
   time: string;
 }
 
-const TWO_DIGITS = 2;
-const pad = (value: number) => String(value).padStart(TWO_DIGITS, "0");
 const TIME_VALUE = /^(?<hour>\d{1,2}):(?<minute>\d{2})$/u;
 
 export const DEFAULT_SCHEDULE: ScheduleDraft = {
@@ -243,29 +247,6 @@ export const toSchedule = (draft: ScheduleDraft): RoutineSchedule => {
       return { kind: "weekly", days: draft.days, ...parseTime(draft.time) };
     default:
       return { kind: "custom", cron: draft.cron };
-  }
-};
-
-/** A draft that edits `schedule` (other kinds keep the defaults). */
-export const draftFromSchedule = (schedule: RoutineSchedule): ScheduleDraft => {
-  switch (schedule.kind) {
-    case "hourly":
-      return { ...DEFAULT_SCHEDULE, kind: "hourly", minute: schedule.minute };
-    case "custom":
-      return { ...DEFAULT_SCHEDULE, kind: "custom", cron: schedule.cron };
-    case "weekly":
-      return {
-        ...DEFAULT_SCHEDULE,
-        kind: "weekly",
-        days: schedule.days,
-        time: `${pad(schedule.hour)}:${pad(schedule.minute)}`,
-      };
-    default:
-      return {
-        ...DEFAULT_SCHEDULE,
-        kind: schedule.kind,
-        time: `${pad(schedule.hour)}:${pad(schedule.minute)}`,
-      };
   }
 };
 

@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { threadLiveRows, workspaceLiveRows } from "./agentLive";
+import type { AskAnswer } from "./askFormModel";
 import { MAX_MESSAGE_ATTACHMENTS } from "./attachmentModel";
 import {
   attachmentLinks,
@@ -20,6 +21,7 @@ import {
   isSpecialistAgent,
   settleLead,
   startParkedTurns,
+  WAKE_TEXT_MAX,
   wakeOrchestrator,
 } from "./orchestratorWake";
 import type { Capability } from "./permissions";
@@ -1149,6 +1151,19 @@ const noteHumans = async (
 };
 
 /**
+ * A form's wake: its "Q: … A: …" text, then the same answers as JSON when
+ * both fit in one wake (long answers stay in the message, which the agent
+ * reads in the thread).
+ */
+const withFormJson = (text: string, json: string | undefined): string => {
+  if (!json) {
+    return text;
+  }
+  const withJson = `${text}\n\nThe same answers as JSON: ${json}`;
+  return withJson.length <= WAKE_TEXT_MAX ? withJson : text;
+};
+
+/**
  * Posts a member's message on a thread and wakes the orchestrators it
  * concerns (wakeTargets). Shared by `sendMessage` and `chats.send`; the
  * caller checked the writer and the thread.
@@ -1158,7 +1173,9 @@ export const postHumanMessage = async (
   actor: ThreadActor,
   thread: Doc<"threads">,
   body: string,
-  attachmentIds: readonly Id<"threadAttachments">[] = []
+  attachmentIds: readonly Id<"threadAttachments">[] = [],
+  /** The message answers this form (askForms.answerAsk). */
+  form?: { askId: Id<"threadActivities">; answers: AskAnswer[]; json: string }
 ): Promise<{
   activityId: Id<"threadActivities">;
   forwardedTo: string[];
@@ -1178,6 +1195,7 @@ export const postHumanMessage = async (
     authorKey: author,
     authorId: author,
     body: text,
+    ...(form ? { answersAskId: form.askId } : {}),
   });
   const attached = await linkAttachments(
     ctx,
@@ -1199,6 +1217,15 @@ export const postHumanMessage = async (
     answer: text,
     byKey: author,
   });
+  if (form) {
+    // The form settled with this reply above; its answers stay on it.
+    const ask = await ctx.db.get("threadActivities", form.askId);
+    if (ask?.type === "message" && ask.ask) {
+      await ctx.db.patch("threadActivities", ask._id, {
+        ask: { ...ask.ask, answers: form.answers },
+      });
+    }
+  }
   const agents = await threadAgents(ctx, thread._id);
   const targets = wakeTargets(thread, agents, handles, askers);
   if (targets.length > 0) {
@@ -1213,7 +1240,10 @@ export const postHumanMessage = async (
       await wakeOrchestrator(ctx, thread._id, {
         agentKey: target.agentKey,
         kind: "human-message",
-        text: `${mentionWakeText(who, text, target.workers)}${attachmentNote(attached)}`,
+        text: withFormJson(
+          `${mentionWakeText(who, text, target.workers)}${attachmentNote(attached)}`,
+          form?.json
+        ),
         payload: {
           activityId,
           userId: actor.userId,

@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useCallback } from "react";
 import { AppPage } from "#/components/app-page.tsx";
+import { ArtifactResults } from "#/components/artifacts/artifact-results.tsx";
 import type { ThreadsViewMode } from "#/components/threads/board/view-preference.ts";
 import {
   THREAD_VIEWS,
@@ -116,7 +117,12 @@ function ThreadsPage() {
   if (tab === "mine") {
     body = <MyThreadsView />;
   } else if (tab === "results") {
-    body = <ResultsView />;
+    body = (
+      <>
+        <ArtifactResults />
+        <ResultsView />
+      </>
+    );
   }
   return (
     <AppPage

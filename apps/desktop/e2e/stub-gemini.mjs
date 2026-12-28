@@ -11,7 +11,13 @@
 // - `agy` (installed as `agy`): `login --status` answers from a marker file
 //   next to it (`agy-signed-in`); `login` prints its sign-in URL like the
 //   real CLI, "signs in" after AGY_LOGIN_DELAY_MS (writes the marker) and
-//   exits; `logout` removes the marker.
+//   exits; `logout` removes the marker. A turn (`--input-format
+//   stream-json`: an agent run, or Handoff's sign-in check) reads its
+//   `user` event and, with `agy-turn-mode` next to it saying `sign-in`,
+//   behaves like an agy whose sign-in expired mid-run: it prints Google's
+//   sign-in link, asks for the authorization code and waits (Handoff must
+//   stop it at once and ask the person to reconnect, never loop). Otherwise
+//   it answers with Antigravity's stream-json events.
 
 import {
   appendFileSync,
@@ -36,6 +42,9 @@ const TITLE_PROMPT_START = "You name chat conversations.";
 const script = process.argv[1] ?? process.execPath;
 const LOG = join(dirname(script), "stub-gemini.log");
 const AGY_SIGNED_IN = join(dirname(script), "agy-signed-in");
+const AGY_TURN_MODE = join(dirname(script), "agy-turn-mode");
+/** How long the "expired" agy waits for a code nobody can type. */
+const AGY_CODE_WAIT_MS = 120_000;
 /** Long enough for the e2e to see (and photograph) the sign-in in progress. */
 const AGY_LOGIN_DELAY_MS = 6000;
 const AGY_AUTH_URL =
@@ -198,6 +207,58 @@ const gatewayAnswer = (prompt) => {
   );
 };
 
+/** One headless `agy` turn (an agent run or Handoff's sign-in check). */
+const agyTurn = async () => {
+  const input = await readStdin();
+  let content = "";
+  try {
+    content = String(JSON.parse(input.trim()).message?.content ?? "");
+  } catch {
+    content = input;
+  }
+  const mode = existsSync(AGY_TURN_MODE)
+    ? readFileSync(AGY_TURN_MODE, "utf8").trim()
+    : "ok";
+  note(
+    `agy turn: mode=${mode} prompt=${content.slice(0, 60).replaceAll("\n", " ")}`
+  );
+  if (mode === "sign-in") {
+    process.stderr.write(
+      `Your sign-in has expired. Open this URL in your browser to sign in:\n\n  ${AGY_AUTH_URL}\n\nEnter the authorization code: `
+    );
+    await new Promise((resolve) => setTimeout(resolve, AGY_CODE_WAIT_MS));
+    note("agy turn: still waiting for a code (nobody stopped it)");
+    process.exit(1);
+  }
+  const conversation = "e2e-agy-conversation";
+  const answer = content.includes("single word OK")
+    ? "OK"
+    : "Done: nothing to change.";
+  emit({
+    event: "init",
+    conversation_id: conversation,
+    init: { cwd: process.cwd() },
+  });
+  emit({
+    event: "step_update",
+    step_update: {
+      conversation_id: conversation,
+      step_index: 1,
+      state: "DONE",
+      step_type: "agent_response",
+      text_delta: answer,
+    },
+  });
+  emit({
+    event: "result",
+    result: {
+      status: "SUCCESS",
+      response: answer,
+      usage: { input_tokens: 10, output_tokens: 2 },
+    },
+  });
+};
+
 /** The `agy` stand-in: sign-in status, sign-in and sign-out. */
 const agy = async (args) => {
   const [command, flag] = args;
@@ -226,6 +287,10 @@ const agy = async (args) => {
   if (command === "logout") {
     rmSync(AGY_SIGNED_IN, { force: true });
     note("agy logout");
+    return;
+  }
+  if (args.includes("--input-format")) {
+    await agyTurn();
     return;
   }
   process.stderr.write(

@@ -3,6 +3,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { env } from "./_generated/server";
 import { notifyActivity } from "./inboxNotify";
+import { withPendingParts } from "./messageParts";
 import type { PresentedFile } from "./presentedFileModel";
 import { mayPresentFiles } from "./presentedFileModel";
 import { getAvatarUrl } from "./profile";
@@ -17,6 +18,7 @@ import type {
   OrchestratorModelChoice,
   SessionItemInput,
   StoredPriority,
+  TeamCard,
   ThreadKind,
   ThreadSource,
   ThreadStatus,
@@ -180,7 +182,11 @@ export const insertActivity = async (
   input: ActivityInput,
   options: { at?: number } = {}
 ): Promise<Id<"threadActivities">> => {
-  const activity = await withoutPersonMentions(ctx, thread, input);
+  const activity = await withPendingParts(
+    ctx,
+    thread._id,
+    await withoutPersonMentions(ctx, thread, input)
+  );
   const now = Date.now();
   // A card posted late keeps its original time; it must not displace a
   // newer "last update" that arrived meanwhile.
@@ -216,7 +222,7 @@ export const insertActivity = async (
 export const postEvent = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
-  event: { actorId?: string; kind: EventKind; text: string }
+  event: { actorId?: string; kind: EventKind; team?: TeamCard; text: string }
 ) =>
   await insertActivity(ctx, thread, {
     type: "event",
@@ -224,6 +230,7 @@ export const postEvent = async (
     actorId: event.actorId,
     kind: event.kind,
     text: event.text,
+    ...(event.team ? { team: event.team } : {}),
   });
 
 // ---- Threads ----------------------------------------------------------------------

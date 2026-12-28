@@ -5,6 +5,7 @@ import { internalMutation, internalQuery } from "./_generated/server";
 import { brainOf } from "./agentFiles";
 import type { EscalationRoute } from "./budgetModel";
 import { escalationPrompt, onCallFor } from "./budgetModel";
+import { isDesktop } from "./harnessFallback";
 import { runErrorSummary } from "./harnessModels";
 import { hasOpenRequest } from "./inboxNotify";
 import { handoffGrantFor } from "./mcpGrants";
@@ -36,6 +37,7 @@ import { isPausedTurn } from "./orchestratorSetup";
 import { recordWait } from "./orchestratorWake";
 import { ORIGINAL_ASK_MAX, personBrief } from "./sessionBrief";
 import { orchestratorSkillIndex } from "./skillTables";
+import { loadTaskCard } from "./taskCards";
 import { activeOrchestrators } from "./teamModel";
 import type { TeamMember } from "./teamWorkload";
 import {
@@ -204,6 +206,7 @@ const toContextRole = (role: Doc<"agentRoles">): ContextRole => ({
   modelId: role.modelId,
   permission: role.permission,
   askFirst: role.askFirst ?? [],
+  ...(role.browser && isDesktop() ? { browser: true } : {}),
 });
 
 /**
@@ -239,11 +242,17 @@ const chatTasksOf = async (
     .order("desc")
     .take(CHAT_TASKS_MAX);
   return {
-    chatTasks: tasks.map((task) => ({
-      ref: threadKey(task.number),
-      title: task.title,
-      status: task.status,
-    })),
+    chatTasks: await Promise.all(
+      tasks.map(async (task) => {
+        const card = await loadTaskCard(ctx, task);
+        return {
+          ref: threadKey(task.number),
+          title: task.title,
+          status: task.status,
+          stand: `${card.statusLabel}: ${card.next}`,
+        };
+      })
+    ),
   };
 };
 

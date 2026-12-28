@@ -3,6 +3,13 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { clearAgentDraft, clearAgentLive } from "./agentLive";
+import type { AskQuestion, AskQuestionInput } from "./askFormModel";
+import {
+  askQuestionTypeValidator,
+  cleanQuestions,
+  questionHeaders,
+  sameQuestions,
+} from "./askFormModel";
 import { REQUEST_QUESTION_MAX } from "./inboxModel";
 import {
   hasOpenRequest,
@@ -11,6 +18,7 @@ import {
   resolveRequestRows,
   resolveRequestsBy,
 } from "./inboxNotify";
+import { classifyInfraIssue, INFRA_QUESTION_REFUSED } from "./infraIssues";
 import { reportTaskToChat } from "./orchestratorChat";
 import { teamMembers } from "./teamWorkload";
 import { assignableHandles, resolveMember } from "./threadAssign";
@@ -24,10 +32,12 @@ import {
   threadAgents,
 } from "./threadCore";
 import {
+  blockedSignIn,
   checkOrchestratorMessage,
   cleanChoices,
   clipLine,
   openAsks,
+  SIGN_IN_ASK_REFUSED,
   sameQuestion,
   settleAsks,
 } from "./threadModel";
@@ -168,6 +178,46 @@ const waitingLine = (names: readonly string[]): string => {
   return `Waiting for ${shown}${more > 0 ? ` +${more}` : ""}`;
 };
 
+/** A form's questions cleaned, none for a plain ask, or what's wrong. */
+const parseForm = (
+  raw: readonly AskQuestionInput[] | undefined
+): { questions: AskQuestion[] | undefined } | { error: string } => {
+  if (!raw || raw.length === 0) {
+    return { questions: undefined };
+  }
+  try {
+    return { questions: cleanQuestions(raw) };
+  } catch (error) {
+    return { error: `request_human: ${(error as Error).message}` };
+  }
+};
+
+/** The inbox / notification line: a form says how many questions it asks. */
+const requestTitle = (
+  text: string,
+  questions: readonly AskQuestion[] | undefined
+): string => {
+  if (!questions) {
+    return text;
+  }
+  const count =
+    questions.length === 1 ? "1 question" : `${questions.length} questions`;
+  return `${text} (${count}: ${questionHeaders(questions)})`;
+};
+
+/** Why request_human refuses this question text, or null when it may be asked. */
+const refuseQuestion = (text: string): string | null => {
+  if (text.length === 0 || text.length > REQUEST_QUESTION_MAX) {
+    return `request_human: the question must be 1-${REQUEST_QUESTION_MAX} characters.`;
+  }
+  // Setup problems are Handoff's job, never the person's (infraIssues.ts).
+  const infra = classifyInfraIssue(text);
+  if (infra && infra.kind !== "sign-in") {
+    return INFRA_QUESTION_REFUSED;
+  }
+  return null;
+};
+
 /**
  * request_human: an agent needs a person's input to go on (a decision, a
  * review it can't give, a conflict it can't resolve, access only a person
@@ -186,6 +236,26 @@ export const requestHuman = internalMutation({
     authorKey: v.optional(v.string()),
     /** Quick replies (2-4 short labels) shown as buttons on the card. */
     choices: v.optional(v.array(v.string())),
+    /** A form: 1-6 questions answered in one go (askFormModel.ts). */
+    questions: v.optional(
+      v.array(
+        v.object({
+          header: v.optional(v.string()),
+          question: v.string(),
+          type: v.optional(askQuestionTypeValidator),
+          choices: v.optional(
+            v.array(
+              v.object({
+                label: v.string(),
+                description: v.optional(v.string()),
+              })
+            )
+          ),
+          placeholder: v.optional(v.string()),
+          optional: v.optional(v.boolean()),
+        })
+      )
+    ),
   },
   returns: v.union(
     v.object({
@@ -195,10 +265,15 @@ export const requestHuman = internalMutation({
       asked: v.array(v.string()),
       /** The same question was already open: nothing new was posted. */
       duplicate: v.optional(v.boolean()),
+      /** How many questions the form asks (forms only). */
+      questions: v.optional(v.number()),
     }),
     v.object({ ok: v.literal(false), error: v.string() })
   ),
-  handler: async (ctx, { threadId, question, user, authorKey, choices }) => {
+  handler: async (
+    ctx,
+    { threadId, question, user, authorKey, choices, questions: rawQuestions }
+  ) => {
     const thread = await reloadThread(ctx, threadId);
     if (FINISHED_THREAD.has(thread.status)) {
       return {
@@ -208,12 +283,22 @@ export const requestHuman = internalMutation({
       };
     }
     const text = question.trim();
-    if (text.length === 0 || text.length > REQUEST_QUESTION_MAX) {
-      return {
-        ok: false as const,
-        error: `request_human: the question must be 1-${REQUEST_QUESTION_MAX} characters.`,
-      };
+    const refused = refuseQuestion(text);
+    if (refused) {
+      return { ok: false as const, error: refused };
     }
+    // A blocked sign-in already shows its one Reconnect button.
+    if (
+      classifyInfraIssue(text)?.kind === "sign-in" &&
+      (await blockedSignIn(ctx, thread._id))
+    ) {
+      return { ok: false as const, error: SIGN_IN_ASK_REFUSED };
+    }
+    const form = parseForm(rawQuestions);
+    if ("error" in form) {
+      return { ok: false as const, error: form.error };
+    }
+    const { questions } = form;
     const author = authorKey ?? (await leadKey(ctx, thread));
     const agents = await threadAgents(ctx, thread._id);
     const members = await teamMembers(
@@ -256,7 +341,11 @@ export const requestHuman = internalMutation({
     // One open ask per agent: the same question again keeps the open card;
     // a new one replaces it.
     const [open] = await openAsks(ctx, thread._id, author);
-    if (open && sameQuestion(open.body, checked)) {
+    if (
+      open &&
+      sameQuestion(open.body, checked) &&
+      sameQuestions(open.ask?.questions, questions)
+    ) {
       await clearAgentDraft(ctx, thread._id, author);
       return {
         ok: true as const,
@@ -269,7 +358,10 @@ export const requestHuman = internalMutation({
       state: "superseded",
       authorKey: author,
     });
-    const quickReplies = cleanChoices(choices) ?? defaultChoices(checked);
+    // A form's questions carry their own choices: no quick replies.
+    const quickReplies = questions
+      ? undefined
+      : (cleanChoices(choices) ?? defaultChoices(checked));
     const activityId = await insertActivity(ctx, thread, {
       type: "message",
       authorKey: author,
@@ -279,6 +371,7 @@ export const requestHuman = internalMutation({
         state: "open",
         userIds: asked.map((member) => member.userId),
         ...(quickReplies ? { choices: quickReplies } : {}),
+        ...(questions ? { questions } : {}),
       },
     });
     await clearAgentDraft(ctx, thread._id, author);
@@ -286,10 +379,12 @@ export const requestHuman = internalMutation({
       // biome-ignore lint/performance/noAwaitInLoops: a few people per request.
       await addHumanUser(ctx, thread, member.userId);
     }
+    // One inbox row and one notification per form, not per question.
+    const title = requestTitle(text, questions);
     await notifyHumanRequest(ctx, thread, {
       activityId,
       actorKey: author,
-      question: text,
+      question: title,
       recipients: asked.map((member) => member.userId),
     });
     await ctx.db.patch("threads", thread._id, { attention: "needs-you" });
@@ -309,6 +404,7 @@ export const requestHuman = internalMutation({
       ok: true as const,
       activityId,
       asked: asked.map((member) => member.name),
+      ...(questions ? { questions: questions.length } : {}),
     };
   },
 });

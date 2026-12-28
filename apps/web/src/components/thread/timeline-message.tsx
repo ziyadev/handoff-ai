@@ -2,6 +2,7 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { MessageParts } from "#/components/artifacts/message-parts.tsx";
 import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
 import { FilesScope } from "#/components/files/files-scope.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
@@ -217,8 +218,35 @@ interface MessageRowProps {
   threadId?: Id<"threads">;
 }
 
+const QA_PAIR = /^Q: /gmu;
+
+/**
+ * A person's answers to a form: the form's card above already shows them,
+ * so the reply itself is one quiet line (its full text is what the agent
+ * read; Copy keeps it).
+ */
+const FormReplyLine = ({ item }: { item: MessageActivity }) => {
+  const count = item.body.match(QA_PAIR)?.length ?? 0;
+  return (
+    <p className="text-fg-3 flex items-center gap-1.5 text-sm" data-form-reply>
+      <span aria-hidden="true" className="bg-fg-4 size-1.5 rounded-full" />
+      Sent {count === 1 ? "1 answer" : `${count} answers`} to the questions
+      above
+    </p>
+  );
+};
+
 /** The viewer's own message in a chat: a bubble on the right, like a chat app. */
-export const ChatBubble = ({ item }: { item: MessageActivity }) => (
+export const ChatBubble = ({ item }: { item: MessageActivity }) =>
+  item.answersAskId ? (
+    <div className="flex justify-end pt-2 pb-1">
+      <FormReplyLine item={item} />
+    </div>
+  ) : (
+    <PlainChatBubble item={item} />
+  );
+
+const PlainChatBubble = ({ item }: { item: MessageActivity }) => (
   <div
     className={cn(
       "group/copy flex flex-col items-end pt-3 pb-1.5 transition-opacity duration-150",
@@ -249,11 +277,13 @@ const MessageExtras = ({
   chat,
   item,
   streaming,
+  threadId,
 }: {
   chat: boolean;
   item: MessageActivity;
   /** Its text is still running on: files show once it has settled. */
   streaming: boolean;
+  threadId: Id<"threads"> | undefined;
 }) => (
   <>
     {/* A chat shows each task's card once, under the reply that started it
@@ -261,6 +291,14 @@ const MessageExtras = ({
     {chat ? null : <ThreadRefCards text={item.body} />}
     <MessageAttachments activityId={item.id} />
     {streaming ? null : <AttachmentStrip files={item.attachments} />}
+    {streaming ? null : (
+      <MessageParts
+        artifacts={item.artifacts}
+        blocks={item.blocks}
+        chat={chat}
+        threadId={threadId}
+      />
+    )}
   </>
 );
 
@@ -289,6 +327,9 @@ const MessageBody = ({
         threadId={threadId}
       />
     );
+  }
+  if (item?.answersAskId) {
+    return <FormReplyLine item={item} />;
   }
   if (item?.ask) {
     return (
@@ -354,6 +395,7 @@ export const MessageRow = memo(
               chat={chat !== null}
               item={item}
               streaming={streaming}
+              threadId={threadId}
             />
           ) : null}
         </FilesScope>

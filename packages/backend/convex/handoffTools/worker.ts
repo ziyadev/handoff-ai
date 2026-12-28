@@ -7,6 +7,12 @@ import {
   findSkillsText,
   installSkill,
 } from "../agentFileToolKit";
+import type { ArtifactToolName } from "../artifactCalls";
+import { artifactCalls } from "../artifactCalls";
+import {
+  ARTIFACT_TOOL_DESCRIPTIONS,
+  artifactToolSchemas,
+} from "../artifactToolKit";
 import { NOTIFY_BODY_MAX, NOTIFY_TITLE_MAX } from "../desktopNotifyModel";
 import { workerFeedbackText } from "../prFeedback";
 import {
@@ -436,6 +442,59 @@ export const installSkillTool: AnyHandoffTool = workerTool({
   },
 });
 
+// ---- Artifacts and UI blocks (artifactTools.ts) -------------------------------------
+
+const artifactActorOf = (actor: Parameters<AnyHandoffTool["handler"]>[1]) => {
+  const worker = workerActorOf(actor);
+  return { threadId: worker.threadId, authorKey: worker.agentKey };
+};
+
+const artifactTool = <Name extends ArtifactToolName>(
+  name: Name,
+  title: string,
+  kind: "read" | "write"
+): AnyHandoffTool => {
+  const self: AnyHandoffTool = workerTool({
+    name,
+    title,
+    description: ARTIFACT_TOOL_DESCRIPTIONS[name],
+    input: artifactToolSchemas[name],
+    kind,
+    handler: async (ctx, actor, raw) => {
+      const input = parseToolInput(self, raw);
+      const calls = artifactCalls(ctx, artifactActorOf(actor));
+      return await (calls[name] as (value: unknown) => Promise<unknown>)(input);
+    },
+  });
+  return self;
+};
+
+export const createArtifactTool = artifactTool(
+  "create_artifact",
+  "Make a document, table, images, page, file or form",
+  "write"
+);
+export const updateArtifactTool = artifactTool(
+  "update_artifact",
+  "Change an artifact (a new version)",
+  "write"
+);
+export const readArtifactTool = artifactTool(
+  "read_artifact",
+  "Read an artifact",
+  "read"
+);
+export const queryArtifactRowsTool = artifactTool(
+  "query_artifact_rows",
+  "Read a form's entries",
+  "read"
+);
+export const showUiTool = artifactTool(
+  "show_ui",
+  "Show buttons or a summary under your update",
+  "write"
+);
+
 export const WORKER_TOOLS: readonly AnyHandoffTool[] = [
   reportResult,
   postProgress,
@@ -450,6 +509,11 @@ export const WORKER_TOOLS: readonly AnyHandoffTool[] = [
   deleteAgentFile,
   findSkills,
   installSkillTool,
+  createArtifactTool,
+  updateArtifactTool,
+  readArtifactTool,
+  queryArtifactRowsTool,
+  showUiTool,
 ];
 
 export const WORKER_TOOL_NAMES = WORKER_TOOLS.map((tool) => tool.name);

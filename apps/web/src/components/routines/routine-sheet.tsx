@@ -1,7 +1,9 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import type { RoutineTrigger } from "@handoff/backend/convex/routineModel";
 import { ROUTINE_NAME_MAX } from "@handoff/backend/convex/routineModel";
-import { toCron } from "@handoff/backend/convex/routineSchedule";
+import type { WhenResult } from "@handoff/backend/convex/routineWhen";
+import { describeWhen } from "@handoff/backend/convex/routineWhenModel";
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import { BRIEF_MAX } from "@handoff/backend/convex/threadModel";
 import {
@@ -11,9 +13,9 @@ import {
 import { AlertCircleIcon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useMutation } from "convex/react";
+import { useAction, useMutation } from "convex/react";
 import type { ChangeEvent } from "react";
-import { useCallback, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import {
   EditSheet,
@@ -22,12 +24,10 @@ import {
   ToggleRow,
 } from "#/components/agent-roles/edit-sheet.tsx";
 import { SheetSection } from "#/components/harnesses/harness-ui.tsx";
-import {
-  ScheduleBuilder,
-  useSchedulePreview,
-} from "#/components/routines/schedule-builder.tsx";
 import type { RoutineTemplateId } from "#/components/routines/templates.ts";
 import { routineTemplates } from "#/components/routines/templates.ts";
+import type { ReadyPlan } from "#/components/routines/when-box.tsx";
+import { WhenBox } from "#/components/routines/when-box.tsx";
 import type { ThreadPriority } from "#/components/threads/priority.tsx";
 import {
   PRIORITIES,
@@ -49,20 +49,21 @@ import { Textarea } from "#/components/ui/textarea.tsx";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { permissionModeInfo } from "#/lib/permission-modes.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
-import type { RoutineRow, ScheduleDraft } from "#/lib/routines.ts";
+import type { RoutineRow } from "#/lib/routines.ts";
 import {
   browserTimeZone,
   DEFAULT_SCHEDULE,
-  draftFromSchedule,
   routineErrorMessage,
+  toSchedule,
 } from "#/lib/routines.ts";
-import { useNow } from "#/lib/signals.ts";
 import { useOrchestrators } from "#/lib/team.ts";
 import { useCan } from "#/lib/workspace.ts";
 
 // Create / edit a routine (docs/plans/routines.md 6): a right-side sheet
-// (DESIGN.md 5.16) built on the shared EditSheet. The draft is local state;
-// submit is disabled while the schedule is invalid.
+// (DESIGN.md 5.16) built on the shared EditSheet. The draft is local state.
+// When it runs is one "When…" box (docs/triggers.md, when-box.tsx): submit
+// waits until Handoff has said what it will do for the words typed, and
+// creating the routine approves that.
 
 type RepositoryId = Id<"repositories">;
 type OrchestratorId = Id<"orchestrators">;
@@ -78,8 +79,19 @@ interface RoutineDraft {
   priority: ThreadPriority;
   prompt: string;
   repositoryId: RepositoryId | null;
-  schedule: ScheduleDraft;
   timezone: string;
+  /** "When should this run?" in the person's words. */
+  when: string;
+  /** Asking Handoff failed. */
+  whenError: string | null;
+  /** A plan that needs a folder ("this folder"): the one picked. */
+  whenFolder: string;
+  whenFor: string;
+  /** Handoff's answer, for the words in `whenFor`. */
+  whenPlan: WhenResult | null;
+  /** The routine's saved trigger, unchanged (editing). */
+  whenSaved: boolean;
+  whenThinking: boolean;
 }
 
 /** Select values that stand for "unset" (Radix Select can't use ""). */
@@ -96,9 +108,37 @@ const blankDraft = (): RoutineDraft => ({
   permissionMode: null,
   overlapSkip: true,
   enabled: true,
-  schedule: DEFAULT_SCHEDULE,
   timezone: browserTimeZone(),
+  when: "",
+  whenFolder: "",
+  whenError: null,
+  whenPlan: null,
+  whenSaved: false,
+  whenFor: "",
+  whenThinking: false,
 });
+
+/** The saved routine's "When…", as the plan the sheet starts from. */
+const savedWhen = (
+  routine: RoutineRow
+): Pick<RoutineDraft, "when" | "whenFor" | "whenPlan" | "whenSaved"> => {
+  const trigger: RoutineTrigger = routine.trigger ?? { kind: "schedule" };
+  const described = describeWhen(trigger, routine.schedule);
+  const when = routine.when ?? described.when;
+  return {
+    when,
+    whenFor: when,
+    whenSaved: true,
+    whenPlan: {
+      status: "ready",
+      source: trigger.kind === "script" ? "check" : "built_in",
+      trigger,
+      schedule: routine.schedule,
+      timezone: routine.timezone,
+      preview: routine.whenPreview ?? described.preview,
+    },
+  };
+};
 
 const draftOf = (
   routine: RoutineRow | null | undefined,
@@ -114,8 +154,11 @@ const draftOf = (
       permissionMode: routine.permissionMode ?? null,
       overlapSkip: routine.overlap === "skip",
       enabled: routine.status === "active",
-      schedule: draftFromSchedule(routine.schedule),
       timezone: routine.timezone,
+      ...savedWhen(routine),
+      whenFolder: "",
+      whenError: null,
+      whenThinking: false,
     };
   }
   const blank = blankDraft();
@@ -127,7 +170,7 @@ const draftOf = (
     ...blank,
     name: preset.name,
     prompt: preset.prompt,
-    schedule: preset.schedule,
+    when: preset.when,
   };
 };
 
@@ -139,7 +182,6 @@ const isPriority = (value: string): value is ThreadPriority =>
 
 /** The fields of `draft` that differ from the saved routine (update args). */
 const changesOf = (routine: RoutineRow, draft: RoutineDraft) => {
-  const schedule = toCron(routine.schedule);
   const patch: {
     name?: string;
     orchestratorId?: OrchestratorId | null;
@@ -175,17 +217,40 @@ const changesOf = (routine: RoutineRow, draft: RoutineDraft) => {
   if (overlap !== routine.overlap) {
     patch.overlap = overlap;
   }
-  return { patch, schedule };
+  return patch;
 };
+
+/** The plan for the words in the box, once it's usable (folder picked). */
+const usablePlan = (draft: RoutineDraft): ReadyPlan | null => {
+  const plan = draft.whenPlan;
+  if (
+    plan?.status !== "ready" ||
+    draft.whenThinking ||
+    draft.whenFor.trim() !== draft.when.trim()
+  ) {
+    return null;
+  }
+  if (plan.needsFolder && draft.whenFolder.trim() === "") {
+    return null;
+  }
+  return plan;
+};
+
+/** What gets saved for a plan: the folder picked filled in. */
+const triggerOf = (plan: ReadyPlan, folder: string): RoutineTrigger =>
+  plan.needsFolder && plan.trigger.kind === "folder"
+    ? { ...plan.trigger, path: folder.trim() }
+    : plan.trigger;
+
+const capitalize = (text: string): string =>
+  text.charAt(0).toUpperCase() + text.slice(1);
 
 interface FormProps {
   draft: RoutineDraft;
   editing: boolean;
   formId: string;
-  now: number;
+  onAsk: (text: string) => void;
   onSubmit: () => void;
-  scheduleError: string | null;
-  scheduleRuns: readonly number[];
   setDraft: (patch: Partial<RoutineDraft>) => void;
   submitError: string | null;
 }
@@ -194,12 +259,10 @@ const RoutineForm = ({
   draft,
   editing,
   formId,
+  onAsk,
   onSubmit,
-  scheduleError,
-  scheduleRuns,
   setDraft,
   submitError,
-  now,
 }: FormProps) => {
   const id = useId();
   const canBypass = useCan("agent:manage");
@@ -256,14 +319,20 @@ const RoutineForm = ({
       setDraft({ permissionMode: isPermissionMode(value) ? value : null }),
     [setDraft]
   );
-  const onSchedule = useCallback(
-    (schedule: ScheduleDraft) => setDraft({ schedule }),
-    [setDraft]
-  );
   const onTimezone = useCallback(
     (timezone: string) => setDraft({ timezone }),
     [setDraft]
   );
+  const onWhen = useCallback(
+    (when: string) => setDraft({ when, whenError: null }),
+    [setDraft]
+  );
+  const onWhenFolder = useCallback(
+    (whenFolder: string) => setDraft({ whenFolder }),
+    [setDraft]
+  );
+  const planKind =
+    draft.whenPlan?.status === "ready" ? draft.whenPlan.trigger.kind : null;
   const onOverlap = useCallback(
     (overlapSkip: boolean) => setDraft({ overlapSkip }),
     [setDraft]
@@ -315,15 +384,20 @@ const RoutineForm = ({
         </FormField>
       </div>
 
-      <SheetSection title="Schedule">
-        <ScheduleBuilder
-          error={scheduleError}
-          now={now}
-          onChange={onSchedule}
-          onTimezoneChange={onTimezone}
-          runs={scheduleRuns}
+      <SheetSection title="When should this run?">
+        <WhenBox
+          error={draft.whenError}
+          folder={draft.whenFolder}
+          onAsk={onAsk}
+          onFolder={onWhenFolder}
+          onText={onWhen}
+          onTimezone={onTimezone}
+          plan={
+            draft.whenFor.trim() === draft.when.trim() ? draft.whenPlan : null
+          }
+          text={draft.when}
+          thinking={draft.whenThinking}
           timezone={draft.timezone}
-          value={draft.schedule}
         />
         {IS_DESKTOP ? (
           <p className="text-fg-3 mt-2 text-xs">
@@ -334,32 +408,34 @@ const RoutineForm = ({
 
       <SheetSection title="Thread">
         <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-          <FormField
-            hint={
-              IS_DESKTOP
-                ? "Unset uses your default folder when the routine runs."
-                : "Unset uses the workspace default repository when the routine runs."
-            }
-            htmlFor={`${id}-repo`}
-            label={IS_DESKTOP ? "Folder" : "Repository"}
-          >
-            <Select
-              onValueChange={onRepository}
-              value={draft.repositoryId ?? AUTO_REPO}
+          {planKind === "folder" ? null : (
+            <FormField
+              hint={
+                IS_DESKTOP
+                  ? "Unset uses your default folder when the routine runs."
+                  : "Unset uses the workspace default repository when the routine runs."
+              }
+              htmlFor={`${id}-repo`}
+              label={IS_DESKTOP ? "Folder" : "Repository"}
             >
-              <SelectTrigger className="w-full" id={`${id}-repo`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value={AUTO_REPO}>Let Handoff pick</SelectItem>
-                {repositories.map((repo) => (
-                  <SelectItem key={repo._id} value={repo._id}>
-                    {repo.fullName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </FormField>
+              <Select
+                onValueChange={onRepository}
+                value={draft.repositoryId ?? AUTO_REPO}
+              >
+                <SelectTrigger className="w-full" id={`${id}-repo`}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value={AUTO_REPO}>Let Handoff pick</SelectItem>
+                  {repositories.map((repo) => (
+                    <SelectItem key={repo._id} value={repo._id}>
+                      {repo.fullName}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormField>
+          )}
           <FormField
             hint="Who the thread is handed to."
             htmlFor={`${id}-orchestrator`}
@@ -465,7 +541,7 @@ const RoutineForm = ({
               }
               description="Turn off to save it paused and start it later."
               id={`${id}-enabled`}
-              title="Start running on schedule"
+              title="Turn it on now"
             />
           )}
         </ul>
@@ -478,6 +554,20 @@ const RoutineForm = ({
     </SheetForm>
   );
 };
+
+const CREATED_LINES: Record<RoutineTrigger["kind"], string> = {
+  schedule: "It runs on its schedule from now on.",
+  folder: "It's watching the folder now.",
+  script: "It's checking on this computer now.",
+  form_entry: "It runs for each new entry from now on.",
+  task_finished: "It runs after each task finishes from now on.",
+  inbox_message: "It runs for each new Inbox message from now on.",
+  manual: "Press Run now whenever you want it.",
+};
+
+/** Typing pauses this long before Handoff works out the "When…". */
+const ASK_DELAY_MS = 900;
+const ASK_MIN_LENGTH = 4;
 
 interface RoutineSheetProps {
   onClose: () => void;
@@ -499,7 +589,7 @@ export const RoutineSheet = ({
   const navigate = useNavigate();
   const create = useMutation(api.routines.create);
   const update = useMutation(api.routines.update);
-  const now = useNow();
+  const understand = useAction(api.routineWhen.understand);
   const [draft, setDraftState] = useState<RoutineDraft>(() =>
     draftOf(routine, template)
   );
@@ -523,14 +613,80 @@ export const RoutineSheet = ({
       setDraftState((current) => ({ ...current, ...patch })),
     []
   );
-  const preview = useSchedulePreview(draft.schedule, draft.timezone, now);
+
+  /** Asks Handoff what it would do for these words; stale answers are dropped. */
+  const ask = useCallback(
+    async (text: string) => {
+      const words = text.trim();
+      if (words.length === 0) {
+        return;
+      }
+      setDraftState((current) => ({
+        ...current,
+        whenThinking: true,
+        whenError: null,
+        whenFor: words,
+      }));
+      let result: WhenResult | null = null;
+      let failure: string | null = null;
+      try {
+        result = await understand({ text: words, timezone: browserTimeZone() });
+      } catch (error) {
+        failure = routineErrorMessage(
+          error,
+          "Couldn't work that out just now."
+        );
+      }
+      setDraftState((current) => {
+        if (current.whenFor !== words) {
+          return current;
+        }
+        const instruction =
+          result?.status === "ready" ? result.instruction : undefined;
+        const fillPrompt = instruction && current.prompt.trim() === "";
+        return {
+          ...current,
+          whenThinking: false,
+          whenError: failure,
+          whenPlan: result,
+          whenSaved: false,
+          ...(result?.status === "ready" && result.timezone
+            ? { timezone: result.timezone }
+            : {}),
+          ...(fillPrompt ? { prompt: capitalize(instruction) } : {}),
+        };
+      });
+    },
+    [understand]
+  );
+
+  // Typing pauses -> ask (each answer is for the exact words in the box).
+  const pendingWords = draft.when.trim();
+  const needsAsk =
+    open &&
+    !draft.whenThinking &&
+    pendingWords.length >= ASK_MIN_LENGTH &&
+    pendingWords !== draft.whenFor.trim();
+  useEffect(() => {
+    if (!needsAsk) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      ask(pendingWords).catch(() => undefined);
+    }, ASK_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [ask, needsAsk, pendingWords]);
+
+  const plan = usablePlan(draft);
   const invalid =
-    preview.error !== null ||
-    draft.name.trim() === "" ||
-    draft.prompt.trim() === "";
+    plan === null || draft.name.trim() === "" || draft.prompt.trim() === "";
 
   const saveNew = useCallback(async () => {
+    if (!plan) {
+      return;
+    }
     const name = draft.name.trim();
+    const trigger = triggerOf(plan, draft.whenFolder);
     const { routineId } = await create({
       name,
       prompt: draft.prompt.trim(),
@@ -538,35 +694,45 @@ export const RoutineSheet = ({
       orchestratorId: draft.orchestratorId ?? undefined,
       priority: draft.priority,
       permissionMode: draft.permissionMode ?? undefined,
-      schedule: preview.schedule,
+      // Event routines keep a schedule too (unused): a valid one.
+      schedule: plan.schedule ?? toSchedule(DEFAULT_SCHEDULE),
       timezone: draft.timezone,
       overlap: draft.overlapSkip ? "skip" : "allow",
       enabled: draft.enabled,
+      ...(trigger.kind === "schedule" ? {} : { trigger }),
+      when: draft.when.trim(),
+      whenPreview: plan.preview,
     });
     toast.success(`Created ${name}`, {
       description: draft.enabled
-        ? "It runs on its schedule from now on."
+        ? CREATED_LINES[trigger.kind]
         : "It's paused until you resume it.",
     });
     await navigate({ to: "/routines/$routineId", params: { routineId } });
-  }, [create, draft, navigate, preview.schedule]);
+  }, [create, draft, navigate, plan]);
 
   const saveEdit = useCallback(
     async (saved: RoutineRow) => {
-      const { patch, schedule } = changesOf(saved, draft);
-      const scheduleChanged =
-        schedule !== toCron(preview.schedule) ||
-        saved.schedule.kind !== preview.schedule.kind;
-      const args = scheduleChanged
-        ? { ...patch, schedule: preview.schedule }
-        : patch;
+      if (!plan) {
+        return;
+      }
+      const patch = changesOf(saved, draft);
+      const whenArgs = draft.whenSaved
+        ? {}
+        : {
+            trigger: triggerOf(plan, draft.whenFolder),
+            ...(plan.schedule ? { schedule: plan.schedule } : {}),
+            when: draft.when.trim(),
+            whenPreview: plan.preview,
+          };
+      const args = { ...patch, ...whenArgs };
       if (Object.keys(args).length > 0) {
         await update({ routineId: saved._id, ...args });
         toast.success(`Saved ${draft.name.trim()}`);
       }
       onClose();
     },
-    [draft, onClose, preview.schedule, update]
+    [draft, onClose, plan, update]
   );
 
   const submit = useCallback(async () => {
@@ -595,13 +761,20 @@ export const RoutineSheet = ({
     }
   }, [invalid, saveEdit, saveNew, submitting, target]);
 
+  const onAsk = useCallback(
+    (text: string) => {
+      ask(text).catch(() => undefined);
+    },
+    [ask]
+  );
+
   return (
     <EditSheet
       crumb="Routines"
       description={
         editing
-          ? "Edit the routine's prompt, schedule and thread settings."
-          : "Create a routine: an agent run on a schedule that opens a thread each time."
+          ? "Edit the routine's prompt, when it runs and its thread settings."
+          : "Create a routine: an agent run that opens a thread each time — on a schedule, or when something you describe happens."
       }
       formId={formId}
       onClose={onClose}
@@ -614,10 +787,8 @@ export const RoutineSheet = ({
         draft={draft}
         editing={editing}
         formId={formId}
-        now={now}
+        onAsk={onAsk}
         onSubmit={submit}
-        scheduleError={preview.error}
-        scheduleRuns={preview.runs}
         setDraft={setDraft}
         submitError={submitError}
       />

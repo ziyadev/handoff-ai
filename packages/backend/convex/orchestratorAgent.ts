@@ -6,6 +6,7 @@ import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { buildFileTools } from "./agentFileTools";
+import { buildArtifactTools } from "./artifactTools";
 import { withAttachments } from "./attachments";
 import { isDesktop } from "./harnessFallback";
 import type { ModelEndpoint } from "./llmGateway";
@@ -82,6 +83,8 @@ import {
   postAuthorOf,
 } from "./orchestratorTools";
 import { WAKE_TEXT_MAX } from "./orchestratorWake";
+import { buildRoutineAgentTools } from "./routineAgentTools";
+import { buildRoutineFileTools } from "./routineFiles";
 import type { ReasoningEffort, WakePayload } from "./threadModel";
 import {
   checkOrchestratorMessage,
@@ -777,7 +780,6 @@ export const CHAT_DROPPED_TOOLS: ReadonlySet<string> = new Set([
   "set_status",
   "update_todos",
   "request_approval",
-  "request_human",
   "assign_thread",
   "suggest_owner",
   "hand_off",
@@ -845,12 +847,16 @@ const buildTurnTools = async (
       : withoutPrTools(buildOrchestratorTools(ctx, scope))),
     ...buildMergeTools(ctx, bridge, repoKinds),
     ...buildFolderTools(ctx, bridge),
+    // Folder routines: move_file; event routines the lead sets up itself.
+    ...buildRoutineFileTools(ctx, bridge),
+    ...buildRoutineAgentTools(ctx, bridge),
     // Local folders only: no CI, no PR reviews, no GitHub branch update.
     ...(github ? buildCiTools(ctx, bridge) : {}),
     ...(github ? buildReviewTools(ctx, bridge) : {}),
     ...(github ? buildGitTools(ctx, bridge) : {}),
     ...buildInspectTools(ctx, bridge),
     ...buildFileTools(ctx, scope),
+    ...buildArtifactTools(ctx, scope),
     ...planning,
   };
   return {

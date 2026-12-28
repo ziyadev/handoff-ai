@@ -6,6 +6,7 @@ import {
 } from "../convex/agentFileModel";
 import { FILE_TOOL_DESCRIPTIONS } from "../convex/agentFileToolKit";
 import { buildFileTools } from "../convex/agentFileTools";
+import { buildArtifactTools } from "../convex/artifactTools";
 import { DEFAULT_ASK_FIRST } from "../convex/askFirst";
 import { WORKER_TOOL_NAMES } from "../convex/handoffTools/worker";
 import { buildCiTools } from "../convex/orchestratorCiTools";
@@ -30,6 +31,11 @@ import {
   orchestratorToolDescriptions,
   toolNamesFor,
 } from "../convex/orchestratorTools";
+import {
+  reconnectMessage,
+  SIGN_IN_WAKE_NOTE,
+  withoutSignInLinks,
+} from "../convex/runAs";
 import { DEFAULT_TEAM, desktopTextPatch, seedRoles } from "../convex/teamSeed";
 import {
   askFirstRule,
@@ -66,6 +72,7 @@ const builtNames = (bridge: never): string[] =>
     buildGitTools(ctx, bridge),
     buildInspectTools(ctx, bridge),
     buildFileTools(ctx, bridge),
+    buildArtifactTools(ctx, { ...(bridge as object), turn: {} } as never),
   ].flatMap((tools) => Object.keys(tools));
 
 const LEAD_TOOLS = new Set<string>([
@@ -595,5 +602,37 @@ describe("agent file rules", () => {
         ]).toEqual([word, true]);
       }
     }
+  });
+});
+
+const ASKS_TO_PASTE_CODE =
+  /\b(?:paste|send|share|give)\b[^.]{0,40}\b(?:sign-in |authori[sz]ation )?code\b(?![^.]{0,40}\bnever\b)/iu;
+
+describe("sign-ins never go through the chat", () => {
+  test("the desktop lead points to Reconnect and never asks for codes", () => {
+    expect(DESKTOP_GUIDANCE).toContain("Reconnect button");
+    expect(DESKTOP_GUIDANCE).toContain(
+      "Never ask anyone to paste a sign-in or authorization code"
+    );
+    for (const line of DESKTOP_GUIDANCE.split("\n")) {
+      if (line.includes("Never ask anyone to paste")) {
+        continue;
+      }
+      expect(line).not.toMatch(ASKS_TO_PASTE_CODE);
+    }
+  });
+
+  test("a blocked Google run says to reconnect, with no code to paste", () => {
+    const message = reconnectMessage("antigravity");
+    expect(message).toBe(
+      "Google sign-in needed. Reconnect Google in Settings > AI subscription, then continue."
+    );
+    expect(message).not.toMatch(ASKS_TO_PASTE_CODE);
+    expect(SIGN_IN_WAKE_NOTE).toContain("Reconnect button");
+    expect(
+      withoutSignInLinks(
+        "visit https://accounts.google.com/o/oauth2/auth?x=1 then"
+      )
+    ).toBe("visit [sign-in link removed: reconnect in Handoff] then");
   });
 });

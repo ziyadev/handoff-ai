@@ -8,6 +8,7 @@ import {
 } from "@handoff/backend/convex/threadModel";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
+import { partsOf } from "#/lib/artifacts.ts";
 import { toolLabel } from "#/lib/auto-approve.ts";
 import {
   formatDateTimeValue,
@@ -489,9 +490,13 @@ export const toActivity = (
               askedIds: (row.ask.userIds ?? []).map((id) => map(`user:${id}`)),
               answeredById: optionalId(map, row.ask.answeredBy),
               answer: row.ask.answer,
+              ...(row.ask.questions ? { questions: row.ask.questions } : {}),
+              ...(row.ask.answers ? { answers: row.ask.answers } : {}),
             }
           : undefined,
+        ...(row.answersAskId ? { answersAskId: row.answersAskId } : {}),
         attachments: presentedFilesOf(row),
+        ...partsOf(row),
         authorId: map(row.authorId),
         body: row.body,
       };
@@ -509,6 +514,7 @@ export const toActivity = (
         ...base,
         type: "update",
         attachments: presentedFilesOf(row),
+        ...partsOf(row),
         authorId: map(row.authorId),
         facts: row.facts ?? [],
         summary: row.summary,
@@ -527,6 +533,12 @@ export const toActivity = (
         purpose: row.purpose ? approvalPurposeText(row.purpose) : undefined,
         canAlways: row.canAlways,
         used: row.consumedAt !== undefined,
+        source: {
+          question: row.question,
+          detail: row.detail,
+          purpose: row.purpose,
+          change: row.change,
+        },
         change:
           row.change && row.purpose?.kind === "workspace_change"
             ? {
@@ -560,6 +572,7 @@ export const toActivity = (
         actorId: optionalId(map, row.actorId),
         kind: row.kind,
         plan: row.plan,
+        team: row.team,
         text: row.text,
       };
     case "handoff":
@@ -578,6 +591,7 @@ export const toActivity = (
         ...base,
         type: "report",
         attachments: presentedFilesOf(row),
+        ...partsOf(row),
         authorId: map(row.authorId),
         cost: row.cost,
         findings: row.findings,

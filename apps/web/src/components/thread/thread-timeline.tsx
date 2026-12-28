@@ -1,10 +1,12 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import { BROWSER_EVENT_PREFIX } from "@handoff/backend/convex/browserModel";
 import {
   ArrowTurnBackwardIcon,
   BrainIcon,
   BubbleChatSearchIcon,
   CheckListIcon,
   CheckmarkCircle02Icon,
+  ChromeIcon,
   CircleDotIcon,
   ComputerTerminal01Icon,
   CornerDownRightIcon,
@@ -16,6 +18,7 @@ import {
   StopCircleIcon,
   Undo03Icon,
   UserAdd01Icon,
+  UserGroupIcon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { ReactNode } from "react";
@@ -28,6 +31,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { MessageParts } from "#/components/artifacts/message-parts.tsx";
 import { ActivityChanges } from "#/components/brain/changes-feed.tsx";
 import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
 import { FilesScope } from "#/components/files/files-scope.tsx";
@@ -35,6 +39,7 @@ import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { WorkspaceFileLink } from "#/components/sessions/session-transcript.tsx";
 import { ApprovalCard } from "#/components/thread/approval-card.tsx";
 import { useChatStyle } from "#/components/thread/chat-style.tsx";
+import { Disclosure } from "#/components/thread/disclosure.tsx";
 import type { BlockedRun } from "#/components/thread/harness-blocked-card.tsx";
 import { HarnessBlockedCard } from "#/components/thread/harness-blocked-card.tsx";
 import { ThreadAttachmentsProvider } from "#/components/thread/message-attachments.tsx";
@@ -44,6 +49,7 @@ import {
   QuietLine,
   runText,
 } from "#/components/thread/quiet-row.tsx";
+import { TeamCreatedCard } from "#/components/thread/team-created-card.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import {
   briefSummary,
@@ -110,6 +116,7 @@ const eventIcon: Record<EventKind, AppIcon> = {
   "plan-finished": CheckmarkCircle02Icon,
   stopped: StopCircleIcon,
   "self-update": BrainIcon,
+  "team-created": UserGroupIcon,
 };
 
 /**
@@ -168,9 +175,13 @@ const SelfUpdateLine = ({
   </QuietLine>
 );
 
+/** "Marketing used the browser · opened instagram.com" (browserModel.ts). */
+const isBrowserEvent = (event: EventActivity): boolean =>
+  event.kind === "status" && event.text.startsWith(BROWSER_EVENT_PREFIX);
+
 const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
   const chat = useChatStyle() !== null;
-  const icon = eventIcon[event.kind];
+  const icon = isBrowserEvent(event) ? ChromeIcon : eventIcon[event.kind];
   if (event.kind === "plan-started") {
     return <QuietLine at={event.at} icon={icon} text={event.text} />;
   }
@@ -341,26 +352,38 @@ const Update = ({
       </p>
       <AttachmentStrip files={item.attachments} />
     </FilesScope>
+    <MessageParts
+      artifacts={item.artifacts}
+      blocks={item.blocks}
+      chat={false}
+      threadId={undefined}
+    />
     {item.facts.length > 0 && (
-      <dl className="mt-2 grid grid-cols-[minmax(0,112px)_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm">
-        {item.facts.map((fact) => (
-          <div className="contents" key={fact.label}>
-            <dt className="text-fg-3">{fact.label}</dt>
-            <dd
-              className={
-                fact.mono
-                  ? "font-mono text-xs leading-[1.6] [overflow-wrap:anywhere]"
-                  : "[overflow-wrap:anywhere]"
-              }
-            >
-              <FactValue
-                fact={fact}
-                sessionId={sessionIdOf(byId.get(item.authorId))}
-              />
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <Disclosure
+        className="mt-1"
+        closeLabel="Hide details"
+        openLabel="Details · How it was checked"
+      >
+        <dl className="grid grid-cols-[minmax(0,112px)_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm">
+          {item.facts.map((fact) => (
+            <div className="contents" key={fact.label}>
+              <dt className="text-fg-3">{fact.label}</dt>
+              <dd
+                className={
+                  fact.mono
+                    ? "font-mono text-xs leading-[1.6] [overflow-wrap:anywhere]"
+                    : "[overflow-wrap:anywhere]"
+                }
+              >
+                <FactValue
+                  fact={fact}
+                  sessionId={sessionIdOf(byId.get(item.authorId))}
+                />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </Disclosure>
     )}
     <div className="mt-1">
       <OpenSessionButton
@@ -581,6 +604,13 @@ const TimelineItem = memo(
       case "event":
         if (planCard) {
           return <div className="py-2.5">{planCard}</div>;
+        }
+        if (item.team) {
+          return (
+            <div className="py-2.5">
+              <TeamCreatedCard team={item.team} />
+            </div>
+          );
         }
         return (
           <>

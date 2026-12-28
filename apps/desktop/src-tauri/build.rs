@@ -4,14 +4,14 @@
 /// (capabilities/onboarding.json), the web app the update ones
 /// (capabilities/app-updates.json), the quick prompt its own
 /// (capabilities/quick-prompt.json), the main window open / reveal for
-/// presented files (capabilities/presented-files.json).
+/// presented files (capabilities/presented-files.json), and the actions of
+/// the buttons agents put under messages (capabilities/ui-actions.json).
 const COMMANDS: &[&str] = &[
     "host_state",
     "restart_host",
     "open_logs",
     "update_status",
     "check_for_updates",
-    "download_update",
     "restart_to_update",
     "quick_prompt_hide",
     "quick_prompt_dispatch",
@@ -20,6 +20,9 @@ const COMMANDS: &[&str] = &[
     "quick_prompt_ready",
     "open_path",
     "reveal_path",
+    "open_url",
+    "open_app",
+    "system_power",
 ];
 
 fn main() {

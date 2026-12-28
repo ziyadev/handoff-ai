@@ -7,6 +7,11 @@ import {
 } from "./agentFileModel";
 import { apiTokenFields } from "./apiTokenModel";
 import {
+  artifactFields,
+  artifactRowFields,
+  artifactVersionFields,
+} from "./artifactModel";
+import {
   attachmentUploadFields,
   threadAttachmentFields,
 } from "./attachmentModel";
@@ -38,10 +43,15 @@ import {
   orchestratorMemoryFields,
   orchestratorReflectionFields,
 } from "./memoryModel";
+import { pendingMessagePartFields } from "./messagePartModel";
 import { orchestratorTurnStatFields } from "./orchestratorHistory";
 import { storedPreferenceFields } from "./preferenceFields";
 import { pictureSourceValidator } from "./profile";
-import { routineFields, routineRunFields } from "./routineModel";
+import {
+  routineFields,
+  routineFileActionFields,
+  routineRunFields,
+} from "./routineModel";
 import { sessionTodoFields } from "./sessionTodoModel";
 import {
   signalEventFields,
@@ -159,12 +169,25 @@ export default defineSchema({
       "ownerUserId",
     ])
     // Overdue active routines (routines.sweep).
-    .index("by_status_and_nextRunAt", ["status", "nextRunAt"]),
+    .index("by_status_and_nextRunAt", ["status", "nextRunAt"])
+    // Event routines: the ones an event reaches (routineEvents.ts) and the
+    // folder routines the desktop host watches (routines.watchList).
+    .index("by_organizationId_and_triggerKind", [
+      "organizationId",
+      "triggerKind",
+    ])
+    .index("by_triggerKind_and_status", ["triggerKind", "status"]),
   routineRuns: defineTable(routineRunFields)
     .index("by_routineId_and_firedAt", ["routineId", "firedAt"])
     .index("by_routineId_and_status", ["routineId", "status"])
+    // One run per event (routines.fireEvent).
+    .index("by_routineId_and_eventKey", ["routineId", "eventKey"])
     // Retention (routines.sweep deletes runs older than 90 days).
     .index("by_firedAt", ["firedAt"]),
+  // Moves and renames agents made in folder routines (routineFiles.ts).
+  routineFileActions: defineTable(routineFileActionFields)
+    .index("by_routineId_and_createdAt", ["routineId", "createdAt"])
+    .index("by_createdAt", ["createdAt"]),
   threadCounters: defineTable(threadCounterFields).index("by_organizationId", [
     "organizationId",
   ]),
@@ -253,6 +276,33 @@ export default defineSchema({
   })
     .index("by_organizationId_and_path", ["organizationId", "path"])
     .index("by_organizationId", ["organizationId"]),
+  // What agents make beside the chat: documents, tables, images, pages,
+  // files and forms (artifactModel.ts, artifacts.ts). A task's or chat's
+  // artifacts, a workspace's newest (Results) and its forms (Apps).
+  artifacts: defineTable(artifactFields)
+    .index("by_threadId_and_updatedAt", ["threadId", "updatedAt"])
+    .index("by_organizationId_and_updatedAt", ["organizationId", "updatedAt"])
+    .index("by_organizationId_and_kind_and_updatedAt", [
+      "organizationId",
+      "kind",
+      "updatedAt",
+    ]),
+  // Every version an agent (or an edit in the panel) made of an artifact.
+  artifactVersions: defineTable(artifactVersionFields).index(
+    "by_artifactId_and_version",
+    ["artifactId", "version"]
+  ),
+  // A form's entries ("Daily sales": one row a day), newest last.
+  artifactRows: defineTable(artifactRowFields).index(
+    "by_artifactId_and_createdAt",
+    ["artifactId", "createdAt"]
+  ),
+  // Artifacts and UI blocks an agent made this turn, waiting for its next
+  // message, update or report to carry them (threadCore.insertActivity).
+  pendingMessageParts: defineTable(pendingMessagePartFields).index(
+    "by_threadId_and_authorKey",
+    ["threadId", "authorKey"]
+  ),
   // The PR head a PR-scoped approval request (open_pr, mark_ready, merge)
   // was filed for: threadOps.requestApproval keeps one pending card per
   // thread, purpose and head.

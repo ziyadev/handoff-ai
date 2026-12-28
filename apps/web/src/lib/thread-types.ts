@@ -1,10 +1,14 @@
+import type { FormAnswer, FormQuestion } from "#/lib/ask-form.ts";
 // UI types for threads: a thread is a channel for one problem, with humans, an
 // orchestrator that plans and delegates, and worker agents that each run a
 // coding-agent session in a sandbox. lib/threads.ts adapts the Convex rows
 // (api.threads.*, api.sessions.*) into these shapes, so the components never
 // see Convex documents. The remaining mock fixtures (home) use them too.
 
+import type { ApprovalSource } from "@handoff/backend/convex/approvalPlain";
+import type { ArtifactRef } from "@handoff/backend/convex/artifactModel";
 import type { PresentedFile } from "@handoff/backend/convex/presentedFileModel";
+import type { UiBlock } from "@handoff/backend/convex/uiBlockModel";
 import type { OrchestratorIcon } from "#/lib/team-types.ts";
 
 /** Participant id the UI uses for the signed-in viewer (see lib/viewer.ts). */
@@ -199,19 +203,29 @@ export interface MessageAsk {
   answer?: string;
   /** Participant id of who answered. */
   answeredById?: string;
+  /** A form's answers once submitted (in question order). */
+  answers?: FormAnswer[];
   /** Participant ids of the people asked. */
   askedIds: string[];
   /** Quick replies; a click posts the label as a reply. */
   choices: string[];
+  /** A form: 1-6 questions answered in one go (lib/ask-form.ts). */
+  questions?: FormQuestion[];
   state: "answered" | "closed" | "open" | "superseded";
 }
 
 export interface MessageActivity extends ActivityBase {
+  /** A person's message that answered a form (its answers sit on the form's card). */
+  answersAskId?: string;
+  /** Artifacts made with it (chips that open the artifact panel). */
+  artifacts?: ArtifactRef[];
   /** Set when the message asks people for input. */
   ask?: MessageAsk;
   /** Files the author presents with it (a report, a video, a folder). */
   attachments?: PresentedFile[];
   authorId: string;
+  /** Buttons, a summary... under its text (components/ui-blocks). */
+  blocks?: UiBlock[];
   /** Plain text; `@handle` tokens render as mentions. */
   body: string;
   /** Sent by the viewer and not yet in the timeline (optimistic). */
@@ -230,9 +244,13 @@ export interface DelegationActivity extends ActivityBase {
 }
 
 export interface UpdateActivity extends ActivityBase {
+  /** Artifacts made with it (chips that open the artifact panel). */
+  artifacts?: ArtifactRef[];
   /** Files the agent presents with it (what it made). */
   attachments?: PresentedFile[];
   authorId: string;
+  /** Buttons, a summary... under its text (components/ui-blocks). */
+  blocks?: UiBlock[];
   facts: Fact[];
   /** The worker session the update came from. */
   sessionId?: string;
@@ -279,6 +297,8 @@ export interface ApprovalActivity extends ActivityBase {
   purpose?: string;
   question: string;
   resolvedBy?: string;
+  /** The stored ask, structured: the plain card is built from it (approval-summary.ts). */
+  source?: ApprovalSource;
   state: ApprovalState;
   /** Why it was superseded without a newer request (Never ask mode). */
   supersededReason?: "bypass";
@@ -335,13 +355,24 @@ export type EventKind =
   | "plan-finished"
   | "stopped"
   /** An agent changed its own (or a teammate's) files: AGENT.md, skills… */
-  | "self-update";
+  | "self-update"
+  | "team-created";
+
+/** The team a `team-created` event shows, with the agents just added. */
+export interface TeamCard {
+  agents: { name: string; purpose: string; slug: string }[];
+  isNew: boolean;
+  name: string;
+  slug: string;
+}
 
 export interface EventActivity extends ActivityBase {
   actorId?: string;
   kind: EventKind;
   /** Counts on plan-started / plan-finished events. */
   plan?: { cancelled: number; done: number; total: number };
+  /** team-created: the team and the agents just added (a result card). */
+  team?: TeamCard;
   /** Rendered after the actor's name, e.g. "moved the thread to In progress". */
   text: string;
   type: "event";
@@ -370,9 +401,13 @@ export interface Finding {
 }
 
 export interface ReportActivity extends ActivityBase {
+  /** Artifacts made with it (chips that open the artifact panel). */
+  artifacts?: ArtifactRef[];
   /** Files the agent presents with it (what it made). */
   attachments?: PresentedFile[];
   authorId: string;
+  /** Buttons, a summary... under its text (components/ui-blocks). */
+  blocks?: UiBlock[];
   cost: number;
   findings: Finding[];
   summary: string;

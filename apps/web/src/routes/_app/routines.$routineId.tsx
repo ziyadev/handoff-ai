@@ -10,6 +10,10 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
+import {
+  ActivityCard,
+  TriggerCard,
+} from "#/components/routines/event-cards.tsx";
 import { NextRunsList } from "#/components/routines/next-runs.tsx";
 import {
   ResumeButton,
@@ -40,6 +44,7 @@ import {
   useFormatDate,
 } from "#/lib/format-date.ts";
 import { preload, usePageTitle } from "#/lib/route-data.ts";
+import { isEventRoutine, routineWhen } from "#/lib/routine-status.ts";
 import type { RoutineId, RoutineRow } from "#/lib/routines.ts";
 import {
   formatIn,
@@ -127,9 +132,11 @@ const DetailsCard = ({ routine }: { routine: RoutineRow }) => {
               ) : null}
             </span>
           </Property>
-          <Property label="Repository">
-            {routine.repoFullName ?? <Muted>Let Handoff pick</Muted>}
-          </Property>
+          {routine.trigger?.kind === "folder" ? null : (
+            <Property label="Repository">
+              {routine.repoFullName ?? <Muted>Let Handoff pick</Muted>}
+            </Property>
+          )}
           <Property label="Orchestrator">
             {routine.orchestratorName ?? `${leadName} (lead)`}
           </Property>
@@ -239,9 +246,28 @@ const PausedBanner = ({ routine }: { routine: RoutineRow }) => {
   if (routine.status === "active") {
     return null;
   }
+  if (routine.pauseReason === "awaiting_approval") {
+    return (
+      <Alert className="mb-4" data-testid="routine-approval" variant="warn">
+        <Icon icon={AlertCircleIcon} />
+        <AlertDescription>
+          An agent suggested this routine. Check what it does and when it runs,
+          then turn it on. Nothing runs until you do.
+        </AlertDescription>
+        {routine.canEdit ? (
+          <AlertAction>
+            <ResumeButton routine={routine} />
+          </AlertAction>
+        ) : null}
+      </Alert>
+    );
+  }
   const reason = routine.pauseReason
     ? pauseReasonText[routine.pauseReason]
     : "Paused.";
+  const until = isEventRoutine(routine)
+    ? "It won't run until it's resumed."
+    : "It won't run on schedule until it's resumed.";
   return (
     <Alert
       className="mb-4"
@@ -249,7 +275,7 @@ const PausedBanner = ({ routine }: { routine: RoutineRow }) => {
     >
       <Icon icon={AlertCircleIcon} />
       <AlertDescription>
-        {reason} It won't run on schedule until it's resumed.
+        {reason} {until}
       </AlertDescription>
       {routine.canEdit ? (
         <AlertAction>
@@ -284,9 +310,7 @@ const RoutineView = ({
               status={routine.status}
             />
           </div>
-          <p className="text-fg-2 mt-1 text-base">
-            {describeSchedule(routine.schedule, routine.timezone)}
-          </p>
+          <p className="text-fg-2 mt-1 text-base">{routineWhen(routine)}</p>
         </div>
         <div className="ml-auto max-sm:w-full">
           <RoutineActions
@@ -312,10 +336,17 @@ const RoutineView = ({
               </p>
             </CardContent>
           </Card>
+          {routine.trigger?.kind === "folder" ? (
+            <ActivityCard now={now} routineId={routine._id} />
+          ) : null}
           <RunHistory now={now} routineId={routine._id} />
         </div>
         <div className="flex min-w-0 flex-col gap-4">
-          <ScheduleCard now={now} routine={routine} />
+          {(routine.trigger?.kind ?? "schedule") === "schedule" ? (
+            <ScheduleCard now={now} routine={routine} />
+          ) : (
+            <TriggerCard now={now} routine={routine} />
+          )}
           <DetailsCard routine={routine} />
         </div>
       </div>

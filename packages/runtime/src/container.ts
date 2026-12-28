@@ -145,6 +145,8 @@ export interface StreamOptions<T> {
   consume: (stdout: ReadableStream<Uint8Array>) => Promise<T>;
   cwd?: string;
   env?: Record<string, string>;
+  /** With `stderr: "pipe"`: each piece of stderr as it arrives. */
+  onStderr?: (text: string) => void;
   /** Kills the process when aborted. */
   signal?: AbortSignal;
   /** "pipe" keeps the last `stderrTailChars` of stderr separately. */
@@ -169,7 +171,8 @@ const DEFAULT_STDERR_TAIL = 16_000;
 /** Decodes a stream and keeps only its last `max` chars. */
 export const readTail = async (
   stream: ReadableStream<Uint8Array> | null,
-  max: number
+  max: number,
+  onText?: (text: string) => void
 ): Promise<string> => {
   if (!stream) {
     return "";
@@ -178,7 +181,9 @@ export const readTail = async (
   let text = "";
   try {
     for await (const chunk of stream) {
-      text += textDecoder.decode(chunk, { stream: true });
+      const decoded = textDecoder.decode(chunk, { stream: true });
+      onText?.(decoded);
+      text += decoded;
       if (text.length > max * 2) {
         text = text.slice(text.length - max);
       }
@@ -237,7 +242,8 @@ export const runStreaming = async <T>(
       stderr === "pipe"
         ? readTail(
             process.stderr,
-            options.stderrTailChars ?? DEFAULT_STDERR_TAIL
+            options.stderrTailChars ?? DEFAULT_STDERR_TAIL,
+            options.onStderr
           )
         : Promise.resolve(""),
     ]);

@@ -28,6 +28,7 @@ import {
   wantsKind,
 } from "./inboxModel";
 import { effectivePermissions, hasCapability, OWNER_ROLE } from "./permissions";
+import { emitInboxMessage } from "./routineEvents";
 import type { ActivityInput, ThreadStatus } from "./threadModel";
 import {
   CLOSED_THREAD_STATUSES,
@@ -331,7 +332,10 @@ const notifyDesktop = async (
   await queueNotification(ctx, {
     thread: input.thread,
     userId,
-    title: needsYouTitle(input.kind, threadKey(input.thread.number)),
+    title: needsYouTitle(input.kind, {
+      key: threadKey(input.thread.number),
+      title: input.thread.title,
+    }),
     body: input.title || input.preview,
     source: "needs_you",
   });
@@ -362,6 +366,7 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
       ? await approverIds(ctx, input.thread.organizationId)
       : new Set<string>();
   let inserted = 0;
+  const itemIds = new Map<string, Id<"inboxItems">>();
   const snapshot = await rowSnapshot(ctx, input.thread, input.actorKey);
   for (const userId of input.recipients) {
     // biome-ignore lint/performance/noAwaitInLoops: a few indexed reads per recipient.
@@ -377,7 +382,7 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
     if (await coveredByExistingRow(ctx, input, userId, now, muted)) {
       continue;
     }
-    await ctx.db.insert("inboxItems", {
+    const itemId = await ctx.db.insert("inboxItems", {
       organizationId: input.thread.organizationId,
       userId,
       kind: input.kind,
@@ -396,10 +401,19 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
       ...((viewing && !alwaysUnread) || muted ? { readAt: wallClock } : {}),
     });
     inserted += 1;
+    itemIds.set(userId, itemId);
     if (!((viewing && !alwaysUnread) || muted)) {
       await notifyDesktop(ctx, input, userId);
     }
   }
+  // "When I get a message in the Inbox" routines (routineEvents.ts).
+  await emitInboxMessage(ctx, {
+    itemIds,
+    organizationId: input.thread.organizationId,
+    thread: input.thread,
+    title:
+      clampLine(input.title, INBOX_TITLE_MAX) || threadKey(input.thread.number),
+  });
   return inserted;
 };
 
@@ -1315,4 +1329,30 @@ export const resolveRequestRows = async (
     }
   }
   return [...askers];
+};
+
+/**
+ * A pending approval that grew (several roles folded into one proposal):
+ * its open inbox rows read the new question. Bounded per call.
+ */
+export const retitleInboxApproval = async (
+  ctx: MutationCtx,
+  activityId: Id<"threadActivities">,
+  title: string,
+  preview: string
+): Promise<void> => {
+  const rows = await ctx.db
+    .query("inboxItems")
+    .withIndex("by_activityId", (q) => q.eq("activityId", activityId))
+    .take(INBOX_BULK_MAX);
+  for (const row of rows) {
+    if (row.resolvedAt !== undefined) {
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: one patch per recipient.
+    await ctx.db.patch("inboxItems", row._id, {
+      title: clampLine(title, INBOX_TITLE_MAX) || row.title,
+      preview: clampLine(preview, INBOX_PREVIEW_MAX),
+    });
+  }
 };

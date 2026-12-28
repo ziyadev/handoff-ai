@@ -14,6 +14,7 @@ import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useCallback } from "react";
+import { MessageParts } from "#/components/artifacts/message-parts.tsx";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
 import { FileChip } from "#/components/files/file-chip.tsx";
@@ -32,7 +33,6 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { localPathOf } from "#/lib/presented-files.ts";
 import type {
   AgentParticipant,
-  ApprovalChange,
   ChecksState,
   FindingSeverity,
   HandoffActivity,
@@ -95,39 +95,6 @@ export const SignalCard = ({ signal }: { signal: SignalActivity }) => (
       ))}
     </dl>
   </article>
-);
-
-/**
- * A workspace change's diff (server-computed): what it touches, then one
- * row per field, `old -> new`. Shared by the timeline card and the inbox.
- */
-export const ChangeDiff = ({ change }: { change: ApprovalChange }) => (
-  <div className="bg-sunken mt-2 rounded-lg border px-3 py-2">
-    <p className="text-fg-3 text-xs">
-      Changes <span className="text-fg-2 font-medium">{change.target}</span>
-    </p>
-    {change.rows.length > 0 ? (
-      <dl className="mt-1 flex flex-col gap-0.5">
-        {change.rows.map((row) => (
-          <div
-            className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 font-mono text-xs"
-            key={row.field}
-          >
-            <dt className="text-fg-3">{row.field}</dt>
-            <dd className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 [overflow-wrap:anywhere]">
-              <span className="text-fg-3">{row.before}</span>
-              <Icon
-                aria-label="becomes"
-                className="text-fg-4 size-3 shrink-0 self-center"
-                icon={ArrowRight02Icon}
-              />
-              <span className="text-foreground">{row.after}</span>
-            </dd>
-          </div>
-        ))}
-      </dl>
-    ) : null}
-  </div>
 );
 
 const checksTone: Record<ChecksState, { dot: string; label: string }> = {
@@ -534,45 +501,58 @@ export const ReportCard = ({
             <InlineMarkdown text={report.summary} />
           </p>
           <AttachmentStrip files={report.attachments} />
+          <MessageParts
+            artifacts={report.artifacts}
+            blocks={report.blocks}
+            chat={false}
+            threadId={undefined}
+          />
         </div>
         {findingCount > 0 ? (
           <section
             aria-label="Details"
-            className="border-divider border-t px-3.5 pt-2 pb-2.5"
+            className="border-divider border-t px-3.5 pt-1.5 pb-1.5"
           >
-            <p className="text-fg-3 mb-1 text-xs font-medium">Details</p>
-            <ul className="flex flex-col gap-1.5">
-              {report.findings.map((finding) => {
-                const marked = finding.severity !== "info";
-                return (
-                  <li className="flex gap-2" key={finding.id}>
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "mt-[7px] size-1.5 shrink-0 rounded-full",
-                        marked ? severityDot[finding.severity] : "bg-fg-4"
-                      )}
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-sm leading-5 [overflow-wrap:anywhere]">
-                        {marked ? (
-                          <span className="sr-only">
-                            {severityText[finding.severity]}:{" "}
+            {/* How it was checked stays folded: the summary says what matters. */}
+            <Disclosure
+              closeLabel="Hide details"
+              openLabel={`Details · How it was checked (${findingCount})`}
+            >
+              <ul className="flex flex-col gap-1.5">
+                {report.findings.map((finding) => {
+                  const marked = finding.severity !== "info";
+                  return (
+                    <li className="flex gap-2" key={finding.id}>
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "mt-[7px] size-1.5 shrink-0 rounded-full",
+                          marked ? severityDot[finding.severity] : "bg-fg-4"
+                        )}
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-sm leading-5 [overflow-wrap:anywhere]">
+                          {marked ? (
+                            <span className="sr-only">
+                              {severityText[finding.severity]}:{" "}
+                            </span>
+                          ) : null}
+                          <InlineMarkdown text={finding.title} />
+                        </span>
+                        {finding.detail ? (
+                          <span className="text-fg-2 mt-0.5 block text-xs leading-[1.5]">
+                            <InlineMarkdown text={finding.detail} />
                           </span>
                         ) : null}
-                        <InlineMarkdown text={finding.title} />
+                        {finding.ref ? (
+                          <FindingRef value={finding.ref} />
+                        ) : null}
                       </span>
-                      {finding.detail ? (
-                        <span className="text-fg-2 mt-0.5 block text-xs leading-[1.5]">
-                          <InlineMarkdown text={finding.detail} />
-                        </span>
-                      ) : null}
-                      {finding.ref ? <FindingRef value={finding.ref} /> : null}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Disclosure>
           </section>
         ) : null}
         <footer className="border-divider text-fg-3 flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 border-t px-3.5 py-2 text-xs">

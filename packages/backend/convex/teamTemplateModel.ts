@@ -35,6 +35,8 @@ export type TeamTemplateIdInput = Infer<typeof teamTemplateIdValidator>;
 
 export interface TemplateRole {
   askFirst: string[];
+  /** Its agents may use the web browser (desktop; research and marketing). */
+  browser?: boolean;
   containerSize: ContainerSize;
   instructions: string;
   integrationIds: string[];
@@ -43,6 +45,12 @@ export interface TemplateRole {
   purpose: string;
   slug: string;
 }
+
+/** The role with the web browser on (research and marketing work online). */
+const browsing = (role: TemplateRole): TemplateRole => ({
+  ...role,
+  browser: true,
+});
 
 /** A Home suggestion for this kind of work (fills the composer). */
 export interface TemplateStarter {
@@ -185,7 +193,7 @@ export const TEAM_TEMPLATES: Readonly<Record<TeamTemplateId, TeamTemplate>> = {
         "Checks drafts for facts, tone, claims and typos before anything goes out.",
         "Read the draft against the original request and the brand voice. Flag every claim without a source, anything that could be misleading or off-brand, and spelling or grammar mistakes, each with the line it's on. Say clearly whether it's ready to publish."
       ),
-    ],
+    ].map(browsing),
     starters: [
       {
         title: "Write a blog post",
@@ -369,7 +377,7 @@ export const TEAM_TEMPLATES: Readonly<Record<TeamTemplateId, TeamTemplate>> = {
         "Checks every claim and source before a report is shared.",
         "Open each source and check it says what the report claims, is recent enough and is trustworthy. Report each problem with the claim and a better source if you found one."
       ),
-    ],
+    ].map(browsing),
     starters: [
       {
         title: "Research a topic",

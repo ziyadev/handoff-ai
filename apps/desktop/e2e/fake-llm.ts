@@ -30,6 +30,8 @@
  * - "<QUEUE_ASK>" (a task thread): delegate a slow task whose agent runs ten
  *   tool calls first (stub-claude.mjs STUB-TOOLS / STRESS-SLOW), so people
  *   can message its session mid-turn (session-queue.ts); wait, then say done.
+ *   "<UPDATE_HOLD_ASK>" does the same with a task held until its cue, so an
+ *   agent is working while "Restart to update" is pressed (update-ui.ts).
  * - "<TICKET_ASK>": create_task with status backlog (a ticket: a short
  *   title, the work only, the first task as related), then a one-line
  *   reply that links it.
@@ -37,6 +39,12 @@
  *   chat switched to): it answers as whoever its system prompt says it is
  *   ("Hi! I'm Research Lead."); "talk to the <role>" makes Handoff hand the
  *   chat over with switch_chat_to.
+ * - "<SHOP_ASK>" (the shop owner's marketing team): request_human with a
+ *   3-question form (SHOP_QUESTIONS) and an empty reply; once woken with the
+ *   answers ("Q: … A: …" plus JSON) it says back what it heard
+ *   (shopDoneReply), so the test sees the agent got them.
+ * - "<FORM_TASK_ASK>" (a task thread): request_human with a 2-question form,
+ *   wait on the person; once answered, post FORM_TASK_DONE and wait.
  * It also draws avatars ("Generate" on a role): a request with a `mark`
  * JSON schema gets AVATAR_MARK back as text; and names chats: a request
  * with the chat-title system prompt (chatTitles.ts) gets CHAT_TITLE.
@@ -95,6 +103,15 @@ export const PICKER_FALLBACK_REPLY =
   "The folder dialog can't open on this computer: type the folder's path here.";
 export const FOLDER_ADDED_REPLY = "Added your folder to Handoff.";
 export const DIRECT_FOLDER_ASK = "Work on the folder called";
+/** A task for the Antigravity role whose Google sign-in expired (google.ts). */
+export const GOOGLE_AUTH_ASK = "Make a poster image for the spring sale";
+/** The lead's one line once the run is blocked on Google's sign-in. */
+export const GOOGLE_AUTH_WAITING =
+  "Waiting for Google to be reconnected; use the Reconnect button, no codes needed.";
+/** What the lead says if the wake didn't carry the no-codes note. */
+const GOOGLE_AUTH_NO_NOTE = "Blocked, but Handoff never said how to reconnect.";
+/** The blocked-run wake's note (packages/backend/convex/runAs.ts). */
+const SIGN_IN_WAKE_PHRASE = "Never ask anyone to paste a sign-in";
 /**
  * A task that needs the person (home-truth.ts): the lead asks a yes/no
  * question with request_human (no choices: Handoff offers Approve /
@@ -223,6 +240,14 @@ export const RESEARCH_REPLY =
 export const RESEARCH_ANSWER =
   "Answer: a lead orchestrator plans and delegates to role agents, then checks their reports.";
 
+/** A thread asking to look at a web page (e2e/browser-use.ts). */
+export const BROWSER_ASK = "Check the spring menu on our website";
+/** The worker's brief: stub-claude.mjs opens this URL with the browser. */
+export const BROWSER_VISIT_MARK = "BROWSER-VISIT:";
+export const BROWSER_REPLY =
+  "Checked the spring menu on the website: it lists the new drinks.";
+const PAGE_URL = /https?:\/\/127\.0\.0\.1:\d+\/\S*/u;
+
 export const QUEUE_ASK = "Queue test: add QUEUE.md slowly";
 /** The cue file (next to the stub CLI) that lets the queue task's turn end. */
 export const QUEUE_RELEASE = "queue-release";
@@ -232,18 +257,42 @@ export const QUEUE_DONE_REPLY = "Done: QUEUE.md is in.";
 /** run.ts's project folder (`my-project`), as delegate names it. */
 const QUEUE_REPOSITORY = "local/my-project";
 
-/** The queue thread: delegate the slow task, wait for it, say done, wait. */
-const queueScript = (
+export const UPDATE_HOLD_ASK = "Update test: keep working on UPDATE.md";
+/** The cue file that lets the update-test task's turn end (update-ui.ts). */
+export const UPDATE_HOLD_RELEASE = "update-release";
+const UPDATE_HOLD_TASK = `Add UPDATE.md. STUB-HOLD:${UPDATE_HOLD_RELEASE} STRESS-FILE:UPDATE.md`;
+export const UPDATE_HOLD_DONE_REPLY = "Done: UPDATE.md is in.";
+
+interface HeldTask {
+  done: string;
+  summary: string;
+  task: string;
+}
+
+const QUEUE_HELD: HeldTask = {
+  done: QUEUE_DONE_REPLY,
+  summary: "Add QUEUE.md",
+  task: QUEUE_TASK,
+};
+const UPDATE_HELD: HeldTask = {
+  done: UPDATE_HOLD_DONE_REPLY,
+  summary: "Add UPDATE.md",
+  task: UPDATE_HOLD_TASK,
+};
+
+/** A held task's thread: delegate it, wait for it, say done, wait. */
+const heldTaskScript = (
   request: ChatRequest,
-  options: FakeLlmOptions
+  options: FakeLlmOptions,
+  held: HeldTask
 ): ToolCall => {
   const all = calledTools(request.messages);
   const turn = turnTools(request.messages);
   if (!all.includes("delegate")) {
     return toolCall("delegate", {
       role: options.role,
-      summary: "Add QUEUE.md",
-      task: QUEUE_TASK,
+      summary: held.summary,
+      task: held.task,
       repository: QUEUE_REPOSITORY,
     });
   }
@@ -255,7 +304,7 @@ const queueScript = (
     });
   }
   if (!all.includes("post_message")) {
-    return toolCall("post_message", { text: QUEUE_DONE_REPLY });
+    return toolCall("post_message", { text: held.done });
   }
   if (turn.includes("post_message")) {
     return toolCall("wait", { on: "person", reason: "your next ask" });
@@ -302,6 +351,9 @@ const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const speaker = speakerOf(request);
   if (speaker !== "Handoff") {
     return { text: chatHiFrom(speaker) };
+  }
+  if (asked.includes(SHOP_ASK)) {
+    return shopScript(request);
   }
   if (turn.includes("switch_chat_to")) {
     return { text: "" };
@@ -601,6 +653,179 @@ const needsYouScript = (request: ChatRequest): ToolCall => {
   return toolCall("wait", { on: "person", reason: "your next ask" });
 };
 
+export const SHOP_ASK =
+  "I want a marketing team for my shop, I sell computers and phones, take it from there";
+export const SHOP_INTRO =
+  "Happy to set that up. A few quick questions so the team fits your shop:";
+export const SHOP_QUESTIONS = [
+  {
+    header: "Shop",
+    question: "What's your shop called, and which city is it in?",
+    type: "text",
+    placeholder: "e.g. Tech Corner, Lyon",
+  },
+  {
+    header: "Language",
+    question: "Which language should your posts and ads be in?",
+    type: "single",
+    choices: [
+      { label: "English" },
+      { label: "French", description: "Most local customers" },
+      { label: "Both", description: "English and French" },
+    ],
+  },
+  {
+    header: "Channels",
+    question: "Where do you want to reach customers?",
+    type: "multi",
+    choices: [
+      { label: "Instagram" },
+      { label: "Facebook" },
+      { label: "WhatsApp" },
+      { label: "Google Maps" },
+    ],
+  },
+];
+const ANSWER_LINE = /^A: (?<answer>.*)$/gmu;
+
+/** What the chat says once it has the answers: each answer, in order. */
+export const shopDoneReply = (answers: readonly string[]): string =>
+  `Got it: ${answers.join(" · ")}. Setting up your marketing team now.`;
+
+/** The answers ("A: …" lines) in this turn's events, and whether JSON came too. */
+const formAnswers = (messages: ChatMessage[]) => {
+  const text = lastUserText(messages);
+  const answers = [...text.matchAll(ANSWER_LINE)].map(
+    (match) => match.groups?.answer ?? ""
+  );
+  return { answers, json: text.includes('{"answers":[') };
+};
+
+/** The shop owner's chat: ask the form, then say back what it heard. */
+const shopScript = (request: ChatRequest): Step => {
+  const turn = turnTools(request.messages);
+  if (turn.includes("request_human")) {
+    return { text: "" };
+  }
+  const { answers, json } = formAnswers(request.messages);
+  if (answers.length === 0) {
+    return toolCall("request_human", {
+      question: SHOP_INTRO,
+      questions: SHOP_QUESTIONS,
+    });
+  }
+  return {
+    text: json
+      ? shopDoneReply(answers)
+      : `The answers came without JSON: ${answers.join(" · ")}`,
+  };
+};
+
+export const FORM_TASK_ASK = "Plan the spring sale email, ask me what you need";
+export const FORM_TASK_INTRO =
+  "Two things before I plan the spring sale email:";
+export const FORM_TASK_QUESTIONS = [
+  {
+    header: "Audience",
+    question: "Who should get the email?",
+    type: "single",
+    choices: [{ label: "All customers" }, { label: "Returning customers" }],
+  },
+  {
+    header: "Discount",
+    question: "How big is the discount, in percent?",
+    type: "number",
+    optional: true,
+  },
+];
+export const FORM_TASK_DONE = "Thanks, planning the email with that.";
+
+/** A task that asks a form, waits, and goes on once answered. */
+const formTaskScript = (request: ChatRequest): ToolCall => {
+  const all = calledTools(request.messages);
+  const turn = turnTools(request.messages);
+  if (!all.includes("request_human")) {
+    return toolCall("request_human", {
+      question: FORM_TASK_INTRO,
+      questions: FORM_TASK_QUESTIONS,
+    });
+  }
+  if (turn.includes("request_human")) {
+    return toolCall("wait", { on: "person", reason: "your answers" });
+  }
+  if (!all.includes("post_message")) {
+    const { answers } = formAnswers(request.messages);
+    return toolCall("post_message", {
+      text: `${FORM_TASK_DONE} (${answers.join(" · ")})`,
+    });
+  }
+  return toolCall("wait", { on: "person", reason: "your next ask" });
+};
+
+/** "Check the spring menu on our website <url>": a browsing agent goes. */
+const browserScript = (
+  request: ChatRequest,
+  options: FakeLlmOptions
+): ToolCall => {
+  const all = calledTools(request.messages);
+  const turn = turnTools(request.messages);
+  if (!all.includes("delegate")) {
+    const url = PAGE_URL.exec(conversationText(request.messages))?.[0] ?? "";
+    return toolCall("delegate", {
+      role: options.role,
+      summary: "Check the spring menu on the website",
+      task: `Open the website and check the spring menu. ${BROWSER_VISIT_MARK}${url}`,
+    });
+  }
+  if (turn.includes("delegate")) {
+    return toolCall("wait", {
+      on: "worker",
+      agent: `@${options.role}`,
+      reason: `@${options.role} to report`,
+    });
+  }
+  if (!all.includes("post_message")) {
+    return toolCall("post_message", { text: BROWSER_REPLY });
+  }
+  return toolCall("wait", { on: "person", reason: "your next ask" });
+};
+
+/**
+ * The Antigravity task: delegate once, wait; when the run is blocked on
+ * Google's sign-in, say once that it waits for Reconnect, then wait on the
+ * person. Never delegates again (the e2e checks agy ran once).
+ */
+const googleAuthScript = (
+  request: ChatRequest,
+  options: FakeLlmOptions
+): ToolCall => {
+  const all = calledTools(request.messages);
+  const turn = turnTools(request.messages);
+  if (!all.includes("delegate")) {
+    return toolCall("delegate", {
+      role: options.role,
+      summary: "Make the spring sale poster",
+      task: GOOGLE_AUTH_ASK,
+    });
+  }
+  if (turn.includes("delegate")) {
+    return toolCall("wait", {
+      on: "worker",
+      agent: `@${options.role}`,
+      reason: `@${options.role} to report`,
+    });
+  }
+  if (!all.includes("post_message")) {
+    const noted = conversationText(request.messages).includes(
+      SIGN_IN_WAKE_PHRASE
+    );
+    return toolCall("post_message", {
+      text: noted ? GOOGLE_AUTH_WAITING : GOOGLE_AUTH_NO_NOTE,
+    });
+  }
+  return toolCall("wait", { on: "person", reason: "Google to be reconnected" });
+};
+
 /** The script: what the orchestrator does next. */
 const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const asked = conversationText(request.messages);
@@ -620,8 +845,20 @@ const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   if (asked.includes(NEEDS_YOU_ASK)) {
     return needsYouScript(request);
   }
+  if (asked.includes(FORM_TASK_ASK)) {
+    return formTaskScript(request);
+  }
+  if (asked.includes(GOOGLE_AUTH_ASK)) {
+    return googleAuthScript(request, options);
+  }
   if (asked.includes(QUEUE_ASK)) {
-    return queueScript(request, options);
+    return heldTaskScript(request, options, QUEUE_HELD);
+  }
+  if (asked.includes(UPDATE_HOLD_ASK)) {
+    return heldTaskScript(request, options, UPDATE_HELD);
+  }
+  if (asked.includes(BROWSER_ASK)) {
+    return browserScript(request, options);
   }
   if (asked.includes(SELF_UPDATE_ASK)) {
     return selfUpdateScript(request, options);

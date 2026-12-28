@@ -5,6 +5,16 @@ import { z } from "zod";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
+import {
+  ASK_CHOICE_DESCRIPTION_MAX,
+  ASK_FORM_CHOICE_MAX,
+  ASK_FORM_CHOICES_MAX,
+  ASK_FORM_QUESTION_MAX,
+  ASK_HEADER_MAX,
+  ASK_PLACEHOLDER_MAX,
+  ASK_QUESTION_TYPES,
+  ASK_QUESTIONS_MAX,
+} from "./askFormModel";
 import { NOTIFY_BODY_MAX, NOTIFY_TITLE_MAX } from "./desktopNotifyModel";
 import { requireTool } from "./handoffTools/index";
 import { LIVE_HARNESS_IDS } from "./harnessProtocol";
@@ -417,6 +427,48 @@ export const orchestratorToolSchemas = {
       .describe(
         `Optional quick replies shown as buttons (2-${ASK_CHOICES_MAX} short labels, e.g. ["Merge anyway", "Leave it open"]) when the answer is one of a few options. People can still reply in their own words.`
       ),
+    questions: z
+      .array(
+        z.object({
+          header: z
+            .string()
+            .min(1)
+            .max(ASK_HEADER_MAX)
+            .describe('A 1-3 word label, e.g. "Budget".'),
+          question: z.string().min(1).max(ASK_FORM_QUESTION_MAX),
+          type: z
+            .enum(ASK_QUESTION_TYPES)
+            .describe(
+              "single or multi (pick from choices), text, long_text, number, yes_no."
+            ),
+          choices: z
+            .array(
+              z.object({
+                label: z.string().min(1).max(ASK_FORM_CHOICE_MAX),
+                description: z
+                  .string()
+                  .max(ASK_CHOICE_DESCRIPTION_MAX)
+                  .optional(),
+              })
+            )
+            .max(ASK_FORM_CHOICES_MAX)
+            .optional()
+            .describe(
+              `For single/multi: 2-${ASK_FORM_CHOICES_MAX} sensible options, the likeliest first (the form adds "Other…" itself). Plain words a non-expert gets.`
+            ),
+          placeholder: z.string().max(ASK_PLACEHOLDER_MAX).optional(),
+          optional: z
+            .boolean()
+            .optional()
+            .describe("true = the person may skip it."),
+        })
+      )
+      .min(1)
+      .max(ASK_QUESTIONS_MAX)
+      .optional()
+      .describe(
+        `A form: when you need several facts or a decision, 1-${ASK_QUESTIONS_MAX} questions answered in one go (question is then a one-line intro). Only what you truly need.`
+      ),
     user: z
       .string()
       .optional()
@@ -518,7 +570,7 @@ export const orchestratorToolDescriptions: Record<
   assign_thread:
     "Assign this thread to a person (one assignee). Only while it is unassigned or an agent assigned it: never change a person's assignment. Posts a status line and notifies them.",
   request_human:
-    "Pull a person in when you can't go on without one: an ask too vague to build from (one concrete question, before any code), a product or scope decision, something broken outside the ask (a red base branch, a dependency or config problem), conflicts update_branch couldn't settle, CI still red after two fix attempts, access or information only a person has. This is the only way to notify a person: it posts your question as this turn's one message on a \"Needs your input\" card (with optional quick-reply choices), flags the thread as needing them and puts it in their inbox until someone replies or the thread is done. One open ask per agent: asking the same question again does nothing, a new one replaces your open ask. Name the person with user, or omit it for the thread's owner. Not for yes/no on a gated action (request_approval) and never just to report progress, a PR in review or a finished thread. Call wait afterwards.",
+    "Pull a person in when you can't go on without one: an ask too vague to build from (one concrete question, before any code), a product or scope decision, something broken outside the ask (a red base branch, a dependency or config problem), conflicts update_branch couldn't settle, CI still red after two fix attempts, access or information only a person has. This is the only way to notify a person: it posts your question as this turn's one message on a \"Needs your input\" card (with optional quick-reply choices, or a form of questions), flags the thread as needing them and puts it in their inbox until someone replies or the thread is done. One open ask per agent: asking the same question again does nothing, a new one replaces your open ask. Name the person with user, or omit it for the thread's owner. Not for yes/no on a gated action (request_approval) and never just to report progress, a PR in review or a finished thread. Call wait afterwards.",
   notify_user:
     "Send the people on this thread a desktop notification (Windows, macOS, Linux) that opens this thread when clicked. Shown only while Handoff is in the background, at most one per thread per minute (more are folded into it). Use it only when a person's attention is really needed now or a long job they're waiting on finished. Never for routine progress, a plain answer or anything FYI; request_human and request_approval already notify, so don't also call it for those.",
   wait: "End your turn, naming what will wake you (on): a running worker, CI being watched, a person (after you posted or asked with request_human), a pending approval, an open PR's review, a working specialist, or a timer of at most 60 minutes. A wait nothing can end is refused, and every wait times out (you're woken to check again). Nothing wakes you for a sandbox rebuild, another thread or the base branch's CI: use timer or ask a person. If this turn started or changed something, your one message should already say what you're waiting for; don't post when nothing changed.",
@@ -739,6 +791,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "read_thread",
   "handoff_search_tools",
   "suggest_owner",
+  "query_artifact_rows",
   "wait",
 ]);
 
@@ -1328,7 +1381,7 @@ export const orchestratorToolHandlers: {
     scope.turn.actions.push("Sent a desktop notification.");
     return { note: result.message };
   },
-  request_human: async (ctx, scope, { question, user, choices }) => {
+  request_human: async (ctx, scope, { question, user, choices, questions }) => {
     if (scope.turn.posted > 0) {
       return refuse(
         `${ALREADY_POSTED} request_human posts your question as this turn's message; ask in your next turn.`
@@ -1343,6 +1396,7 @@ export const orchestratorToolHandlers: {
         authorKey: postAuthorOf(scope),
         ...(user?.trim() ? { user: withoutAt(user) } : {}),
         ...(choices && choices.length > 0 ? { choices } : {}),
+        ...(questions && questions.length > 0 ? { questions } : {}),
       }
     );
     if (!result.ok) {
@@ -1356,7 +1410,12 @@ export const orchestratorToolHandlers: {
       };
     }
     scope.turn.posted += 1;
-    scope.turn.actions.push(`Asked ${result.asked.join(", ")} for input.`);
+    const formSize = "questions" in result ? result.questions : undefined;
+    scope.turn.actions.push(
+      formSize
+        ? `Asked ${result.asked.join(", ")} ${formSize} questions in a form.`
+        : `Asked ${result.asked.join(", ")} for input.`
+    );
     return { asked: result.asked, next: "Call wait." };
   },
   assign_thread: async (ctx, scope, { user, reason }) => {

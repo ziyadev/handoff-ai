@@ -220,7 +220,11 @@ describe("the Home composer's text", () => {
     define("window", {
       location: { assign: (url: string) => visited.push(url) },
     });
-    const { signOut } = await import("../src/lib/auth-client");
+    // A fresh copy: another test file may have loaded the real client first.
+    const path = "../src/lib/auth-client?signed-out";
+    const { signOut } = (await import(
+      path
+    )) as typeof import("../src/lib/auth-client");
     saveComposerDraft("ana", "private plan");
     await signOut();
     expect(visited).toEqual(["/sign-in"]);

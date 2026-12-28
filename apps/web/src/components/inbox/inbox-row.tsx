@@ -11,6 +11,7 @@ import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { inboxTitle } from "#/lib/approval-summary.ts";
 import type { InboxView } from "#/lib/inbox.ts";
 import { actionText, actorParticipant, subjectOf } from "#/lib/inbox.ts";
 import { useNow } from "#/lib/signals.ts";
@@ -153,7 +154,7 @@ export const InboxRow = ({
             unread ? "font-medium" : "text-fg-2"
           )}
         >
-          <InlineMarkdown text={item.title} />
+          <InlineMarkdown text={inboxTitle(item)} />
         </span>
         {item.kind === "assignment" && item.preview ? (
           <span className="text-fg-2 line-clamp-2 text-sm leading-[1.45]">

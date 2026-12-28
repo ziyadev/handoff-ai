@@ -6,6 +6,8 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
+import { clientPurpose, describeApproval } from "./approvalPlain";
+import type { AskQuestion } from "./askFormModel";
 import type {
   InboxActor,
   InboxDetail,
@@ -355,6 +357,35 @@ const prCardOf = async (
   );
 };
 
+type ApprovalRow = Extract<Doc<"threadActivities">, { type: "approval" }>;
+
+/** An approval's live detail: its state, the old diff rows and the structured ask. */
+const approvalDetail = (
+  activity: ApprovalRow,
+  members: readonly MemberInfo[]
+): InboxDetail => ({
+  kind: "approval",
+  question: activity.question,
+  detail: activity.detail,
+  state: activity.state,
+  ...(activity.supersededReason
+    ? { supersededReason: activity.supersededReason }
+    : {}),
+  resolvedByName: nameOfKey(activity.resolvedBy, members),
+  resolvedAt: activity.resolvedAt,
+  ...(activity.change && activity.purpose?.kind === "workspace_change"
+    ? {
+        change: {
+          target: activity.change.target.label,
+          rows: changeRows(activity.change.before, activity.change.after),
+          capability: activity.purpose.capability,
+        },
+      }
+    : {}),
+  ...(activity.purpose ? { purpose: clientPurpose(activity.purpose) } : {}),
+  ...(activity.change ? { rawChange: activity.change } : {}),
+});
+
 /** Detail of the kinds that point at a timeline entry or a failed session. */
 const activityDetailOf = async (
   ctx: QueryCtx,
@@ -379,26 +410,7 @@ const activityDetailOf = async (
     };
   }
   if (activity?.type === "approval") {
-    return {
-      kind: "approval",
-      question: activity.question,
-      detail: activity.detail,
-      state: activity.state,
-      ...(activity.supersededReason
-        ? { supersededReason: activity.supersededReason }
-        : {}),
-      resolvedByName: nameOfKey(activity.resolvedBy, members),
-      resolvedAt: activity.resolvedAt,
-      ...(activity.change && activity.purpose?.kind === "workspace_change"
-        ? {
-            change: {
-              target: activity.change.target.label,
-              rows: changeRows(activity.change.before, activity.change.after),
-              capability: activity.purpose.capability,
-            },
-          }
-        : {}),
-    };
+    return approvalDetail(activity, members);
   }
   if (activity?.type === "message") {
     return { kind: "mention", body: activity.body };
@@ -428,20 +440,34 @@ const activityDetailOf = async (
 const answerOf = async (
   ctx: QueryCtx,
   row: Doc<"inboxItems">
-): Promise<{ capability?: string; choices?: string[] }> => {
+): Promise<{
+  approveLabel?: string;
+  capability?: string;
+  choices?: string[];
+  headline?: string;
+  questions?: AskQuestion[];
+  intro?: string;
+}> => {
   const activity = row.activityId
     ? await ctx.db.get("threadActivities", row.activityId)
     : null;
+  if (activity?.type === "message" && activity.ask?.questions) {
+    return { questions: activity.ask.questions, intro: activity.body };
+  }
   if (activity?.type === "message" && activity.ask?.choices) {
     return { choices: activity.ask.choices };
   }
-  if (
-    activity?.type === "approval" &&
-    activity.purpose?.kind === "workspace_change"
-  ) {
-    return { capability: activity.purpose.capability };
+  if (activity?.type !== "approval") {
+    return {};
   }
-  return {};
+  const plain = describeApproval(activity);
+  return {
+    headline: plain.headline,
+    approveLabel: plain.yes,
+    ...(activity.purpose?.kind === "workspace_change"
+      ? { capability: activity.purpose.capability }
+      : {}),
+  };
 };
 
 const detailOf = async (
@@ -460,12 +486,15 @@ const detailOf = async (
   }
   if (row.kind === "request") {
     const open = row.resolvedAt === undefined;
-    const { choices } = open ? await answerOf(ctx, row) : {};
+    const { choices, questions, intro } = open ? await answerOf(ctx, row) : {};
     return {
       kind: "request",
       question: row.title,
       open,
       ...(choices ? { choices } : {}),
+      ...(questions ? { questions } : {}),
+      ...(intro ? { intro } : {}),
+      ...(row.activityId ? { activityId: row.activityId } : {}),
     };
   }
   return await activityDetailOf(ctx, row, scope.members);

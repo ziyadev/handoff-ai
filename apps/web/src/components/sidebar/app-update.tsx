@@ -1,0 +1,391 @@
+import { useQuery } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
+import { useConvex } from "convex/react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { toast } from "sonner";
+import {
+  UpdateCard,
+  UpdateProgressLine,
+  VersionPanel,
+} from "#/components/sidebar/update-card.tsx";
+import { workingNowQuery } from "#/components/teammates/teammate-data.ts";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "#/components/ui/alert-dialog.tsx";
+import { Button } from "#/components/ui/button.tsx";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "#/components/ui/popover.tsx";
+import {
+  checkForUpdates,
+  noteVersionSeen,
+  restartPlan,
+  restartToUpdate,
+  saveResumePoint,
+  shouldAutoInstall,
+  sidebarUpdate,
+  statusLine,
+  takeResumePoint,
+  useAppUpdate,
+  useAutoInstall,
+  whatsNew,
+  workingLabel,
+} from "#/lib/desktop-updates.ts";
+import {
+  confirmDropping,
+  pendingSendCount,
+  pendingSendsWarning,
+  waitForSends,
+} from "#/lib/pending-sends.ts";
+
+// Desktop app updates in the sidebar footer. The app downloads updates on
+// its own (apps/desktop/src-tauri/src/updater.rs); this shows the thin
+// download line, then "Update ready · v…" with Restart to update, and the
+// version with its status and What's new. Restarting never cuts an agent
+// off: with agents working it asks, and "Update when they finish" restarts
+// the moment they are done. With "Install updates automatically when idle"
+// (Settings > About & updates, on by default) an untouched app with no
+// agent working restarts on its own after 10 minutes and reopens the same
+// screen.
+
+/** How long a restart waits for unsent messages before asking. */
+const RESTART_SEND_WAIT_MS = 5000;
+/** How often an idle app looks whether it may restart into the update. */
+const IDLE_CHECK_MS = 30_000;
+/** The version's "checked 2 min ago" stays current while the panel is open. */
+const PANEL_TICK_MS = 30_000;
+
+// ---- one restart at a time, wherever it was asked for ----------------------
+
+interface RestartState {
+  /** "2 agents are working" is open. */
+  asking: boolean;
+  /** A button asked to restart; the footer decides how. */
+  requested: boolean;
+  restarting: boolean;
+  /** Restart as soon as no agent is working. */
+  waiting: boolean;
+}
+
+let restartState: RestartState = {
+  asking: false,
+  requested: false,
+  restarting: false,
+  waiting: false,
+};
+const restartListeners = new Set<() => void>();
+
+const setRestartState = (patch: Partial<RestartState>) => {
+  restartState = { ...restartState, ...patch };
+  for (const listener of restartListeners) {
+    listener();
+  }
+};
+
+const subscribeRestart = (listener: () => void) => {
+  restartListeners.add(listener);
+  return () => {
+    restartListeners.delete(listener);
+  };
+};
+
+const restartSnapshot = () => restartState;
+
+export const useRestartState = (): RestartState =>
+  useSyncExternalStore(subscribeRestart, restartSnapshot, restartSnapshot);
+
+/** "Restart to update" anywhere (the card, Settings): the footer decides. */
+export const requestUpdateRestart = () => setRestartState({ requested: true });
+
+// ---- idle: no key press, click or scroll in the window ---------------------
+
+let lastActive = Date.now();
+let tracking = false;
+const ACTIVITY_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel"];
+
+const markActive = () => {
+  lastActive = Date.now();
+};
+
+const startIdleTracking = () => {
+  if (tracking || typeof window === "undefined") {
+    return;
+  }
+  tracking = true;
+  for (const name of ACTIVITY_EVENTS) {
+    window.addEventListener(name, markActive, { capture: true, passive: true });
+  }
+};
+
+// ---- the controller --------------------------------------------------------
+
+/**
+ * Agents working right now in this workspace, once an update is ready
+ * (`undefined` before that, and while loading).
+ */
+const useWorkingAgents = (ready: boolean): number | undefined => {
+  const { data } = useQuery({ ...workingNowQuery, enabled: ready });
+  return ready ? data?.agents.length : undefined;
+};
+
+const useUpdateController = (ready: boolean) => {
+  const convex = useConvex();
+  const router = useRouter();
+  const working = useWorkingAgents(ready);
+  const autoInstall = useAutoInstall();
+  const state = useRestartState();
+
+  /** `quiet`: the idle restart, which never asks and never drops a send. */
+  const restart = useCallback(
+    async (quiet: boolean) => {
+      setRestartState({ asking: false, restarting: true });
+      const sent = await waitForSends(convex, quiet ? 0 : RESTART_SEND_WAIT_MS);
+      const count = pendingSendCount(convex);
+      const keep =
+        !sent &&
+        count > 0 &&
+        (quiet || !confirmDropping(pendingSendsWarning(count, "restart")));
+      if (keep) {
+        setRestartState({ restarting: false });
+        return;
+      }
+      saveResumePoint(router.state.location.href);
+      await restartToUpdate();
+      // Only reached when the install didn't take over (an error shows).
+      setRestartState({ restarting: false, waiting: false });
+    },
+    [convex, router]
+  );
+
+  useEffect(() => {
+    if (!state.requested) {
+      return;
+    }
+    setRestartState({ requested: false });
+    if (restartPlan(working) === "ask") {
+      setRestartState({ asking: true });
+    } else {
+      restart(false);
+    }
+  }, [state.requested, working, restart]);
+
+  useEffect(() => {
+    if (state.waiting && ready && working === 0 && !state.restarting) {
+      restart(false);
+    }
+  }, [state.waiting, state.restarting, ready, working, restart]);
+
+  useEffect(() => {
+    if (!(ready && autoInstall)) {
+      return;
+    }
+    startIdleTracking();
+    const timer = setInterval(() => {
+      const due = shouldAutoInstall({
+        enabled: autoInstall,
+        idleMs: Date.now() - lastActive,
+        pendingSends: pendingSendCount(convex),
+        ready,
+        workingAgents: working,
+      });
+      if (due && !restartState.restarting) {
+        restart(true);
+      }
+    }, IDLE_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [ready, autoInstall, working, convex, restart]);
+
+  return { restart, state, working };
+};
+
+/**
+ * Once per launch: reopens the screen an update restart left, and says the
+ * app was updated.
+ */
+const useAfterUpdate = (currentVersion: string | undefined) => {
+  const router = useRouter();
+  useEffect(() => {
+    const path = takeResumePoint();
+    if (path && path !== router.state.location.href) {
+      router.history.push(path);
+    }
+  }, [router]);
+  useEffect(() => {
+    if (!currentVersion) {
+      return;
+    }
+    if (noteVersionSeen(currentVersion)) {
+      toast.success(`Handoff updated to v${currentVersion}`);
+    }
+  }, [currentVersion]);
+};
+
+interface RestartDialogProps {
+  count: number;
+  onOpenChange: (open: boolean) => void;
+  onRestartNow: () => void;
+  onWait: () => void;
+  open: boolean;
+}
+
+/** "2 agents are working": update when they finish, or restart anyway. */
+const RestartDialog = ({
+  count,
+  onOpenChange,
+  onRestartNow,
+  onWait,
+  open,
+}: RestartDialogProps) => (
+  <AlertDialog onOpenChange={onOpenChange} open={open}>
+    <AlertDialogContent className="sm:max-w-[420px]">
+      <AlertDialogHeader>
+        <AlertDialogTitle>{workingLabel(count)}</AlertDialogTitle>
+        <AlertDialogDescription>
+          Restarting now stops {count === 1 ? "it" : "them"} mid-step. Handoff
+          can update by itself as soon as {count === 1 ? "it's" : "they're"}{" "}
+          done.
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>Cancel</AlertDialogCancel>
+        <Button onClick={onRestartNow} variant="outline">
+          Restart now
+        </Button>
+        <Button autoFocus onClick={onWait}>
+          Update when they finish
+        </Button>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>
+);
+
+/**
+ * Above the user row: the download line, then the "Update ready" card.
+ * Also runs the restart rules (it is always mounted in the desktop app).
+ */
+export const AppUpdateFooter = () => {
+  const reply = useAppUpdate();
+  const update = sidebarUpdate(reply);
+  const ready = update.kind === "ready";
+  const { restart, state, working } = useUpdateController(ready);
+  useAfterUpdate(reply?.currentVersion);
+
+  const onOpenChange = useCallback((open: boolean) => {
+    if (!open) {
+      setRestartState({ asking: false });
+    }
+  }, []);
+  const onWait = useCallback(
+    () => setRestartState({ asking: false, waiting: true }),
+    []
+  );
+  const onRestartNow = useCallback(() => restart(false), [restart]);
+  const onCancelWait = useCallback(
+    () => setRestartState({ waiting: false }),
+    []
+  );
+
+  if (update.kind === "downloading") {
+    return (
+      <UpdateProgressLine percent={update.percent} version={update.version} />
+    );
+  }
+  if (update.kind !== "ready") {
+    return null;
+  }
+  return (
+    <>
+      <UpdateCard
+        note={update.note}
+        onCancelWait={onCancelWait}
+        onRestart={requestUpdateRestart}
+        restarting={state.restarting}
+        version={update.version}
+        waitingFor={state.waiting ? (working ?? null) : null}
+      />
+      <RestartDialog
+        count={working ?? 0}
+        onOpenChange={onOpenChange}
+        onRestartNow={onRestartNow}
+        onWait={onWait}
+        open={state.asking}
+      />
+    </>
+  );
+};
+
+/** "v0.1.52" next to the gear; opens the status, Check now and What's new. */
+export const AppVersionButton = () => {
+  const reply = useAppUpdate();
+  const [open, setOpen] = useState(false);
+  const [showNotes, setShowNotes] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), PANEL_TICK_MS);
+    return () => clearInterval(timer);
+  }, [open]);
+
+  const onOpenChange = useCallback((next: boolean) => {
+    setOpen(next);
+    if (!next) {
+      setShowNotes(false);
+    }
+  }, []);
+  const onToggleNotes = useCallback(() => setShowNotes((shown) => !shown), []);
+  const status = useMemo(
+    () => (reply ? statusLine(reply, now) : null),
+    [reply, now]
+  );
+
+  if (!(reply?.currentVersion && status)) {
+    return null;
+  }
+  const notes = whatsNew(reply);
+  return (
+    <Popover onOpenChange={onOpenChange} open={open}>
+      <PopoverTrigger asChild>
+        <button
+          aria-label={`Handoff v${reply.currentVersion}: updates`}
+          className="text-fg-4 hover:text-fg-2 hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent data-[state=open]:text-fg-2 text-2xs h-6.5 shrink-0 rounded-md px-1.5 font-mono tabular-nums transition-colors group-data-[collapsible=icon]:hidden"
+          type="button"
+        >
+          v{reply.currentVersion}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-[272px]" side="top">
+        <VersionPanel
+          bullets={notes.bullets}
+          checking={
+            reply.status.state === "checking" ||
+            reply.status.state === "downloading"
+          }
+          currentVersion={reply.currentVersion}
+          notesVersion={notes.version}
+          onCheck={checkForUpdates}
+          onToggleNotes={onToggleNotes}
+          showNotes={showNotes}
+          status={status}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+};

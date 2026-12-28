@@ -7,11 +7,13 @@
 //! Everything else (Convex, the runtime, the web server) lives in the host; see
 //! docs/desktop-local-design.md.
 
+mod actions;
 mod files;
 mod notify;
 mod quick;
 mod startup;
 mod tray;
+mod update_schedule;
 mod updater;
 
 use std::collections::VecDeque;
@@ -373,6 +375,16 @@ pub(crate) fn on_main_page_loaded(app: &AppHandle, url: &Url) {
     }
 }
 
+/// The host (Convex backend, agents, web app) and the background update
+/// checks.
+fn start_stack(app: &AppHandle) {
+    if let Err(error) = spawn_host(app) {
+        app.state::<Host>().remember(&error);
+        show_error(app, &error);
+    }
+    updater::start(app);
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         // First: a second launch focuses the running app instead of starting
@@ -416,7 +428,6 @@ pub fn run() {
             open_logs,
             updater::update_status,
             updater::check_for_updates,
-            updater::download_update,
             updater::restart_to_update,
             quick::quick_prompt_hide,
             quick::quick_prompt_dispatch,
@@ -424,10 +435,15 @@ pub fn run() {
             startup::onboarding_window_ready,
             quick::quick_prompt_ready,
             files::open_path,
-            files::reveal_path
+            files::reveal_path,
+            actions::open_url,
+            actions::open_app,
+            actions::system_power
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+            // Before anything asks whether this launch starts in the tray.
+            updater::note_background_relaunch(&handle);
             // A click on an agent's notification opens its thread (notify.rs).
             notify::listen(&handle);
             // Before the tray: its menu shows the shortcut.
@@ -447,11 +463,16 @@ pub fn run() {
                 if !tray::started_in_background() {
                     startup::show_splash(&handle);
                 }
-                if let Err(error) = spawn_host(&handle) {
-                    handle.state::<Host>().remember(&error);
-                    show_error(&handle, &error);
+                if updater::has_pending(&handle) {
+                    // An update downloaded before a shutdown or crash
+                    // installs first, before anything starts.
+                    tauri::async_runtime::spawn(async move {
+                        updater::install_pending_on_launch(&handle).await;
+                        start_stack(&handle);
+                    });
+                } else {
+                    start_stack(&handle);
                 }
-                updater::start(&handle);
             }
             Ok(())
         })

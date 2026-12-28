@@ -11,6 +11,7 @@ import {
 import { workerInstructions } from "./agentFileModel";
 import { roleNoteFiles } from "./agentFiles";
 import { baseHealthFor } from "./baseHealth";
+import { browserPromptLine } from "./browserModel";
 import {
   containerSizeValidator,
   largerContainerSize,
@@ -197,6 +198,10 @@ const runTargetValidator = v.object({
   instance: containerSizeValidator,
   /** Repository secrets are withheld (repoSecretScope.secretsWithheld). */
   secretsWithheld: v.boolean(),
+  /** The role may use the web browser (desktop app, browserModel.ts). */
+  browser: v.boolean(),
+  /** The role's ask-first list applies on this thread (the browser line). */
+  askFirstApplies: v.boolean(),
   permission: v.union(
     v.literal("read-only"),
     v.literal("edit-code"),
@@ -231,6 +236,10 @@ type TargetLoad =
   | RunTarget
   | string
   | { blocked: true; organizationId: string };
+
+/** The role's agents get the web browser (desktop app only). */
+const roleHasBrowser = (role: Doc<"agentRoles"> | null): boolean =>
+  isDesktop() && role?.browser === true;
 
 /** The role's ask-first list on this thread: Never ask mode lifts it. */
 const askFirstFor = (
@@ -331,6 +340,8 @@ const loadTarget = async (
     permission: role.permission,
     secretsWithheld: false,
     workerPermissionMode: workerPermissionMode(threadPermission),
+    browser: roleHasBrowser(role),
+    askFirstApplies: roleGateApplies(threadPermission),
   };
   const askFirst = askFirstFor(role, threadPermission);
   if (!repository) {
@@ -698,7 +709,10 @@ export const startSessionRun = internalAction({
       // Skills from the marketplace (skillTables.ts), written into the agent's home.
       const { skills } = target;
       const skillsLine = skillsPromptLine(target.harnessId, skills);
-      const prompt = [target.prompt, mcpLine, skillsLine]
+      const browserLine = target.browser
+        ? browserPromptLine(target.askFirstApplies)
+        : "";
+      const prompt = [target.prompt, mcpLine, browserLine, skillsLine]
         .filter(Boolean)
         .join("\n\n");
       // ---- end workerMcp ----
@@ -722,6 +736,7 @@ export const startSessionRun = internalAction({
         permissionMode: target.workerPermissionMode,
         // A read-only role's turns are never committed or pushed.
         readOnly: target.permission === "read-only",
+        ...(target.browser ? { browser: true } : {}),
         instance: target.instance,
       });
       await ctx.runMutation(internal.threadRuns.markStarted, {
@@ -768,6 +783,8 @@ const runHandleValidator = v.union(
     fetchRefs: v.optional(v.array(v.string())),
     /** The thread's mode as the worker CLI runs it (every turn reads it fresh). */
     workerPermissionMode: workerPermissionModeValidator,
+    /** The role may use the web browser now (desktop, browserModel.ts). */
+    browser: v.boolean(),
     /** What a fresh git token is minted for (null: no repo access left). */
     git: v.union(
       v.null(),
@@ -857,6 +874,7 @@ export const runHandle = internalQuery({
         ? workerPermissionMode(await threadPermissionOf(ctx, thread))
         : "plan",
       git: await gitTargetOf(ctx, session),
+      browser: roleHasBrowser(await ctx.db.get("agentRoles", session.roleId)),
       ...(fetchRefs ? { fetchRefs } : {}),
     };
   },
@@ -1096,6 +1114,7 @@ const prepareMessageRun = async (
     text,
     mcpServers,
     permissionMode: handle.workerPermissionMode,
+    browser: handle.browser,
     ...(handle.git ? { readOnly: handle.git.permission === "read-only" } : {}),
     ...(messageId ? { messageId } : {}),
     ...(gitToken ? { gitToken } : {}),

@@ -2,9 +2,11 @@
  * Assembles what the Tauri bundle ships (apps/desktop/src-tauri):
  *
  *   resources/host.js               the host (apps/desktop/host), runtime included
+ *   resources/watcher-runner.js     runs one routine check in its sandbox (host watcher-runner.ts)
  *   resources/web/                  TanStack Start server + assets, built for the desktop ports
  *   resources/convex-local-backend  Convex local backend for the target ([.exe])
  *   resources/convex-push.json      prebuilt Convex functions (replayed by the host)
+ *   resources/browser-tools/        @playwright/mcp + playwright(-core), the agents' web browser
  *   resources/manifest.json         versions, for support/debugging
  *   binaries/handoff-bun-<target-triple> the bun sidecar (Tauri `externalBin` naming, [.exe])
  *
@@ -22,11 +24,14 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 
 /** Convex local backend release (github.com/convex/convex-backend). Bump with the convex npm package. */
@@ -323,6 +328,24 @@ const bundleHost = async (withoutRuntime: boolean): Promise<void> => {
     }
     fail("bundling host.js failed");
   }
+  // Routine checks run in their own process (host watcher-sandbox.ts): one
+  // small file, the same on every OS.
+  say("bundling watcher-runner.js");
+  const runner = await bun.build({
+    entrypoints: [join(DESKTOP, "host/src/watcher-runner.ts")],
+    outdir: RESOURCES,
+    naming: {
+      entry: "watcher-runner.js",
+      chunk: "watcher-chunks/[name]-[hash].js",
+    },
+    target: "bun",
+  });
+  if (!runner.success) {
+    for (const entry of runner.logs) {
+      process.stderr.write(`${String(entry)}\n`);
+    }
+    fail("bundling watcher-runner.js failed");
+  }
 };
 
 /**
@@ -430,6 +453,36 @@ const writePushRequest = async (backendBinary: string): Promise<void> => {
   }
 };
 
+/** The packages the browser MCP server needs at run time (pure JS, any OS). */
+const BROWSER_PACKAGES = ["@playwright/mcp", "playwright", "playwright-core"];
+
+/**
+ * Copies `@playwright/mcp` and its two dependencies (resolved the way node
+ * would from the runtime package, symlinks followed) into
+ * resources/browser-tools/node_modules, where the host runs its cli.js with
+ * the bundled bun (docs/browser.md). Nothing is downloaded at run time; a
+ * computer without Chrome or Edge downloads Chromium only when asked.
+ */
+const copyBrowserTools = (): string => {
+  say("copying the browser tools (@playwright/mcp)");
+  const target = join(RESOURCES, "browser-tools", "node_modules");
+  let from = createRequire(join(ROOT, "packages/runtime/package.json"));
+  for (const name of BROWSER_PACKAGES) {
+    const manifest = from.resolve(`${name}/package.json`);
+    const dir = dirname(manifest);
+    cpSync(dir, join(target, name), { recursive: true, dereference: true });
+    // The next package as this one sees it (bun's isolated installs).
+    from = createRequire(realpathSync(manifest));
+  }
+  if (!existsSync(join(target, "@playwright/mcp/cli.js"))) {
+    fail("the browser tools were not copied");
+  }
+  const { version } = JSON.parse(
+    readFileSync(join(target, "@playwright/mcp/package.json"), "utf8")
+  ) as { version: string };
+  return version;
+};
+
 const main = async (): Promise<void> => {
   const { values } = parseArgs({
     options: {
@@ -451,6 +504,7 @@ const main = async (): Promise<void> => {
 
   buildWeb();
   await bundleHost(values["without-runtime"]);
+  const playwrightMcp = copyBrowserTools();
 
   const targetBackend = await convexBackendFor(triple);
   cpSync(targetBackend, join(RESOURCES, `convex-local-backend${target.exe}`));
@@ -478,6 +532,7 @@ const main = async (): Promise<void> => {
         target: triple,
         bun: BUN_VERSION,
         convexBackend: CONVEX_BACKEND_VERSION,
+        playwrightMcp,
         withoutRuntime: values["without-runtime"],
         builtAt: new Date().toISOString(),
       },

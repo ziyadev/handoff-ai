@@ -303,6 +303,7 @@ const LOUD_EVENTS = new Set([
   "plan-finished",
   "stopped",
   "self-update",
+  "team-created",
 ]);
 
 export type QuietActivity = Extract<Activity, { type: "delegation" | "event" }>;
