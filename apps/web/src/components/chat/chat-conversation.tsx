@@ -14,7 +14,7 @@ import type { Talkable } from "#/components/chat/composer/talk-to.ts";
 import { asChatAnswerers } from "#/components/chat/composer/talk-to.ts";
 import { TalkableAvatar } from "#/components/chat/composer/talk-to-switcher.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
-import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
+import { LeadLogo } from "#/components/orchestrator/lead-logo.tsx";
 import { ChatStyleContext } from "#/components/thread/chat-style.tsx";
 import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
 import { liveAgents, TypingRows } from "#/components/thread/live-activity.tsx";
@@ -118,12 +118,15 @@ const useTaskCards = (
 const ThinkingRow = ({
   answerer,
   answering,
+  isFirst,
 }: {
   /** Who answers, until their agent row is in the chat (just asked). */
   answerer?: Talkable;
   answering?: Participant;
+  /** The new chat's first reply: Handoff's logo lands here from the hero. */
+  isFirst: boolean;
 }) => {
-  let mark: ReactNode = <LeadAvatar size={24} state="thinking" />;
+  let mark: ReactNode = <LeadLogo flies={isFirst} size={24} state="thinking" />;
   if (answering && !(answering.kind === "orchestrator" && answering.isLead)) {
     mark = (
       <ParticipantAvatar participant={answering} size={24} state="thinking" />
@@ -320,6 +323,7 @@ export const ChatConversation = ({
       <ThinkingRow
         answerer={answerer}
         answering={answeringKey ? state.byId.get(answeringKey) : undefined}
+        isFirst={firstShown}
       />
     );
   } else if (threadId && ready) {
