@@ -247,14 +247,31 @@ const replyOf = (id: string, index: number): string =>
 const reportOf = (id: string): string =>
   turnsOf(id).find((turn) => turn.task)?.task?.report ?? "";
 
-/** Waits for the task's report to come back into the chat. */
+/** A task card in the chat that is finished (Ready for you, or Done). */
+const FINISHED_CARD =
+  '[data-task-card] [data-card-status="ready"], [data-task-card] [data-card-status="done"]';
+
+/**
+ * Waits for the task's result to come back into the chat: its card turns
+ * Ready for you or Done (the chat line is built from the card), or the
+ * report's own words show.
+ */
 const expectReport = async (page: Page, id: string) => {
-  const report = reportOf(id);
-  const ok = await waitForText(
-    page,
-    report.slice(0, QUOTE),
-    STEP_TIMEOUT_MS * 2
-  );
+  const report = reportOf(id).slice(0, QUOTE);
+  const deadline = Date.now() + STEP_TIMEOUT_MS * 2;
+  let ok = false;
+  while (!ok && Date.now() < deadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: polling the page.
+    const finished = await page
+      .locator(FINISHED_CARD)
+      .last()
+      .isVisible()
+      .catch(() => false);
+    ok = finished || (await mainText(page)).includes(report);
+    if (!ok) {
+      await page.waitForTimeout(1000);
+    }
+  }
   must(ok, "the result comes back into the chat");
   await look(page, "result");
 };
