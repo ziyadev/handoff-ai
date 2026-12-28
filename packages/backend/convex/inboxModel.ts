@@ -78,6 +78,41 @@ export const STANDING_KINDS: readonly InboxKind[] = [
   "routine",
   "request",
 ];
+/**
+ * "Needs your input": the inbox kinds that mean an agent is waiting on the
+ * recipient (an open ask from request_human or a worker's question, or a
+ * pending approval). The one signal for OS notifications: everything else
+ * (mentions, reviews, failures) is informational. See `needsYourInput` and
+ * the `inbox.needsInput` query.
+ */
+export const NEEDS_INPUT_KINDS: readonly InboxKind[] = ["request", "approval"];
+
+/** Whether an inbox row is an unresolved "Needs your input" item. */
+export const needsYourInput = (row: {
+  archivedAt?: number;
+  kind: InboxKind;
+  resolvedAt?: number;
+}): boolean =>
+  NEEDS_INPUT_KINDS.includes(row.kind) &&
+  row.resolvedAt === undefined &&
+  row.archivedAt === undefined;
+
+/** One open "Needs your input" item (inbox.needsInput). */
+export const needsInputItemValidator = v.object({
+  _id: v.id("inboxItems"),
+  kind: v.union(v.literal("request"), v.literal("approval")),
+  /** The question asked. */
+  title: v.string(),
+  createdAt: v.number(),
+  /** Unread: a notification for it hasn't been seen yet. */
+  unread: v.boolean(),
+  threadId: v.id("threads"),
+  threadKey: v.string(),
+  threadTitle: v.string(),
+  /** The ask's timeline entry (deep link). */
+  activityId: v.optional(v.id("threadActivities")),
+});
+
 /** Kinds a member viewing the thread still gets (pre-read) instead of skipping. */
 export const KEPT_WHILE_VIEWING: readonly InboxKind[] = STANDING_KINDS;
 

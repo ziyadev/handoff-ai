@@ -6,6 +6,7 @@ import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
 import { FilesScope } from "#/components/files/files-scope.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { AgentOrb } from "#/components/thread/agent-orb.tsx";
+import { AskCard } from "#/components/thread/ask-card.tsx";
 import { useChatStyle } from "#/components/thread/chat-style.tsx";
 import { CopyButton } from "#/components/thread/copy-button.tsx";
 import { MessageAttachments } from "#/components/thread/message-attachments.tsx";
@@ -238,6 +239,45 @@ const MessageExtras = ({
   </>
 );
 
+/** The text: running on while it streams, an ask's card, or plain markdown. */
+const MessageBody = ({
+  authorId,
+  byId,
+  item,
+  onSettled,
+  streaming,
+  threadId,
+}: {
+  authorId: string;
+  byId: ById;
+  item: MessageActivity | undefined;
+  onSettled: () => void;
+  streaming: boolean;
+  threadId: Id<"threads"> | undefined;
+}) => {
+  if (streaming) {
+    return (
+      <StreamedBody
+        agentId={authorId}
+        body={item?.body}
+        onSettled={onSettled}
+        threadId={threadId}
+      />
+    );
+  }
+  if (item?.ask) {
+    return (
+      <AskCard
+        ask={item.ask}
+        body={item.body}
+        byId={byId}
+        threadId={threadId}
+      />
+    );
+  }
+  return <Markdown className={MESSAGE_TEXT} text={item?.body ?? ""} />;
+};
+
 /** One message, or the reply that is about to be one. */
 export const MessageRow = memo(
   ({ byId, continued, item, slot, threadId }: MessageRowProps) => {
@@ -276,16 +316,14 @@ export const MessageRow = memo(
         pending={item?.pending}
       >
         <FilesScope files={item?.attachments}>
-          {streaming ? (
-            <StreamedBody
-              agentId={authorId}
-              body={item?.body}
-              onSettled={onSettled}
-              threadId={threadId}
-            />
-          ) : (
-            <Markdown className={MESSAGE_TEXT} text={item?.body ?? ""} />
-          )}
+          <MessageBody
+            authorId={authorId}
+            byId={byId}
+            item={item}
+            onSettled={onSettled}
+            streaming={streaming}
+            threadId={threadId}
+          />
           {item && !item.pending ? (
             <MessageExtras
               chat={chat !== null}

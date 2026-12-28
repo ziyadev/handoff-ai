@@ -23,7 +23,14 @@ import {
   setAgentStatus,
   threadAgents,
 } from "./threadCore";
-import { checkOrchestratorMessage, clipLine } from "./threadModel";
+import {
+  checkOrchestratorMessage,
+  cleanChoices,
+  clipLine,
+  openAsks,
+  sameQuestion,
+  settleAsks,
+} from "./threadModel";
 
 // Whether a thread needs a person is its own signal, separate from its
 // status (In review, Failed or Done need nobody by themselves). The
@@ -41,8 +48,6 @@ export const FINISHED_THREAD: ReadonlySet<string> = new Set([
 ]);
 /** Approvals read to find one still pending. */
 const MAX_APPROVALS_READ = 50;
-/** People @mentioned in the question itself; more are only notified. */
-const MAX_MESSAGE_HANDLES = 3;
 /** Names listed in the agent's "Waiting for ..." line. */
 const MAX_WAITING_NAMES = 2;
 
@@ -90,9 +95,17 @@ export const settleAttention = async (
  */
 export const answerHumanRequests = async (
   ctx: MutationCtx,
-  threadId: Id<"threads">
+  threadId: Id<"threads">,
+  reply?: { answer: string; byKey: string }
 ): Promise<string[]> => {
-  const askers = await resolveRequestRows(ctx, threadId);
+  const fromRows = await resolveRequestRows(ctx, threadId);
+  // The "Needs your input" cards settle with the reply that answered them.
+  const fromAsks = await settleAsks(ctx, threadId, {
+    state: "answered",
+    answeredBy: reply?.byKey,
+    answer: reply?.answer,
+  });
+  const askers = [...new Set([...fromRows, ...fromAsks])];
   if (askers.length > 0) {
     await settleAttention(ctx, threadId);
   }
@@ -103,9 +116,17 @@ export const answerHumanRequests = async (
 export const settleWorkerQuestion = async (
   ctx: MutationCtx,
   threadId: Id<"threads">,
-  workerKey: string
+  workerKey: string,
+  how: { answeredBy?: string; state: "answered" | "closed" } = {
+    state: "answered",
+  }
 ): Promise<void> => {
-  if (await resolveRequestsBy(ctx, threadId, workerKey)) {
+  const resolved = await resolveRequestsBy(ctx, threadId, workerKey);
+  const settled = await settleAsks(ctx, threadId, {
+    ...how,
+    authorKey: workerKey,
+  });
+  if (resolved || settled.length > 0) {
     await settleAttention(ctx, threadId);
   }
 };
@@ -132,6 +153,8 @@ export const requestHuman = internalMutation({
     /** Member handle, email, name or user id; omitted = the default chain. */
     user: v.optional(v.string()),
     authorKey: v.optional(v.string()),
+    /** Quick replies (2-4 short labels) shown as buttons on the card. */
+    choices: v.optional(v.array(v.string())),
   },
   returns: v.union(
     v.object({
@@ -139,10 +162,12 @@ export const requestHuman = internalMutation({
       activityId: v.id("threadActivities"),
       /** Names of the people asked. */
       asked: v.array(v.string()),
+      /** The same question was already open: nothing new was posted. */
+      duplicate: v.optional(v.boolean()),
     }),
     v.object({ ok: v.literal(false), error: v.string() })
   ),
-  handler: async (ctx, { threadId, question, user, authorKey }) => {
+  handler: async (ctx, { threadId, question, user, authorKey, choices }) => {
     const thread = await reloadThread(ctx, threadId);
     if (FINISHED_THREAD.has(thread.status)) {
       return {
@@ -188,27 +213,42 @@ export const requestHuman = internalMutation({
           "request_human: there is nobody in this workspace to ask. Say what's blocked in a message instead.",
       };
     }
-    const handles = asked
-      .map((member) => `@${member.handle}`)
-      .filter((handle) => !text.includes(handle));
-    const body =
-      handles.length > 0 && handles.length <= MAX_MESSAGE_HANDLES
-        ? `${handles.join(" ")}, ${text}`
-        : text;
     let checked: string;
     try {
-      checked = checkOrchestratorMessage(body);
+      checked = checkOrchestratorMessage(text);
     } catch (error) {
       return {
         ok: false as const,
         error: `request_human: ${(error as Error).message.replace("post_message: ", "")}`,
       };
     }
+    // One open ask per agent: the same question again keeps the open card;
+    // a new one replaces it.
+    const [open] = await openAsks(ctx, thread._id, author);
+    if (open && sameQuestion(open.body, checked)) {
+      await clearAgentDraft(ctx, thread._id, author);
+      return {
+        ok: true as const,
+        activityId: open._id,
+        asked: asked.map((member) => member.name),
+        duplicate: true,
+      };
+    }
+    await settleAsks(ctx, thread._id, {
+      state: "superseded",
+      authorKey: author,
+    });
+    const quickReplies = cleanChoices(choices);
     const activityId = await insertActivity(ctx, thread, {
       type: "message",
       authorKey: author,
       authorId: author,
       body: checked,
+      ask: {
+        state: "open",
+        userIds: asked.map((member) => member.userId),
+        ...(quickReplies ? { choices: quickReplies } : {}),
+      },
     });
     await clearAgentDraft(ctx, thread._id, author);
     for (const member of asked) {

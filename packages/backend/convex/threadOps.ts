@@ -1093,7 +1093,10 @@ export const messageWorkerSession = async (
   // The worker works again (a follow-up, or resuming one the parking paused
   // once the thread left Backlog): like delegating, the thread is in progress.
   await moveToProgress(ctx, thread, fromKey);
-  await settleWorkerQuestion(ctx, thread._id, agent.key);
+  await settleWorkerQuestion(ctx, thread._id, agent.key, {
+    state: "answered",
+    answeredBy: fromKey,
+  });
   await postEvent(ctx, thread, {
     actorId: fromKey,
     kind: "routed",
@@ -1141,7 +1144,9 @@ export const stopSession = async (
   if (agent && agent.status !== "error") {
     await setAgentStatus(ctx, agent, "done", "Stopped");
   }
-  await settleWorkerQuestion(ctx, thread._id, session.agentKey);
+  await settleWorkerQuestion(ctx, thread._id, session.agentKey, {
+    state: "closed",
+  });
   if (session.runnerName && session.runAsUserId) {
     await ctx.scheduler.runAfter(0, internal.threadRuns.stopRun, {
       sessionId: session._id,

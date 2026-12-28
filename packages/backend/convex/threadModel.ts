@@ -773,6 +773,38 @@ export const signalActivityValidator = v.object({
   title: v.string(),
   signalId: v.optional(v.id("signals")),
 });
+/** Quick-reply choices an ask may offer (each a short button label). */
+export const ASK_CHOICES_MAX = 4;
+export const ASK_CHOICE_MAX = 60;
+export const ASK_STATES = ["open", "answered", "superseded", "closed"] as const;
+export type AskState = (typeof ASK_STATES)[number];
+/**
+ * A message that asks people for input ("Needs your input"): an
+ * orchestrator's request_human or a worker's question. It is the only kind
+ * of agent message that @mentions or notifies a person; it stays `open`
+ * until someone answers (a reply in the thread or a choice button), the
+ * asker asks again (`superseded`: one open ask per agent) or the thread
+ * closes (`closed`). Helpers under "Asks" below.
+ */
+export const askValidator = v.object({
+  state: v.union(
+    v.literal("open"),
+    v.literal("answered"),
+    v.literal("superseded"),
+    v.literal("closed")
+  ),
+  /** Quick replies shown as buttons; a click posts the choice as a reply. */
+  choices: v.optional(v.array(v.string())),
+  /** Members asked (user ids). */
+  userIds: v.optional(v.array(v.string())),
+  /** Who answered: `user:<id>` or an agent key (an orchestrator answering its worker). */
+  answeredBy: v.optional(v.string()),
+  /** The reply that answered it (clipped). */
+  answer: v.optional(v.string()),
+  resolvedAt: v.optional(v.number()),
+});
+export type Ask = Infer<typeof askValidator>;
+
 export const messageActivityValidator = v.object({
   ...activityBase,
   type: v.literal("message"),
@@ -780,6 +812,8 @@ export const messageActivityValidator = v.object({
   body: v.string(),
   /** Files an agent's message presents (presentedFileModel.ts; desktop). */
   attachments: presentedFilesField,
+  /** Set when the message asks people for input (askValidator). */
+  ask: v.optional(askValidator),
 });
 export const delegationActivityValidator = v.object({
   ...activityBase,
@@ -1486,6 +1520,51 @@ export const parseMentions = (body: string): string[] => {
   return handles;
 };
 
+/** One `@handle` token, for rewriting (same shape as MENTION). */
+const MENTION_TOKEN = /(?<lead>^|[^\w@])@(?<handle>[a-z0-9][\w-]{0,63})/giu;
+/** "@dana, ..." / "@dana @sam: ..." at the start: addressing, not a subject. */
+const VOCATIVE =
+  /^(?:\s*@[a-z0-9][\w-]{0,63}\s*(?:,|and|&)?\s*)*@[a-z0-9][\w-]{0,63}\s*[,:;\u2014-]\s*/iu;
+const VOCATIVE_HANDLES = /@(?<handle>[a-z0-9][\w-]{0,63})/giu;
+const DOUBLE_SPACE = / {2,}/gu;
+
+const handleKey = (handle: string) =>
+  handle.toLowerCase().replace(TRAILING_PUNCTUATION, "");
+
+/**
+ * An agent's message without its @mentions of people. `people` maps each
+ * member handle to drop (lowercase) to the name to write instead; agent
+ * handles and anything else stay. Addressing at the start ("@dana, can
+ * you...") goes entirely; elsewhere "@dana" becomes "Dana". Only an ask
+ * (askValidator) may mention a person.
+ */
+export const stripPersonMentions = (
+  body: string,
+  people: ReadonlyMap<string, string>
+): string => {
+  const isPerson = (handle: string) => people.has(handleKey(handle));
+  if (!parseMentions(body).some(isPerson)) {
+    return body;
+  }
+  let text = body;
+  const vocative = VOCATIVE.exec(text)?.[0];
+  const addressed = vocative
+    ? [...vocative.matchAll(VOCATIVE_HANDLES)].map(
+        (match) => match.groups?.handle ?? ""
+      )
+    : [];
+  if (vocative && addressed.every(isPerson)) {
+    const rest = text.slice(vocative.length);
+    text = `${rest.charAt(0).toUpperCase()}${rest.slice(1)}`;
+  }
+  return text
+    .replace(MENTION_TOKEN, (whole: string, lead: string, handle: string) =>
+      isPerson(handle) ? `${lead}${people.get(handleKey(handle))}` : whole
+    )
+    .replace(DOUBLE_SPACE, " ")
+    .trim();
+};
+
 const WHITESPACE = /\s+/u;
 const NON_HANDLE_CHARS = /[^\w-]/gu;
 const FALLBACK_HANDLE = "member";
@@ -1813,3 +1892,124 @@ export const takeRunSlot = async (
     sessionId: session._id,
   });
 };
+
+// ---- Asks ("Needs your input") ----------------------------------------------------
+
+// "Needs your input": an agent's message that asks people for something
+// (threadModel.askValidator). In a task thread it is the ONLY agent message
+// that @mentions or notifies a person: everything else (answers, updates,
+// FYIs) is a plain message whose person mentions are stripped
+// (threadCore.insertActivity). One open ask per agent per thread: asking
+// again with the same question keeps the open one, a new question
+// supersedes it. A reply settles every open ask (answered); the
+// orchestrator answering its worker settles that worker's; Done/Cancelled
+// closes them. Only ctx.db here: inboxNotify and threadCore both use it.
+
+/** Messages read to find a thread's open asks (newest first). */
+const ASK_SCAN = 100;
+/** The answer kept on a settled ask. */
+const ASK_ANSWER_MAX = 200;
+const ASK_SPACES = /\s+/gu;
+const ASK_QUESTION_END = /[?.!\s]+$/u;
+
+export type AskMessage = Extract<Doc<"threadActivities">, { type: "message" }>;
+
+/** Unique, trimmed, short quick-reply labels (at most ASK_CHOICES_MAX). */
+export const cleanChoices = (
+  choices: readonly string[] | undefined
+): string[] | undefined => {
+  if (!choices) {
+    return;
+  }
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const raw of choices) {
+    const label = clipLine(raw.replace(ASK_SPACES, " ").trim(), ASK_CHOICE_MAX);
+    const key = label.toLowerCase();
+    if (label && !seen.has(key)) {
+      seen.add(key);
+      clean.push(label);
+    }
+    if (clean.length >= ASK_CHOICES_MAX) {
+      break;
+    }
+  }
+  return clean.length > 0 ? clean : undefined;
+};
+
+/** Same question, ignoring case, spacing and a trailing "?" or ".". */
+export const sameQuestion = (a: string, b: string): boolean => {
+  const norm = (text: string) =>
+    text
+      .toLowerCase()
+      .replace(ASK_SPACES, " ")
+      .trim()
+      .replace(ASK_QUESTION_END, "");
+  return norm(a) === norm(b);
+};
+
+/** The thread's open asks, newest first (optionally only `authorKey`'s). */
+export const openAsks = async (
+  ctx: QueryCtx | MutationCtx,
+  threadId: Id<"threads">,
+  authorKey?: string
+): Promise<AskMessage[]> => {
+  const rows = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", threadId).eq("type", "message")
+    )
+    .order("desc")
+    .take(ASK_SCAN);
+  return rows.filter(
+    (row): row is AskMessage =>
+      row.type === "message" &&
+      row.ask?.state === "open" &&
+      (authorKey === undefined || row.authorKey === authorKey)
+  );
+};
+
+/**
+ * Settles open asks: every open one, or only `authorKey`'s. Returns the
+ * agent keys whose asks were settled (unique, agents only).
+ */
+export const settleAsks = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  input: {
+    answer?: string;
+    answeredBy?: string;
+    authorKey?: string;
+    except?: Id<"threadActivities">;
+    state: Exclude<AskState, "open">;
+  }
+): Promise<string[]> => {
+  const open = await openAsks(ctx, threadId, input.authorKey);
+  const now = Date.now();
+  const askers = new Set<string>();
+  for (const row of open) {
+    if (row._id === input.except || !row.ask) {
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: a few open asks per thread.
+    await ctx.db.patch("threadActivities", row._id, {
+      ask: {
+        ...row.ask,
+        state: input.state,
+        resolvedAt: now,
+        ...(input.answeredBy ? { answeredBy: input.answeredBy } : {}),
+        ...(input.answer
+          ? { answer: clipLine(input.answer, ASK_ANSWER_MAX) }
+          : {}),
+      },
+    });
+    if (row.authorKey && !userIdOfKey(row.authorKey)) {
+      askers.add(row.authorKey);
+    }
+  }
+  return [...askers];
+};
+
+/** True when a timeline entry is an open "Needs your input" ask. */
+export const isOpenAsk = (activity: Doc<"threadActivities"> | null): boolean =>
+  activity?.type === "message" && activity.ask?.state === "open";
