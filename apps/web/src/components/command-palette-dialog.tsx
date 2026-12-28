@@ -4,6 +4,7 @@ import type { PaletteItem } from "#/components/command-palette.tsx";
 import {
   PaletteItemHint,
   PaletteItemIcon,
+  PaletteItemLabel,
   THREAD_ITEM_PREFIX,
   usePaletteGroups,
 } from "#/components/command-palette.tsx";
@@ -59,7 +60,7 @@ const PaletteBody = ({
     <>
       <CommandInput
         onValueChange={setText}
-        placeholder="Find a thread or run a command…"
+        placeholder="Find a task, an agent, something said, or run a command…"
         value={text}
       />
       <CommandList>
@@ -74,7 +75,7 @@ const PaletteBody = ({
                   value={searchValue(item)}
                 >
                   <PaletteItemIcon item={item} />
-                  <span className="truncate">{item.label}</span>
+                  <PaletteItemLabel item={item} />
                   <PaletteItemHint item={item} />
                 </CommandItem>
               ))}
