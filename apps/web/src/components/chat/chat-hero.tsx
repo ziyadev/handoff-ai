@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
-import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
+import { LeadLogo } from "#/components/orchestrator/lead-logo.tsx";
 import { useCurrentUser } from "#/lib/auth-user.ts";
 import { greetingFor } from "#/lib/chats.ts";
 import { useLiveSessions, useNeedsYou } from "#/lib/home-cards.ts";
@@ -96,7 +96,7 @@ const useGreeting = (name: string) => {
 interface ChatHeroProps {
   className?: string;
   greetingRef: RefObject<HTMLDivElement | null>;
-  /** The mark's slot: it flies from here into the first reply. */
+  /** The mark's glow: it fades as the mark flies into the first reply. */
   markRef: RefObject<HTMLSpanElement | null>;
   /** The composer has text: the mark listens. */
   typing: boolean;
@@ -127,10 +127,9 @@ export const ChatHero = ({
             "bg-brand pointer-events-none absolute size-24 rounded-full blur-2xl transition-opacity duration-700",
             typing ? "opacity-[0.16]" : "opacity-[0.07]"
           )}
+          ref={markRef}
         />
-        <span className="relative" ref={markRef}>
-          <LeadAvatar size={MARK_PX} state={typing ? "thinking" : "idle"} />
-        </span>
+        <LeadLogo flies size={MARK_PX} state={typing ? "thinking" : "idle"} />
       </span>
       <div ref={greetingRef}>
         <p className="text-fg-3 h-6 text-base">{greeting}</p>

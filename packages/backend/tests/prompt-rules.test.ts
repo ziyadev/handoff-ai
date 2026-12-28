@@ -6,6 +6,7 @@ import {
 } from "../convex/agentFileModel";
 import { FILE_TOOL_DESCRIPTIONS } from "../convex/agentFileToolKit";
 import { buildFileTools } from "../convex/agentFileTools";
+import { DEFAULT_ASK_FIRST } from "../convex/askFirst";
 import { WORKER_TOOL_NAMES } from "../convex/handoffTools/worker";
 import { buildCiTools } from "../convex/orchestratorCiTools";
 import {
@@ -28,6 +29,7 @@ import {
 } from "../convex/orchestratorTools";
 import { DEFAULT_TEAM, desktopTextPatch, seedRoles } from "../convex/teamSeed";
 import {
+  askFirstRule,
   buildHarnessPrompt,
   buildScratchHarnessPrompt,
 } from "../convex/threadModel";
@@ -41,6 +43,8 @@ const PR_WORDS = /pull request|\bPRs?\b|submit_review|GitHub|Sentry/u;
 /** `baseInstructions(false, false).length` at commit 990c7c6. */
 const LEAD_LENGTH_BEFORE = 13_849;
 const LEAD_GROWTH_MAX = 3000;
+/** The worker's ask-first rule, without its items. */
+const ASK_FIRST_RULE_MAX = 300;
 
 const SNAKE_WORD = /\b[a-z]+(?:_[a-z]+)+\b/gu;
 const SENTENCE_END = /(?<=[.:;])\s+/u;
@@ -372,30 +376,36 @@ describe("local folder repositories", () => {
     }
   });
 
-  test("a role's approval gates reach the worker; pr-ready is not one", () => {
+  test("a role's ask-first list reaches the worker, in its own words", () => {
     const prompt = buildHarnessPrompt({
       ...input,
       local: true,
-      approvalGates: ["migrations", "pr-ready"],
+      askFirst: ["spending money", "  publishing\nthe video "],
     });
-    expect(prompt).toContain("Approval needed: before writing or running");
-    expect(prompt).toContain("ask_orchestrator");
-    expect(prompt).not.toContain("production data");
+    expect(prompt).toContain(
+      "Ask first: before any of these, stop and call ask_orchestrator"
+    );
+    expect(prompt).toContain(": spending money; publishing the video.");
+    expect(prompt).toContain("a person said yes");
     for (const word of snakeWords(prompt)) {
       expect([word, WORKER_TOOL_NAMES.includes(word)]).toEqual([word, true]);
     }
+    expect(buildHarnessPrompt({ ...input, askFirst: [] })).not.toContain(
+      "Ask first"
+    );
+    expect(buildHarnessPrompt({ ...input, askFirst: [" "] })).not.toContain(
+      "Ask first"
+    );
     expect(
-      buildHarnessPrompt({ ...input, approvalGates: ["pr-ready"] })
-    ).not.toContain("Approval needed");
-    expect(
-      buildScratchHarnessPrompt({
-        ...input,
-        approvalGates: ["prod-queries"],
-      })
-    ).toContain("production data stores");
+      buildScratchHarnessPrompt({ ...input, askFirst: ["buying anything"] })
+    ).toContain("needing input: buying anything.");
   });
 
-  test("the desktop seed has no PRs, GitHub tool or PR gate", () => {
+  test("the ask-first rule stays short", () => {
+    expect(askFirstRule(["x"]).length).toBeLessThan(ASK_FIRST_RULE_MAX);
+  });
+
+  test("the desktop seed has no PRs or GitHub tool, and asks first about general things", () => {
     for (const role of seedRoles(true)) {
       const text = `${role.purpose} ${role.instructions}`;
       expect([role.slug, text]).not.toEqual([
@@ -404,7 +414,7 @@ describe("local folder repositories", () => {
       ]);
       expect(role.permission).not.toBe("open-prs");
       expect(role.integrationIds).not.toContain("github");
-      expect(role.approvals).not.toContain("pr-ready");
+      expect(role.askFirst).toEqual([...DEFAULT_ASK_FIRST]);
     }
     expect(seedRoles(false)).toBe(DEFAULT_TEAM.roles);
   });

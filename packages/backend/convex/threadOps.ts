@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
+import type { MutationCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import {
   clearAgentDraft,
@@ -1093,7 +1093,10 @@ export const messageWorkerSession = async (
   // The worker works again (a follow-up, or resuming one the parking paused
   // once the thread left Backlog): like delegating, the thread is in progress.
   await moveToProgress(ctx, thread, fromKey);
-  await settleWorkerQuestion(ctx, thread._id, agent.key);
+  await settleWorkerQuestion(ctx, thread._id, agent.key, {
+    state: "answered",
+    answeredBy: fromKey,
+  });
   await postEvent(ctx, thread, {
     actorId: fromKey,
     kind: "routed",
@@ -1141,7 +1144,9 @@ export const stopSession = async (
   if (agent && agent.status !== "error") {
     await setAgentStatus(ctx, agent, "done", "Stopped");
   }
-  await settleWorkerQuestion(ctx, thread._id, session.agentKey);
+  await settleWorkerQuestion(ctx, thread._id, session.agentKey, {
+    state: "closed",
+  });
   if (session.runnerName && session.runAsUserId) {
     await ctx.scheduler.runAfter(0, internal.threadRuns.stopRun, {
       sessionId: session._id,
@@ -1504,27 +1509,6 @@ const pendingForHead = async (
   return null;
 };
 
-/**
- * Whether the worker's role has the `pr-ready` gate: team policy that asks
- * a person for each PR, which "Always allow" doesn't lift.
- */
-export const workerHasPrGate = async (
-  ctx: QueryCtx | MutationCtx,
-  threadId: Id<"threads">,
-  agentKey: string
-): Promise<boolean> => {
-  const agent = await findAgent(
-    ctx,
-    threadId,
-    agentKey.trim().replace(LEADING_AT_SIGN, "")
-  );
-  const session = agent?.sessionId
-    ? await ctx.db.get("sessions", agent.sessionId)
-    : null;
-  const role = session ? await ctx.db.get("agentRoles", session.roleId) : null;
-  return role?.approvals.includes("pr-ready") ?? false;
-};
-
 /** Refuses an ask for something people already always allow on the thread. */
 const refuseAlwaysAllowed = async (
   ctx: MutationCtx,
@@ -1534,10 +1518,6 @@ const refuseAlwaysAllowed = async (
   if (
     !(purpose && autoApproved(await activeAutoApprove(ctx, thread), purpose))
   ) {
-    return;
-  }
-  const prAgent = prScopedAgent(purpose);
-  if (prAgent && (await workerHasPrGate(ctx, thread._id, prAgent))) {
     return;
   }
   const what =

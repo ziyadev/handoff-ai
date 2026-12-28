@@ -13,6 +13,7 @@ import {
   agentRoleCreateFields,
   agentRolePatchValidator,
   agentRoleViewValidator,
+  checkAskFirst,
   checkIntegrationIds,
   checkLongText,
   checkMark,
@@ -27,11 +28,10 @@ import {
   requireOwned,
   teamError,
   touchOrchestrator,
-  uniqueApprovals,
 } from "./teamModel";
 
 // Agent roles: reusable worker templates on an orchestrator's team (harness,
-// model, tools, guardrails of the sessions it starts). Reads: any member.
+// model, tools and ask-first list of the sessions it starts). Reads: any member.
 // Writes: `agent:manage` (teamAccess.ts). See docs/team-data-model.md.
 
 const MAX_ASSIGNED_RULES = MAX_ORCHESTRATORS * MAX_RULES_PER_ORCHESTRATOR;
@@ -93,8 +93,10 @@ const roleFields = async (
   if (patch.permission !== undefined) {
     fields.permission = patch.permission;
   }
-  if (patch.approvals !== undefined) {
-    fields.approvals = uniqueApprovals(patch.approvals);
+  if (patch.askFirst !== undefined) {
+    fields.askFirst = checkAskFirst(patch.askFirst);
+    // The old gates it replaces are gone once a person sets the list.
+    fields.approvals = undefined;
   }
   if (patch.mark !== undefined) {
     fields.mark = checkMark(patch.mark);

@@ -128,12 +128,13 @@ describe("Never ask mode sits on top of approval rules", () => {
     expect(BYPASS_APPROVAL_REFUSAL).toContain("approvals are off");
   });
 
-  test("the Bypass rule lifts role gates, never asks before a PR and keeps the hard limits", () => {
+  test("the Bypass rule lifts ask-first lists, never asks before a PR and keeps the hard limits", () => {
     const rules = permissionModeRules({
       mode: "bypassPermissions",
       explicit: true,
     });
-    expect(rules).toContain("migrations, prod-queries, pr-ready");
+    expect(rules).toContain("roles' ask-first lists are off");
+    expect(rules).not.toContain("pr-ready");
     expect(rules).toContain("Never ask before opening a PR");
     expect(rules.toLowerCase()).not.toContain("budget");
     expect(rules).toContain("read-only roles' scope");
@@ -247,7 +248,7 @@ const seed = async (
     organizationId: ORG,
     slug: "investigator",
     permission: "read-only",
-    approvals: [],
+    askFirst: [],
   });
   const fixer = await db.insert("agentRoles", {
     organizationId: ORG,
@@ -341,7 +342,7 @@ describe("gates read the thread's mode", () => {
     ).toBeNull();
   });
 
-  test("pull requests: Plan refuses, Bypass skips approval and the role's pr-ready gate", async () => {
+  test("pull requests: Plan refuses, Bypass skips approval, an old pr-ready gate is ignored", async () => {
     const { threadId: plan } = await seed("bypassPermissions", "plan");
     expect(
       await run<{ error?: string }>(context.pullRequestGate, {
@@ -349,16 +350,13 @@ describe("gates read the thread's mode", () => {
         agentKey: "fixer",
       })
     ).toMatchObject({ error: expect.stringContaining("Plan only mode") });
-    const { threadId: bypass, fixer } = await seed(
-      "suggest",
-      "bypassPermissions"
-    );
+    const { threadId: bypass } = await seed("suggest", "bypassPermissions");
     expect(
       await run(context.pullRequestGate, {
         threadId: bypass,
         agentKey: "fixer",
       })
-    ).toMatchObject({ needsApproval: false, roleGate: false });
+    ).toMatchObject({ needsApproval: false });
     const { threadId: derived } = await seed("bypassPermissions");
     expect(
       await run(context.pullRequestGate, {
@@ -366,21 +364,20 @@ describe("gates read the thread's mode", () => {
         agentKey: "fixer",
         forReady: false,
       })
-    ).toMatchObject({ needsApproval: false, roleGate: false });
+    ).toMatchObject({ needsApproval: false });
     const { threadId: accepting } = await seed("default", "acceptEdits");
     expect(
       await run(context.pullRequestGate, {
         threadId: accepting,
         agentKey: "fixer",
       })
-    ).toMatchObject({ needsApproval: true, roleGate: true });
-    await db.patch("agentRoles", fixer, { approvals: [] });
+    ).toMatchObject({ needsApproval: true });
     expect(
       await run(context.pullRequestGate, {
         threadId: bypass,
         agentKey: "fixer",
       })
-    ).toMatchObject({ needsApproval: false, roleGate: false });
+    ).toMatchObject({ needsApproval: false });
     const { threadId: accept } = await seed("bypassPermissions", "acceptEdits");
     expect(
       await run(context.pullRequestGate, {
@@ -419,7 +416,7 @@ describe("gates resolve against the lead, whoever acts", () => {
         agentKey: "fixer",
         actorKey: "security",
       })
-    ).toMatchObject({ needsApproval: true, roleGate: true });
+    ).toMatchObject({ needsApproval: true });
   });
 
   test("a specialist's own Plan default never blocks the thread's mode", async () => {

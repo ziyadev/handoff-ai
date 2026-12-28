@@ -26,6 +26,8 @@ import { WAIT_MINUTES_MAX, WAIT_ON } from "./orchestratorLive";
 import type { AgentSuggestion } from "./threadAssign";
 import type { ApprovalPurpose } from "./threadModel";
 import {
+  ASK_CHOICE_MAX,
+  ASK_CHOICES_MAX,
   checkOrchestratorMessage,
   DECISION_TEXT_MAX,
   DELEGATION_SUMMARY_MAX,
@@ -406,7 +408,14 @@ export const orchestratorToolSchemas = {
       .min(1)
       .max(REQUEST_QUESTION_MAX)
       .describe(
-        "What you need from them, as one or two short sentences a teammate would write (it is posted as your message, with their @handle)."
+        'What you need from them, as one or two short sentences a teammate would write. It is posted as your message on a "Needs your input" card; don\'t add their @handle, the card already says who is asked.'
+      ),
+    choices: z
+      .array(z.string().min(1).max(ASK_CHOICE_MAX))
+      .max(ASK_CHOICES_MAX)
+      .optional()
+      .describe(
+        `Optional quick replies shown as buttons (2-${ASK_CHOICES_MAX} short labels, e.g. ["Merge anyway", "Leave it open"]) when the answer is one of a few options. People can still reply in their own words.`
       ),
     user: z
       .string()
@@ -467,7 +476,7 @@ export const orchestratorToolDescriptions: Record<
   string
 > = {
   post_message:
-    "Post a short chat message in the thread as yourself. Everyone in the thread reads it. At most one per turn: act first, then post once about what actually happened.",
+    "Post a short chat message in the thread as yourself. Everyone in the thread reads it, and nobody is notified: @mentions of people are removed (agents' @handles stay). Use it for updates, answers and FYIs. When you need a person's input, use request_human instead. At most one per turn: act first, then post once about what actually happened.",
   delegate:
     "Give a role work on a repository. If the role's worker is idle it takes the task on its same branch (as a follow-up in its open session, or a new run when the harness or model changed); a new numbered worker only starts while it is busy. Set base to another worker's handle so a reviewer or tester starts from that worker's change. Add continue_branch: true for an editing role that should commit on that worker's branch (same pull request; only while that worker is idle). Reports back when done (you'll be woken). Pass todoIds to tie the task to plan items.",
   update_role:
@@ -509,7 +518,7 @@ export const orchestratorToolDescriptions: Record<
   assign_thread:
     "Assign this thread to a person (one assignee). Only while it is unassigned or an agent assigned it: never change a person's assignment. Posts a status line and notifies them.",
   request_human:
-    "Pull a person in when you can't go on without one: an ask too vague to build from (one concrete question, before any code), a product or scope decision, something broken outside the ask (a red base branch, a dependency or config problem), conflicts update_branch couldn't settle, CI still red after two fix attempts, access or information only a person has. Posts your question as this turn's one message (with their @handle), flags the thread as needing them and puts it in their inbox until someone replies or the thread is done. Name the person with user, or omit it for the thread's owner. Not for yes/no on a gated action (request_approval) and never just to report progress, a PR in review or a finished thread. Call wait afterwards.",
+    "Pull a person in when you can't go on without one: an ask too vague to build from (one concrete question, before any code), a product or scope decision, something broken outside the ask (a red base branch, a dependency or config problem), conflicts update_branch couldn't settle, CI still red after two fix attempts, access or information only a person has. This is the only way to notify a person: it posts your question as this turn's one message on a \"Needs your input\" card (with optional quick-reply choices), flags the thread as needing them and puts it in their inbox until someone replies or the thread is done. One open ask per agent: asking the same question again does nothing, a new one replaces your open ask. Name the person with user, or omit it for the thread's owner. Not for yes/no on a gated action (request_approval) and never just to report progress, a PR in review or a finished thread. Call wait afterwards.",
   notify_user:
     "Send the people on this thread a desktop notification (Windows, macOS, Linux) that opens this thread when clicked. Shown only while Handoff is in the background, at most one per thread per minute (more are folded into it). Use it only when a person's attention is really needed now or a long job they're waiting on finished. Never for routine progress, a plain answer or anything FYI; request_human and request_approval already notify, so don't also call it for those.",
   wait: "End your turn, naming what will wake you (on): a running worker, CI being watched, a person (after you posted or asked with request_human), a pending approval, an open PR's review, a working specialist, or a timer of at most 60 minutes. A wait nothing can end is refused, and every wait times out (you're woken to check again). Nothing wakes you for a sandbox rebuild, another thread or the base branch's CI: use timer or ask a person. If this turn started or changed something, your one message should already say what you're waiting for; don't post when nothing changed.",
@@ -849,12 +858,6 @@ const consume = async (
   }
 };
 
-/** Says the role's pr-ready gate (team policy) is why it asks. */
-const roleGateNote = (gate: PullRequestGate): string =>
-  gate.roleGate
-    ? " (the role's pr-ready gate is team policy outside Never ask mode)"
-    : "";
-
 const requireHandoff = (scope: ToolScope): HandoffAccess =>
   scope.handoff ?? refuse("Workspace tools aren't available this turn.");
 
@@ -1079,7 +1082,7 @@ export const orchestratorToolHandlers: {
       return refuse(
         gate.pendingApproval
           ? "An approval is still pending (people see it above the composer). Call wait until someone answers, or call request_approval again to re-ask with fresh context."
-          : `Opening this PR needs an approval first${roleGateNote(gate)}: call request_approval with purpose {kind: "open_pr", agent: "${withoutAt(agent)}"}, then wait.`
+          : `Opening this PR needs an approval first: call request_approval with purpose {kind: "open_pr", agent: "${withoutAt(agent)}"}, then wait.`
       );
     }
     const pr = await ctx.runAction(internal.threadRuns.openPullRequest, {
@@ -1117,7 +1120,7 @@ export const orchestratorToolHandlers: {
       return refuse(
         gate.pendingApproval
           ? "An approval is still pending (people see it above the composer). Call wait until someone answers, or call request_approval again to re-ask with fresh context."
-          : `Marking this PR ready needs an approval given after it opened${roleGateNote(gate)}: call request_approval with purpose {kind: "mark_ready", agent: "${withoutAt(agent)}"}, then wait.`
+          : `Marking this PR ready needs an approval given after it opened: call request_approval with purpose {kind: "mark_ready", agent: "${withoutAt(agent)}"}, then wait.`
       );
     }
     const result = await ctx.runAction(
@@ -1325,7 +1328,7 @@ export const orchestratorToolHandlers: {
     scope.turn.actions.push("Sent a desktop notification.");
     return { note: result.message };
   },
-  request_human: async (ctx, scope, { question, user }) => {
+  request_human: async (ctx, scope, { question, user, choices }) => {
     if (scope.turn.posted > 0) {
       return refuse(
         `${ALREADY_POSTED} request_human posts your question as this turn's message; ask in your next turn.`
@@ -1339,10 +1342,18 @@ export const orchestratorToolHandlers: {
         question: normalizeMessage(question),
         authorKey: postAuthorOf(scope),
         ...(user?.trim() ? { user: withoutAt(user) } : {}),
+        ...(choices && choices.length > 0 ? { choices } : {}),
       }
     );
     if (!result.ok) {
       return refuse(result.error);
+    }
+    if (result.duplicate) {
+      return {
+        asked: result.asked,
+        note: "You already asked this and it is still open; nothing new was posted.",
+        next: "Call wait.",
+      };
     }
     scope.turn.posted += 1;
     scope.turn.actions.push(`Asked ${result.asked.join(", ")} for input.`);

@@ -43,12 +43,8 @@ const threads = await import("../convex/threads");
 const orchestratorContext = await import("../convex/orchestratorContext");
 const threadCi = await import("../convex/threadCi");
 const threadCiPoll = await import("../convex/threadCiPoll");
-const {
-  APPROVAL_GATES_NOTE,
-  buildInstructions,
-  buildRoster,
-  turnStateMessage,
-} = await import("../convex/orchestratorPrompt");
+const { ASK_FIRST_NOTE, buildInstructions, buildRoster, turnStateMessage } =
+  await import("../convex/orchestratorPrompt");
 const { actionNote, waitingLine } = await import("../convex/orchestratorAgent");
 const { newTurnState, runTool } = await import("../convex/orchestratorTools");
 const { seedFullTeam } = await import("./fixtures/full-team");
@@ -115,7 +111,7 @@ const insertRole = async (
     modelId: "default",
     integrationIds: [],
     permission: "read-only",
-    approvals: [],
+    askFirst: [],
     ...fields,
   });
 
@@ -190,7 +186,7 @@ describe("team roster", () => {
     // Specialists' roles ride on their orchestrator's line, not the lead's list.
     expect(slugs).not.toContain("vuln-scanner");
     expect(roster).toContain(
-      "- reviewer (Reviewer) [read-only; claude-code/claude-opus-5-5]: Reviews agent and human PRs for correctness, risk and missing tests."
+      "- reviewer (Reviewer) [read-only; claude-code/claude-opus-5-5; ask first: spending money; deleting things; sending anything to people outside]: Reviews agent and human PRs for correctness, risk and missing tests."
     );
     expect(roster).toContain('Works by: "Run axe on every changed page."');
     expect(roster).toContain(
@@ -265,7 +261,7 @@ describe("team roster", () => {
     expect(roster).not.toContain("Orchestrators:");
   });
 
-  test("caps the role list and lifts approval gates in Never ask mode", async () => {
+  test("caps the role list and lifts ask-first lists in Never ask mode", async () => {
     const { context } = await setupOf(await seededThread());
     const many: ContextRole[] = Array.from({ length: 30 }, (_, index) => ({
       slug: `role-${index}`,
@@ -274,13 +270,13 @@ describe("team roster", () => {
       harnessId: "claude-code",
       modelId: "default",
       permission: "edit-code",
-      approvals: ["migrations"],
+      askFirst: ["spending money"],
     }));
     const capped = buildRoster({ ...context, roles: many });
     expect(capped).toContain("- role-24 (Role 24)");
     expect(capped).not.toContain("- role-25 (Role 25)");
     expect(capped).toContain("+5 more roles not shown");
-    expect(capped).toContain("approval gates migrations");
+    expect(capped).toContain("; ask first: spending money]");
     const bypass = buildRoster({
       ...context,
       roles: many,
@@ -289,12 +285,12 @@ describe("team roster", () => {
         permission: { mode: "bypassPermissions", explicit: true },
       },
     });
-    expect(bypass).not.toContain("approval gates");
-    expect(capped).toContain(APPROVAL_GATES_NOTE);
-    expect(bypass).not.toContain(APPROVAL_GATES_NOTE);
+    expect(bypass).not.toContain("ask first:");
+    expect(capped).toContain(ASK_FIRST_NOTE);
+    expect(bypass).not.toContain(ASK_FIRST_NOTE);
   });
 
-  test("the desktop app drops the pull-request gate", async () => {
+  test("a role with nothing to ask first shows no list or note", async () => {
     const { context } = await setupOf(await seededThread());
     const roles: ContextRole[] = [
       {
@@ -304,25 +300,12 @@ describe("team roster", () => {
         harnessId: "claude-code",
         modelId: "default",
         permission: "edit-code",
-        approvals: ["pr-ready"],
+        askFirst: [],
       },
     ];
-    const before = process.env.HANDOFF_DESKTOP;
-    try {
-      process.env.HANDOFF_DESKTOP = "1";
-      const desktop = buildRoster({ ...context, roles });
-      expect(desktop).not.toContain("approval gates");
-      expect(desktop).not.toContain(APPROVAL_GATES_NOTE);
-    } finally {
-      if (before === undefined) {
-        delete process.env.HANDOFF_DESKTOP;
-      } else {
-        process.env.HANDOFF_DESKTOP = before;
-      }
-    }
-    expect(buildRoster({ ...context, roles })).toContain(
-      "approval gates pr-ready"
-    );
+    const roster = buildRoster({ ...context, roles });
+    expect(roster).not.toContain("ask first:");
+    expect(roster).not.toContain(ASK_FIRST_NOTE);
   });
 });
 

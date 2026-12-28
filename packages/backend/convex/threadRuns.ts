@@ -232,17 +232,18 @@ type TargetLoad =
   | string
   | { blocked: true; organizationId: string };
 
-/** The role's approval gates on this thread: Never ask mode lifts them. */
-const approvalGatesFor = (
+/** The role's ask-first list on this thread: Never ask mode lifts it. */
+const askFirstFor = (
   role: Doc<"agentRoles">,
   permission: Parameters<typeof roleGateApplies>[0]
-): readonly string[] => (roleGateApplies(permission) ? role.approvals : []);
+): readonly string[] =>
+  roleGateApplies(permission) ? (role.askFirst ?? []) : [];
 
 /** The run target of a session without a repository: a scratch workspace. */
 const scratchTarget = async (
   ctx: QueryCtx,
   input: {
-    approvalGates: readonly string[];
+    askFirst: readonly string[];
     base: Omit<RunTarget, "branch" | "prompt" | "repo" | "instance">;
     role: Doc<"agentRoles">;
     session: Doc<"sessions">;
@@ -251,7 +252,7 @@ const scratchTarget = async (
 ): Promise<RunTarget> => {
   const { role, session, thread } = input;
   const harnessPrompt = buildScratchHarnessPrompt({
-    approvalGates: input.approvalGates,
+    askFirst: input.askFirst,
     instructions: workerInstructions(
       role.instructions,
       await roleNoteFiles(ctx, role)
@@ -331,10 +332,10 @@ const loadTarget = async (
     secretsWithheld: false,
     workerPermissionMode: workerPermissionMode(threadPermission),
   };
-  const approvalGates = approvalGatesFor(role, threadPermission);
+  const askFirst = askFirstFor(role, threadPermission);
   if (!repository) {
     return await scratchTarget(ctx, {
-      approvalGates,
+      askFirst,
       base,
       role,
       session,
@@ -352,7 +353,7 @@ const loadTarget = async (
   const runRepo = await runRepoFor(ctx, { session, thread, repository });
   const branch = runRepo.workBranch;
   const harnessPrompt = buildHarnessPrompt({
-    approvalGates,
+    askFirst,
     instructions: workerInstructions(
       role.instructions,
       await roleNoteFiles(ctx, role)

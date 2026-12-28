@@ -75,7 +75,6 @@ import {
   autoApproveLabel,
   permissionGate,
   planModeRefusal,
-  roleGateApplies,
 } from "./threadPermissions";
 import { todoId } from "./threadTodoModel";
 import { listTodoRows } from "./threadTodos";
@@ -204,7 +203,7 @@ const toContextRole = (role: Doc<"agentRoles">): ContextRole => ({
   harnessId: role.harnessId,
   modelId: role.modelId,
   permission: role.permission,
-  approvals: role.approvals,
+  askFirst: role.askFirst ?? [],
 });
 
 /**
@@ -966,22 +965,19 @@ export interface PullRequestGate {
    * An `open_pr` / `mark_ready` approval for this worker, or a free-form one
    * given after the worker's session started (mark_pr_ready: after the PR
    * opened), not used yet. Or people always allow it on this thread
-   * (`approvalId` null) and no role gate asks for each PR.
+   * (`approvalId` null).
    */
   approved: boolean;
   needsApproval: boolean;
   pendingApproval: boolean;
   prNumber?: number;
-  /** The role's `pr-ready` gate applies (team policy; Bypass lifts it). */
-  roleGate: boolean;
   sessionId: Id<"sessions">;
 }
 
 /**
  * Resolves `agentKey` to its session for `open_pull_request` and says
  * whether an approval is required first: as the thread's permission mode
- * says (Plan only mode refuses), and when the role has the `pr-ready` gate
- * outside Never ask mode.
+ * says (Plan only mode refuses).
  */
 export const pullRequestGate = internalQuery({
   args: {
@@ -1024,7 +1020,6 @@ export const pullRequestGate = internalQuery({
     if (!session) {
       return { error: `@${key} has no session (only workers have branches).` };
     }
-    const role = await ctx.db.get("agentRoles", session.roleId);
     const approvals = await recentApprovals(ctx, threadId);
     let since = session.startedAt;
     if (forReady) {
@@ -1045,22 +1040,17 @@ export const pullRequestGate = internalQuery({
       // Free-form approvals (older requests) still cover PRs.
       return row.state === "pending" || resolvedAfter(row, since);
     });
-    const roleGate =
-      roleGateApplies(permission) &&
-      (role?.approvals.includes("pr-ready") ?? false);
     return {
       sessionId: session._id,
       prNumber: session.prNumber,
-      needsApproval: policy === "approval" || roleGate,
-      roleGate,
+      needsApproval: policy === "approval",
       approvalId: match.approvalId,
       approved:
         match.approvalId !== null ||
-        (!roleGate &&
-          autoApproved(await activeAutoApprove(ctx, thread), {
-            kind,
-            agent: key,
-          })),
+        autoApproved(await activeAutoApprove(ctx, thread), {
+          kind,
+          agent: key,
+        }),
       pendingApproval: match.pending,
     };
   },

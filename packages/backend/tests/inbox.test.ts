@@ -245,13 +245,19 @@ describe("recipients", () => {
     expect(mentions[0]?.actorKey).toBe(`user:${DANA}`);
   });
 
-  test("agent mentions of people notify them", async () => {
+  test("an agent's plain message never pings people: their @mentions go", async () => {
     const threadId = await createThread();
     await run(threadOps.postMessage, {
       threadId,
-      text: "@dana should the receipt be per order?",
+      text: "@dana, the receipt is now per order; @handoff and @sam saw it.",
     });
-    expect(itemsFor(DANA).map((row) => row.kind)).toEqual(["mention"]);
+    expect(items()).toHaveLength(0);
+    const message = (db.rows("threadActivities") as Row[]).findLast(
+      (row) => row.type === "message"
+    );
+    expect(message?.body).toBe(
+      "The receipt is now per order; @handoff and Sam saw it."
+    );
   });
 
   test("messages without people mentions create nothing", async () => {
@@ -352,7 +358,9 @@ describe("viewing a thread", () => {
     await run(threads.sendMessage, { threadId, body: "On it with you." });
     viewer = DANA;
     await run(threadPresence.viewing, { threadId });
-    await run(threadOps.postMessage, { threadId, text: "@dana @sam check?" });
+    viewer = OLA;
+    await run(threads.sendMessage, { threadId, body: "@dana @sam check?" });
+    viewer = DANA;
     expect(itemsFor(DANA).filter((row) => row.kind === "mention")).toEqual([]);
     expect(itemsFor(SAM).map((row) => row.kind)).toEqual(["mention"]);
     await requestApproval(threadId);
@@ -376,7 +384,9 @@ describe("viewing a thread", () => {
     await db.patch("threadViewers", presence?._id as string, {
       lastViewedAt: Date.now() - 5 * 60 * 1000,
     });
-    await run(threadOps.postMessage, { threadId, text: "@dana look" });
+    viewer = SAM;
+    await run(threads.sendMessage, { threadId, body: "@dana look" });
+    viewer = DANA;
     expect(itemsFor(DANA).map((row) => row.kind)).toEqual(["mention"]);
   });
 
@@ -796,11 +806,12 @@ describe("requests for input (request_human)", () => {
     expect(row).toMatchObject({ title: "Keep the old API?" });
     expect(row?.readAt).toBeUndefined();
     expect(await attention(threadId)).toBe("needs-you");
-    // The question is posted with their handle (no separate mention row).
+    // The question is posted as a "Needs your input" ask (no mention row).
     const message = (db.rows("threadActivities") as Row[]).find(
       (item) => item.type === "message" && item._id === row?.activityId
     );
-    expect(message?.body).toBe("@sam, Keep the old API?");
+    expect(message?.body).toBe("Keep the old API?");
+    expect(message?.ask).toMatchObject({ state: "open", userIds: [SAM] });
     expect(itemsFor(SAM)).toHaveLength(1);
     viewer = SAM;
     expect(await run<{ open: number }>(inbox.counts)).toMatchObject({
@@ -900,6 +911,82 @@ describe("requests for input (request_human)", () => {
     expect(rows[0]?.readAt).toBeUndefined();
   });
 
+  const askRow = (activityId: unknown) =>
+    (db.rows("threadActivities") as Row[]).find(
+      (item) => item._id === activityId
+    ) as (Row & { ask?: Record<string, unknown> }) | undefined;
+
+  test("an ask makes exactly one needs-you item and a reply resolves it", async () => {
+    const threadId = await createThread();
+    const result = await run<{ activityId: string; ok: boolean }>(
+      threadAttention.requestHuman,
+      {
+        threadId,
+        question: "Merge with the red base?",
+        user: "@sam",
+        choices: ["Merge anyway", "Leave it open", " merge anyway "],
+      }
+    );
+    expect(result.ok).toBe(true);
+    expect(askRow(result.activityId)?.ask).toMatchObject({
+      state: "open",
+      choices: ["Merge anyway", "Leave it open"],
+    });
+    // Asking the same again posts nothing new and keeps one item.
+    const again = await run<{ activityId: string; duplicate?: boolean }>(
+      threadAttention.requestHuman,
+      { threadId, question: "merge with the red base", user: "@sam" }
+    );
+    expect(again).toMatchObject({
+      activityId: result.activityId,
+      duplicate: true,
+    });
+    expect(items()).toHaveLength(1);
+    expect(requests(SAM)).toHaveLength(1);
+    expect(
+      (db.rows("threadActivities") as Row[]).filter(
+        (row) => (row as { ask?: unknown }).ask !== undefined
+      )
+    ).toHaveLength(1);
+    viewer = SAM;
+    const feed = await run<{ _id: string; kind: string; title: string }[]>(
+      inbox.needsInput
+    );
+    expect(feed).toEqual([
+      expect.objectContaining({
+        kind: "request",
+        title: "Merge with the red base?",
+        unread: true,
+      }),
+    ]);
+    // A choice button posts the choice as a reply: answered.
+    await run(threads.sendMessage, { threadId, body: "Merge anyway" });
+    expect(askRow(result.activityId)?.ask).toMatchObject({
+      state: "answered",
+      answeredBy: `user:${SAM}`,
+      answer: "Merge anyway",
+    });
+    expect(requests(SAM)[0]?.resolvedAt).toBeNumber();
+    expect(await attention(threadId)).toBe("none");
+    expect(await run<unknown[]>(inbox.needsInput)).toEqual([]);
+  });
+
+  test("a new question from the same agent supersedes its open ask", async () => {
+    const threadId = await createThread();
+    const first = await run<{ activityId: string }>(
+      threadAttention.requestHuman,
+      { threadId, question: "Keep the old API?", user: "@sam" }
+    );
+    const second = await run<{ activityId: string }>(
+      threadAttention.requestHuman,
+      { threadId, question: "Which region first?", user: "@sam" }
+    );
+    expect(askRow(first.activityId)?.ask?.state).toBe("superseded");
+    expect(askRow(second.activityId)?.ask?.state).toBe("open");
+    await run(threadOps.setStatus, { threadId, status: "done" });
+    expect(askRow(second.activityId)?.ask?.state).toBe("closed");
+  });
+
   test("a request starts unread even while its recipient views the thread", async () => {
     const threadId = await createThread();
     viewer = SAM;
@@ -943,5 +1030,32 @@ describe("requests for input (request_human)", () => {
     );
     expect(await attention(done)).toBe("none");
     expect(items().filter((row) => row.resolvedAt === undefined)).toEqual([]);
+  });
+});
+
+const { stripPersonMentions } = await import("../convex/threadModel");
+
+describe("stripPersonMentions", () => {
+  const people = new Map([
+    ["dana", "Dana"],
+    ["sam", "Sam"],
+  ]);
+
+  test("drops addressing, names people elsewhere, keeps agents", () => {
+    expect(stripPersonMentions("@dana, PR #12 is open.", people)).toBe(
+      "PR #12 is open."
+    );
+    expect(stripPersonMentions("@dana @sam: CI is green.", people)).toBe(
+      "CI is green."
+    );
+    expect(stripPersonMentions("@sam owns the SDK area.", people)).toBe(
+      "Sam owns the SDK area."
+    );
+    expect(
+      stripPersonMentions("@fixer, pick it up; @dana knows why.", people)
+    ).toBe("@fixer, pick it up; Dana knows why.");
+    expect(stripPersonMentions("Installed `@types/node`.", people)).toBe(
+      "Installed `@types/node`."
+    );
   });
 });
