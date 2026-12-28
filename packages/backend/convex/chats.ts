@@ -11,14 +11,12 @@ import {
   storedTarget,
 } from "./chatTargets";
 import { scheduleChatTitle } from "./chatTitles";
-import { memberPermissions } from "./handoffTools/actor";
 import { isCatalogModel } from "./orchestratorModels";
 import {
   isWorking,
   stopResultValidator,
   stopThreadTurn,
 } from "./orchestratorStop";
-import { hasCapability } from "./permissions";
 import { findLead } from "./teamModel";
 import type { ThreadActor } from "./threadAccess";
 import {
@@ -28,7 +26,7 @@ import {
   threadReader,
 } from "./threadAccess";
 import { threadAgents } from "./threadCore";
-import type { ChatTarget, PermissionMode } from "./threadModel";
+import type { ChatTarget } from "./threadModel";
 import {
   chatTargetValidator,
   clipLine,
@@ -43,7 +41,10 @@ import {
   withLeadTurn,
 } from "./threadModel";
 import { haltThreadWork } from "./threadOps";
-import { effectivePermissionMode } from "./threadPermissions";
+import {
+  CHAT_PERMISSION_MODE,
+  effectivePermissionMode,
+} from "./threadPermissions";
 import { createManualThread, postHumanMessage } from "./threads";
 
 // Home chats (docs: the Home chat contract): a member's conversations with
@@ -138,24 +139,6 @@ const latestPreview = async (
   return line.length > 0 ? line : null;
 };
 
-/**
- * The most permissive mode the member may give: Never ask with
- * `agent:manage` (what setting it takes anywhere), else Edit freely.
- */
-const chatPermissionMode = async (
-  ctx: QueryCtx | MutationCtx,
-  actor: ThreadActor
-): Promise<PermissionMode> => {
-  const permissions = await memberPermissions(
-    ctx,
-    actor.organizationId,
-    actor.userId
-  );
-  return permissions && hasCapability(permissions, "agent:manage")
-    ? "bypassPermissions"
-    : "acceptEdits";
-};
-
 /** The lead's agent row in a chat (its model pin lives there). */
 const chatLeadAgent = async (
   ctx: QueryCtx | MutationCtx,
@@ -198,7 +181,7 @@ export const composerDefaults = query({
     const lead = await findLead(ctx, actor.organizationId);
     return {
       modelId: lead?.modelId ?? null,
-      permissionMode: await chatPermissionMode(ctx, actor),
+      permissionMode: CHAT_PERMISSION_MODE,
     };
   },
 });
@@ -317,9 +300,9 @@ export const get = query({
 });
 
 /**
- * Starts a chat: the first message, then the lead wakes on it. Chats run in
- * the most permissive mode the member may give (no approval prompts with
- * Never ask) and take no `HND-N` number.
+ * Starts a chat: the first message, then the lead wakes on it. Chats start
+ * in "Work, ask before big steps" unless people pick another mode, and take
+ * no `HND-N` number.
  */
 export const create = mutation({
   args: {
@@ -358,7 +341,7 @@ export const create = mutation({
       brief: text,
       // A chat is about whatever the person asks, not one repository.
       repositoryId: repositoryId ?? null,
-      permissionMode: permissionMode ?? (await chatPermissionMode(ctx, actor)),
+      permissionMode: permissionMode ?? CHAT_PERMISSION_MODE,
       ...(modelId === undefined ? {} : { modelId: checkChatModel(modelId) }),
       attachmentIds,
       source: { kind: "manual", label: "Chat" },

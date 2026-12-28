@@ -30,26 +30,21 @@ const asAgent = (participant: Participant | undefined) =>
   participant && participant.kind !== "human" ? participant : undefined;
 
 /** Lead, specialist (via the lead), lead worker, or specialist worker (via its owner). */
+/**
+ * The quiet tag after an author's name, in words: "Lead", "Team lead", or
+ * the team an agent works in. No AI app or model here (the agent's own
+ * page has those).
+ */
 const roleTag = (participant: Participant | undefined, byId: ById) => {
   const agent = asAgent(participant);
   if (!agent) {
     return null;
   }
-  const owner = asAgent(byId.get(agent.orchestratorId));
   if (agent.kind === "orchestrator") {
-    if (agent.isLead) {
-      return "Orchestrator · Lead";
-    }
-    const lead = agent.delegatedById
-      ? byId.get(agent.delegatedById)?.name
-      : undefined;
-    return `Orchestrator · via ${lead ?? "Handoff"}`;
+    return agent.isLead ? "Lead" : "Team lead";
   }
-  const harness = agent.harness ?? "Custom";
-  if (!owner || owner.isLead) {
-    return `Agent · ${harness}`;
-  }
-  return `Agent · ${harness} · via ${owner.name}`;
+  const owner = asAgent(byId.get(agent.orchestratorId));
+  return owner && !owner.isLead ? owner.name : null;
 };
 
 const SENDING_HINT_DELAY_MS = 800;

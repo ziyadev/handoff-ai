@@ -675,7 +675,7 @@ The desktop sidebar has one structure, top to bottom, and never mixes navigation
 ```
 
 - **Team** (`bot`, `G A`) is a primary row: the Team page (`/teams`) lists every team, lead first ("Handoff · runs every task"), each as a header over a `minmax(260px,1fr)` grid of agent cards (avatar, name, what it does in two lines, a plain status line: "Working on …", "Idle · last worked 5m ago" or "Never used yet", skill count; Chat and Give work on hover). No model, AI app or access level on the cards. It is active on the Team page and on any team's or agent's own page.
-- **Tools** (`toolbox`) is a `DropdownMenu` (`side="right" align="end"`, 230px) with Skills, Routines, Connections and Sessions. Each item shows its `G` chord on the right (or the live count for Sessions) and is `font-medium` when current. The row is active on any of those pages, and Settings is not.
+- **Tools** (`toolbox`) is a `DropdownMenu` (`side="right" align="end"`, 230px) with Skills, Routines, Connections and Activity. Each item shows its `G` chord on the right (or the live count for Activity) and is `font-medium` when current. The row is active on any of those pages, and Settings is not.
 - Every one of these pages also has a `G` chord and a "Go to …" command-palette entry, so they are one click (menu) or one shortcut away and reachable from the keyboard.
 - **Tasks** is active on the Tasks page and on any task's page (a deep link included). Its accent pill counts the tasks that need you; nothing shows when none do. `J` / `K` (Alt+↓ / ↑) still step through your recent tasks (needs you, pinned, latest), and ⌘K lists them.
 - No collapsible group headers. Counts stay on Inbox and Tasks (both accent pills).

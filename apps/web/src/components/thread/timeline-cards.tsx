@@ -433,27 +433,36 @@ const severityText: Record<FindingSeverity, string> = {
   info: "Info",
 };
 
+/** The card's headline after the agent's name, by how the work ended. */
 const verdictCopy: Record<
   ReportActivity["verdict"],
-  { label: string; variant: "green" | "amber" | "red" }
+  { badge?: { label: string; variant: "amber" | "red" }; outcome: string }
 > = {
-  clear: { label: "All clear", variant: "green" },
-  "action-needed": { label: "Action needed", variant: "amber" },
-  blocked: { label: "Blocked", variant: "red" },
+  clear: { outcome: "finished" },
+  "action-needed": {
+    outcome: "finished",
+    badge: { label: "Needs a decision", variant: "amber" },
+  },
+  blocked: {
+    outcome: "couldn't finish",
+    badge: { label: "Couldn't finish", variant: "red" },
+  },
 };
 
 const countLabel = (count: number, noun: string) =>
   `${count} ${count === 1 ? noun : `${noun}s`}`;
 
 interface ReportCardProps {
-  /** How long the specialist took, from hand-off to report ("4m"). */
+  /** How long the agent took, from hand-off to report ("4m"). */
   duration?: string;
+  /** Who did the work (the report's author). */
+  from: Participant | undefined;
   report: ReportActivity;
-  /** The lead posted after the report, so it has been reviewed. */
+  /** The lead posted after the report, so it has been read. */
   reviewed: boolean;
   /** Who the report went to (the lead). */
   to: Participant | undefined;
-  /** Workers the specialist spun up for this task. */
+  /** Agents the team lead brought in for this task. */
   workerCount: number;
 }
 
@@ -476,9 +485,14 @@ const FindingRef = ({ value }: { value: string }) => {
   return <FileChip path={path}>{text}</FileChip>;
 };
 
-/** A specialist reports back to the lead: verdict, findings, cost. */
+/**
+ * An agent's result, in plain words: "Reply Writer finished", the summary,
+ * the files it made, and the details as a short list (a severity dot only
+ * above Info). The footer shows time and cost only when there is some.
+ */
 export const ReportCard = ({
   duration,
+  from,
   report,
   reviewed,
   to,
@@ -486,32 +500,34 @@ export const ReportCard = ({
 }: ReportCardProps) => {
   const verdict = verdictCopy[report.verdict];
   const findingCount = report.findings.length;
+  const fromName = from?.name ?? "The agent";
   const toName = to?.name ?? "Handoff";
+  const titleId = `${report.id}-title`;
   const meta = [
-    formatUsd(report.cost),
-    countLabel(workerCount, "worker"),
-    duration,
+    duration ? `Took ${duration}` : undefined,
+    workerCount > 0 ? `with ${countLabel(workerCount, "agent")}` : undefined,
+    report.cost > 0 ? formatUsd(report.cost) : undefined,
   ].filter(Boolean);
 
   return (
     <FilesScope files={report.attachments}>
       <article
-        aria-label={`Report to ${toName}`}
+        aria-labelledby={titleId}
         className="bg-card overflow-hidden rounded-xl border"
       >
-        <header className="flex items-center gap-2 px-3.5 pt-3 pb-1.5">
-          <p className="text-fg-3 text-2xs font-semibold tracking-[0.06em] uppercase">
-            {findingCount === 0
-              ? "No findings"
-              : countLabel(findingCount, "finding")}
-          </p>
-          <Badge className="ml-auto" variant={verdict.variant}>
-            <span
-              aria-hidden="true"
-              className="size-1.5 rounded-full bg-current"
-            />
-            {verdict.label}
-          </Badge>
+        <header className="flex items-center gap-2 px-3.5 pt-3 pb-1">
+          <h3 className="min-w-0 truncate text-sm font-semibold" id={titleId}>
+            {fromName} {verdict.outcome}
+          </h3>
+          {verdict.badge ? (
+            <Badge className="ml-auto" variant={verdict.badge.variant}>
+              <span
+                aria-hidden="true"
+                className="size-1.5 rounded-full bg-current"
+              />
+              {verdict.badge.label}
+            </Badge>
+          ) : null}
         </header>
         <div className="px-3.5 pb-3">
           <p className="text-base leading-[1.55] [overflow-wrap:anywhere]">
@@ -520,39 +536,49 @@ export const ReportCard = ({
           <AttachmentStrip files={report.attachments} />
         </div>
         {findingCount > 0 ? (
-          <ul aria-label="Findings" className="border-divider border-t">
-            {report.findings.map((finding) => (
-              <li
-                className="border-divider grid grid-cols-[80px_minmax(0,1fr)] gap-x-2 border-b px-3.5 py-2 last:border-b-0"
-                key={finding.id}
-              >
-                <span className="text-fg-2 flex h-5 items-center gap-1.5 text-xs font-medium">
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "size-1.5 shrink-0 rounded-full",
-                      severityDot[finding.severity]
-                    )}
-                  />
-                  {severityText[finding.severity]}
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-sm leading-5 font-[450] [overflow-wrap:anywhere]">
-                    <InlineMarkdown text={finding.title} />
-                  </span>
-                  {finding.detail ? (
-                    <span className="text-fg-2 mt-0.5 block text-xs leading-[1.5]">
-                      <InlineMarkdown text={finding.detail} />
+          <section
+            aria-label="Details"
+            className="border-divider border-t px-3.5 pt-2 pb-2.5"
+          >
+            <p className="text-fg-3 mb-1 text-xs font-medium">Details</p>
+            <ul className="flex flex-col gap-1.5">
+              {report.findings.map((finding) => {
+                const marked = finding.severity !== "info";
+                return (
+                  <li className="flex gap-2" key={finding.id}>
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "mt-[7px] size-1.5 shrink-0 rounded-full",
+                        marked ? severityDot[finding.severity] : "bg-fg-4"
+                      )}
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm leading-5 [overflow-wrap:anywhere]">
+                        {marked ? (
+                          <span className="sr-only">
+                            {severityText[finding.severity]}:{" "}
+                          </span>
+                        ) : null}
+                        <InlineMarkdown text={finding.title} />
+                      </span>
+                      {finding.detail ? (
+                        <span className="text-fg-2 mt-0.5 block text-xs leading-[1.5]">
+                          <InlineMarkdown text={finding.detail} />
+                        </span>
+                      ) : null}
+                      {finding.ref ? <FindingRef value={finding.ref} /> : null}
                     </span>
-                  ) : null}
-                  {finding.ref ? <FindingRef value={finding.ref} /> : null}
-                </span>
-              </li>
-            ))}
-          </ul>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
         ) : null}
         <footer className="border-divider text-fg-3 flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 border-t px-3.5 py-2 text-xs">
-          <span className="tabular-nums">{meta.join(" · ")}</span>
+          {meta.length > 0 ? (
+            <span className="tabular-nums">{meta.join(" · ")}</span>
+          ) : null}
           {reviewed ? (
             <span className="text-fg-2 ml-auto flex items-center gap-1.5">
               <Icon
@@ -560,14 +586,14 @@ export const ReportCard = ({
                 className="text-green size-3"
                 icon={Tick02Icon}
               />
-              Reviewed by
+              Seen by
               <span className="text-foreground inline-flex items-center gap-1 font-medium">
                 <ParticipantAvatar participant={to} size={14} />
                 {toName}
               </span>
             </span>
           ) : (
-            <span className="ml-auto">Waiting for {toName} to review</span>
+            <span className="ml-auto">Sent to {toName}</span>
           )}
         </footer>
       </article>

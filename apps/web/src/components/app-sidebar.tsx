@@ -334,7 +334,7 @@ const ToolsMenuItem = ({ badge, item }: { badge?: Badge; item: NavItem }) => {
 
 /**
  * Desktop app (DESIGN.md 8.3, desktop): one row above the profile opens the
- * workspace's tools (Skills, Routines, Connections, Sessions), so the
+ * workspace's tools (Skills, Routines, Connections, Activity), so the
  * sidebar itself stays Home, Inbox, Tasks, Team and your chats. It lights up on any of those pages and
  * shows a live dot while sessions run.
  */

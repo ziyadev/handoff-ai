@@ -33,7 +33,6 @@ import { seo } from "#/lib/seo.ts";
 import type { SessionState, SessionSummary } from "#/lib/sessions.ts";
 import {
   isAwaitingPerson,
-  isEnded,
   isIdle,
   useSessionActions,
   useSessionAuthors,
@@ -47,43 +46,45 @@ export const Route = createFileRoute("/_app/sessions/")({
   validateSearch: searchParams({ session: textParam }),
   loader: ({ context }) =>
     prefetchOnClient(context.queryClient, workspaceSessionsQuery, membersQuery),
-  head: () => ({ meta: seo({ title: "Sessions" }) }),
+  head: () => ({ meta: seo({ title: "Activity" }) }),
   component: SessionsPage,
 });
 
-type Tab = "live" | "waiting" | "idle" | "paused" | "finished";
+type Tab = "working" | "history";
 
-// Tabs follow the displayed state. "Live" is every session whose worker is
-// still up (so Idle is a subset of it, like Waiting and Paused); Idle gets its
-// own tab rather than joining Finished because an idle session isn't over: it
-// can still take a follow-up.
+/**
+ * Working now: a turn is running or starting, or a person is driving it.
+ * Everything else (idle between turns, paused, finished) is history: an
+ * idle agent still takes a follow-up from its task.
+ */
+const isWorkingNow = (session: SessionSummary) =>
+  session.state === "running" ||
+  session.state === "starting" ||
+  isAwaitingPerson(session);
+
 const TABS: {
   label: string;
   matches: (session: SessionSummary) => boolean;
   value: Tab;
 }[] = [
-  { value: "live", label: "Live", matches: (session) => isLive(session.state) },
-  { value: "waiting", label: "Waiting", matches: isAwaitingPerson },
-  { value: "idle", label: "Idle", matches: isIdle },
+  { value: "working", label: "Working now", matches: isWorkingNow },
   {
-    value: "paused",
-    label: "Paused",
-    matches: (session) => session.state === "paused",
-  },
-  {
-    value: "finished",
-    label: "Finished",
-    matches: (session) => isEnded(session.state),
+    value: "history",
+    label: "History",
+    matches: (session) => !isWorkingNow(session),
   },
 ];
 
-const emptyCopy: Record<Tab, string> = {
-  live: "No worker is running right now. Sessions start when the orchestrator delegates work in a task.",
-  waiting:
-    "No session is waiting on a person. A session waits here while a person drives it between turns.",
-  idle: "No session is idle. A worker goes idle after it finishes a turn, and can take a follow-up.",
-  paused: "No session is paused. A session pauses while a person drives it.",
-  finished: "Finished, stopped and failed sessions show up here.",
+const emptyCopy: Record<Tab, { description: string; title: string }> = {
+  working: {
+    title: "No agent is working right now",
+    description:
+      "When an agent picks up work in a task, it shows here with what it's doing.",
+  },
+  history: {
+    title: "Nothing here yet",
+    description: "Work agents finished, paused or stopped shows up here.",
+  },
 };
 
 const isTab = (value: string): value is Tab =>
@@ -166,7 +167,7 @@ function SessionsPage() {
     [sessions]
   );
   const actions = useSessionActions(nameOf);
-  const [tab, setTab] = useState<Tab>("live");
+  const [tab, setTab] = useState<Tab>("working");
 
   const onTab = useCallback((value: string) => {
     if (isTab(value)) {
@@ -196,16 +197,16 @@ function SessionsPage() {
       <EmptyState
         description={CHECK_CONNECTION_AND_RELOAD}
         icon={AlertCircleIcon}
-        title="Couldn't load sessions"
+        title="Couldn't load activity"
         tone="error"
       />
     );
   } else if (visible.length === 0) {
     list = (
       <EmptyState
-        description={emptyCopy[tab]}
+        description={emptyCopy[tab].description}
         icon={ComputerTerminal01Icon}
-        title={`No ${active.label.toLowerCase()} sessions`}
+        title={emptyCopy[tab].title}
       />
     );
   } else {
@@ -217,10 +218,9 @@ function SessionsPage() {
         >
           <span className="col-start-2">Agent · task</span>
           <span>State</span>
-          <span>Agent · branch</span>
           <span className="text-right">Cost</span>
         </div>
-        <ul aria-label={`${active.label} sessions`}>
+        <ul aria-label={active.label}>
           {visible.map((session) => (
             <SessionRow
               key={session.id}
@@ -236,18 +236,14 @@ function SessionsPage() {
 
   return (
     <AppPage
-      subtitle={
-        IS_DESKTOP
-          ? "Every coding agent run on this computer, across tasks."
-          : "Every worker agent session across tasks, each in its own sandbox."
-      }
-      title="Sessions"
+      subtitle="What each agent is doing, and what it did, across tasks."
+      title="Activity"
     >
       {/* The desktop app's tabs carry the counts; no summary cards. */}
-      {IS_DESKTOP ? null : <StatStrip label="Sessions summary" stats={stats} />}
+      {IS_DESKTOP ? null : <StatStrip label="Activity summary" stats={stats} />}
 
       <ToggleGroup
-        aria-label="Session state"
+        aria-label="Show"
         className="mb-3"
         onValueChange={onTab}
         type="single"

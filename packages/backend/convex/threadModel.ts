@@ -82,9 +82,9 @@ export const threadStatusValidator = v.union(
 );
 export const THREAD_STATUS_LABELS: Record<ThreadStatus, string> = {
   backlog: "Backlog",
-  todo: "Todo",
+  todo: "To do",
   progress: "In progress",
-  review: "In review",
+  review: "Ready for you",
   done: "Done",
   failed: "Failed",
   cancelled: "Cancelled",

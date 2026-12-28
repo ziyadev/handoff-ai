@@ -215,28 +215,18 @@ const Section = ({
   </section>
 );
 
-const AgentTooltip = ({ agent }: { agent: AgentParticipant }) => {
-  const meta = [
-    agent.harness ?? "Orchestrator",
-    agent.model,
-    formatUsd(agent.cost),
-  ].join(" · ");
-  const vm = IS_DESKTOP ? undefined : agent.sandbox?.split(" · ")[0];
-  return (
-    <span className="flex max-w-[260px] flex-col gap-1 py-0.5 leading-[1.35]">
-      <span>{agent.role}</span>
-      <span className="opacity-70">
-        {meta}
-        {vm ? (
-          <>
-            {" · "}
-            <span className="font-mono text-[12px] font-normal">{vm}</span>
-          </>
-        ) : null}
-      </span>
-    </span>
-  );
-};
+/**
+ * What the agent is, in words: its role, and what it cost when it cost
+ * anything. The AI app and model live on the agent's own page.
+ */
+const AgentTooltip = ({ agent }: { agent: AgentParticipant }) => (
+  <span className="flex max-w-[260px] flex-col gap-1 py-0.5 leading-[1.35]">
+    <span>{agent.role}</span>
+    {agent.cost > 0 ? (
+      <span className="opacity-70">{formatUsd(agent.cost)} so far</span>
+    ) : null}
+  </span>
+);
 
 /** Bottom-left 14px face of the person driving an agent's session. */
 const DriverBadge = ({ viewer }: { viewer: Viewer }) => (
@@ -376,7 +366,6 @@ const RunItem = ({
     () => onOpenRun(agent, run.id),
     [agent, onOpenRun, run.id]
   );
-  const detail = `${run.harness} · ${run.model}`;
   return (
     <li className="min-w-0">
       <button
@@ -387,15 +376,8 @@ const RunItem = ({
         <PipDot tone={run.state.tone} />
         <span className="shrink-0">{run.label}</span>
         <span aria-hidden="true">·</span>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="min-w-0 truncate">{detail}</span>
-          </TooltipTrigger>
-          <TooltipContent>{detail}</TooltipContent>
-        </Tooltip>
-        <span aria-hidden="true">·</span>
         <span className="shrink-0">{run.state.label}</span>
-        <span className="sr-only">, {detail}, open this run</span>
+        <span className="sr-only">, open this run</span>
       </button>
     </li>
   );
@@ -420,12 +402,6 @@ const RunList = ({
     ))}
   </ol>
 );
-
-/** "Claude Agent · Claude Sonnet 5.5" under a worker: what its current run uses. */
-const workerMeta = (agent: AgentParticipant) =>
-  agent.kind === "worker" && agent.harness
-    ? `${agent.harness} · ${agent.model}`
-    : undefined;
 
 const HANDED_BACK = /^handed back/iu;
 const STALE_THINKING = "Thinking";
@@ -691,9 +667,6 @@ const AgentRow = ({
               {agent.name}
               <span className="sr-only">{srHint}</span>
             </button>
-            <span className="text-fg-3 min-w-0 shrink truncate font-mono text-[12px]">
-              @{agent.handle}
-            </span>
             {disclosure}
             <RemoteBadge remote={remote?.remoteControl} />
             <span
@@ -779,7 +752,7 @@ const WorkersDisclosure = ({
 }) => (
   <CollapsibleTrigger asChild>
     <button
-      aria-label={`${open ? "Hide" : "Show"} ${name}’s ${countLabel(workers.length, "worker")}`}
+      aria-label={`${open ? "Hide" : "Show"} ${name}’s ${countLabel(workers.length, "agent")}`}
       className="text-fg-3 hover:text-foreground hover:bg-surface-3 relative z-10 -my-0.5 inline-flex h-5 shrink-0 items-center gap-1 rounded-sm pr-1 pl-0.5 text-xs tabular-nums outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
       type="button"
     >
@@ -804,20 +777,19 @@ const WorkersDisclosure = ({
   </CollapsibleTrigger>
 );
 
-/** "via Handoff · 2 workers · $0.41 total" under a specialist. */
-const specialistMeta = (
-  group: AgentGroup,
-  leadName: string | undefined
-): string => {
+/** "2 agents · $0.41" under a team lead (cost only once there is one). */
+const specialistMeta = (group: AgentGroup): string | undefined => {
   const total = group.workers.reduce(
     (sum, worker) => sum + worker.cost,
     group.orchestrator.cost
   );
-  return [
-    `via ${leadName ?? "Handoff"}`,
-    countLabel(group.workers.length, "worker"),
-    `${formatUsd(total)} total`,
-  ].join(" · ");
+  const parts = [
+    group.workers.length > 0
+      ? countLabel(group.workers.length, "agent")
+      : undefined,
+    total > 0 ? formatUsd(total) : undefined,
+  ].filter((part): part is string => part !== undefined);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
 };
 
 interface AgentGroupItemProps
@@ -835,7 +807,6 @@ interface AgentGroupItemProps
   > {
   drivingId: string | null;
   group: AgentGroup;
-  leadName: string | undefined;
   onOpenChange: (orchestratorId: string, open: boolean) => void;
   open: boolean;
   runsFor?: (agentId: string) => WorkerRun[];
@@ -846,7 +817,6 @@ interface AgentGroupItemProps
 const AgentGroupItem = ({
   drivingId,
   group,
-  leadName,
   onOpenChange,
   open,
   runsFor,
@@ -877,7 +847,7 @@ const AgentGroupItem = ({
             ) : null
           }
           driving={drivingId === orchestrator.id}
-          meta={lead ? undefined : specialistMeta(group, leadName)}
+          meta={lead ? undefined : specialistMeta(group)}
           selected={selectedId === orchestrator.id}
           showGuideBelow={hasWorkers && open}
         />
@@ -895,7 +865,6 @@ const AgentGroupItem = ({
                     driving={drivingId === worker.id}
                     guide={index === workers.length - 1 ? "last" : "middle"}
                     key={worker.id}
-                    meta={workerMeta(worker)}
                     runs={runsFor?.(worker.id)}
                     selected={selectedId === worker.id}
                   />
@@ -999,8 +968,12 @@ const PanelHeader = ({ cost, onCollapse, variant }: PanelHeaderProps) => {
         <h2 className="text-sm font-medium">{title}</h2>
       )}
       <span className="text-fg-3 ml-auto text-xs tabular-nums">
-        <span className="sr-only">Task cost </span>
-        {formatUsd(cost)}
+        {cost > 0 ? (
+          <>
+            <span className="sr-only">Task cost </span>
+            {formatUsd(cost)}
+          </>
+        ) : null}
       </span>
       {variant === "sheet" ? (
         <SheetClose asChild>
@@ -1054,7 +1027,7 @@ export const AgentsPanel = ({
   const canInvite = useCan("member:invite") && !IS_DESKTOP;
   const [inviteOpen, setInviteOpen] = useState(false);
   const openInvite = useCallback(() => setInviteOpen(true), []);
-  const { groups, lead } = groupAgents(agents);
+  const { groups } = groupAgents(agents);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const setGroupOpen = useCallback(
     (orchestratorId: string, open: boolean) =>
@@ -1086,7 +1059,6 @@ export const AgentsPanel = ({
                   drivingId={drivingId}
                   group={group}
                   key={group.orchestrator.id}
-                  leadName={lead?.name}
                   onOpen={onOpenAgent}
                   onOpenChange={setGroupOpen}
                   onOpenRun={onOpenRun}

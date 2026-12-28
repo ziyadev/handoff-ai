@@ -86,7 +86,7 @@ export const workspaceNav: NavItem[] = [
   { label: "Signals", icon: CellularNetworkIcon, to: "/signals", goKey: "l" },
   { label: "Routines", icon: RepeatIcon, to: "/routines", goKey: "u" },
   {
-    label: "Sessions",
+    label: "Activity",
     icon: ComputerTerminal01Icon,
     to: "/sessions",
     goKey: "e",
@@ -182,7 +182,7 @@ export const pageTitle: Record<AppPath, string> = {
   "/threads": "Tasks",
   "/signals": "Signals",
   "/routines": "Routines",
-  "/sessions": "Sessions",
+  "/sessions": "Activity",
   "/teams": "Team",
   "/agents": "Team",
   "/orchestrators": "Team",
