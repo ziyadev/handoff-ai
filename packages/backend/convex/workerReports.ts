@@ -14,10 +14,7 @@ import {
   setAgentStatus,
 } from "./threadCore";
 import type { Fact } from "./threadModel";
-import {
-  clipLine,
-  isTerminalSession,
-} from "./threadModel";
+import { clipLine, isTerminalSession } from "./threadModel";
 import type { ReportStatus, WorkerReport } from "./workerReportModel";
 import {
   PROGRESS_TEXT_MAX,
