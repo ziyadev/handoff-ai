@@ -97,22 +97,6 @@ export const needsYourInput = (row: {
   row.resolvedAt === undefined &&
   row.archivedAt === undefined;
 
-/** One open "Needs your input" item (inbox.needsInput). */
-export const needsInputItemValidator = v.object({
-  _id: v.id("inboxItems"),
-  kind: v.union(v.literal("request"), v.literal("approval")),
-  /** The question asked. */
-  title: v.string(),
-  createdAt: v.number(),
-  /** Unread: a notification for it hasn't been seen yet. */
-  unread: v.boolean(),
-  threadId: v.id("threads"),
-  threadKey: v.string(),
-  threadTitle: v.string(),
-  /** The ask's timeline entry (deep link). */
-  activityId: v.optional(v.id("threadActivities")),
-});
-
 /** Kinds a member viewing the thread still gets (pre-read) instead of skipping. */
 export const KEPT_WHILE_VIEWING: readonly InboxKind[] = STANDING_KINDS;
 
@@ -312,6 +296,28 @@ export const actorValidator = v.object({
 });
 export type InboxActor = Infer<typeof actorValidator>;
 
+/** One open "Needs your input" item (inbox.needsInput). */
+export const needsInputItemValidator = v.object({
+  _id: v.id("inboxItems"),
+  kind: v.union(v.literal("request"), v.literal("approval")),
+  /** The question asked. */
+  title: v.string(),
+  createdAt: v.number(),
+  /** Unread: a notification for it hasn't been seen yet. */
+  unread: v.boolean(),
+  threadId: v.id("threads"),
+  threadKey: v.string(),
+  threadTitle: v.string(),
+  /** The ask's timeline entry (deep link). */
+  activityId: v.optional(v.id("threadActivities")),
+  /** Who asks (an agent, usually). */
+  actor: actorValidator,
+  /** A request's quick replies (answered from Home and the Inbox in one click). */
+  choices: v.optional(v.array(v.string())),
+  /** A workspace-change approval: the capability the approver needs. */
+  capability: v.optional(v.string()),
+});
+
 /** Live detail joined from the timeline entry / session at read time. */
 export const inboxDetailValidator = v.union(
   v.object({
@@ -405,6 +411,8 @@ export const inboxDetailValidator = v.union(
     question: v.string(),
     /** Still waiting (false once someone replied or the thread closed). */
     open: v.boolean(),
+    /** Quick replies the agent offered (one click answers). */
+    choices: v.optional(v.array(v.string())),
   })
 );
 export type InboxDetail = Infer<typeof inboxDetailValidator>;

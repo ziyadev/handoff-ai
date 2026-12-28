@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
+import { needsInputRows } from "./inbox";
 import { INBOX_COUNT_CAP } from "./inboxModel";
 import {
   findRecentThreads,
@@ -16,7 +17,8 @@ import { onlyTasks } from "./taskThreads";
 import type { ThreadActor } from "./threadAccess";
 import { requireThread, threadReader } from "./threadAccess";
 import type { SessionState, ThreadStatus } from "./threadModel";
-import { WORKSPACE_RUN_AS } from "./threadModel";
+import { threadKey, WORKSPACE_RUN_AS } from "./threadModel";
+import { findActivityHits } from "./threadSearch";
 
 // The navigation's badges in one read. Every count comes from an index range
 // of its own and stops at a cap (a badge says "99+" past it), so the shell
@@ -34,23 +36,29 @@ const OPEN_THREAD_STATUSES = [
   "review",
 ] as const satisfies readonly ThreadStatus[];
 
-/** Sessions with a sandbox up; suspended ones are saved away. */
-const LIVE_SESSION_STATES = [
+/**
+ * "Working now": sessions with a turn starting or running. A session done
+ * with its turn (`waiting`), paused or saved away is idle, not working.
+ */
+const WORKING_SESSION_STATES = [
   "starting",
   "running",
-  "waiting",
-  "paused",
 ] as const satisfies readonly SessionState[];
 
 const navCountsValidator = v.object({
+  /**
+   * Open "Needs your input" items (`inbox.needsInput`: asks and pending
+   * approvals). The Inbox badge and Home's "Needs you" show this number.
+   */
+  needsYou: v.number(),
   /** Unread inbox rows that still need something (`inbox.counts.unread`). */
   inboxUnread: v.number(),
   /** Approvals waiting for the viewer, read or not. */
   pendingApprovals: v.number(),
   /** Open threads the viewer started or is assigned to. */
   myOpenThreads: v.number(),
-  /** Sessions with a sandbox up in the workspace. */
-  liveSessions: v.number(),
+  /** Sessions working right now (a turn starting or running). */
+  workingNow: v.number(),
   openSignals: v.number(),
   /** A coding agent's login is dead: runs wait until someone signs in again. */
   needsReconnect: v.boolean(),
@@ -58,10 +66,11 @@ const navCountsValidator = v.object({
 export type NavCounts = Infer<typeof navCountsValidator>;
 
 const EMPTY: NavCounts = {
+  needsYou: 0,
   inboxUnread: 0,
   pendingApprovals: 0,
   myOpenThreads: 0,
-  liveSessions: 0,
+  workingNow: 0,
   openSignals: 0,
   needsReconnect: false,
 };
@@ -128,9 +137,9 @@ const myOpenThreads = async (ctx: QueryCtx, actor: ThreadActor) => {
   );
 };
 
-const liveSessions = async (ctx: QueryCtx, organizationId: string) => {
+const workingSessions = async (ctx: QueryCtx, organizationId: string) => {
   const lists = await Promise.all(
-    LIVE_SESSION_STATES.map((state) =>
+    WORKING_SESSION_STATES.map((state) =>
       ctx.db
         .query("sessions")
         .withIndex("by_organizationId_and_state_and_startedAt", (q) =>
@@ -177,20 +186,22 @@ export const counts = query({
       return EMPTY;
     }
     const { organizationId } = actor;
-    const [unread, approvals, threads, sessions, signals, reconnect] =
+    const [needs, unread, approvals, threads, sessions, signals, reconnect] =
       await Promise.all([
+        needsInputRows(ctx, actor),
         inboxUnread(ctx, actor),
         pendingApprovals(ctx, actor),
         myOpenThreads(ctx, actor),
-        liveSessions(ctx, organizationId),
+        workingSessions(ctx, organizationId),
         openSignals(ctx, organizationId),
         needsReconnect(ctx, organizationId),
       ]);
     return {
+      needsYou: capped(needs.length),
       inboxUnread: unread,
       pendingApprovals: approvals,
       myOpenThreads: threads,
-      liveSessions: sessions,
+      workingNow: sessions,
       openSignals: signals,
       needsReconnect: reconnect,
     };
@@ -211,15 +222,46 @@ export const recentThreads = query({
   },
 });
 
-/** Threads of the active workspace by title or key (command palette). */
+/** Search hits come back at most this many (titles first, then what was said). */
+const SEARCH_RESULTS_MAX = 12;
+const SEARCH_TEXT_MAX = 200;
+
+const searchHitValidator = v.object({
+  ...threadHitValidator.fields,
+  /** Where it matched when not in the title: a message, update or report line. */
+  line: v.optional(v.string()),
+});
+export type SearchHit = Infer<typeof searchHitValidator>;
+
+/**
+ * Tasks of the active workspace by key, title, or anything said in them
+ * (messages, agents' updates and reports; full-text). Title hits come
+ * first; a task found only by what was said carries the matching line
+ * (command palette, Tasks search).
+ */
 export const searchThreads = query({
   args: { text: v.string() },
-  returns: v.array(threadHitValidator),
-  handler: async (ctx, { text }) => {
+  returns: v.array(searchHitValidator),
+  handler: async (ctx, { text }): Promise<SearchHit[]> => {
     const actor = await threadReader(ctx);
-    return actor
-      ? await findThreadsByTitle(ctx, actor.organizationId, text)
-      : [];
+    const search = text.trim().slice(0, SEARCH_TEXT_MAX);
+    if (!actor || search.length === 0) {
+      return [];
+    }
+    const [titles, said] = await Promise.all([
+      findThreadsByTitle(ctx, actor.organizationId, search),
+      findActivityHits(ctx, actor.organizationId, search, SEARCH_RESULTS_MAX),
+    ]);
+    const seen = new Set(titles.map((hit) => hit.key));
+    const hits: SearchHit[] = [...titles];
+    for (const { line, thread } of said) {
+      const key = threadKey(thread.number);
+      if (!seen.has(key)) {
+        seen.add(key);
+        hits.push({ key, title: thread.title, status: thread.status, line });
+      }
+    }
+    return hits.slice(0, SEARCH_RESULTS_MAX);
   },
 });
 
