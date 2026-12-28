@@ -45,6 +45,15 @@ fn ends_double_click(double_at: Option<Instant>, now: Instant) -> bool {
 /// Launched at login: start hidden in the tray.
 pub fn started_in_background() -> bool {
     std::env::args().any(|arg| arg == BACKGROUND_ARG)
+        || RELAUNCHED_IN_BACKGROUND.get().copied().unwrap_or(false)
+}
+
+/// An update restarted the app while its window was in the tray
+/// (updater.rs): it starts in the tray again.
+static RELAUNCHED_IN_BACKGROUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+pub fn set_relaunched_in_background(value: bool) {
+    let _ = RELAUNCHED_IN_BACKGROUND.set(value);
 }
 
 /// The status line of the menu ("Handoff is running", "Starting…").
@@ -137,7 +146,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             "new-chat" => quick::run_in_main(app, &QuickAction::NewChat),
             "quick" => quick::show(app),
             "updates" => {
-                tauri::async_runtime::spawn(crate::updater::check(app.clone(), true));
+                tauri::async_runtime::spawn(crate::updater::check(
+                    app.clone(),
+                    crate::updater::Trigger::Tray,
+                ));
             }
             "logs" => {
                 let _ = crate::open_logs(app.clone());
