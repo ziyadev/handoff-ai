@@ -18,6 +18,7 @@ import {
   resolveRequestRows,
   resolveRequestsBy,
 } from "./inboxNotify";
+import { classifyInfraIssue, INFRA_QUESTION_REFUSED } from "./infraIssues";
 import { reportTaskToChat } from "./orchestratorChat";
 import { teamMembers } from "./teamWorkload";
 import { assignableHandles, resolveMember } from "./threadAssign";
@@ -202,6 +203,19 @@ const requestTitle = (
   return `${text} (${count}: ${questionHeaders(questions)})`;
 };
 
+/** Why request_human refuses this question text, or null when it may be asked. */
+const refuseQuestion = (text: string): string | null => {
+  if (text.length === 0 || text.length > REQUEST_QUESTION_MAX) {
+    return `request_human: the question must be 1-${REQUEST_QUESTION_MAX} characters.`;
+  }
+  // Setup problems are Handoff's job, never the person's (infraIssues.ts).
+  const infra = classifyInfraIssue(text);
+  if (infra && infra.kind !== "sign-in") {
+    return INFRA_QUESTION_REFUSED;
+  }
+  return null;
+};
+
 /**
  * request_human: an agent needs a person's input to go on (a decision, a
  * review it can't give, a conflict it can't resolve, access only a person
@@ -267,11 +281,9 @@ export const requestHuman = internalMutation({
       };
     }
     const text = question.trim();
-    if (text.length === 0 || text.length > REQUEST_QUESTION_MAX) {
-      return {
-        ok: false as const,
-        error: `request_human: the question must be 1-${REQUEST_QUESTION_MAX} characters.`,
-      };
+    const refused = refuseQuestion(text);
+    if (refused) {
+      return { ok: false as const, error: refused };
     }
     const form = parseForm(rawQuestions);
     if ("error" in form) {

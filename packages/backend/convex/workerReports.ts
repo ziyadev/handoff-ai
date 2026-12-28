@@ -4,6 +4,7 @@ import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { handoffError } from "./handoffTools/actor";
 import { actorValidator } from "./handoffTools/types";
+import { classifyInfraIssue, infraWakeNote } from "./infraIssues";
 import { wakeOwner } from "./orchestratorWake";
 import type { PresentedFile } from "./presentedFileModel";
 import { rateLimiter } from "./ratelimits";
@@ -15,6 +16,7 @@ import {
 } from "./threadCore";
 import type { Fact } from "./threadModel";
 import { clipLine, isTerminalSession } from "./threadModel";
+import { isGuideFile, isMostlyInstructions } from "./userSummary";
 import type { ReportStatus, WorkerReport } from "./workerReportModel";
 import {
   PROGRESS_TEXT_MAX,
@@ -96,6 +98,24 @@ export const takeReport = async (
   const { _id, _creationTime, ...report } = latest;
   return report;
 };
+
+/** The lead's note when a worker hit a setup problem ("" for the work itself). */
+const infraNoteFor = (text: string): string => {
+  const issue = classifyInfraIssue(text);
+  return issue ? infraWakeNote(issue) : "";
+};
+
+/** Outcome over instructions: a report that hands over a how-to, flagged. */
+export const HOW_TO_NOTE =
+  "This is a how-to or a choice of options, not the result: don't pass it on. Have it done (built, published, a live link), pick the best option yourself, and give the person only what you did, their link, and at most 5 steps only they can take.";
+
+const howToNoteFor = (
+  text: string,
+  files: readonly { name: string }[]
+): string =>
+  isMostlyInstructions(text) || files.some((file) => isGuideFile(file.name))
+    ? HOW_TO_NOTE
+    : "";
 
 // ---- Tool entry points (handoffTools/worker.ts) -----------------------------------
 
@@ -179,7 +199,7 @@ export const askOrchestrator = internalMutation({
     }
     await wakeOwner(ctx, session.threadId, session.agentKey, {
       kind: "worker-question",
-      text: `@${session.agentKey} asks: ${clipLine(question, QUESTION_MAX)} (answer with message_worker; if only a person can decide, ask them with request_human, then pass their answer on)`,
+      text: `@${session.agentKey} asks: ${clipLine(question, QUESTION_MAX)} ${infraNoteFor(question) || "(answer with message_worker; if only a person can decide, ask them with request_human, then pass their answer on)"}`,
       payload: { sessionId: session._id, agentKey: session.agentKey },
     });
     return QUESTION_SENT;
@@ -232,7 +252,8 @@ const STATUS_LABEL: Record<ReportStatus, string> = {
 export const reportWakeText = (
   agentKey: string,
   report: Pick<WorkerReport, "findings" | "status" | "summary">,
-  facts: readonly Fact[]
+  facts: readonly Fact[],
+  files: readonly { name: string }[] = []
 ): string => {
   const parts = [
     `@${agentKey} finished (${STATUS_LABEL[report.status]}): ${report.summary}`,
@@ -250,7 +271,17 @@ export const reportWakeText = (
         .join("; ")}`
     );
   }
-  return clipLine(parts.join(" · "), WAKE_TEXT_MAX);
+  const said = [
+    report.summary,
+    ...report.findings.map((item) => `${item.title} ${item.detail ?? ""}`),
+  ].join("\n");
+  const note = [infraNoteFor(said), howToNoteFor(said, files)]
+    .filter(Boolean)
+    .join(" ");
+  return clipLine(
+    [parts.join(" · "), note].filter(Boolean).join(" "),
+    WAKE_TEXT_MAX
+  );
 };
 
 export interface ReportedTurn {
@@ -343,7 +374,12 @@ export const postReportedUpdate = async (
   }
   await wakeOwner(ctx, thread._id, session.agentKey, {
     kind: "worker-finished",
-    text: reportWakeText(session.agentKey, report, turn.facts),
+    text: reportWakeText(
+      session.agentKey,
+      report,
+      turn.facts,
+      turn.attachments ?? []
+    ),
     payload: {
       sessionId: session._id,
       agentKey: session.agentKey,
