@@ -8,7 +8,9 @@ export type SlashCommandId =
   | "browse"
   | "clear"
   | "folder"
+  | "new-agent"
   | "new-chat"
+  | "new-team"
   | "task";
 
 export interface SlashCommand {
@@ -27,7 +29,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     id: "task",
     name: "task",
     label: "New task",
-    hint: "Hand a piece of work to a AI agent",
+    hint: "Hand a piece of work to an AI agent",
     keywords: ["start", "agent", "work", "handoff"],
   },
   {
@@ -50,6 +52,20 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     label: "Attach files",
     hint: "Images, logs, documents",
     keywords: ["file", "image", "upload", "screenshot"],
+  },
+  {
+    id: "new-team",
+    name: "team",
+    label: "New team…",
+    hint: "Describe a job, get a team of agents for it",
+    keywords: ["team", "create", "agents", "department"],
+  },
+  {
+    id: "new-agent",
+    name: "agent",
+    label: "New agent…",
+    hint: "Add one agent to a team",
+    keywords: ["agent", "create", "role", "teammate"],
   },
   {
     id: "clear",

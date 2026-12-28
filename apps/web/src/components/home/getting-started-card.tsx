@@ -147,7 +147,7 @@ export const GettingStartedCard = ({ setup }: { setup: SetupStatus }) => {
               ? "Claude Code, Codex or GitHub Copilot, signed in on this computer"
               : "Claude, Cursor or GitHub Copilot does the work, on your plan"
           }
-          title={IS_DESKTOP ? "Sign in to a AI agent" : "Connect a AI agent"}
+          title={IS_DESKTOP ? "Sign in to an AI agent" : "Connect an AI agent"}
         />
         {IS_DESKTOP ? (
           <FolderStep
