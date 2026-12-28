@@ -3,6 +3,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { env } from "./_generated/server";
 import { notifyActivity } from "./inboxNotify";
+import { withPendingParts } from "./messageParts";
 import type { PresentedFile } from "./presentedFileModel";
 import { mayPresentFiles } from "./presentedFileModel";
 import { getAvatarUrl } from "./profile";
@@ -180,7 +181,11 @@ export const insertActivity = async (
   input: ActivityInput,
   options: { at?: number } = {}
 ): Promise<Id<"threadActivities">> => {
-  const activity = await withoutPersonMentions(ctx, thread, input);
+  const activity = await withPendingParts(
+    ctx,
+    thread._id,
+    await withoutPersonMentions(ctx, thread, input)
+  );
   const now = Date.now();
   // A card posted late keeps its original time; it must not displace a
   // newer "last update" that arrived meanwhile.

@@ -1,0 +1,315 @@
+import { z } from "zod";
+import type {
+  ArtifactContent,
+  ArtifactKind,
+  ChecklistStep,
+  FieldType,
+} from "./artifactModel";
+import {
+  ARTIFACT_KINDS,
+  ArtifactInputError,
+  FIELD_TYPES,
+  normalizeFields,
+} from "./artifactModel";
+import { uiBlocksSchema } from "./uiBlockModel";
+
+// Artifact and UI-block tools' inputs and descriptions, shared by the
+// orchestrator's tools (artifactTools.ts) and the worker MCP tools
+// (handoffTools/worker.ts). Content comes flat (markdown, columns, fields...)
+// rather than as a nested union: easier for every model to get right.
+
+const field = z.object({
+  label: z.string().min(1).describe('What people see, e.g. "Price".'),
+  type: z.enum(FIELD_TYPES),
+  options: z
+    .array(z.string())
+    .optional()
+    .describe("choice: the options to pick from."),
+  required: z.boolean().optional(),
+  currency: z.string().optional().describe('money: e.g. "USD".'),
+  key: z.string().optional().describe("Optional stable key (a-z, 0-9, _)."),
+});
+
+const step = z.object({
+  title: z
+    .string()
+    .min(1)
+    .describe('What to do, short: "Create your Netlify account".'),
+  hint: z
+    .string()
+    .optional()
+    .describe(
+      'One line: where to click, what to pick ("Choose Sign up with GitHub").'
+    ),
+  link: z.string().optional().describe("A web page the step's button opens."),
+  in_handoff_browser: z
+    .boolean()
+    .optional()
+    .describe(
+      "Open the link in the Handoff browser, so you can carry on from the person's login there."
+    ),
+  file: z
+    .string()
+    .optional()
+    .describe("A file the step's button opens (full path)."),
+});
+
+const contentFields = {
+  markdown: z
+    .string()
+    .optional()
+    .describe("document: the whole text, Markdown."),
+  summary: z
+    .string()
+    .optional()
+    .describe(
+      "document: one plain sentence shown on top: what this is and what (if anything) the person should do."
+    ),
+  steps: z
+    .array(step)
+    .optional()
+    .describe(
+      'checklist: at most 7 steps only the person can do (sign up, sign in, pay, verify, approve). Each gets a button; without link or file it is "I did it".'
+    ),
+  notify: z
+    .enum(["all", "each"])
+    .optional()
+    .describe(
+      "checklist: wake you when all steps are done (default) or at each one."
+    ),
+  columns: z.array(field).optional().describe("table: its columns."),
+  rows: z
+    .array(z.array(z.union([z.string(), z.number(), z.boolean(), z.null()])))
+    .optional()
+    .describe("table: rows, one value per column."),
+  images: z
+    .array(
+      z.object({
+        path: z.string().optional(),
+        url: z.string().optional(),
+        caption: z.string().optional(),
+      })
+    )
+    .optional()
+    .describe("images: full paths of image files you made, or https links."),
+  html: z
+    .string()
+    .optional()
+    .describe(
+      "page: a whole HTML page. It runs sandboxed with no network: inline its CSS and JS."
+    ),
+  path: z.string().optional().describe("file: the file's full path."),
+  fields: z
+    .array(field)
+    .optional()
+    .describe(
+      "form: what people fill in each time (types: text, number, money, date, choice, yesno, phone, photo)."
+    ),
+  note: z
+    .string()
+    .optional()
+    .describe("form: one line on what to fill in and when. file: what it is."),
+  submit_label: z
+    .string()
+    .optional()
+    .describe('form: its button, e.g. "Add today\'s sales".'),
+};
+
+const artifactId = z.string().min(1).describe("The artifact's id.");
+
+export const artifactToolSchemas = {
+  create_artifact: z.object({
+    title: z.string().min(1).describe('Short and plain, e.g. "Launch plan".'),
+    kind: z.enum(ARTIFACT_KINDS),
+    ...contentFields,
+    tell_me_on_new_entry: z
+      .boolean()
+      .optional()
+      .describe(
+        "form: wake you in this thread each time someone adds an entry."
+      ),
+  }),
+  update_artifact: z.object({
+    artifact_id: artifactId,
+    title: z.string().optional(),
+    ...contentFields,
+    change: z
+      .string()
+      .optional()
+      .describe('What changed, in a few words ("Added the budget").'),
+    tell_me_on_new_entry: z.boolean().optional(),
+  }),
+  read_artifact: z.object({
+    artifact_id: artifactId.optional().describe("Omit to list them."),
+    version: z.number().int().min(1).optional(),
+  }),
+  query_artifact_rows: z.object({
+    artifact_id: artifactId,
+    from: z.string().optional().describe("First day, YYYY-MM-DD."),
+    to: z.string().optional().describe("Last day, YYYY-MM-DD."),
+    limit: z.number().int().min(1).max(200).optional(),
+  }),
+  show_ui: z.object({ blocks: uiBlocksSchema }),
+};
+
+export type CreateArtifactInput = z.output<
+  typeof artifactToolSchemas.create_artifact
+>;
+export type UpdateArtifactInput = z.output<
+  typeof artifactToolSchemas.update_artifact
+>;
+
+export const ARTIFACT_TOOL_DESCRIPTIONS = {
+  create_artifact:
+    "Make something people open beside the chat instead of reading it in a message: a document (plans, reports, drafts, anything over ~5 lines; give it a one-sentence summary), a table, images, a page (sandboxed HTML), a file you made (path), a form people fill in again and again (a daily sales log, a stock count: one entry at a time inside Handoff; prefer it to a spreadsheet file), or a checklist of the few steps only the person can do (sign up, sign in, pay, verify) with a button each. Do everything else yourself: never hand people a how-to guide to follow. Your next message shows it as a chip: then say in one line what it is.",
+  update_artifact:
+    "Change one of your artifacts: a new version people can step back through. Pass the whole new content for its kind (a form keeps its entries).",
+  read_artifact:
+    "Read an artifact (its newest version, or one version), or list this thread's artifacts and the workspace's forms. A form shows its fields and newest entries.",
+  query_artifact_rows:
+    "A form's entries between two dates, with totals of its number, money and yes/no fields: for summaries of what people filled in.",
+  show_ui:
+    "Put a few buttons or quick replies under your message so people can do the next step in one click: open an artifact, file, folder, link or app, run a routine, reply, or shut down / restart / sleep the computer. Also a key-value summary, a small table, a checklist, images or a link card. Nothing runs until a person clicks; shutting down, restarting and sleeping always ask them to confirm.",
+} as const;
+
+const fail = (message: string): never => {
+  throw new ArtifactInputError(message);
+};
+
+type ContentInput = Partial<
+  Pick<
+    CreateArtifactInput,
+    | "markdown"
+    | "columns"
+    | "rows"
+    | "images"
+    | "html"
+    | "path"
+    | "fields"
+    | "note"
+    | "submit_label"
+    | "summary"
+    | "steps"
+    | "notify"
+  >
+>;
+
+const fieldsOf = (input: ContentInput["fields"]) =>
+  normalizeFields(
+    (input ?? []).map((item) => ({
+      label: item.label,
+      type: item.type as FieldType,
+      ...(item.options ? { options: item.options } : {}),
+      ...(item.required ? { required: true } : {}),
+      ...(item.currency ? { currency: item.currency } : {}),
+      ...(item.key ? { key: item.key } : {}),
+    }))
+  );
+
+const NAME_OF_PATH = /[^/\\]+$/u;
+
+type StepInput = NonNullable<ContentInput["steps"]>[number];
+
+const actionOfStep = (input: StepInput): ChecklistStep["action"] => {
+  if (input.link) {
+    return {
+      kind: input.in_handoff_browser ? "open_browser" : "open_url",
+      url: input.link,
+    };
+  }
+  return input.file ? { kind: "open_file", path: input.file } : undefined;
+};
+
+const stepFromInput = (input: StepInput): ChecklistStep => {
+  const action = actionOfStep(input);
+  return {
+    key: "",
+    title: input.title,
+    ...(input.hint ? { hint: input.hint } : {}),
+    ...(action ? { action } : {}),
+  };
+};
+
+const documentFromInput = (input: ContentInput): ArtifactContent => ({
+  kind: "document",
+  markdown: input.markdown ?? fail("Pass markdown."),
+  ...(input.summary ? { summary: input.summary } : {}),
+});
+
+const checklistFromInput = (input: ContentInput): ArtifactContent => ({
+  kind: "checklist",
+  steps: (input.steps ?? fail("Pass the steps.")).map(stepFromInput),
+  notify: input.notify ?? "all",
+  ...(input.note ? { note: input.note } : {}),
+});
+
+/** The flat tool input as one version's content (checked later). */
+export const contentFromInput = (
+  kind: ArtifactKind,
+  input: ContentInput
+): ArtifactContent => {
+  switch (kind) {
+    case "document":
+      return documentFromInput(input);
+    case "checklist":
+      return checklistFromInput(input);
+    case "page":
+      return { kind, html: input.html ?? fail("Pass html.") };
+    case "table":
+      return {
+        kind,
+        columns: fieldsOf(input.columns ?? fail("Pass columns.")),
+        rows: input.rows ?? [],
+      };
+    case "images":
+      return { kind, images: input.images ?? fail("Pass images.") };
+    case "file": {
+      const path = input.path ?? fail("Pass the file's path.");
+      return {
+        kind,
+        path,
+        name: NAME_OF_PATH.exec(path)?.[0] ?? path,
+        ...(input.note ? { note: input.note } : {}),
+      };
+    }
+    default:
+      return {
+        kind: "form",
+        fields: fieldsOf(input.fields ?? fail("Pass the form's fields.")),
+        ...(input.note ? { note: input.note } : {}),
+        ...(input.submit_label ? { submitLabel: input.submit_label } : {}),
+      };
+  }
+};
+
+const CONTENT_KEYS = [
+  "markdown",
+  "columns",
+  "rows",
+  "images",
+  "html",
+  "path",
+  "fields",
+  "steps",
+] as const;
+
+/** Whether an update passes new content (else only the title changes). */
+export const hasContent = (input: ContentInput): boolean =>
+  CONTENT_KEYS.some((key) => input[key] !== undefined);
+
+const KIND_OF_KEY: Record<(typeof CONTENT_KEYS)[number], ArtifactKind> = {
+  markdown: "document",
+  columns: "table",
+  rows: "table",
+  images: "images",
+  html: "page",
+  path: "file",
+  fields: "form",
+  steps: "checklist",
+};
+
+/** The kind an update's content is for (by the keys it passes). */
+export const kindOfInput = (input: ContentInput): ArtifactKind | undefined => {
+  const key = CONTENT_KEYS.find((name) => input[name] !== undefined);
+  return key ? KIND_OF_KEY[key] : undefined;
+};

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-system-power"
+description = "Enables the system_power command without any pre-configured scope."
+commands.allow = ["system_power"]
+
+[[permission]]
+identifier = "deny-system-power"
+description = "Denies the system_power command without any pre-configured scope."
+commands.deny = ["system_power"]

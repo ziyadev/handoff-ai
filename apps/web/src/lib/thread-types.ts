@@ -5,7 +5,9 @@ import type { FormAnswer, FormQuestion } from "#/lib/ask-form.ts";
 // (api.threads.*, api.sessions.*) into these shapes, so the components never
 // see Convex documents. The remaining mock fixtures (home) use them too.
 
+import type { ArtifactRef } from "@handoff/backend/convex/artifactModel";
 import type { PresentedFile } from "@handoff/backend/convex/presentedFileModel";
+import type { UiBlock } from "@handoff/backend/convex/uiBlockModel";
 import type { OrchestratorIcon } from "#/lib/team-types.ts";
 
 /** Participant id the UI uses for the signed-in viewer (see lib/viewer.ts). */
@@ -214,11 +216,15 @@ export interface MessageAsk {
 export interface MessageActivity extends ActivityBase {
   /** A person's message that answered a form (its answers sit on the form's card). */
   answersAskId?: string;
+  /** Artifacts made with it (chips that open the artifact panel). */
+  artifacts?: ArtifactRef[];
   /** Set when the message asks people for input. */
   ask?: MessageAsk;
   /** Files the author presents with it (a report, a video, a folder). */
   attachments?: PresentedFile[];
   authorId: string;
+  /** Buttons, a summary... under its text (components/ui-blocks). */
+  blocks?: UiBlock[];
   /** Plain text; `@handle` tokens render as mentions. */
   body: string;
   /** Sent by the viewer and not yet in the timeline (optimistic). */
@@ -237,9 +243,13 @@ export interface DelegationActivity extends ActivityBase {
 }
 
 export interface UpdateActivity extends ActivityBase {
+  /** Artifacts made with it (chips that open the artifact panel). */
+  artifacts?: ArtifactRef[];
   /** Files the agent presents with it (what it made). */
   attachments?: PresentedFile[];
   authorId: string;
+  /** Buttons, a summary... under its text (components/ui-blocks). */
+  blocks?: UiBlock[];
   facts: Fact[];
   /** The worker session the update came from. */
   sessionId?: string;
@@ -377,9 +387,13 @@ export interface Finding {
 }
 
 export interface ReportActivity extends ActivityBase {
+  /** Artifacts made with it (chips that open the artifact panel). */
+  artifacts?: ArtifactRef[];
   /** Files the agent presents with it (what it made). */
   attachments?: PresentedFile[];
   authorId: string;
+  /** Buttons, a summary... under its text (components/ui-blocks). */
+  blocks?: UiBlock[];
   cost: number;
   findings: Finding[];
   summary: string;

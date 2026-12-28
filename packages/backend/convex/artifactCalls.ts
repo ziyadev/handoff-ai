@@ -1,0 +1,97 @@
+import type { z } from "zod";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import type { ActionCtx } from "./_generated/server";
+import { ArtifactInputError } from "./artifactModel";
+import type { artifactToolSchemas } from "./artifactToolKit";
+import { contentFromInput, hasContent, kindOfInput } from "./artifactToolKit";
+
+// What the artifact and UI-block tools do, for any agent: the orchestrator's
+// tools (artifactTools.ts) and the worker MCP tools (handoffTools/worker.ts).
+
+export interface ArtifactActor {
+  /** The agent (absent = the thread's lead). */
+  authorKey?: string;
+  threadId: Id<"threads">;
+}
+
+type Schemas = typeof artifactToolSchemas;
+export type Input<Name extends keyof Schemas> = z.output<Schemas[Name]>;
+
+const asToolError = (error: unknown): never => {
+  if (error instanceof ArtifactInputError) {
+    throw new Error(error.message);
+  }
+  throw error;
+};
+
+/** The tools' work, for one agent; `afterPost`: it already posted this turn. */
+export const artifactCalls = (
+  ctx: ActionCtx,
+  actor: ArtifactActor,
+  afterPost: () => boolean = () => false
+) => ({
+  create_artifact: async (input: Input<"create_artifact">) => {
+    let content: ReturnType<typeof contentFromInput>;
+    try {
+      content = contentFromInput(input.kind, input);
+    } catch (error) {
+      return asToolError(error);
+    }
+    const result = await ctx.runMutation(internal.artifacts.createForAgent, {
+      actor,
+      title: input.title,
+      content,
+      afterPost: afterPost(),
+      ...(input.tell_me_on_new_entry
+        ? { onRowAdded: "tell_agent" as const }
+        : {}),
+    });
+    return result;
+  },
+  update_artifact: async (input: Input<"update_artifact">) => {
+    const kind = kindOfInput(input);
+    let content: ReturnType<typeof contentFromInput> | undefined;
+    try {
+      content =
+        kind && hasContent(input) ? contentFromInput(kind, input) : undefined;
+    } catch (error) {
+      return asToolError(error);
+    }
+    let onRowAdded: "tell_agent" | "nothing" | undefined;
+    if (input.tell_me_on_new_entry !== undefined) {
+      onRowAdded = input.tell_me_on_new_entry ? "tell_agent" : "nothing";
+    }
+    return await ctx.runMutation(internal.artifacts.updateForAgent, {
+      actor,
+      artifactId: input.artifact_id,
+      afterPost: afterPost(),
+      ...(input.title ? { title: input.title } : {}),
+      ...(content ? { content } : {}),
+      ...(input.change ? { note: input.change } : {}),
+      ...(onRowAdded ? { onRowAdded } : {}),
+    });
+  },
+  read_artifact: async (input: Input<"read_artifact">) =>
+    await ctx.runQuery(internal.artifacts.readForAgent, {
+      actor,
+      ...(input.artifact_id ? { artifactId: input.artifact_id } : {}),
+      ...(input.version ? { version: input.version } : {}),
+    }),
+  query_artifact_rows: async (input: Input<"query_artifact_rows">) =>
+    await ctx.runQuery(internal.artifacts.queryRowsForAgent, {
+      actor,
+      artifactId: input.artifact_id,
+      ...(input.from ? { from: input.from } : {}),
+      ...(input.to ? { to: input.to } : {}),
+      ...(input.limit ? { limit: input.limit } : {}),
+    }),
+  show_ui: async (input: Input<"show_ui">) =>
+    await ctx.runMutation(internal.artifacts.showUiForAgent, {
+      actor,
+      blocks: input.blocks,
+      afterPost: afterPost(),
+    }),
+});
+
+export type ArtifactToolName = keyof Schemas;

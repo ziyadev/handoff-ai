@@ -23,6 +23,14 @@ export const textParam: Reader<string> = (value) => {
 export const flagParam: Reader<boolean> = (value) =>
   typeof value === "boolean" ? value : undefined;
 
+/** A positive whole number (`?v=2`). */
+export const numberParam: Reader<number> = (value) => {
+  const number = typeof value === "string" ? Number(value) : value;
+  return typeof number === "number" && Number.isInteger(number) && number > 0
+    ? number
+    : undefined;
+};
+
 /** One of `options`. */
 export const choiceParam =
   <const T extends string>(options: readonly T[]): Reader<T> =>
