@@ -4,6 +4,7 @@ import { cn } from "cn";
 import type { ChangeEvent } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
+import { BrainSettings } from "#/components/agent-files/brain-settings.tsx";
 import {
   EditSheet,
   FormField,
@@ -296,15 +297,20 @@ const OwnerField = ({
 };
 
 const RoleForm = ({
+  canManage,
   draft,
   orchestrators,
   icon,
+  roleId,
   update,
 }: {
+  canManage: boolean;
   draft: AgentRoleInput;
   orchestrators: readonly OrchestratorView[];
   /** The icon the saved role had before marks. */
   icon: AgentRoleView["icon"];
+  /** The saved role (absent while creating one): its Brain section. */
+  roleId?: string;
   update: UpdateDraft;
 }) => {
   const id = useId();
@@ -390,6 +396,20 @@ const RoleForm = ({
           orchestrator also reads it when it picks a role.
         </p>
       </SheetSection>
+
+      {roleId ? (
+        <SheetSection title="Brain">
+          <p className="text-fg-2 mb-2.5 text-sm">
+            Its own files, kept in Handoff: AGENT.md (the instructions above),
+            USER.md, MEMORY.md and its skills. Every session reads them, and it
+            updates them when you give it feedback.
+          </p>
+          <BrainSettings
+            readOnly={!canManage}
+            target={{ kind: "role", id: roleId }}
+          />
+        </SheetSection>
+      ) : null}
 
       <SheetSection title="Runs on">
         <RunsOnFields draft={draft} update={update} />
@@ -558,9 +578,11 @@ const RoleEditor = ({
   return (
     <SheetForm disabled={!canManage} id={formId} onSubmit={submit}>
       <RoleForm
+        canManage={canManage}
         draft={draft}
         icon={base?.icon}
         orchestrators={orchestrators}
+        roleId={base?._id}
         update={update}
       />
     </SheetForm>

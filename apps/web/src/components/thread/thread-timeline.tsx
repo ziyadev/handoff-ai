@@ -1,6 +1,7 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   ArrowTurnBackwardIcon,
+  BrainIcon,
   BubbleChatSearchIcon,
   CheckListIcon,
   CheckmarkCircle02Icon,
@@ -27,6 +28,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ActivityChanges } from "#/components/agent-files/file-changes.tsx";
 import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
 import { FilesScope } from "#/components/files/files-scope.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
@@ -100,6 +102,7 @@ const eventIcon: Record<EventKind, AppIcon> = {
   "plan-started": CheckListIcon,
   "plan-finished": CheckmarkCircle02Icon,
   stopped: StopCircleIcon,
+  "self-update": BrainIcon,
 };
 
 /**
@@ -134,6 +137,30 @@ const planFinishedText = (event: EventActivity): string => {
   return `Plan finished · ${plan.done} done${cancelled}`;
 };
 
+/**
+ * "Video Studio updated AGENT.md · added skill fern-documentary": opens to
+ * each change's diff, with Undo.
+ */
+const SelfUpdateLine = ({
+  event,
+  name,
+}: {
+  event: EventActivity;
+  name: string;
+}) => (
+  <QuietLine
+    at={event.at}
+    icon={eventIcon["self-update"]}
+    text={
+      <>
+        <span className="text-fg-2 font-medium">{name}</span> {event.text}
+      </>
+    }
+  >
+    <ActivityChanges activityId={event.id as Id<"threadActivities">} />
+  </QuietLine>
+);
+
 const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
   const icon = eventIcon[event.kind];
   if (event.kind === "plan-started") {
@@ -152,6 +179,9 @@ const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
   const name = actor?.name ?? "Handoff";
   if (event.kind === "routed" && event.text === LEGACY_ROUTED_TEXT) {
     return <QuietLine at={event.at} icon={icon} text={`Routed to @${name}`} />;
+  }
+  if (event.kind === "self-update") {
+    return <SelfUpdateLine event={event} name={name} />;
   }
   const { previous, text } = splitPreviousBrief(event.text);
   return (

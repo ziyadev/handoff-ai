@@ -315,7 +315,9 @@ export type EventKind =
   | "escalated"
   | "plan-started"
   | "plan-finished"
-  | "stopped";
+  | "stopped"
+  /** An agent changed its own (or a teammate's) files: AGENT.md, skills… */
+  | "self-update";
 
 export interface EventActivity extends ActivityBase {
   actorId?: string;

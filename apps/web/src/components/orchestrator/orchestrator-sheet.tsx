@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import { BrainSettings } from "#/components/agent-files/brain-settings.tsx";
 import { EditSheet, FormField } from "#/components/agent-roles/edit-sheet.tsx";
 import { MarkPicker } from "#/components/avatars/mark-picker.tsx";
 import { DefaultModePicker } from "#/components/orchestrator/default-mode-picker.tsx";
@@ -80,9 +81,13 @@ export const ORCHESTRATOR_SECTION_IDS: ReadonlySet<string> = new Set([
   "specialists",
   "team",
   "tools",
+  "brain",
   "memory",
   "escalation",
 ]);
+
+const BRAIN_DESCRIPTION =
+  "Its own files, kept in Handoff: AGENT.md, USER.md, MEMORY.md and its skills. It reads them every turn and updates them when you give it feedback.";
 
 /** `SheetSection` (harness-ui.tsx) with an anchor id and a one-line lead. */
 const EditorSection = ({
@@ -432,6 +437,13 @@ const LeadSections = ({
         />
       </EditorSection>
 
+      <EditorSection description={BRAIN_DESCRIPTION} id="brain" title="Brain">
+        <BrainSettings
+          readOnly={readOnly}
+          target={{ kind: "orchestrator", id: orchestrator._id }}
+        />
+      </EditorSection>
+
       <EditorSection
         description="Facts, lessons and skills Handoff keeps from its work and reads before it plans."
         id="memory"
@@ -559,6 +571,13 @@ const SpecialistSections = ({
           isLead={false}
           onChange={set("mcpGrants")}
           readOnly={readOnly}
+        />
+      </EditorSection>
+
+      <EditorSection description={BRAIN_DESCRIPTION} id="brain" title="Brain">
+        <BrainSettings
+          readOnly={readOnly}
+          target={{ kind: "orchestrator", id: orchestrator._id }}
         />
       </EditorSection>
 
