@@ -425,6 +425,12 @@ describe("/mcp endpoint", () => {
       "get_ci_failures",
       "submit_review",
       "notify_user",
+      "read_agent_file",
+      "write_agent_file",
+      "edit_agent_file",
+      "delete_agent_file",
+      "find_skills",
+      "install_skill",
       "threads_search",
       "threads_read",
     ]);

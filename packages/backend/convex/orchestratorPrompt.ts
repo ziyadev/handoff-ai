@@ -1,3 +1,4 @@
+import { buildBrainSection } from "./agentFileModel";
 import { isDesktop } from "./harnessFallback";
 import { HARNESS_MODELS } from "./harnessModels";
 import type { HandoffGrant } from "./mcpGrants";
@@ -167,6 +168,16 @@ export interface ChatContext {
 
 export interface TurnContext {
   agents: ContextAgent[];
+  /**
+   * Its own files (agentFileModel.ts): AGENT.md, USER.md, MEMORY.md and its
+   * skills; a chat persona's when a chat talks to an agent role.
+   */
+  brain?: {
+    agent: string;
+    memory: string;
+    skills: { description: string; name: string }[];
+    user: string;
+  };
   /** Home chats only (orchestratorContext.load). */
   chat?: ChatContext;
   /** A Home chat's tasks (create_task), newest first; chats only. */
@@ -712,7 +723,7 @@ const planLines = (context: TurnContext): string[] => {
 export const buildOrchestratorProfile = (context: TurnContext): string => {
   const { lead, specialist } = context;
   const lines: string[] = [
-    `Your profile: ${lead.name}, ${specialist ? "a specialist orchestrator" : "the lead orchestrator"}. Charter: ${clipLine(lead.charter, CHARTER_MAX)}`,
+    `Your profile: ${lead.name}, ${specialist ? "a specialist orchestrator" : "the lead orchestrator"}.${context.brain ? " Your AGENT.md is below." : ` Charter: ${clipLine(lead.charter, CHARTER_MAX)}`}`,
     "",
     buildRoster(context),
     "",
@@ -1167,7 +1178,10 @@ export const buildMemorySection = (context: TurnContext): string => {
   const block =
     buildMemoryBlock(context.memory) ||
     "Your memory is empty so far: save what you learn as you go.";
-  const installed = buildInstalledSkillsBlock(context.memory?.installedSkills);
+  // With files, the skills are listed there (skills/<name>/SKILL.md).
+  const installed = context.brain
+    ? ""
+    : buildInstalledSkillsBlock(context.memory?.installedSkills);
   return installed
     ? `${MEMORY_GUIDANCE}\n\n${block}\n\n${installed}`
     : `${MEMORY_GUIDANCE}\n\n${block}`;
@@ -1271,11 +1285,27 @@ const chatPeersSection = (context: TurnContext): string => {
   return `\n\n---\nWho they can talk to (switch_chat_to with the slug):\n${lines.join("\n")}`;
 };
 
+/** The turn's files section ("" on contexts without one). */
+export const brainSection = (context: TurnContext): string => {
+  const { brain } = context;
+  if (!brain) {
+    return "";
+  }
+  // A persona's intro already carries its instructions (AGENT.md).
+  const persona = context.chat?.as === "role";
+  return `\n\n---\n${buildBrainSection({
+    ...(persona ? {} : { agent: brain.agent }),
+    memory: brain.memory,
+    user: brain.user,
+    skills: brain.skills,
+  })}`;
+};
+
 /** The lead's system prompt in a Home chat (no task rules, no status ceremony). */
 const buildChatInstructions = (context: TurnContext): string => {
   const memory = buildMemorySection(context);
   const desktop = isDesktop() ? `\n\n---\n${DESKTOP_CHAT_GUIDANCE}` : "";
-  return `${chatIntro(context)} ${CHAT_INSTRUCTIONS}${desktop}${chatPeersSection(context)}\n\n---\n${buildOrchestratorProfile(context)}${memory ? `\n\n---\n${memory}` : ""}`;
+  return `${chatIntro(context)} ${CHAT_INSTRUCTIONS}${desktop}${chatPeersSection(context)}\n\n---\n${buildOrchestratorProfile(context)}${brainSection(context)}${memory ? `\n\n---\n${memory}` : ""}`;
 };
 
 export const buildInstructions = (context: TurnContext): string => {
@@ -1288,7 +1318,7 @@ export const buildInstructions = (context: TurnContext): string => {
     : "";
   const desktop =
     isDesktop() && !context.specialist ? `\n\n---\n${DESKTOP_GUIDANCE}` : "";
-  return `${baseInstructions(Boolean(context.specialist), context.handoff !== undefined && threadMemoryAllowed(context.handoff))}${local}${desktop}\n\n---\n${buildOrchestratorProfile(context)}${memory ? `\n\n---\n${memory}` : ""}`;
+  return `${baseInstructions(Boolean(context.specialist), context.handoff !== undefined && threadMemoryAllowed(context.handoff))}${local}${desktop}\n\n---\n${buildOrchestratorProfile(context)}${brainSection(context)}${memory ? `\n\n---\n${memory}` : ""}`;
 };
 
 /** The per-turn state message's text. */

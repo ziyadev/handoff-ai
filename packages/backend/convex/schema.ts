@@ -1,5 +1,10 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import {
+  agentFileChangeFields,
+  agentFileFields,
+  agentFileSnapshotFields,
+} from "./agentFileModel";
 import { apiTokenFields } from "./apiTokenModel";
 import {
   attachmentUploadFields,
@@ -873,6 +878,22 @@ export default defineSchema({
   skillCatalogCache: defineTable(skillCatalogCacheFields)
     .index("by_key", ["key"])
     .index("by_fetchedAt", ["fetchedAt"]),
+  // An agent's brain as files (agentFileModel.ts, agentFiles.ts): MEMORY.md
+  // and USER.md, every change with its before/after and undo, and removed
+  // skills' folders kept for undo.
+  agentFiles: defineTable(agentFileFields)
+    .index("by_ownerId_and_path", ["ownerId", "path"])
+    .index("by_organizationId", ["organizationId"]),
+  agentFileChanges: defineTable(agentFileChangeFields)
+    .index("by_organizationId", ["organizationId"])
+    .index("by_ownerId", ["ownerId"])
+    .index("by_teamId", ["teamId"])
+    .index("by_activityId", ["activityId"])
+    .index("by_sessionId", ["sessionId"]),
+  agentFileSnapshots: defineTable(agentFileSnapshotFields).index(
+    "by_organizationId",
+    ["organizationId"]
+  ),
   // GitHub App installations, setup state and workspace repositories (githubModel.ts).
   githubInstallations: defineTable(githubInstallationFields)
     .index("by_organizationId_and_installationId", [

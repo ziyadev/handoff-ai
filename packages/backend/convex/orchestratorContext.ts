@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
+import { brainOf } from "./agentFiles";
 import type { EscalationRoute } from "./budgetModel";
 import { escalationPrompt, onCallFor } from "./budgetModel";
 import { runErrorSummary } from "./harnessModels";
@@ -732,7 +733,18 @@ export const load = internalQuery({
     const memory = await memoryOf(ctx, thread, self, originalAsk);
     // A chat has no specialists: its turns are always the lead's.
     const chat = await chatContextOf(ctx, thread, self, active);
+    const persona =
+      chat?.as === "role" && thread.chatRoleId
+        ? await ctx.db.get("agentRoles", thread.chatRoleId)
+        : null;
+    const brain = await brainOf(
+      ctx,
+      persona
+        ? { kind: "role", doc: persona }
+        : { kind: "orchestrator", doc: self }
+    );
     const context: TurnContext = {
+      brain,
       chat,
       now,
       thread: {

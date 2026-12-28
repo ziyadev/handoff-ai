@@ -110,7 +110,13 @@ const ROUTINES_UI =
 const SKILLS_UI =
   "The Skills marketplace page: browsing and installing third-party skills from skills.sh is a person's choice in the app.";
 
+const BRAIN_UI =
+  "An agent's own files (AGENT.md, MEMORY.md, USER.md, skills): agents change theirs with the read/write/edit/delete_agent_file tools; these are the Brain tab's, for people.";
+
 export const EXCLUDED: Readonly<Record<string, string>> = {
+  "agentFiles:write": BRAIN_UI,
+  "agentFiles:remove": BRAIN_UI,
+  "agentFiles:undo": BRAIN_UI,
   "skills:search": SKILLS_UI,
   "skills:browse": SKILLS_UI,
   "skills:preview": SKILLS_UI,

@@ -9,6 +9,7 @@ import {
   orchestratorTurnRunning,
   sessionIsActive,
 } from "./agentActivity";
+import { appendMemoryLine } from "./agentFiles";
 import { RETIRED_ESCALATION_KEYS } from "./budgetModel";
 import { settleLead } from "./orchestratorWake";
 import { permissionsFromCapabilities } from "./permissions";
@@ -374,6 +375,28 @@ export const threadActingUser = migrations.define({
   },
 });
 
+const WHITESPACE_RUN = /\s+/gu;
+
+// An orchestrator's own facts and lessons become lines of its MEMORY.md
+// (agentFileModel.ts) and are archived (restorable in the Memory tab).
+// Shared entries stay where they are; ones that don't fit stay too.
+export const memoryToFiles = migrations.define({
+  table: "orchestratorMemories",
+  migrateOne: async (ctx, doc) => {
+    if (doc.archived || doc.kind === "skill" || !doc.orchestratorId) {
+      return;
+    }
+    const orchestrator = await ctx.db.get("orchestrators", doc.orchestratorId);
+    if (!orchestrator || orchestrator.archivedAt) {
+      return;
+    }
+    const line = `- ${doc.title}: ${doc.body.replace(WHITESPACE_RUN, " ").trim()}`;
+    if (await appendMemoryLine(ctx, orchestrator, line)) {
+      return { archived: true, updatedAt: Date.now() };
+    }
+  },
+});
+
 // Runs every migration listed, in order (each is skipped once it has completed).
 // Append new migrations here and run: bunx convex run migrations:runAll
 export const runAll = migrations.runner([
@@ -390,4 +413,5 @@ export const runAll = migrations.runner([
   internal.migrations.dropRoleBudgets,
   internal.migrations.dropOrchestratorBudgets,
   internal.migrations.dropThreadBudgets,
+  internal.migrations.memoryToFiles,
 ]);

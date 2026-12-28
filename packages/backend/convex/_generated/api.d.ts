@@ -9,6 +9,11 @@
  */
 
 import type * as agentActivity from "../agentActivity.js";
+import type * as agentFileModel from "../agentFileModel.js";
+import type * as agentFileTables from "../agentFileTables.js";
+import type * as agentFileToolKit from "../agentFileToolKit.js";
+import type * as agentFileTools from "../agentFileTools.js";
+import type * as agentFiles from "../agentFiles.js";
 import type * as agentLive from "../agentLive.js";
 import type * as agentMarks from "../agentMarks.js";
 import type * as agentRoles from "../agentRoles.js";
@@ -255,6 +260,11 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   agentActivity: typeof agentActivity;
+  agentFileModel: typeof agentFileModel;
+  agentFileTables: typeof agentFileTables;
+  agentFileToolKit: typeof agentFileToolKit;
+  agentFileTools: typeof agentFileTools;
+  agentFiles: typeof agentFiles;
   agentLive: typeof agentLive;
   agentMarks: typeof agentMarks;
   agentRoles: typeof agentRoles;

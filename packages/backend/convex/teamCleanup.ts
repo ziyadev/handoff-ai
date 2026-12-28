@@ -1,5 +1,6 @@
 import { internal } from "./_generated/api";
 import type { MutationCtx } from "./_generated/server";
+import { deleteWorkspaceAgentFiles } from "./agentFileTables";
 import { resolveAssignmentRows } from "./inboxNotify";
 import { deleteWorkspaceSkills } from "./skillTables";
 import { MAX_PROFILES, profileRow } from "./teamWorkload";
@@ -18,6 +19,7 @@ export const deleteWorkspaceTeam = async (
   organizationId: string
 ) => {
   await deleteWorkspaceSkills(ctx, organizationId);
+  await deleteWorkspaceAgentFiles(ctx, organizationId);
   // Archived rows aren't capped, so iterate instead of `.take()`.
   for await (const rule of ctx.db
     .query("orchestratorRules")

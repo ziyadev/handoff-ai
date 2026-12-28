@@ -8,6 +8,8 @@ import {
   internalMutation,
   internalQuery,
 } from "./_generated/server";
+import { workerInstructions } from "./agentFileModel";
+import { roleNoteFiles } from "./agentFiles";
 import { baseHealthFor } from "./baseHealth";
 import {
   containerSizeValidator,
@@ -250,7 +252,10 @@ const scratchTarget = async (
   const { role, session, thread } = input;
   const harnessPrompt = buildScratchHarnessPrompt({
     approvalGates: input.approvalGates,
-    instructions: role.instructions,
+    instructions: workerInstructions(
+      role.instructions,
+      await roleNoteFiles(ctx, role)
+    ),
     key: session.agentKey,
     threadKey: threadKey(thread.number),
     threadTitle: thread.title,
@@ -348,7 +353,10 @@ const loadTarget = async (
   const branch = runRepo.workBranch;
   const harnessPrompt = buildHarnessPrompt({
     approvalGates,
-    instructions: role.instructions,
+    instructions: workerInstructions(
+      role.instructions,
+      await roleNoteFiles(ctx, role)
+    ),
     key: session.agentKey,
     permission: role.permission,
     threadKey: threadKey(thread.number),

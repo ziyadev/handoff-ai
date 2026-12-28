@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { RUN_SYSTEM_PROMPT } from "../../runtime/src/run-stream";
+import {
+  SELF_UPDATE_RULE,
+  WORKER_SELF_UPDATE_RULE,
+} from "../convex/agentFileModel";
+import { FILE_TOOL_DESCRIPTIONS } from "../convex/agentFileToolKit";
+import { buildFileTools } from "../convex/agentFileTools";
 import { WORKER_TOOL_NAMES } from "../convex/handoffTools/worker";
 import { buildCiTools } from "../convex/orchestratorCiTools";
 import {
@@ -52,6 +58,7 @@ const builtNames = (bridge: never): string[] =>
     buildReviewTools(ctx, bridge),
     buildGitTools(ctx, bridge),
     buildInspectTools(ctx, bridge),
+    buildFileTools(ctx, bridge),
   ].flatMap((tools) => Object.keys(tools));
 
 const LEAD_TOOLS = new Set<string>([
@@ -505,5 +512,23 @@ describe("desktop role text refresh", () => {
     ).toEqual({ purpose: desktopFixer.purpose });
     expect(desktopTextPatch(desktopFixer)).toBeUndefined();
     expect(desktopTextPatch({ ...fixer, slug: "custom" })).toBeUndefined();
+  });
+});
+
+describe("agent file rules", () => {
+  test("name only tools that exist", () => {
+    const texts = [
+      SELF_UPDATE_RULE,
+      WORKER_SELF_UPDATE_RULE,
+      ...Object.values(FILE_TOOL_DESCRIPTIONS),
+    ];
+    for (const text of texts) {
+      for (const word of snakeWords(text)) {
+        expect([
+          word,
+          LEAD_TOOLS.has(word) || NOT_ORCHESTRATOR_TOOLS.has(word),
+        ]).toEqual([word, true]);
+      }
+    }
   });
 });

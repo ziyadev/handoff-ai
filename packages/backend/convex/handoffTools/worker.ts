@@ -1,5 +1,12 @@
 import { z } from "zod";
 import { internal } from "../_generated/api";
+import type { FileActor } from "../agentFiles";
+import {
+  FILE_TOOL_DESCRIPTIONS,
+  fileToolSchemas,
+  findSkillsText,
+  installSkill,
+} from "../agentFileToolKit";
 import { NOTIFY_BODY_MAX, NOTIFY_TITLE_MAX } from "../desktopNotifyModel";
 import { workerFeedbackText } from "../prFeedback";
 import {
@@ -295,6 +302,140 @@ export const submitReview: AnyHandoffTool = workerTool({
   },
 });
 
+// ---- The worker's own files (agentFiles.ts) -------------------------------------------
+
+const fileActorOf = (
+  actor: Parameters<AnyHandoffTool["handler"]>[1]
+): FileActor => {
+  const worker = workerActorOf(actor);
+  return {
+    kind: "worker",
+    threadId: worker.threadId,
+    sessionId: worker.sessionId,
+    agentKey: worker.agentKey,
+  };
+};
+
+const OWN_ONLY =
+  " Your files are stored in Handoff, not on disk: never write notes, playbooks or memory into the project folder.";
+
+const readFileInput = fileToolSchemas.read_agent_file.omit({ agent: true });
+const writeFileInput = fileToolSchemas.write_agent_file.omit({ agent: true });
+const editFileInput = fileToolSchemas.edit_agent_file.omit({ agent: true });
+const deleteFileInput = fileToolSchemas.delete_agent_file.omit({ agent: true });
+const installInput = fileToolSchemas.install_skill.omit({ agent: true });
+const findInput = fileToolSchemas.find_skills;
+
+const changed = (result: { note: string }): string => result.note;
+
+export const readAgentFile: AnyHandoffTool = workerTool({
+  name: "read_agent_file",
+  title: "Read one of your own files",
+  description: FILE_TOOL_DESCRIPTIONS.read_agent_file,
+  input: readFileInput,
+  kind: "read",
+  handler: async (ctx, actor, raw) => {
+    const input = parseToolInput(readAgentFile, raw) as z.output<
+      typeof readFileInput
+    >;
+    return await ctx.runQuery(internal.agentFiles.readForAgent, {
+      actor: fileActorOf(actor),
+      ...(input.path ? { path: input.path } : {}),
+    });
+  },
+});
+
+export const writeAgentFile: AnyHandoffTool = workerTool({
+  name: "write_agent_file",
+  title: "Write one of your own files",
+  description: FILE_TOOL_DESCRIPTIONS.write_agent_file + OWN_ONLY,
+  input: writeFileInput,
+  handler: async (ctx, actor, raw) => {
+    const input = parseToolInput(writeAgentFile, raw) as z.output<
+      typeof writeFileInput
+    >;
+    return changed(
+      await ctx.runMutation(internal.agentFiles.writeForAgent, {
+        actor: fileActorOf(actor),
+        path: input.path,
+        content: input.content,
+        reason: input.reason,
+      })
+    );
+  },
+});
+
+export const editAgentFile: AnyHandoffTool = workerTool({
+  name: "edit_agent_file",
+  title: "Edit one of your own files",
+  description: FILE_TOOL_DESCRIPTIONS.edit_agent_file,
+  input: editFileInput,
+  handler: async (ctx, actor, raw) => {
+    const input = parseToolInput(editAgentFile, raw) as z.output<
+      typeof editFileInput
+    >;
+    return changed(
+      await ctx.runMutation(internal.agentFiles.editForAgent, {
+        actor: fileActorOf(actor),
+        path: input.path,
+        find: input.find,
+        replace: input.replace,
+        reason: input.reason,
+      })
+    );
+  },
+});
+
+export const deleteAgentFile: AnyHandoffTool = workerTool({
+  name: "delete_agent_file",
+  title: "Delete one of your own files",
+  description: FILE_TOOL_DESCRIPTIONS.delete_agent_file,
+  input: deleteFileInput,
+  handler: async (ctx, actor, raw) => {
+    const input = parseToolInput(deleteAgentFile, raw) as z.output<
+      typeof deleteFileInput
+    >;
+    return changed(
+      await ctx.runMutation(internal.agentFiles.deleteForAgent, {
+        actor: fileActorOf(actor),
+        path: input.path,
+        reason: input.reason,
+      })
+    );
+  },
+});
+
+export const findSkills: AnyHandoffTool = workerTool({
+  name: "find_skills",
+  title: "Find skills",
+  description: FILE_TOOL_DESCRIPTIONS.find_skills,
+  input: findInput,
+  kind: "read",
+  handler: async (ctx, actor, raw) => {
+    const input = parseToolInput(findSkills, raw) as z.output<typeof findInput>;
+    return await findSkillsText(ctx, fileActorOf(actor), input.query);
+  },
+});
+
+export const installSkillTool: AnyHandoffTool = workerTool({
+  name: "install_skill",
+  title: "Install a skill on yourself",
+  description: FILE_TOOL_DESCRIPTIONS.install_skill,
+  input: installInput,
+  handler: async (ctx, actor, raw) => {
+    const input = parseToolInput(installSkillTool, raw) as z.output<
+      typeof installInput
+    >;
+    return changed(
+      await installSkill(ctx, {
+        actor: fileActorOf(actor),
+        skill: input.skill,
+        reason: input.reason,
+      })
+    );
+  },
+});
+
 export const WORKER_TOOLS: readonly AnyHandoffTool[] = [
   reportResult,
   postProgress,
@@ -303,6 +444,12 @@ export const WORKER_TOOLS: readonly AnyHandoffTool[] = [
   getCiFailures,
   submitReview,
   notifyUser,
+  readAgentFile,
+  writeAgentFile,
+  editAgentFile,
+  deleteAgentFile,
+  findSkills,
+  installSkillTool,
 ];
 
 export const WORKER_TOOL_NAMES = WORKER_TOOLS.map((tool) => tool.name);

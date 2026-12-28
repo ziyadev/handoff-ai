@@ -533,6 +533,8 @@ export interface TurnState {
   refusals?: Record<string, number>;
   /** The `report` activity posted this turn (specialists). */
   reportId?: Id<"threadActivities">;
+  /** The turn's "updated AGENT.md · …" line (agentFileTools.ts). */
+  selfUpdateLineId?: Id<"threadActivities">;
   toolCalls: string[];
   /** Tool calls in flight (failure attribution: the clock hit a tool, not the model). */
   toolsRunning?: number;
@@ -723,6 +725,7 @@ const guardRefusalsOf = (
 /** Tools that change nothing (a failed turn that only ran these did not act). */
 export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "thread_state",
+  "find_skills",
   "search_threads",
   "read_thread",
   "handoff_search_tools",
