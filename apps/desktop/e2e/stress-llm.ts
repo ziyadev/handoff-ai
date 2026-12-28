@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 /**
  * The scripted orchestrator model of the desktop stress test (stress.ts).
  * Every message the test writes carries a marker `⟦S:<id>⟧`; a thread is
@@ -14,6 +16,8 @@
  *   the worker, say it's done, set the task done.
  * - In a thread asking `STRESS-FIND <query>`: find_folder, then quote what it
  *   answered; how long the tool took is in `findTimings`.
+ * - Company work (stress-company-llm.ts): chats and tasks of the company
+ *   phase, answered by companyStep.
  * No real model is involved.
  */
 import type { ChatRequest, Step } from "./lib/openai-fake.ts";
@@ -27,6 +31,7 @@ import {
   toolCall,
   turnTools,
 } from "./lib/openai-fake.ts";
+import { companyStep } from "./stress-company-llm.ts";
 
 export const FANOUT_TASKS = 5;
 export const FANOUT_ASK = "STRESS-FANOUT";
@@ -75,6 +80,17 @@ const markers = (text: string): string[] =>
   [...text.matchAll(MARKER)].map((match) => match.groups?.id ?? "");
 
 /** The thread's key: the first marker anyone wrote in it. */
+/** STRESS_LLM_DUMP=<dir>: requests no step matched, to see why. */
+let dumped = 0;
+const dumpUnmatched = (request: ChatRequest) => {
+  const dir = process.env.STRESS_LLM_DUMP;
+  if (!dir || dumped >= 20) {
+    return;
+  }
+  dumped += 1;
+  writeFileSync(join(dir, `unmatched-${dumped}.json`), JSON.stringify(request));
+};
+
 const threadKeyOf = (request: ChatRequest): string => {
   const text = conversationText(request.messages);
   return markers(text)[0] ?? TASK_NUMBER.exec(text)?.groups?.id ?? "?";
@@ -268,7 +284,7 @@ export const startStressLlm = (options: StressLlmOptions) => {
   const findSent = new Map<string, number>();
   /** find_folder: how long the tool took (ms), per thread. */
   const findTimings = new Map<string, number>();
-  const server = serveChatCompletions(options.port, (request) => {
+  const server = serveChatCompletions(options.port, async (request) => {
     const key = threadKeyOf(request);
     const asked = conversationText(request.messages);
     const sent = findSent.get(key);
@@ -277,7 +293,13 @@ export const startStressLlm = (options: StressLlmOptions) => {
     }
     const available = new Set(request.tools?.map((tool) => tool.function.name));
     let step: Step;
-    if (available.has("create_task")) {
+    const company = await companyStep(request, available);
+    if (company) {
+      step = company;
+      if (stepName(step) === "wait" && available.has("report")) {
+        dumpUnmatched(request);
+      }
+    } else if (available.has("create_task")) {
       step = chatStep(request, options);
     } else if (asked.includes(TASK_MARK)) {
       step = taskStep(request, options);
@@ -285,6 +307,7 @@ export const startStressLlm = (options: StressLlmOptions) => {
       step = findStep(request, key);
     } else {
       step = toolCall("wait", { on: "person", reason: "your next ask" });
+      dumpUnmatched(request);
     }
     if (stepName(step) === "find_folder") {
       findSent.set(key, Date.now());

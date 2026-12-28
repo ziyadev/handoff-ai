@@ -8,7 +8,8 @@ name: Desktop end-to-end
 # install, nothing pre-installed); `cli: pinned` uses the pinned tools dir.
 # The stress test (apps/desktop/e2e/stress.ts: many chats, parallel tasks, a
 # host crash, folder edge cases, rapid navigation, heavy agents that flood
-# output, burn CPU and crash) runs nightly and on demand
+# output, burn CPU and crash, and a company of five orchestrators running 60
+# threads at once with a quit and restart mid-run) runs nightly and on demand
 # (Run workflow, suite: stress or all), not on every change.
 
 on:
@@ -177,7 +178,7 @@ jobs:
     name: Linux stress test
     if: github.event_name == 'schedule' || inputs.suite == 'stress' || inputs.suite == 'all'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
@@ -227,5 +228,6 @@ jobs:
             ${{ runner.temp }}/handoff-stress/*.json
             ${{ runner.temp }}/handoff-stress/*.png
             ${{ runner.temp }}/handoff-stress/*.log
+            ${{ runner.temp }}/handoff-stress/*.svg
             ${{ runner.temp }}/handoff-stress/data/logs/**
           if-no-files-found: ignore

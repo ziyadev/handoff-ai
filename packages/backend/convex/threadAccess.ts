@@ -66,10 +66,12 @@ const enforce = async (
   name: LimitName,
   actor: ThreadActor
 ) => {
-  // The desktop app is one person on their own computer: new threads and
-  // chats there are never throttled (the web app's limit guards a shared
-  // deployment).
-  if (name === "threadCreate" && isDesktop()) {
+  // The desktop app is one person on their own computer: their threads,
+  // chats, messages, approvals and session controls are never throttled
+  // (the web app's limits guard a shared deployment). Skipping the limiter
+  // also skips its bucket: one row per person that every write updated, so
+  // a company's agents and chats writing at once failed on it (OCC).
+  if (isDesktop()) {
     return;
   }
   const status = await rateLimiter.limit(ctx, name, {

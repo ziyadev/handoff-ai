@@ -28,6 +28,14 @@
  *    the work stay smooth. Peak memory and CPU per process, OCC retries,
  *    callbacks, page long tasks and the host's response times go to
  *    `summary.heavy`. `STRESS_ONLY=heavy` runs only this (and the boot).
+ * 7. Company (stress-company.ts): a non-dev company with five orchestrators,
+ *    twenty roles, skills and routines runs 50 tasks and 10 chats at once:
+ *    messages queued while turns run, asks and approvals answered, a second
+ *    window across every page, reloads, a quit mid-run like the desktop
+ *    shell's and a restart. Lost or duplicated messages, stuck work, orphan
+ *    agents, function errors and OCC retries, page timings, memory and the
+ *    toasts people saw go to `summary.company` (graphs: company-*.svg).
+ *    `STRESS_ONLY=company` runs only this (and the boot).
  *
  * Timings (boot, first reply, task completion, find_folder, navigation) go to
  * `<E2E_OUT>/summary.json`, screenshots next to it.
@@ -49,6 +57,7 @@ import type { Browser, BrowserContext, Page } from "playwright";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import { chromium } from "playwright";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
+import { E2E_SKILL, startFakeSkills } from "./fake-skills.ts";
 import {
   git,
   makeFakeComputer,
@@ -68,6 +77,7 @@ import {
   processesWithArg,
   sampleProcess,
 } from "./lib/proc-stats.ts";
+import { TASKS as COMPANY_TASKS, runCompany } from "./stress-company.ts";
 import {
   ackFor,
   FANOUT_ASK,
@@ -87,6 +97,7 @@ import {
 } from "./stress-llm.ts";
 
 const FAKE_LLM_PORT = 14_998;
+const FAKE_SKILLS_PORT = 14_997;
 const ROLE = "fixer";
 const CHAT_COUNT = 10;
 const LONG_MESSAGE_CHARS = 20_000;
@@ -201,6 +212,8 @@ const llm = startStressLlm({
   role: ROLE,
 });
 
+const skillsCatalog = startFakeSkills(FAKE_SKILLS_PORT);
+
 // ---- host -------------------------------------------------------------------
 const hostLog: string[] = [];
 let host: RunningHost | undefined;
@@ -211,12 +224,20 @@ let stopLogs: () => void = () => {
 /** Starts the host, waits for it, points the orchestrator at the fake model. */
 const bootHost = async (label: string): Promise<string> => {
   const started = Date.now();
-  const running = startHost(dataDir, hostEnvironment(), hostLog);
+  // Quit like the desktop shell: "shutdown" on stdin (src-tauri lib.rs).
+  const running = startHost(
+    dataDir,
+    { ...hostEnvironment(), HANDOFF_EXIT_ON_STDIN_CLOSE: "1" },
+    hostLog
+  );
   host = running;
   const openUrl = await running.ready;
   // The host sets the real gateway on every start: point it back.
   const adminKey = adminKeyOf(dataDir);
-  await setDeploymentEnv(adminKey, { LLM_GATEWAY_URL: llm.url });
+  await setDeploymentEnv(adminKey, {
+    LLM_GATEWAY_URL: llm.url,
+    HANDOFF_SKILLS_URL: skillsCatalog.url,
+  });
   stopLogs();
   stopLogs = streamFunctionLogs(adminKey, join(OUT, "functions.log"));
   const bootMs = Date.now() - started;
@@ -1320,6 +1341,33 @@ const finishOnboarding = async (page: Page) => {
   });
 };
 
+/** The company phase (stress-company.ts). */
+const runCompanyPhase = (context: BrowserContext, page: Page) =>
+  runCompany(
+    {
+      bin,
+      bootHost,
+      browser: chrome,
+      check,
+      consoleErrors,
+      dataDir,
+      host: () => host,
+      hostLog,
+      note,
+      out: OUT,
+      skill: {
+        id: E2E_SKILL.id,
+        installs: E2E_SKILL.installs,
+        name: E2E_SKILL.name,
+      },
+      step,
+      summary,
+      watchConsole,
+    },
+    context,
+    page
+  );
+
 /** Every phase, in order (the default). */
 const runAll = async (context: BrowserContext, main: Page, openUrl: string) => {
   step(`${CHAT_COUNT} chats at once, two messages each`);
@@ -1359,6 +1407,9 @@ const runAll = async (context: BrowserContext, main: Page, openUrl: string) => {
   );
   await runHeavy(afterRestart.context(), afterRestart);
 
+  step(`company: ${COMPANY_TASKS} tasks across five orchestrators`);
+  await runCompanyPhase(afterRestart.context(), afterRestart);
+
   step("zoom shortcuts");
   await runZoom(
     chrome,
@@ -1379,7 +1430,9 @@ try {
   await main.goto(openUrl);
   await finishOnboarding(main);
 
-  if (ONLY === "heavy") {
+  if (ONLY === "company") {
+    await runCompanyPhase(context, main);
+  } else if (ONLY === "heavy") {
     step(
       `heavy load: ${HEAVY_TASKS} workers for ${HEAVY_WORKER_SECONDS}s, every ${HEAVY_CRASH_EVERY}rd crashing`
     );
@@ -1421,6 +1474,7 @@ try {
   host?.process.kill("SIGTERM");
   await host?.exited;
   llm.stop();
+  skillsCatalog.stop();
 }
 process.stdout.write(`summary: ${join(OUT, "summary.json")}\n`);
 process.exit(exitCode);

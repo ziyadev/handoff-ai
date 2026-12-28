@@ -35,10 +35,23 @@ import { isPortFree, sleep, waitUntil } from "./net.ts";
  */
 const UDF_TIMEOUT_SECONDS = "5";
 
+/**
+ * How often the backend runs a mutation again after a write conflict (OCC)
+ * before failing it. Convex tries 4 times, which a busy computer runs out
+ * of: a company's routines, chats and agents creating tasks at once all
+ * take the next task number (one row), and on a loaded machine nearly half
+ * of ten tasks started together failed with "changed while this mutation
+ * was being run" (the stress test's company phase). The retries back off
+ * (up to 2 s each), so a conflict costs a moment instead of the task.
+ */
+const OCC_MAX_RETRIES = "12";
+
 const backendEnv = (): NodeJS.ProcessEnv => ({
   ...process.env,
   DATABASE_UDF_USER_TIMEOUT_SECONDS:
     process.env.DATABASE_UDF_USER_TIMEOUT_SECONDS ?? UDF_TIMEOUT_SECONDS,
+  UDF_EXECUTOR_OCC_MAX_RETRIES:
+    process.env.UDF_EXECUTOR_OCC_MAX_RETRIES ?? OCC_MAX_RETRIES,
 });
 
 const ROUTINE_LINE =

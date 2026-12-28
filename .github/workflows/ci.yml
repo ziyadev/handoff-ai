@@ -26,3 +26,4 @@ jobs:
       - run: bun run --filter @handoff/backend test
       - run: bun run --filter @handoff/web test
       - run: bun run --filter @handoff/runtime test
+      - run: bun run --filter @handoff/desktop-host test

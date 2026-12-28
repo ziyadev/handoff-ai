@@ -197,6 +197,31 @@ describe("chats", () => {
     }
   });
 
+  test("messages are throttled per person on the web, never on the desktop app", async () => {
+    const chatId = await createChat();
+    spentLimits = new Set(["threadWrite"]);
+    expect(
+      await errorText(run(chats.send, { chatId, text: "One more thing" }))
+    ).toStartWith("Too many changes.");
+    const before = process.env.HANDOFF_DESKTOP;
+    process.env.HANDOFF_DESKTOP = "1";
+    try {
+      // A company's chats and agents write at once: no shared bucket row.
+      await run(chats.send, { chatId, text: "One more thing" });
+      await run(chats.send, { chatId, text: "And another" });
+      const bodies = rows("threadActivities")
+        .filter((row) => row.type === "message")
+        .map((row) => row.body);
+      expect(bodies).toContain("And another");
+    } finally {
+      if (before === undefined) {
+        delete process.env.HANDOFF_DESKTOP;
+      } else {
+        process.env.HANDOFF_DESKTOP = before;
+      }
+    }
+  });
+
   test("send posts a message and wakes the lead again", async () => {
     const chatId = await createChat();
     const before = rows("orchestratorEvents").length;

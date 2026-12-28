@@ -387,6 +387,40 @@ describe("ask first", () => {
   });
 });
 
+describe("write limits", () => {
+  const createSecurity = () =>
+    run(orchestrators.create, {
+      name: "Security",
+      icon: "shield",
+      charter: "",
+      scope: [],
+      copyRoleIds: [],
+    });
+
+  test("team changes are throttled per person on the web, never on the desktop app", async () => {
+    ctx = {
+      ...makeCtx(db),
+      // rate limiter component: spent.
+      runMutation: () => Promise.resolve({ ok: false, retryAfter: 60_000 }),
+    };
+    expect(await errorCode(createSecurity())).toBe("rate_limited");
+    const before = process.env.HANDOFF_DESKTOP;
+    process.env.HANDOFF_DESKTOP = "1";
+    try {
+      // A company setting up five teams and twenty roles at once.
+      await createSecurity();
+      await createSecurity();
+      expect(await bySlug("security-3")).not.toBeNull();
+    } finally {
+      if (before === undefined) {
+        delete process.env.HANDOFF_DESKTOP;
+      } else {
+        process.env.HANDOFF_DESKTOP = before;
+      }
+    }
+  });
+});
+
 describe("slugs", () => {
   test("orchestrator and role slugs stay unique per workspace", async () => {
     const first = await run<{ slug: string }>(orchestrators.create, {

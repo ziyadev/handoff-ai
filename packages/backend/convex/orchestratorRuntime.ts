@@ -358,7 +358,11 @@ export const heldTurn = internalAction({
         claimed.pending,
         loading
       );
+      return null;
     }
+    // Someone else took the turn: let the early reads finish rather than
+    // leave them dangling (Convex warns and may drop them).
+    await Promise.allSettled([loading.setup, loading.granted]);
     return null;
   },
 });

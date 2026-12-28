@@ -13,6 +13,7 @@ import { colorFor } from "#/lib/person-color.ts";
 import { useNow } from "#/lib/signals.ts";
 import { orchestratorsQuery } from "#/lib/team.ts";
 import { NO_REPO } from "#/lib/thread-kind.ts";
+import { sendTargetOf } from "#/lib/thread-send-target.ts";
 import type {
   Activity,
   AgentParticipant,
@@ -670,9 +671,12 @@ export const useThreadState = (
    * Shows the message at once and posts it. Resolves false after toasting a
    * failure (the pending row is gone), so the composer can restore its text.
    */
+  // A chat posts by its id even before the thread loads (a busy backend),
+  // so Enter never silently does nothing.
+  const sendTo = sendTargetOf(threadId, ref);
   const sendMessage = useCallback(
     async (body: string): Promise<boolean> => {
-      if (!threadId) {
+      if (!sendTo) {
         return false;
       }
       sentCount.current += 1;
@@ -684,7 +688,7 @@ export const useThreadState = (
           body,
           key: pendingKey,
           seen: latestIds.current,
-          threadId,
+          threadId: sendTo,
         },
       ]);
       if (post) {
@@ -710,7 +714,7 @@ export const useThreadState = (
       );
       return true;
     },
-    [post, postMessage, threadId]
+    [post, postMessage, sendTo]
   );
   const viewerId = mapId(viewerKey ?? "");
   const timelineItems = useMemo(
