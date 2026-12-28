@@ -122,7 +122,7 @@ describe("grouping a session transcript", () => {
       reads: 1,
     });
     expect(groupSummaryText(summary)).toBe(
-      "Ran 2 commands · edited 2 files · read 1 file · used 1 tool"
+      "Did 6 things · edited 2 files · read 1 file"
     );
   });
 

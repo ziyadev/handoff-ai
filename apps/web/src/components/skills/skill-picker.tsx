@@ -249,7 +249,13 @@ const PickerBody = ({
  * The "Add skill" button and its popover, for one agent. Pass `agentName`
  * for the confirmation toast.
  */
-export const SkillPicker = (props: SkillOwner & { agentName?: string }) => {
+export const SkillPicker = (
+  props: SkillOwner & {
+    agentName?: string;
+    /** The "Add skill" button's look (default outline). */
+    variant?: "ghost" | "outline";
+  }
+) => {
   const [open, setOpen] = useState(false);
   const [writing, setWriting] = useState(false);
   const write = useCallback(() => {
@@ -260,7 +266,7 @@ export const SkillPicker = (props: SkillOwner & { agentName?: string }) => {
     <>
       <Popover onOpenChange={setOpen} open={open}>
         <PopoverTrigger asChild>
-          <Button size="sm" type="button" variant="outline">
+          <Button size="sm" type="button" variant={props.variant ?? "outline"}>
             <Icon icon={Add01Icon} />
             Add skill
           </Button>

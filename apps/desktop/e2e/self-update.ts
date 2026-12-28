@@ -5,9 +5,9 @@
  * AGENT.md), never by delegating, then says what changed. The thread shows
  * one "Handoff updated USER.md · added skill … · updated Fixer" line that
  * opens to each change's diff with Undo; Undo on the skill takes it off.
- * The fixer's page: its Brain lists AGENT.md (with the new line), USER.md,
- * MEMORY.md; "Add skill" puts the workspace skill on it in one click; What
- * changed lists the lead's edit. Light and dark screenshots at 2x
+ * The fixer's peek (Team page): AGENT.md (its instructions, with the new
+ * line), what it has learned (MEMORY.md, USER.md); "Add skill" puts the
+ * workspace skill on it in one click; What changed lists the edit. Light and dark screenshots at 2x
  * (E2E_SELF_SHOTS, else OUT/self-update).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -83,6 +83,8 @@ const checkThread = async (
   await userEdit.getByText("Undone").waitFor({ timeout: 30_000 });
 };
 
+const PEEK_PANEL = "[data-agent-peek]";
+
 const checkBrain = async (
   check: SelfUpdateCheck,
   page: Page,
@@ -90,43 +92,41 @@ const checkBrain = async (
 ) => {
   const { step } = check;
   const shot = (name: string) => dualShot(page, check.out, name, shotsDir);
-  step("the fixer's Brain: its files, Add skill in one click, What changed");
-  await page.goto(`${check.web}/agents/${check.role}`);
-  await page.getByRole("button", { name: "Edit role" }).click();
-  const brain = page.getByRole("heading", { name: "Brain" });
-  await brain.waitFor({ timeout: 30_000 });
-  await brain.scrollIntoViewIfNeeded();
-  await page.getByText("AGENT.md", { exact: true }).first().click();
-  const editor = page
-    .locator("textarea")
-    .filter({ hasText: SELF_UPDATE_AGENT_LINE })
-    // The sheet's Instructions box holds the same text (AGENT.md is it).
-    .last();
-  await editor.waitFor({ timeout: 30_000 });
-  await editor.scrollIntoViewIfNeeded();
-  await shot("role-brain");
+  step("the fixer's peek: AGENT.md, what it learned, Add skill, What changed");
+  await page.goto(`${check.web}/teams?peek=role:${check.role}`);
+  const panel = page.locator(PEEK_PANEL);
+  await panel
+    .getByText(SELF_UPDATE_AGENT_LINE)
+    .first()
+    .waitFor({ timeout: 30_000 });
+  const learned = panel.getByRole("heading", { name: "What it has learned" });
+  await learned.waitFor({ timeout: 30_000 });
+  await panel.getByText("MEMORY.md", { exact: true }).first().waitFor();
+  await learned.scrollIntoViewIfNeeded();
+  await shot("peek-brain");
 
-  await page.getByRole("button", { name: "Add skill" }).first().click();
+  await panel.getByRole("button", { name: "Add skill" }).first().click();
   const picker = page.getByRole("dialog").last();
   await picker
     .getByText(SELF_UPDATE_SKILL)
     .first()
     .waitFor({ timeout: 30_000 });
-  await shot("skill-picker");
+  await shot("peek-skill-picker");
   await picker
     .getByRole("button", { name: `Add ${SELF_UPDATE_SKILL}` })
     .click();
-  await page
-    .getByText(`skills/${SELF_UPDATE_SKILL}/SKILL.md`)
-    .first()
-    .waitFor({ timeout: 30_000 });
   await page.keyboard.press("Escape");
-  await page.getByText("Recent changes").first().scrollIntoViewIfNeeded();
-  await page
+  await panel
+    .getByRole("list", { name: "Skills" })
+    .getByText(SELF_UPDATE_SKILL)
+    .waitFor({ timeout: 30_000 });
+  const changed = panel.getByRole("heading", { name: "What changed" });
+  await changed.scrollIntoViewIfNeeded();
+  await panel
     .getByText("You · ", { exact: false })
     .first()
     .waitFor({ timeout: 30_000 });
-  await shot("role-recent-changes");
+  await shot("peek-what-changed");
 };
 
 /**
@@ -142,9 +142,10 @@ const checkMemoryMove = async (check: SelfUpdateCheck, page: Page) => {
   if ((await moveMemoryIntoFiles(check.adminKey)) !== 0) {
     throw new Error("a second startup call moved notes again");
   }
-  await page.goto(`${check.web}/orchestrators/handoff#brain`);
-  await page.getByText("MEMORY.md", { exact: true }).first().click();
-  await page
+  await page.goto(`${check.web}/teams?peek=team:handoff`);
+  const panel = page.locator(PEEK_PANEL);
+  await panel.getByText("MEMORY.md", { exact: true }).first().click();
+  await panel
     .locator("textarea")
     .filter({ hasText: LEGACY_MEMORY_LINE })
     .last()

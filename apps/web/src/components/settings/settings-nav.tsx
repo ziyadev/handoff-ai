@@ -1,7 +1,6 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
 import {
-  BotIcon,
   Building06Icon,
   CableIcon,
   Download04Icon,
@@ -15,7 +14,6 @@ import {
   SparklesIcon,
   UserIcon,
   UserMultipleIcon,
-  WorkflowCircle03Icon,
 } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link, redirect, useLocation } from "@tanstack/react-router";
@@ -78,12 +76,6 @@ const webNavGroups: SettingsNavGroup[] = [
   {
     label: "Advanced",
     items: [
-      {
-        label: "Orchestrators",
-        icon: WorkflowCircle03Icon,
-        to: "/settings/orchestrators",
-      },
-      { label: "Agent roles", icon: BotIcon, to: "/settings/agent-roles" },
       { label: "API tokens", icon: Key01Icon, to: "/settings/api-tokens" },
       { label: "MCP server", icon: CableIcon, to: "/settings/mcp-server" },
     ],
@@ -115,12 +107,6 @@ const desktopNavGroups: SettingsNavGroup[] = [
         icon: SparklesIcon,
         to: "/settings/ai-subscription",
       },
-      {
-        label: "Orchestrators",
-        icon: WorkflowCircle03Icon,
-        to: "/settings/orchestrators",
-      },
-      { label: "Agent roles", icon: BotIcon, to: "/settings/agent-roles" },
     ],
   },
   {

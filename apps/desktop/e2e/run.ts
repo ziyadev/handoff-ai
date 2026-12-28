@@ -27,12 +27,12 @@
  * the chat. A research question in a new chat starts a task with no folder:
  * its agent runs in an empty scratch workspace, reports findings, the task
  * closes on its own and the chat gets the findings. Then the chat talks to
- * others directly: a second orchestrator (made on its settings page) answers
+ * others directly: a second team (made with New team on the Team page) answers
  * a message that @mentions it, the next message is Handoff's again, Handoff
  * hands the chat to the fixer role on request (switch_chat_to) and the
  * switcher brings Handoff back; the fixer's Chat button starts a chat with
- * it. Last, "Generate" on the role draws an avatar with the model and
- * the role keeps it, then About & updates, Appearance and the quick prompt.
+ * it. Last, "Generate" in the agent's avatar picker draws an avatar with the
+ * model and the agent keeps it, then About & updates, Appearance and the quick prompt.
  * Early on, a person talks to an agent's session while it works
  * (session-queue.ts): queued messages go in at its turn's end.
  *
@@ -105,6 +105,7 @@ import {
 } from "./presented-files-ui.ts";
 import { runSelfUpdateChecks } from "./self-update.ts";
 import { runSessionQueueChecks } from "./session-queue.ts";
+import { expectTeamHub } from "./team-hub-ui.ts";
 import {
   expectWheelScrolls,
   expectWheelUpWhileFollowing,
@@ -116,6 +117,9 @@ const FAKE_LLM_PORT = 14_999;
 const TASK_URL = /\/threads\/hnd-\d+/u;
 const FAKE_SKILLS_PORT = 14_998;
 const ROLE = process.env.E2E_ROLE ?? "fixer";
+/** The avatar saves in the background; a reload checks it was kept. */
+const AVATAR_SAVE_WAIT_MS = 1500;
+const AVATAR_SAVE_ATTEMPTS = 3;
 const STEP_TIMEOUT_MS = 180_000;
 /** A short window, so a short chat already scrolls. */
 const SHORT_WINDOW = { width: 1400, height: 420 };
@@ -574,9 +578,9 @@ try {
   await shot("02-agents");
 
   step("Skills: find one on the (stub) skills.sh catalog, add it to the fixer");
-  // Through the sidebar's "Agents & tools" menu, where Skills lives.
+  // Through the sidebar's "Tools" menu, where Skills lives.
   await page.goto(`${WEB}/dashboard`);
-  await page.getByRole("button", { name: "Agents & tools" }).click();
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
   await shot("03a1-agents-tools-menu");
   await page.getByRole("menuitem", { name: /^Skills/u }).click();
   await page.waitForURL((url) => url.pathname === "/skills");
@@ -1034,11 +1038,14 @@ try {
     .waitFor({ timeout: 30_000 });
   await shot("23-chat-no-folder");
 
-  step("a second orchestrator, made on its settings page");
+  step("a second team, made with New team on the Team page");
   const SECOND = "Research Lead";
-  await page.goto(`${WEB}/settings/orchestrators?new=true`);
-  await page.getByLabel("Orchestrator name").fill(SECOND);
-  await page.getByRole("button", { name: "Create orchestrator" }).click();
+  await page.goto(`${WEB}/dashboard`);
+  await page.getByRole("link", { name: /^Team/u }).first().click();
+  await page.waitForURL((url) => url.pathname === "/teams");
+  await page.getByRole("button", { name: "New team" }).click();
+  await page.getByLabel("Team name").fill(SECOND);
+  await page.getByRole("button", { name: "Create team" }).click();
   await page.waitForURL((url) => url.pathname.startsWith("/orchestrators/"), {
     timeout: 30_000,
   });
@@ -1178,10 +1185,20 @@ try {
   await shot("12f-new-chat-with-fixer");
 
   step(
-    "Generate an avatar for the role: the model draws it, the role keeps it"
+    "Generate an avatar for the agent: the model draws it, the agent keeps it"
   );
-  await page.goto(`${WEB}/agents/${ROLE}`);
-  await page.getByRole("button", { name: "Edit role" }).click();
+  // From the Team page: one click on the agent's card peeks it; its avatar
+  // opens the picker, and picking saves at once (no Edit, no Save).
+  await page.goto(`${WEB}/teams`);
+  await page
+    .getByRole("link", { name: /^Fixer$/u })
+    .first()
+    .click();
+  await page.waitForURL(
+    (url) => url.searchParams.get("peek") === `role:${ROLE}`
+  );
+  const avatarButton = page.getByRole("button", { name: /^Change .*avatar$/u });
+  await avatarButton.first().click();
   await page.getByRole("button", { name: "Generate" }).click();
   // The model's own drawing (not the composer's stand-in).
   await page
@@ -1190,16 +1207,24 @@ try {
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("12-avatar-drawn");
   await page.getByRole("button", { name: "Use it" }).click();
-  await page.getByRole("button", { name: "Save changes" }).click();
-  await page
-    .getByRole("button", { name: "Save changes" })
-    .waitFor({ state: "detached", timeout: 30_000 });
-  await page.reload();
-  await page.getByRole("button", { name: "Edit role" }).click();
   const drawn = page.getByRole("radio", { name: "Drawn for this agent" });
+  // Picked: the agent wears it at once (saved in the background).
   await drawn.waitFor({ state: "attached", timeout: 30_000 });
-  if (!(await drawn.isChecked())) {
-    throw new Error("the drawn avatar wasn't saved on the role");
+  await page.keyboard.press("Escape");
+  // Kept: a reload (the peek is in the URL) still shows it picked.
+  const keptAfterReload = async (attemptsLeft: number): Promise<boolean> => {
+    await page.waitForTimeout(AVATAR_SAVE_WAIT_MS);
+    await page.reload();
+    await avatarButton.first().click();
+    await drawn.waitFor({ state: "attached", timeout: 30_000 });
+    if ((await drawn.isChecked()) || attemptsLeft <= 1) {
+      return drawn.isChecked();
+    }
+    await page.keyboard.press("Escape");
+    return keptAfterReload(attemptsLeft - 1);
+  };
+  if (!(await keptAfterReload(AVATAR_SAVE_ATTEMPTS))) {
+    throw new Error("the drawn avatar wasn't saved on the agent");
   }
   const rendered = await page
     .locator("label", { has: drawn })
@@ -1209,6 +1234,13 @@ try {
     throw new Error("the drawn avatar didn't render");
   }
   await shot("13-avatar-saved");
+  await expectTeamHub(browser, {
+    openUrl,
+    out: OUT,
+    role: ROLE,
+    roleName: "Fixer",
+    threadUrl: directThreadUrl,
+  });
   if (!llm.calls.includes("draw_mark")) {
     throw new Error("Generate never asked the model");
   }

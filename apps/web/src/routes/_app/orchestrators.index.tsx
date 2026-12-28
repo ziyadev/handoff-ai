@@ -1,13 +1,17 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { flagParam, searchParams } from "#/lib/search-params.ts";
+import { fromOrchestratorsSearch } from "#/lib/team-redirects.ts";
 
-// Orchestrator management moved into Settings. `?new=true` opens the create
-// sheet there, so forward it.
+// Teams live on the Team page; `?new=true` still opens "New team" there.
 export const Route = createFileRoute("/_app/orchestrators/")({
   validateSearch: searchParams({
     new: flagParam,
   }),
   beforeLoad: ({ search }) => {
-    throw redirect({ to: "/settings/orchestrators", search, replace: true });
+    throw redirect({
+      to: "/teams",
+      search: fromOrchestratorsSearch(search) as never,
+      replace: true,
+    });
   },
 });

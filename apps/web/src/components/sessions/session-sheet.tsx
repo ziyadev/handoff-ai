@@ -16,7 +16,6 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
-import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import {
@@ -47,6 +46,7 @@ import type {
   SessionSheetActions,
   SessionSheetData,
 } from "#/components/sessions/session-types.ts";
+import { Disclosure } from "#/components/thread/disclosure.tsx";
 import { PanelResizeHandle } from "#/components/thread/panel-resize-handle.tsx";
 import {
   AvatarWithPip,
@@ -54,6 +54,7 @@ import {
   PipDot,
   pipBadgeVariant,
 } from "#/components/thread/thread-parts.tsx";
+import { briefSummary } from "#/components/thread/timeline-cards.tsx";
 import { usePanelWidth } from "#/components/thread/use-panel-width.ts";
 import {
   AlertDialog,
@@ -96,7 +97,6 @@ import {
 } from "#/components/ui/tooltip.tsx";
 import { useAskOrRun } from "#/lib/confirm-delete.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
-import { harnessIdFromName } from "#/lib/models.ts";
 import { useOpenFolder } from "#/lib/open-folder.ts";
 import {
   BUSY_REASON,
@@ -125,6 +125,28 @@ const SessionAvatar = ({
   ) : (
     <OrchestratorAvatar isLead size={size} />
   );
+
+/**
+ * What the agent was asked to do, in a line (the brief's opening), with the
+ * full instructions a click away.
+ */
+const AskedTo = ({ task }: { task: string }) => (
+  <div className="shrink-0 border-b px-6 py-3 max-sm:px-4">
+    <p className="text-sm leading-[1.55] [overflow-wrap:anywhere]">
+      <span className="text-fg-3">Asked to: </span>
+      {briefSummary(undefined, task)}
+    </p>
+    <Disclosure
+      className="mt-1"
+      closeLabel="Hide full instructions"
+      openLabel="Show full instructions"
+    >
+      <p className="bg-sunken text-fg-2 max-h-80 overflow-y-auto rounded-lg border px-3 py-2 text-sm leading-[1.55] [overflow-wrap:anywhere] whitespace-pre-line">
+        {task}
+      </p>
+    </Disclosure>
+  </div>
+);
 
 const SessionDetails = ({ session }: { session: SessionSheetData }) => {
   const { sandbox } = session;
@@ -162,17 +184,12 @@ const SessionDetails = ({ session }: { session: SessionSheetData }) => {
           className="text-fg-3 size-3.5 transition-transform duration-200 group-data-[state=open]/sandbox:rotate-90"
           icon={ArrowRight01Icon}
         />
-        Session details
+        Details
         <span className="text-fg-3 ml-auto truncate font-mono text-[12px] font-normal">
           {summary}
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        {session.task ? (
-          <p className="text-fg-2 px-6 pb-2 pl-11 text-sm leading-[1.55] [overflow-wrap:anywhere] whitespace-pre-line max-sm:px-4 max-sm:pl-9">
-            {session.task}
-          </p>
-        ) : null}
         <dl className="grid grid-cols-3 gap-x-4 gap-y-2.5 px-6 pt-0.5 pb-3.5 pl-11 text-xs max-sm:grid-cols-2 max-sm:px-4 max-sm:pl-9">
           {shown.map((fact) => (
             <div className="min-w-0" key={fact.label}>
@@ -351,13 +368,13 @@ const OpenWorkspaceButton = ({ sessionId }: { sessionId: string }) => {
         <Button asChild size="icon-sm" variant="ghost">
           <Link params={{ sessionId }} to="/sessions/$sessionId">
             <Icon icon={ArrowExpand01Icon} />
-            <span className="sr-only">Open workspace</span>
+            <span className="sr-only">Open full page</span>
           </Link>
         </Button>
       </TooltipTrigger>
       <TooltipContent side="bottom">
         <span className="flex items-center gap-1.5">
-          Open workspace
+          Open full page
           <span className="flex gap-0.5">
             {OPEN_WORKSPACE_KEYS.map((key) => (
               <Kbd key={key}>{key}</Kbd>
@@ -378,11 +395,12 @@ const SessionHeader = ({
   onStop: () => void;
   session: SessionSheetData;
 }) => {
-  // A worker's header names the harness and model this run used.
+  // Plain words: the agent's role, its branch in a git folder, and the cost
+  // once there is one. The AI app and model are under Details.
   const meta = [
-    ...(session.harness ? [session.harness, session.model] : [session.role]),
+    session.role,
     session.branch,
-    formatUsd(session.cost),
+    session.cost > 0 ? formatUsd(session.cost) : undefined,
   ].filter((part): part is string => Boolean(part));
   return (
     <div className="flex min-h-[58px] shrink-0 items-center gap-3 border-b py-2.5 pr-2.5 pl-6 max-sm:pl-4">
@@ -395,19 +413,6 @@ const SessionHeader = ({
             {session.agent}
             <span className="sr-only"> session</span>
           </SheetTitle>
-          {session.handle ? (
-            <span className="text-fg-3 shrink-0 font-mono text-[12px]">
-              @{session.handle}
-            </span>
-          ) : null}
-          {session.harness ? (
-            <HarnessIcon
-              className="text-fg-2 shrink-0"
-              harness={harnessIdFromName(session.harness)}
-              label={session.harness}
-              size={14}
-            />
-          ) : null}
           <Badge
             className="ml-0.5"
             variant={pipBadgeVariant[session.state.tone]}
@@ -636,6 +641,7 @@ const SessionBody = ({
       {session.runs && session.runs.length > 1 && onSelectRun ? (
         <RunSwitcher onSelectRun={onSelectRun} runs={session.runs} />
       ) : null}
+      {session.task ? <AskedTo task={session.task} /> : null}
       <SessionDetails session={session} />
       {remote && session.sessionId ? (
         <RemoteControlPanel

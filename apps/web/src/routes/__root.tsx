@@ -93,7 +93,11 @@ export const Route = createRootRouteWithContext<RouterContext>()({
   // itself), and every auth transition (sign-in, sign-out, account deletion)
   // does a full page load, which resets this cache.
   beforeLoad: async ({ context, location }): Promise<RootAuthContext> => {
-    // The desktop app is the app, not the website.
+    // The desktop app is the app, not the website: /team (the website's
+    // team page) is the app's Team page there.
+    if (IS_DESKTOP && location.pathname === "/team") {
+      throw redirect({ to: "/teams" });
+    }
     if (IS_DESKTOP && DESKTOP_HIDDEN_PATHS.has(location.pathname)) {
       throw redirect({ to: "/" });
     }

@@ -253,14 +253,20 @@ export type BrainOwnerProps = SkillOwner;
  */
 export const BrainFiles = (
   props: BrainOwnerProps & {
+    /** Only these files (e.g. MEMORY.md and USER.md); default all. */
+    paths?: readonly string[];
     /** Defaults to whether the viewer may manage agents. */
     readOnly?: boolean;
+    /** The Add skill / Write a skill row (default shown). */
+    skillActions?: boolean;
   }
 ) => {
   const canManage = useCanManageTeam();
   const readOnly = props.readOnly ?? !canManage;
   const target = ownerTarget(props);
-  const { data: files } = useQuery(convexQuery(api.agentFiles.list, target));
+  const { data: all } = useQuery(convexQuery(api.agentFiles.list, target));
+  const { paths } = props;
+  const files = paths ? all?.filter((file) => paths.includes(file.path)) : all;
   const [editor, setEditor] = useState<EditorState | null>(null);
   const openFile = useCallback(
     (path: string) => {
@@ -309,7 +315,7 @@ export const BrainFiles = (
           target={target}
         />
       ) : null}
-      {readOnly || editor?.isNew ? null : (
+      {readOnly || editor?.isNew || props.skillActions === false ? null : (
         <div className="flex flex-wrap items-center gap-2">
           <SkillPicker {...props} />
           <Button onClick={newSkill} size="sm" type="button" variant="ghost">

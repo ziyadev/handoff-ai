@@ -27,7 +27,6 @@ import {
   PriorityPicker,
   priorityLabel,
 } from "#/components/threads/priority.tsx";
-import { ResearchTag } from "#/components/threads/research-tag.tsx";
 import type { ScheduleMode } from "#/components/threads/schedule-start.tsx";
 import {
   ScheduledStartBadge,
@@ -376,10 +375,10 @@ const SourceBadge = ({ source }: { source: ThreadDetail["source"] }) => {
   );
 };
 
-/** Where the work happens: the folder or repository, or "Research" without one. */
+/** Where the work happens: the folder or repository; nothing without one. */
 const RepoTag = ({ hasFolder, repo }: { hasFolder: boolean; repo: string }) => {
   if (isFolderless({ hasFolder })) {
-    return <ResearchTag />;
+    return null;
   }
   if (IS_DESKTOP && repo.startsWith("local/")) {
     return <OpenFolderChip repo={repo} />;

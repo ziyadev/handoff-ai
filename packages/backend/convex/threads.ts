@@ -1374,7 +1374,7 @@ const requirePending = (activity: ApprovalRow) => {
     throw threadError(
       "conflict",
       activity.supersededReason === "bypass"
-        ? "This request was withdrawn: approvals are off in Never ask mode."
+        ? "This request was withdrawn: approvals are off in Don't ask mode."
         : "This request was replaced by a newer one. Answer that one instead."
     );
   }
@@ -1964,7 +1964,7 @@ export const withdrawApprovalsForLeadDefault = internalMutation({
         continue;
       }
       await withdrawApprovalsForBypass(ctx, thread, {
-        how: "made Never ask mode the lead's default",
+        how: "made Don't ask the lead's default",
         organizationId: args.organizationId,
         userId: args.userId,
       });
@@ -2098,7 +2098,7 @@ export const setPermissionMode = mutation({
     }
     if (after === "bypassPermissions" && before !== after) {
       await withdrawApprovalsForBypass(ctx, thread, {
-        how: "switched the thread to Never ask mode",
+        how: "switched the task to Don't ask",
         organizationId: actor.organizationId,
         userId: actor.userId,
       });

@@ -661,7 +661,7 @@ The desktop sidebar has one structure, top to bottom, and never mixes navigation
 ┌ HEADER ─────────────────────────────────────────┐
 │ [■] Dana's workspace ⌄                [Search]  │
 ├ SCROLL ─────────────────────────────────────────┤
-│ Home · Inbox (4) · Tasks (2)                    │  ← the only destinations; Tasks' pill = tasks
+│ Home · Inbox (4) · Tasks (2) · Team             │  ← the only destinations; Tasks' pill = tasks
 │                                                 │     waiting on you (hidden at 0)
 │ + New chat                         ⌘ N on hover │
 │ CHATS                                           │  ← every chat, newest first; day sub-labels
@@ -669,16 +669,20 @@ The desktop sidebar has one structure, top to bottom, and never mixes navigation
 │  Yesterday                                      │     once there is more than one day
 │  Chat title…                                    │
 ├ FOOTER (no border) ─────────────────────────────┤
-│ [toolbox] Agents & tools               ● 2      │  ← menu; live dot while sessions run
+│ [toolbox] Tools                        ● 2      │  ← menu; live dot while sessions run
 │ (D) Dana                              [gear]    │  ← user menu (8.4) + Settings
 └─────────────────────────────────────────────────┘
 ```
 
-- **Agents & tools** (`toolbox`) is a `DropdownMenu` (`side="right" align="end"`, 230px) with two labelled groups: *Agents* (Orchestrators, Agent roles, Skills, Sessions) and *Workspace* (Routines, Connections). Each item shows its `G` chord on the right (or the live count for Sessions) and is `font-medium` when current. The row is active on any of those pages (an orchestrator's or role's own page included), and Settings is not.
+- **Team** (`bot`, `G A`) is a primary row: the Team page (`/teams`) lists every team, lead first ("Handoff · runs every task"), each as a header over a `minmax(260px,1fr)` grid of agent cards (avatar, name, what it does in two lines, a plain status line: "Working on …", "Idle · last worked 5m ago" or "Never used yet", skill count; Chat and Give work on hover). No model, AI app or access level on the cards. It is active on the Team page and on any team's or agent's own page.
+- **Tools** (`toolbox`) is a `DropdownMenu` (`side="right" align="end"`, 230px) with Skills, Routines, Connections and Activity. Each item shows its `G` chord on the right (or the live count for Activity) and is `font-medium` when current. The row is active on any of those pages, and Settings is not.
 - Every one of these pages also has a `G` chord and a "Go to …" command-palette entry, so they are one click (menu) or one shortcut away and reachable from the keyboard.
 - **Tasks** is active on the Tasks page and on any task's page (a deep link included). Its accent pill counts the tasks that need you; nothing shows when none do. `J` / `K` (Alt+↓ / ↑) still step through your recent tasks (needs you, pinned, latest), and ⌘K lists them.
 - No collapsible group headers. Counts stay on Inbox and Tasks (both accent pills).
-- In the rail, chats hide; Tasks' pill becomes the 6px accent dot, and Agents & tools keeps its icon and opens the same menu.
+- In the rail, chats hide; Tasks' pill becomes the 6px accent dot, and Tools keeps its icon and opens the same menu.
+
+#### Agent peek
+One click on an agent's or a team's name anywhere (a Team card, a thread's agent row avatar or message author, a team's agent list, the command palette) opens its **peek**: a non-modal §5.16 side drawer, 560px, over the page you are on. The URL carries it (`?peek=role:<slug>` / `?peek=team:<slug>`, on any `_app` route), so Back closes it and a link opens it. The page behind stays usable; clicking another name swaps the peek instead of closing it. It shows the same profile sections as the agent's page, each editable where it is shown and saving itself (no Edit mode, no Save button): avatar (a popover picker), name, team chip, live status, Chat and Give work, what it does, its instructions (the Brain slot), skills, "Ask me first", Now and Recent, and a collapsed "How it runs" card, the only place a model or AI app is named. `J` / `K` step through the teams and agents, `Esc` leaves a field being edited and then closes the peek, "Full page" opens the profile. Never open a sheet or peek from inside a modal dialog.
 
 #### Behaviour
 - **Collapsed rail (52px):** show icons only. The workspace tile stays, and Search and New thread stack below it. Group headers become `border-t` separators. Unread pills become a 6px accent dot on the icon's top-right. The user row shows only the avatar.
@@ -889,7 +893,7 @@ Body copy is 17px, never under 14px. No eyebrows, no numbered steps, no icons in
 The desktop app is one person on their own computer, so Settings is the app's **Preferences window**, not a workspace admin page. The web build is unchanged.
 
 - **Window:** the `/settings` layout renders a Radix dialog over the app (`components/settings/settings-window.tsx`): dimmed, lightly blurred `bg-overlay` backdrop; a centred `w-[min(1040px,100vw-48px)] h-[min(720px,100vh-48px)] rounded-2xl border shadow-pop bg-background` window, a 236px `bg-sidebar` section list titled "Settings" on the left and the section scrolling on the right; a 32px close button top-right. Esc, the close button or a backdrop click return to the page it was opened from (else Home). Sections are still routes, so every `/settings/*` link opens the window on that section; Ctrl+, (Cmd+, on macOS) opens it from anywhere.
-- **Nav:** *App* (General = the Preferences page, Appearance; About & updates goes last here), *Agents* (Folders & logins = Connections, AI subscription, Orchestrators, Agent roles), *Account* (Profile), *Advanced* (Connect AI clients = MCP server, API tokens). `/settings` lands on General.
+- **Nav:** *App* (General = the Preferences page, Appearance; About & updates goes last here), *Agents* (Folders & logins = Connections, AI subscription), *Account* (Profile), *Advanced* (Connect AI clients = MCP server, API tokens). `/settings` lands on General. Teams and agents are not settings: they live on the Team page, and the old `/settings/orchestrators` and `/settings/agent-roles` links redirect there.
 - **Hidden:** Security (browser sessions, linked accounts), Workspace › General (name and URL), Members, Permissions; their routes redirect to General (Security to Profile). Profile drops ownership, the email-verified badge and the GitHub photo, and has a Password row whose form opens in place. General drops the account-sync note and the email digest and ends with *Data & logs* (app data and logs folders, copyable). The repository sheet has no Sandbox size.
 - **Appearance:** one theme, Handoff's own, in Light, Dark or System. No theme gallery, font, corner or accent choices (stored values are ignored by `shownAppearance`, and the command palette offers no theme presets); Density and Motion stay.
 - **Look:** each section is a caption (`h2 text-base font-semibold px-1`, optional `text-sm text-fg-2` note) over a grouped box `rounded-xl border bg-card px-4`; rows inside keep their `border-divider` rule (label and description left, control right) and the last one drops it, like the Connections rows. Sections switch in place (no rise-in animation).

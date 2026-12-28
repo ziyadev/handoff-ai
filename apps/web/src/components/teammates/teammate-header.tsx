@@ -150,15 +150,28 @@ export const TeammateHeader = ({
 export const TeammateLayout = ({
   main,
   aside,
+  stack = false,
 }: {
   aside: ReactNode;
   main: ReactNode;
+  /** One column, the stats last (a profile's side column). */
+  stack?: boolean;
 }) => (
-  <div className="wide:grid-cols-[minmax(0,1fr)_320px] grid grid-cols-1 items-start gap-4">
+  <div
+    className={
+      stack
+        ? "flex min-w-0 flex-col gap-4"
+        : "wide:grid-cols-[minmax(0,1fr)_320px] grid grid-cols-1 items-start gap-4"
+    }
+  >
     <div className="flex min-w-0 flex-col gap-4">{main}</div>
     <aside
       aria-label="Stats"
-      className="wide:sticky wide:top-4 flex min-w-0 flex-col gap-4"
+      className={
+        stack
+          ? "flex min-w-0 flex-col gap-4"
+          : "wide:sticky wide:top-4 flex min-w-0 flex-col gap-4"
+      }
     >
       {aside}
     </aside>
