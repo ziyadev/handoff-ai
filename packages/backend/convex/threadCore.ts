@@ -368,7 +368,7 @@ export const createThread = async (
     orchestratorId: lead._id,
     ...orchestratorModelFields(lead.modelId, input.leadModel),
     name: lead.name,
-    roleLabel: "Lead orchestrator",
+    roleLabel: "Lead",
     // Resting until a turn shows it working (orchestratorWake): a lead that
     // is never woken (backlog, a specialist pick) must not look busy.
     status: "done",

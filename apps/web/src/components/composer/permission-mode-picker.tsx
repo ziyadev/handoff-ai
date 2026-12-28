@@ -1,17 +1,27 @@
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import {
+  MAIN_PERMISSION_MODES,
   PERMISSION_MODES,
-  PERMISSION_MODE_INFO as SHARED_MODE_INFO,
 } from "@handoff/backend/convex/threadPermissions";
 import {
   ArrowDown01Icon,
+  Briefcase01Icon,
   CheckListIcon,
-  FileEditIcon,
   SecurityCheckIcon,
   SecurityWarningIcon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { Fragment, useCallback } from "react";
+import { useCallback, useState } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "#/components/ui/alert-dialog.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,6 +29,9 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
@@ -28,44 +41,32 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
-import { IS_DESKTOP } from "#/lib/desktop.ts";
-import { useCan } from "#/lib/workspace.ts";
-
-/**
- * The shared mode wording; the desktop app has no pull requests or checks:
- * agents hand back a branch that gets merged into the folder.
- */
-const PERMISSION_MODE_INFO: typeof SHARED_MODE_INFO = IS_DESKTOP
-  ? {
-      ...SHARED_MODE_INFO,
-      acceptEdits: {
-        ...SHARED_MODE_INFO.acceptEdits,
-        description:
-          "Edits code on its own. Asks before merging into the folder and other tools.",
-      },
-      bypassPermissions: {
-        ...SHARED_MODE_INFO.bypassPermissions,
-        description: "Does everything on its own, merging into the folder too.",
-      },
-    }
-  : SHARED_MODE_INFO;
+import {
+  dontAskConfirmed,
+  permissionModeInfo,
+  rememberDontAsk,
+} from "#/lib/permission-modes.ts";
+import { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
 
 // Composer permission-mode picker (DESIGN.md 12 Composer): how much agents may
-// do without asking, in plain words (PERMISSION_MODE_INFO). The value is
-// the thread's effective mode. With `defaultMode`, a mode picked here is a
-// per-thread choice, and "Follow the default" clears it again.
+// do without asking, in plain, job-neutral words (permissionModeInfo). Three
+// choices up front (Plan first, Work and ask before big steps, Don't ask);
+// "Ask before every change" sits under More. The value is the thread's
+// effective mode. With `defaultMode`, a mode picked here is a per-thread
+// choice, and "Follow the default" clears it again. "Don't ask" is amber and
+// confirmed once per workspace.
 
 interface ModeStyle {
-  /** Destructive styling and a warning (bypass). */
-  danger?: boolean;
+  /** Amber styling and a one-time confirmation (bypass). */
+  caution?: boolean;
   icon: AppIcon;
 }
 
 const modeStyle: Record<PermissionMode, ModeStyle> = {
   default: { icon: SecurityCheckIcon },
-  acceptEdits: { icon: FileEditIcon },
+  acceptEdits: { icon: Briefcase01Icon },
   plan: { icon: CheckListIcon },
-  bypassPermissions: { icon: SecurityWarningIcon, danger: true },
+  bypassPermissions: { icon: SecurityWarningIcon, caution: true },
 };
 
 /** Radio value of the "Follow the default" item. */
@@ -102,6 +103,81 @@ interface PermissionModePickerProps {
   value: PermissionMode;
 }
 
+/** One mode in the menu: icon, label (· Default), one plain line. */
+const ModeItem = ({
+  defaultMode,
+  disabled,
+  mode,
+}: {
+  defaultMode?: PermissionMode;
+  disabled: boolean;
+  mode: PermissionMode;
+}) => {
+  const option = permissionModeInfo[mode];
+  const style = modeStyle[mode];
+  return (
+    <DropdownMenuRadioItem
+      className="items-start py-1.5"
+      disabled={disabled}
+      value={mode}
+    >
+      <Icon
+        className={cn("mt-0.5", style.caution ? "text-amber" : "text-fg-2")}
+        icon={style.icon}
+      />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="font-medium">
+          {option.label}
+          {mode === defaultMode ? (
+            <span className="text-fg-3 font-normal"> · Default</span>
+          ) : null}
+        </span>
+        <span className="text-fg-3 text-xs leading-snug">
+          {option.description}
+        </span>
+      </span>
+    </DropdownMenuRadioItem>
+  );
+};
+
+/** Asks once per workspace before agents may work without asking. */
+const DontAskConfirm = ({
+  onCancel,
+  onConfirm,
+  open,
+}: {
+  onCancel: () => void;
+  onConfirm: () => void;
+  open: boolean;
+}) => {
+  const openChange = useCallback(
+    (next: boolean) => {
+      if (!next) {
+        onCancel();
+      }
+    },
+    [onCancel]
+  );
+  return (
+    <AlertDialog onOpenChange={openChange} open={open}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Let agents work without asking?</AlertDialogTitle>
+          <AlertDialogDescription>
+            They will send, publish, delete and spend without checking with you
+            first. Use it for work you fully trust; you can switch back any
+            time.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep asking</AlertDialogCancel>
+          <AlertDialogAction onClick={onConfirm}>Don't ask</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+};
+
 export const PermissionModePicker = ({
   defaultMode,
   disabledReason,
@@ -110,8 +186,11 @@ export const PermissionModePicker = ({
   size = "default",
   value: mode,
 }: PermissionModePickerProps) => {
-  const canNeverAsk = useCan("agent:manage");
-  const info = PERMISSION_MODE_INFO[mode];
+  const canDontAsk = useCan("agent:manage");
+  const { workspace } = useActiveWorkspace();
+  const workspaceId = workspace?.id;
+  const [confirming, setConfirming] = useState(false);
+  const info = permissionModeInfo[mode];
   const style = modeStyle[mode];
   const glyph = style.icon;
 
@@ -121,13 +200,23 @@ export const PermissionModePicker = ({
         onChange?.(null);
         return;
       }
-      if (!isPermissionMode(next)) {
+      if (!isPermissionMode(next) || next === mode) {
+        return;
+      }
+      if (next === "bypassPermissions" && !dontAskConfirmed(workspaceId)) {
+        setConfirming(true);
         return;
       }
       onChange?.(next);
     },
-    [onChange]
+    [mode, onChange, workspaceId]
   );
+  const cancelDontAsk = useCallback(() => setConfirming(false), []);
+  const confirmDontAsk = useCallback(() => {
+    setConfirming(false);
+    rememberDontAsk(workspaceId);
+    onChange?.("bypassPermissions");
+  }, [onChange, workspaceId]);
 
   if (disabledReason) {
     return (
@@ -144,7 +233,7 @@ export const PermissionModePicker = ({
             type="button"
           >
             <Icon className="size-3.5 shrink-0" icon={glyph} />
-            <span className="truncate">{info.label}</span>
+            <span className="truncate">{info.short}</span>
             <Icon
               className="text-fg-4 size-3 shrink-0"
               icon={ArrowDown01Icon}
@@ -156,96 +245,94 @@ export const PermissionModePicker = ({
     );
   }
 
+  const underMore = !(MAIN_PERMISSION_MODES as readonly string[]).includes(
+    mode
+  );
+
   return (
-    <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <DropdownMenuTrigger asChild>
-            <button
-              aria-label={`What agents may do: ${info.label}`}
-              className={cn(
-                "inline-flex min-w-0 items-center rounded-md outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
-                triggerSize[size],
-                style.danger
-                  ? "bg-red/10 text-red hover:bg-red/15 data-[state=open]:bg-red/15"
-                  : cn("text-fg-2 hover:text-foreground", neutralHover[size])
-              )}
-              data-slot="permission-mode-picker"
-              type="button"
-            >
-              <Icon className="size-3.5 shrink-0" icon={glyph} />
-              <span className="truncate">{info.label}</span>
-              <Icon
+    <>
+      <DropdownMenu>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>
+              <button
+                aria-label={`What agents may do: ${info.label}`}
                 className={cn(
-                  "size-3 shrink-0",
-                  style.danger ? "text-red" : "text-fg-4"
+                  "inline-flex min-w-0 items-center rounded-md outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
+                  triggerSize[size],
+                  style.caution
+                    ? "bg-amber/10 text-amber hover:bg-amber/15 data-[state=open]:bg-amber/15"
+                    : cn("text-fg-2 hover:text-foreground", neutralHover[size])
                 )}
-                icon={ArrowDown01Icon}
+                data-slot="permission-mode-picker"
+                type="button"
+              >
+                <Icon className="size-3.5 shrink-0" icon={glyph} />
+                <span className="truncate">{info.short}</span>
+                <Icon
+                  className={cn(
+                    "size-3 shrink-0",
+                    style.caution ? "text-amber" : "text-fg-4"
+                  )}
+                  icon={ArrowDown01Icon}
+                />
+              </button>
+            </DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent>{info.description}</TooltipContent>
+        </Tooltip>
+        <DropdownMenuContent
+          align="start"
+          className="w-[320px] max-w-[calc(100vw-16px)]"
+          collisionPadding={8}
+        >
+          <DropdownMenuLabel>What agents may do</DropdownMenuLabel>
+          <DropdownMenuRadioGroup onValueChange={change} value={mode}>
+            {MAIN_PERMISSION_MODES.map((id) => (
+              <ModeItem
+                defaultMode={defaultMode}
+                disabled={id === "bypassPermissions" && !canDontAsk}
+                key={id}
+                mode={id}
               />
-            </button>
-          </DropdownMenuTrigger>
-        </TooltipTrigger>
-        <TooltipContent>{info.description}</TooltipContent>
-      </Tooltip>
-      <DropdownMenuContent
-        align="start"
-        className="w-[300px] max-w-[calc(100vw-16px)]"
-        collisionPadding={8}
-      >
-        <DropdownMenuLabel>What agents may do</DropdownMenuLabel>
-        <DropdownMenuRadioGroup onValueChange={change} value={mode}>
-          {PERMISSION_MODES.map((id) => {
-            const option = PERMISSION_MODE_INFO[id];
-            const optionStyle = modeStyle[id];
-            const OptionIcon = optionStyle.icon;
-            return (
-              <Fragment key={id}>
-                {optionStyle.danger ? <DropdownMenuSeparator /> : null}
-                <DropdownMenuRadioItem
-                  className="items-start py-1.5"
-                  disabled={optionStyle.danger === true && !canNeverAsk}
-                  value={id}
-                >
-                  <Icon
-                    className={cn(
-                      "mt-0.5",
-                      optionStyle.danger ? "text-red" : "text-fg-2"
-                    )}
-                    icon={OptionIcon}
+            ))}
+            <DropdownMenuSeparator />
+            {underMore ? (
+              <ModeItem
+                defaultMode={defaultMode}
+                disabled={false}
+                mode="default"
+              />
+            ) : (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger className="text-fg-2">
+                  More
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="w-[300px]">
+                  <ModeItem
+                    defaultMode={defaultMode}
+                    disabled={false}
+                    mode="default"
                   />
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span
-                      className={cn(
-                        "font-medium",
-                        optionStyle.danger ? "text-red" : undefined
-                      )}
-                    >
-                      {option.label}
-                      {id === defaultMode ? (
-                        <span className="text-fg-3 font-normal">
-                          {" "}
-                          · Default
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="text-fg-3 text-xs leading-snug">
-                      {option.description}
-                    </span>
-                  </span>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            )}
+            {defaultMode !== undefined && overridden ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuRadioItem value={USE_DEFAULT}>
+                  Follow the default ({permissionModeInfo[defaultMode].short})
                 </DropdownMenuRadioItem>
-              </Fragment>
-            );
-          })}
-          {defaultMode !== undefined && overridden ? (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuRadioItem value={USE_DEFAULT}>
-                Follow the default ({PERMISSION_MODE_INFO[defaultMode].label})
-              </DropdownMenuRadioItem>
-            </>
-          ) : null}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+              </>
+            ) : null}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <DontAskConfirm
+        onCancel={cancelDontAsk}
+        onConfirm={confirmDontAsk}
+        open={confirming}
+      />
+    </>
   );
 };

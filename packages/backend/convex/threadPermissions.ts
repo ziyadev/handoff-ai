@@ -16,29 +16,41 @@ import type {
 // and worker turns get `workerPermissionMode`; nothing else compares modes.
 // Pure module, safe to import from the web app.
 
-/** The names and one-line meanings people see, everywhere a mode is shown. */
+/**
+ * The names and one-line meanings people see, everywhere a mode is shown.
+ * Job-neutral: agents write newsletters as often as code. The composer
+ * offers three (`MAIN_PERMISSION_MODES`); "Ask before every change" sits
+ * under More.
+ */
 export const PERMISSION_MODE_INFO: Record<
   PermissionMode,
   { description: string; label: string }
 > = {
   plan: {
-    label: "Plan only",
-    description: "Looks around and writes a plan. Changes nothing.",
+    label: "Plan first",
+    description: "Shows you a plan. Changes nothing until you say go.",
   },
   default: {
-    label: "Ask first",
-    description: "Checks with you before every step that changes something.",
+    label: "Ask before every change",
+    description: "Checks with you before each step that changes something.",
   },
   acceptEdits: {
-    label: "Edit freely",
+    label: "Work, ask before big steps",
     description:
-      "Edits code on its own. Asks before pull requests, merges and other tools.",
+      "Does the work. Asks before sending, publishing, deleting or spending.",
   },
   bypassPermissions: {
-    label: "Never ask",
-    description: "Does everything on its own. Merges too, once checks pass.",
+    label: "Don't ask",
+    description: "Does everything without asking. For work you fully trust.",
   },
 };
+
+/** The three modes the composer offers up front, least to most permissive. */
+export const MAIN_PERMISSION_MODES = [
+  "plan",
+  "acceptEdits",
+  "bypassPermissions",
+] as const satisfies readonly PermissionMode[];
 
 /** Least to most permissive (also the pickers' order). */
 export const PERMISSION_MODES = [
@@ -99,10 +111,13 @@ export interface ModeThread {
   permissionMode?: PermissionMode;
 }
 
-/** The mode a Home chat runs in unless people set one: no approval prompts. */
-export const CHAT_PERMISSION_MODE: PermissionMode = "bypassPermissions";
+/**
+ * The mode a Home chat runs in unless people set one: works, and asks before
+ * big steps (the same safe default new chats start on).
+ */
+export const CHAT_PERMISSION_MODE: PermissionMode = "acceptEdits";
 
-/** The thread's override when set, else (a chat: Never ask) its lead's default. */
+/** The thread's override when set, else (a chat: CHAT_PERMISSION_MODE) its lead's default. */
 export const effectivePermissionMode = (
   thread: ModeThread,
   lead: ModeSource | null
@@ -196,7 +211,7 @@ const POLICY: Record<PermissionMode, Record<GatedAction, GateDecision>> = {
 /**
  * What the thread's permission says about `action`. The effective mode
  * decides, overridden or the lead's default alike: the composer shows that
- * mode, so Never ask mode never asks a person.
+ * mode, so Don't ask mode never asks a person.
  */
 export const permissionGate = (
   { mode }: ThreadPermission,
@@ -353,11 +368,11 @@ export const autoApproveLabel = (
 
 /** request_approval's refusal while approvals are off (Never ask mode). */
 export const BYPASS_APPROVAL_REFUSAL =
-  "Never ask mode: approvals are off on this thread. Do the action directly; delegate, open_pull_request, mark_pr_ready, merge_pull_request and MCP writes run without one. If you're truly blocked on something only a person can decide, say so in your message and @mention them.";
+  "Don't ask mode: approvals are off on this thread. Do the action directly; delegate, open_pull_request, mark_pr_ready, merge_pull_request and MCP writes run without one. If you're truly blocked on something only a person can decide, say so in your message and @mention them.";
 
 /** The tool result for an action Plan only mode refuses (`what`: "opening a PR"). */
 export const planModeRefusal = (what: string): string =>
-  `This thread is in Plan only mode, so ${what} is off: no side effects. Investigate with read-only tools (and read-only roles), post your plan, and ask a person to switch the thread's permission mode to carry it out.`;
+  `This thread is in Plan first mode, so ${what} is off: no side effects. Investigate with read-only tools (and read-only roles), post your plan, and ask a person to switch the thread's permission mode to carry it out.`;
 
 /**
  * How a worker turn runs. Plan only mode runs workers in the CLI's plan mode

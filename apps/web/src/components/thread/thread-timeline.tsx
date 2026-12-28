@@ -511,15 +511,11 @@ const TimelineItem = memo(
       case "report": {
         const to = byId.get(item.toId);
         return (
-          <Authored
-            at={item.at}
-            author={byId.get(item.authorId)}
-            byId={byId}
-            label={`Reported to ${to?.name ?? "Handoff"}`}
-          >
+          <Authored at={item.at} author={byId.get(item.authorId)} byId={byId}>
             <div className="mt-1">
               <ReportCard
                 duration={duration}
+                from={byId.get(item.authorId)}
                 report={item}
                 reviewed={reviewed}
                 to={to}
