@@ -13,13 +13,13 @@ import type {
 import { MATCH_FIELDS } from "@handoff/backend/convex/signalModel";
 import type {
   AgentRoleView,
-  ApprovalGate,
   OrchestratorIcon,
   RecallPolicyInput as RecallPolicy,
   RolePermission,
   RuleAction,
   SignalSource,
 } from "@handoff/backend/convex/teamModel";
+import { DEFAULT_ASK_FIRST } from "#/lib/ask-first.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 
 // The team (orchestrators, agent roles, routing rules) as the web sees it:
@@ -35,7 +35,6 @@ export type {
 export type {
   AgentRolePatch,
   AgentRoleView,
-  ApprovalGate,
   Escalation,
   OrchestratorDetail,
   OrchestratorIcon,
@@ -59,7 +58,6 @@ export type EscalateTo = "lead" | "on-call";
 /** Fields `agentRoles.create` takes (everything a role sheet edits). */
 export type AgentRoleInput = Pick<
   AgentRoleView,
-  | "approvals"
   | "harnessId"
   | "instructions"
   | "integrationIds"
@@ -69,7 +67,7 @@ export type AgentRoleInput = Pick<
   | "orchestratorId"
   | "permission"
   | "purpose"
-> & { containerSize?: ContainerSize };
+> & { askFirst: string[]; containerSize?: ContainerSize };
 
 /** Error codes the team mutations throw (`ConvexError({ code, message })`). */
 export type TeamErrorCode =
@@ -175,29 +173,6 @@ export const permissionLevels = (
   Object.keys(permissionInfo) as RolePermission[]
 ).filter((level) => !(IS_DESKTOP && level === "open-prs"));
 
-export const approvalInfo: Record<
-  ApprovalGate,
-  { description: string; label: string }
-> = {
-  migrations: {
-    label: "Database migrations",
-    description: "Stops and asks before writing or running a schema migration.",
-  },
-  "prod-queries": {
-    label: "Production queries",
-    description: "Stops and asks before querying production data stores.",
-  },
-  "pr-ready": {
-    label: "Marking a PR ready",
-    description: "Keep PRs in draft until a human approves.",
-  },
-};
-
-/** The desktop app has no pull requests, so no PR gate there. */
-export const approvalGates = (
-  Object.keys(approvalInfo) as ApprovalGate[]
-).filter((gate) => !(IS_DESKTOP && gate === "pr-ready"));
-
 /** `"new"` in `?role=` opens the sheet for a blank role. */
 export const NEW_ROLE_ID = "new";
 
@@ -213,7 +188,7 @@ export const emptyRoleInput = (
   modelId: "claude-sonnet-5-5",
   integrationIds: IS_DESKTOP ? [] : ["github"],
   permission: "read-only",
-  approvals: IS_DESKTOP ? [] : ["pr-ready"],
+  askFirst: [...DEFAULT_ASK_FIRST],
 });
 
 // ---- Orchestrators ---------------------------------------------------------------------

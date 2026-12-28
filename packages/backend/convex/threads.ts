@@ -60,7 +60,6 @@ import {
 } from "./threadCore";
 import { parseLinkUrl } from "./threadLinkParse";
 import type {
-  ApprovalPurpose,
   AutoApproveRule,
   OrchestratorModelChoice,
   PermissionMode,
@@ -116,7 +115,6 @@ import {
   parkedWorkers,
   setThreadStatus,
   takesHandoffs,
-  workerHasPrGate,
 } from "./threadOps";
 import {
   alwaysAllowableTool,
@@ -529,24 +527,6 @@ export const liveForWorkspace = query({
   },
 });
 
-/**
- * Whether "Always allow on this thread" may answer this purpose: an eligible
- * kind, and for a PR a worker whose role has no gate that would ask anyway.
- */
-const alwaysAllowable = async (
-  ctx: QueryCtx | MutationCtx,
-  threadId: Id<"threads">,
-  purpose: ApprovalPurpose | undefined
-): Promise<boolean> => {
-  if (!autoApproveEligible(purpose)) {
-    return false;
-  }
-  return !(
-    (purpose.kind === "open_pr" || purpose.kind === "mark_ready") &&
-    (await workerHasPrGate(ctx, threadId, purpose.agent))
-  );
-};
-
 const activitySystemFields = {
   _id: v.id("threadActivities"),
   _creationTime: v.number(),
@@ -576,11 +556,7 @@ const clampLimit = (limit: number) =>
   Math.min(Math.max(1, Math.floor(limit)), MAX_TIMELINE);
 
 /** Rows as the timeline shows them: a pending ask says if "Always" is offered. */
-const toTimelineRows = async (
-  ctx: QueryCtx,
-  threadId: Id<"threads">,
-  rows: readonly ActivityRow[]
-) => {
+const toTimelineRows = async (ctx: QueryCtx, rows: readonly ActivityRow[]) => {
   // Only a pending ask can be answered, so most reads skip the lookups.
   const askable = rows.some(
     (row) =>
@@ -593,18 +569,16 @@ const toTimelineRows = async (
     viewer?.access !== undefined &&
     viewer.access !== null &&
     hasCapability(viewer.permissions, "agent:manage");
-  return await Promise.all(
-    rows.map(async (row) =>
-      row.type === "approval"
-        ? {
-            ...row,
-            canAlways:
-              manages &&
-              row.state === "pending" &&
-              (await alwaysAllowable(ctx, threadId, row.purpose)),
-          }
-        : row
-    )
+  return rows.map((row) =>
+    row.type === "approval"
+      ? {
+          ...row,
+          canAlways:
+            manages &&
+            row.state === "pending" &&
+            autoApproveEligible(row.purpose),
+        }
+      : row
   );
 };
 
@@ -672,7 +646,7 @@ export const timeline = query({
               .order("desc")
               .take(MAX_TIMELINE_HELD)
           ).reverse();
-    return await toTimelineRows(ctx, threadId, rows);
+    return await toTimelineRows(ctx, rows);
   },
 });
 
@@ -684,7 +658,6 @@ export const timelineBefore = query({
     (await canRead(ctx, threadId))
       ? await toTimelineRows(
           ctx,
-          threadId,
           await newestRows(ctx, threadId, clampLimit(limit), before)
         )
       : [],
@@ -719,7 +692,6 @@ export const timelineCards = query({
     );
     return await toTimelineRows(
       ctx,
-      threadId,
       [...pending, ...prs].sort((a, b) => a.at - b.at)
     );
   },
@@ -1214,7 +1186,10 @@ export const postHumanMessage = async (
   await noteHumans(ctx, thread, actor.userId, handles);
   // A person replied: the agents' open requests for input are answered,
   // and each agent that asked wakes with the reply.
-  const askers = await answerHumanRequests(ctx, thread._id);
+  const askers = await answerHumanRequests(ctx, thread._id, {
+    answer: text,
+    byKey: author,
+  });
   const agents = await threadAgents(ctx, thread._id);
   const targets = wakeTargets(thread, agents, handles, askers);
   if (targets.length > 0) {
@@ -1353,12 +1328,7 @@ const alwaysAllow = async (
   userId: string
 ) => {
   const { purpose } = activity;
-  if (
-    !(
-      autoApproveEligible(purpose) &&
-      (await alwaysAllowable(ctx, thread._id, purpose))
-    )
-  ) {
+  if (!autoApproveEligible(purpose)) {
     throw threadError(
       "forbidden",
       "This needs a yes every time. Approve it once instead."

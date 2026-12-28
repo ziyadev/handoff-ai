@@ -215,7 +215,7 @@ const EXTRA_ROLES = [
     integrationIds: ["posthog", "clickhouse"],
     permission: "read-only",
     containerSize: "basic",
-    approvals: ["prod-queries"],
+    askFirst: ["touching live production data"],
   },
   {
     slug: "test-writer",
@@ -230,7 +230,7 @@ const EXTRA_ROLES = [
     integrationIds: ["github"],
     permission: "edit-code",
     containerSize: "standard-2",
-    approvals: [],
+    askFirst: [],
   },
   {
     slug: "vuln-scanner",
@@ -245,7 +245,7 @@ const EXTRA_ROLES = [
     integrationIds: ["github", "sentry"],
     permission: "read-only",
     containerSize: "basic",
-    approvals: [],
+    askFirst: [],
   },
   {
     slug: "secret-scanner",
@@ -259,7 +259,7 @@ const EXTRA_ROLES = [
     integrationIds: ["github"],
     permission: "read-only",
     containerSize: "basic",
-    approvals: [],
+    askFirst: [],
   },
   {
     slug: "release-captain",
@@ -274,7 +274,10 @@ const EXTRA_ROLES = [
     integrationIds: ["github", "sentry", "posthog"],
     permission: "open-prs",
     containerSize: "standard-1",
-    approvals: ["migrations", "prod-queries"],
+    askFirst: [
+      "changing a database's structure",
+      "touching live production data",
+    ],
   },
   {
     slug: "smoke-tester",
@@ -288,7 +291,7 @@ const EXTRA_ROLES = [
     integrationIds: ["github", "posthog"],
     permission: "edit-code",
     containerSize: "standard-3",
-    approvals: [],
+    askFirst: [],
   },
 ] as const;
 
@@ -361,7 +364,7 @@ export const seedFullTeam = async (
       await ctx.db.insert("agentRoles", {
         ...audit,
         ...fields,
-        approvals: [...fields.approvals],
+        askFirst: [...fields.askFirst],
         integrationIds: [...fields.integrationIds],
         orchestratorId: need(orchestrators, orchestrator),
       })

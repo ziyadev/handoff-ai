@@ -18,7 +18,7 @@ All tables: `organizationId: v.string()`, `createdBy`, `updatedBy` (Better Auth 
 
 - `orchestratorId: v.id("orchestrators")`, `slug`, `name`, `purpose`, `instructions`.
 - `harnessId` (live harnesses only: `claude-code | github-copilot | cursor`), `modelId: v.string()`.
-- `integrationIds: v.array(v.string())`, `permission` (`read-only | edit-code | open-prs`), `approvals` (array of the 3 gates), `budgetPerSessionUsd`.
+- `integrationIds: v.array(v.string())`, `permission` (`read-only | edit-code | open-prs`), `askFirst` (optional, plain-language items a worker stops and asks a person about first; default "spending money", "deleting things", "sending anything to people outside"). Deprecated, kept so old rows validate: `approvals` (the old dev-only gates, moved into `askFirst` by `teamSeed.refreshDesktopRoleText` when a person had changed them) and `budgetPerSessionUsd`.
 
 **`orchestratorRules`** (own table: the signals runtime will query by org + source; references need integrity)
 

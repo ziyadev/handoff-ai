@@ -39,6 +39,7 @@ import {
   useTalkables,
 } from "#/components/chat/composer/talk-to-switcher.tsx";
 import { useAttachments } from "#/components/composer/use-attachments.ts";
+import { LEAD_LOGO_ATTRIBUTE } from "#/components/orchestrator/lead-logo.tsx";
 import { useThreadState } from "#/components/thread/use-thread-state.ts";
 import type { ChatSuggestion } from "#/lib/chat-home.ts";
 import {
@@ -60,6 +61,23 @@ const notReady: FollowUp = () => Promise.resolve(false);
 
 const COLUMN = "mx-auto w-full max-w-[800px] px-6 max-nav:px-4";
 const NO_TASKS: readonly never[] = [];
+
+/**
+ * What of the hero's mark floats away on send: its glow, and the logo too
+ * unless Handoff answers, whose reply the logo flies into (lead-logo.tsx).
+ */
+const heroLeaving = (
+  glow: HTMLElement | null,
+  answerer: Talkable | undefined
+): (HTMLElement | null)[] => {
+  if (answerer?.isLead !== false) {
+    return [glow];
+  }
+  const logo = glow?.parentElement?.querySelector<HTMLElement>(
+    `[${LEAD_LOGO_ATTRIBUTE}]`
+  );
+  return [glow, logo ?? null];
+};
 
 /** The folder a chat looks at, by name. */
 const useFolderName = (id: string | undefined): string | undefined => {
@@ -84,6 +102,164 @@ const useFocusOnOpen = (
       ref.current?.focus({ preventScroll: true });
     }
   }, [enabled, ref]);
+};
+
+/** How much of the board shows above the window's bottom edge at first. */
+const FOLD_PEEK_PX = 104;
+const MIN_TOP_PX = 16;
+const MIN_GAP_PX = 24;
+/** What stays of the hero once it sticks: from just above the question. */
+const STUCK_HERO_LEAD_PX = 12;
+/** Below this height only the composer sticks (the hero would crowd it). */
+const SHORT_WINDOW_PX = 760;
+
+interface FoldParts {
+  board: RefObject<HTMLDivElement | null>;
+  dock: RefObject<HTMLDivElement | null>;
+  enabled: boolean;
+  /** The question's block inside the hero (the part that stays). */
+  greeting: RefObject<HTMLDivElement | null>;
+  hero: RefObject<HTMLDivElement | null>;
+  page: RefObject<HTMLDivElement | null>;
+}
+
+interface Fold {
+  /** The composer's sticky offset: under what stays of the hero. */
+  dockTop: number;
+  /** Space between the composer and the board. */
+  gap: number;
+  /** The hero's sticky offset (negative: the mark scrolls away). */
+  heroTop: number;
+  /** The board's least height, so the hero can reach the top. */
+  rest: number;
+  /** Hero and composer have reached the top and stay there. */
+  stuck: boolean;
+  /** Space above the hero, so hero and composer sit in the middle. */
+  top: number;
+}
+
+const NO_FOLD: Fold = {
+  dockTop: 0,
+  gap: MIN_GAP_PX,
+  heroTop: 0,
+  rest: 0,
+  stuck: false,
+  top: MIN_TOP_PX,
+};
+
+const paddingTopOf = (node: HTMLElement): number => {
+  const value = Number.parseFloat(getComputedStyle(node).paddingTop);
+  return Number.isNaN(value) ? 0 : value;
+};
+
+/**
+ * The empty screen as two sections. First: the hero and the composer in
+ * the middle of the window, the board peeking FOLD_PEEK_PX from the bottom.
+ * Scrolled: hero (from its question down) and composer stick to the top
+ * (CSS sticky) and the board slides up under them. Re-measured when the
+ * window or a part changes size; `stuck` follows the scroll.
+ */
+const useFold = ({
+  board,
+  dock,
+  enabled,
+  greeting,
+  hero,
+  page,
+}: FoldParts): Fold => {
+  const [fold, setFold] = useState<Fold>(NO_FOLD);
+  useEffect(() => {
+    const scroller = page.current;
+    if (!(enabled && scroller)) {
+      return;
+    }
+    const measure = () => {
+      const heroBox = hero.current;
+      const dockBox = dock.current;
+      if (!(heroBox && dockBox)) {
+        return;
+      }
+      const padding = paddingTopOf(heroBox);
+      const heroHeight = heroBox.offsetHeight - padding;
+      const first = heroHeight + dockBox.offsetHeight;
+      const room = scroller.clientHeight - FOLD_PEEK_PX - first;
+      const top = Math.max(MIN_TOP_PX, Math.round(room / 2));
+      const gap = Math.max(MIN_GAP_PX, Math.round(room - top));
+      // What scrolls away: the space above, the mark, the greeting's margin.
+      const greetingTop = greeting.current
+        ? greeting.current.getBoundingClientRect().top -
+          heroBox.getBoundingClientRect().top -
+          padding
+        : 0;
+      // A short window keeps only the composer at the top.
+      const kept =
+        scroller.clientHeight < SHORT_WINDOW_PX ? heroHeight : greetingTop;
+      const away = top + Math.max(0, kept) - STUCK_HERO_LEAD_PX;
+      const heroTop = -Math.max(0, away);
+      const dockTop = top + heroHeight + heroTop;
+      const rest = Math.max(
+        0,
+        scroller.clientHeight - dockTop - dockBox.offsetHeight
+      );
+      const stuck = scroller.scrollTop >= away + 1;
+      setFold((current) =>
+        current.top === top &&
+        current.gap === gap &&
+        current.heroTop === heroTop &&
+        current.dockTop === dockTop &&
+        current.rest === rest &&
+        current.stuck === stuck
+          ? current
+          : { dockTop, gap, heroTop, rest, stuck, top }
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const part of [scroller, hero.current, dock.current, board.current]) {
+      if (part) {
+        observer.observe(part);
+      }
+    }
+    let frame = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      scroller.removeEventListener("scroll", onScroll);
+    };
+  }, [board, dock, enabled, greeting, hero, page]);
+  return enabled ? fold : NO_FOLD;
+};
+
+/** A full-width band of the page behind a sticky part (it may be narrower). */
+const STICKY_BAND =
+  "sticky z-20 before:pointer-events-none before:absolute before:inset-y-0 before:-right-[100vw] before:-left-[100vw] before:-z-10 before:bg-background";
+
+const STUCK_DOCK =
+  "pt-1 pb-3 before:border-b before:border-transparent before:transition-[border-color,box-shadow] before:duration-200 data-[stuck]:before:border-divider data-[stuck]:before:shadow-[0_8px_20px_-16px_rgba(0,0,0,0.35)]";
+
+/** Classes and offsets of the hero, the composer and the board. */
+const foldLayout = (docked: boolean, fold: Fold) => {
+  if (docked) {
+    return {
+      boardStyle: undefined,
+      dockClass: cn(COLUMN, "shrink-0 pb-4"),
+      dockStyle: undefined,
+      heroClass: "relative flex min-h-0 flex-1 flex-col",
+      heroStyle: undefined,
+    };
+  }
+  return {
+    boardStyle: { marginTop: fold.gap - MIN_GAP_PX, minHeight: fold.rest },
+    dockClass: cn(COLUMN, STICKY_BAND, STUCK_DOCK, "shrink-0"),
+    dockStyle: { top: fold.dockTop },
+    heroClass: cn(STICKY_BAND, "flex shrink-0 flex-col"),
+    heroStyle: { paddingTop: fold.top, top: fold.heroTop },
+  };
 };
 
 interface ChatSurfaceProps {
@@ -239,14 +415,17 @@ const ChatSurface = ({
     let snapshot: FlightSnapshot | undefined;
     if (dock && !reducedMotion) {
       snapshot = snapshotFlight(dock, [
-        markRef.current,
+        ...heroLeaving(markRef.current, talk.thinkingAs(body)),
         greetingRef.current,
         startersRef.current,
       ]);
     }
+    // Two commits in one task: the first re-renders the hero, so its logo
+    // measures where it is (motion snapshots on update, not on unmount); the
+    // second swaps the hero for the conversation, whose logo flies from there.
+    flushSync(() => setText(""));
     flushSync(() => {
       setFirstText(body);
-      setText("");
       dispatch({ type: "send", reducedMotion });
     });
     if (dock && snapshot) {
@@ -347,6 +526,16 @@ const ChatSurface = ({
   const folder = useFolderName(chat?.repositoryId);
 
   const docked = isDocked(phase);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const fold = useFold({
+    board: startersRef,
+    dock: dockRef,
+    enabled: !docked,
+    greeting: greetingRef,
+    hero: contentRef,
+    page: pageRef,
+  });
+  const layout = foldLayout(docked, fold);
   const missing =
     chatId !== undefined &&
     (state.status === "missing" || state.status === "failed");
@@ -373,16 +562,17 @@ const ChatSurface = ({
     <div
       className={cn(
         "relative flex h-full min-h-0 flex-col max-sm:pb-12",
-        // The empty screen scrolls as one page in a small window.
-        docked ? "overflow-hidden" : "overflow-x-hidden overflow-y-auto"
+        // The empty screen scrolls as one page: the board below the fold.
+        docked
+          ? "overflow-hidden"
+          : "overflow-x-hidden overflow-y-auto overscroll-contain"
       )}
+      ref={pageRef}
     >
       <div
-        className={cn(
-          "relative flex flex-col",
-          docked ? "min-h-0 flex-1" : "shrink-0 grow basis-0 justify-end"
-        )}
+        className={layout.heroClass}
         ref={contentRef}
+        style={layout.heroStyle}
       >
         {docked ? (
           <ChatConversation
@@ -414,8 +604,10 @@ const ChatSurface = ({
         )}
       </div>
       <div
-        className={cn(COLUMN, "shrink-0", docked ? "pb-4" : "pt-1")}
+        className={layout.dockClass}
+        data-stuck={fold.stuck ? "" : undefined}
         ref={dockRef}
+        style={layout.dockStyle}
       >
         <ChatInput
           attachments={attachments}
@@ -442,7 +634,7 @@ const ChatSurface = ({
         ) : null}
       </div>
       {docked ? null : (
-        <div className="shrink-0 grow-[1.7] basis-0" ref={startersRef}>
+        <div className="shrink-0" ref={startersRef} style={layout.boardStyle}>
           <ChatHomeBoard
             className={COLUMN}
             onAskFolder={askFolder}

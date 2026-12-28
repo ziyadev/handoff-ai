@@ -12,7 +12,6 @@ import { withLeadTurnRow } from "./fake-db";
 import {
   ctx,
   db,
-  MEMBER,
   OWNER,
   pending,
   reset,
@@ -404,18 +403,17 @@ describe("parked replies", () => {
     ).toMatchObject({ ok: false });
   });
 
-  test("the same @mention as a normal agent message does notify (control)", async () => {
+  test("a normal agent message pings nobody either: its @mention of a person goes", async () => {
     const { threadId } = await createBacklog();
     const before = rows("inboxItems").length;
     await run(threadOps.postMessage, {
       threadId,
       text: "@sam owns the SDK area.",
     });
-    expect(
-      rows("inboxItems")
-        .slice(before)
-        .map((item) => item.userId)
-    ).toEqual([MEMBER]);
+    expect(rows("inboxItems")).toHaveLength(before);
+    expect(rows("threadActivities").at(-1)?.body).toBe(
+      "Sam owns the SDK area."
+    );
   });
 
   test("postReply updates the thread's last update and checks the message rules", async () => {

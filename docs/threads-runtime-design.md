@@ -185,8 +185,9 @@ same functions can later be exposed as an MCP server.
 Context given to every turn (system prompt, compact): charter, autonomy, the
 roles it can delegate to (slug, purpose, harness, permission), repositories
 (fullName, default branch), thread state (status, agents with status,
-open PR + checks), budget left. Autonomy `ask` => must `request_approval`
-before `open_pull_request` when the role has `pr-ready` gate.
+open PR + checks), each role's ask-first list. Autonomy `ask` => must
+`request_approval` before `open_pull_request`. A worker stops before anything
+on its role's ask-first list and asks through `ask_orchestrator`.
 
 ## Runtime Worker: run sessions (`packages/runtime`)
 

@@ -36,6 +36,7 @@ import {
   MAX_TIMELINE,
   memberHandles,
   parseMentions,
+  settleAsks,
   threadKey,
   userIdOfKey,
 } from "./threadModel";
@@ -860,6 +861,7 @@ export const notifyThreadStatus = async (
   }
   if (FINISHED_STATUSES.has(status)) {
     await resolveOpenRows(ctx, threadId, "request");
+    await settleAsks(ctx, threadId, { state: "closed" });
     await resolveOpenRows(ctx, threadId, "approval");
   }
   if (status !== "failed") {

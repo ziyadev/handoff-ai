@@ -1,7 +1,8 @@
 import type { Infer } from "convex/values";
 import { v } from "convex/values";
 import type { ContainerSize } from "./containerSizes";
-import type { ApprovalGate, RolePermission } from "./teamModel";
+import { DEFAULT_ASK_FIRST } from "./askFirst";
+import type { RolePermission } from "./teamModel";
 
 // Starter teams for different kinds of work (onboarding's "What kind of
 // work?", teamTemplates.apply). Each one sets the lead's charter and adds two
@@ -33,7 +34,7 @@ export const teamTemplateIdValidator = v.union(
 export type TeamTemplateIdInput = Infer<typeof teamTemplateIdValidator>;
 
 export interface TemplateRole {
-  approvals: ApprovalGate[];
+  askFirst: string[];
   containerSize: ContainerSize;
   instructions: string;
   integrationIds: string[];
@@ -73,7 +74,7 @@ const reader = (
   instructions,
   permission: "read-only",
   containerSize: "basic",
-  approvals: [],
+  askFirst: [...DEFAULT_ASK_FIRST],
   integrationIds: [],
 });
 

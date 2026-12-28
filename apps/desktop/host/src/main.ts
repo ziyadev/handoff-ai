@@ -233,8 +233,10 @@ const start = async (): Promise<void> => {
 
   status("Setting up your account");
   const signIn = await ensureLocalAccount(backend.adminKey, secrets);
-  // Default roles still worded for GitHub get the local-folder wording;
-  // text a person edited is never touched (teamSeed.ts).
+  // Default roles still worded for GitHub get the local-folder wording,
+  // roles from before the ask-first list get theirs and the old dev-only
+  // escalation conditions are reworded; what a person wrote is never
+  // touched (teamSeed.ts).
   await runFunction(backend.adminKey, "teamSeed:refreshDesktopRoleText").catch(
     (error: unknown) =>
       log("host", `refreshing role text failed: ${errorMessage(error)}`)

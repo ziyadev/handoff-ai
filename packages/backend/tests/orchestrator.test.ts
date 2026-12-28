@@ -167,7 +167,7 @@ const baseContext = (overrides: Partial<TurnContext> = {}): TurnContext => ({
       purpose: "Finds the root cause.",
       harnessId: "claude-code",
       permission: "read-only",
-      approvals: ["prod-queries"],
+      askFirst: ["spending money", "deleting things"],
     },
   ],
   repositories: [
@@ -233,7 +233,7 @@ describe("buildTurnContext", () => {
     expect(text).toContain("request_approval before opening a pull request");
     expect(text.toLowerCase()).not.toContain("budget");
     expect(text).toContain("- investigator (Investigator) [read-only;");
-    expect(text).toContain("approval gates prod-queries");
+    expect(text).toContain("ask first: spending money; deleting things");
     expect(text).toContain("- acme/shop (default branch main, sandbox ready");
     expect(text).toContain(
       "@investigator (worker, role investigator): done, session idle, can take follow-ups (message_worker), branch handoff/hnd-7-investigator, PR #12, checks running 2/3"
@@ -547,7 +547,6 @@ describe("tool error handling", () => {
     const ctx = fakeCtx(calls, {
       query: () => ({
         sessionId: "s1",
-        roleGate: false,
         needsApproval: true,
         approved: false,
         pendingApproval: true,

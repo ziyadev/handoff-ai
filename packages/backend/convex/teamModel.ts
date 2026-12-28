@@ -3,6 +3,7 @@ import { ConvexError, v } from "convex/values";
 import { components } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { ASK_FIRST_ITEM_MAX, MAX_ASK_FIRST } from "./askFirst";
 import { containerSizeValidator } from "./containerSizes";
 import { liveHarnessIdValidator } from "./harnessProtocol";
 import type { StoredMark } from "./marks/stored";
@@ -28,6 +29,7 @@ export const MAX_ORCHESTRATORS = 50;
 export const MAX_ROLES = 200;
 export const MAX_RULES_PER_ORCHESTRATOR = 50;
 export const MAX_ESCALATIONS = 20;
+
 export const MAX_SCOPE_ITEMS = 20;
 export const MAX_ROLE_INTEGRATIONS = 20;
 export const MAX_COPY_ROLES = 50;
@@ -105,6 +107,11 @@ export const rolePermissionValidator = v.union(
   v.literal("edit-code"),
   v.literal("open-prs")
 );
+/**
+ * Deprecated: the old dev-only approval gates, replaced by `askFirst`. Kept
+ * so old rows validate; never read except to carry a person's own choice
+ * into `askFirst` (teamSeed.ts askFirstPatch).
+ */
 export const approvalGateValidator = v.union(
   v.literal("migrations"),
   v.literal("prod-queries"),
@@ -192,7 +199,12 @@ export const agentRoleEditableFields = {
   modelId: v.string(),
   integrationIds: v.array(v.string()),
   permission: rolePermissionValidator,
-  approvals: v.array(approvalGateValidator),
+  /**
+   * What the role's workers stop and ask about first, in plain words
+   * ("spending money"). Absent on rows from before it: read as none until
+   * teamSeed.refreshDesktopRoleText fills it in.
+   */
+  askFirst: v.optional(v.array(v.string())),
   /** Avatar (marks/stored.ts). Unset: the web picks one from the name. */
   mark: v.optional(agentMarkValidator),
   /** The avatar before marks (roleLook.ts). Kept readable, no longer edited. */
@@ -208,6 +220,8 @@ export const agentRoleFields = {
   ...agentRoleEditableFields,
   /** Deprecated: per-session budgets are gone. Kept so old rows validate. */
   budgetPerSessionUsd: v.optional(v.number()),
+  /** Deprecated: replaced by `askFirst`. Kept so old rows validate. */
+  approvals: v.optional(v.array(approvalGateValidator)),
 };
 
 export const ruleInputFields = {
@@ -276,7 +290,7 @@ export const agentRolePatchValidator = v.object({
   modelId: v.optional(v.string()),
   integrationIds: v.optional(v.array(v.string())),
   permission: v.optional(rolePermissionValidator),
-  approvals: v.optional(v.array(approvalGateValidator)),
+  askFirst: v.optional(v.array(v.string())),
   mark: v.optional(agentMarkValidator),
   icon: v.optional(roleIconValidator),
   color: v.optional(roleColorValidator),
@@ -552,9 +566,22 @@ export const checkIntegrationIds = (ids: readonly string[]): string[] => {
   ];
 };
 
-export const uniqueApprovals = (
-  approvals: readonly ApprovalGate[]
-): ApprovalGate[] => [...new Set(approvals)];
+/** A role's ask-first list: trimmed, no blanks or repeats, capped. */
+export const checkAskFirst = (items: readonly string[]): string[] => {
+  const kept = [
+    ...new Set(
+      items
+        .map((item) =>
+          checkText("Ask-first item", item, { max: ASK_FIRST_ITEM_MAX })
+        )
+        .filter((item) => item.length > 0)
+    ),
+  ];
+  if (kept.length > MAX_ASK_FIRST) {
+    throw teamError("limit", `At most ${MAX_ASK_FIRST} ask-first items.`);
+  }
+  return kept;
+};
 
 // ---- Shared reads -----------------------------------------------------------------------
 
