@@ -3,11 +3,12 @@ import type { ApprovalChange, ApprovalPurpose } from "./threadModel";
 import { PERMISSION_MODE_INFO } from "./threadPermissions";
 
 // What an approval asks, in plain words for anyone (a shop owner as much as
-// an engineer): a headline question, one sentence about what happens, a few
-// facts, and for an update only what changes. Built from the structured
-// approval (purpose + change), never by a model, so field names, raw values,
-// model ids and slugs never reach the headline. The technical values stay
-// behind "Details", with readable labels. Pure module: the web app renders
+// an engineer). Every ask an agent files carries its own "I'm about to …"
+// sentence, what changes and whether it can be undone (approvalAsk.ts), so
+// the card shows those as they are, with a safe fallback headline. Only
+// workspace changes (a new role, a team, a rule) are worded here, from the
+// stored change itself, so a yes never does more than the card says; their
+// technical values stay behind "Details". Pure module: the web app renders
 // it (Inbox, the task's card, Home) and the backend files it as the
 // approval's question, so inbox rows and desktop notifications read the same.
 
@@ -21,7 +22,8 @@ export type PlainFactIcon =
   | "people"
   | "when"
   | "warning"
-  | "rules";
+  | "rules"
+  | "undo";
 
 export interface PlainFact {
   icon: PlainFactIcon;
@@ -73,18 +75,21 @@ export interface PlainApproval {
   /** The question: "Add a Poster Designer to your Marketing team?". */
   headline: string;
   no: string;
-  /** The agent's own words, when the headline is generated (PRs, merges, tools). */
-  note?: string;
   /** One friendly sentence about what it does. */
   sentence?: string;
-  /** Primary button: "Yes, add it", "Yes, merge", "Approve". */
+  /** Primary button: "Yes, add it", "Yes, go ahead". */
   yes: string;
 }
 
 export interface ApprovalSource {
+  /** The Ask me first line the agent said this falls under. */
+  askFirst?: string;
+  /** Whether the person can take it back (the agent's word). */
+  canUndo?: boolean;
   change?: ApprovalChange;
   detail: string;
   purpose?: ApprovalPurpose;
+  /** The agent's "I'm about to …". */
   question: string;
 }
 
@@ -102,7 +107,6 @@ const LONG_TEXT = 140;
 const VOWEL = /^[aeiou]/iu;
 const CAMEL = /(?<lower>[a-z0-9])(?<upper>[A-Z])/gu;
 const SEPARATORS = /[_-]+/gu;
-const BRIDGED_TOOL = /^mcp__(?<server>.+?)__(?<name>.+)$/u;
 const SENTENCE_END = /[.!?…]$/u;
 const TRAILING_RULES = / rules$/u;
 const ENDS_WITH_TEAM = /\bteam$/iu;
@@ -715,7 +719,13 @@ const describeOrgChartTool = (
         headline: `Add ${withArticle(`${label} team`)} under ${under}?`,
         sentence:
           asSentence(stringOf(after.charter) ?? "") ?? proposal.sentence,
-        facts: reason ? [{ icon: "when", label: "Why", items: [reason] }] : [],
+        // The single card's "Afterwards" line: a department can be removed.
+        facts: [
+          ...(reason
+            ? [{ icon: "when" as const, label: "Why", items: [reason] }]
+            : []),
+          ...undoFact(true),
+        ],
         yes: "Yes, add it",
         edit: undefined,
       };
@@ -1101,21 +1111,11 @@ const describeWorkspaceChange = (
   };
 };
 
-// ---- Gated actions ----------------------------------------------------------------
+// ---- The agent's own words -----------------------------------------------------------
 
-/** `mcp__linear__create_issue` -> { app: "Linear", action: "create issue" }. */
-const toolWords = (tool: string): { action: string; app?: string } => {
-  const { server, name } = BRIDGED_TOOL.exec(tool)?.groups ?? {};
-  return server && name
-    ? { app: capitalize(words(server)), action: words(name) }
-    : { action: words(tool) };
-};
-
-/** The agent's own question and detail, when the headline is ours. */
-const agentNote = (source: ApprovalSource): string | undefined => {
-  const parts = [source.question.trim(), source.detail.trim()].filter(Boolean);
-  return parts.length > 0 ? parts.join(" ") : undefined;
-};
+/** The headline when an ask carries no sentence of its own (never empty). */
+export const FALLBACK_HEADLINE =
+  "An agent wants to go ahead with a step that needs your OK.";
 
 const plain = (
   fields: Pick<PlainApproval, "headline" | "yes"> & Partial<PlainApproval>
@@ -1129,90 +1129,65 @@ const plain = (
   ...fields,
 });
 
+/** "You can undo it" / "It can't be undone", when the agent said. */
+const undoFact = (canUndo: boolean | undefined): PlainFact[] => {
+  if (canUndo === undefined) {
+    return [];
+  }
+  return [
+    canUndo
+      ? { icon: "undo", label: "Afterwards", items: ["you can undo it"] }
+      : { icon: "warning", label: "Afterwards", items: ["it can't be undone"] },
+  ];
+};
+
+/** Facts the code knows and the agent's words may leave out. */
+const purposeFacts = (purpose: ApprovalPurpose | undefined): PlainFact[] =>
+  purpose?.kind === "merge" && purpose.overrideCi
+    ? [
+        {
+          icon: "warning",
+          label: "Heads up",
+          items: ["its automatic checks haven't passed"],
+        },
+      ]
+    : [];
+
 /**
- * Everything an approval card shows, from the stored approval. Free-form
- * asks (an agent asking before it spends money, posts, deletes...) keep the
- * agent's question as the headline; every structured kind gets a generated
- * one.
+ * Everything an approval card shows, from the stored approval. One shape
+ * for every ask: the agent's own "I'm about to …" as the headline, what
+ * changes, whether it can be undone, and the Ask me first line it falls
+ * under. Workspace changes are the exception: the server writes those from
+ * the change itself, so the card can't say less than what a yes does.
  */
 export const describeApproval = (
   source: ApprovalSource,
   options: PlainOptions = {}
 ): PlainApproval => {
   const { purpose } = source;
-  const note = agentNote(source);
-  switch (purpose?.kind) {
-    case "workspace_change":
-      return describeWorkspaceChange(purpose, source.change, options);
-    case "update_role": {
-      const run = purpose.harness
-        ? plainRun(purpose.harness, purpose.model)
-        : undefined;
-      return plain({
-        headline: run
-          ? `Switch ${purpose.role} to ${run}?`
-          : `Change how ${purpose.role} works?`,
-        note,
-        yes: run ? "Yes, switch it" : "Yes, change it",
-        edit: { kind: "role", slug: purpose.role },
-      });
-    }
-    case "open_pr":
-      return plain({
-        headline: `Share ${purpose.agent}'s work for review?`,
-        sentence: `Opens a pull request with ${purpose.agent}'s changes. Nothing is merged yet.`,
-        note,
-        yes: "Yes, open it",
-      });
-    case "mark_ready":
-      return plain({
-        headline: `Mark ${purpose.agent}'s pull request ready for review?`,
-        sentence: "Reviewers can start looking. Nothing is merged yet.",
-        note,
-        yes: "Yes, mark it ready",
-      });
-    case "merge":
-      return plain({
-        headline: `Merge ${purpose.agent}'s changes?`,
-        sentence: "Adds them to the main version of the project.",
-        facts: purpose.overrideCi
-          ? [
-              {
-                icon: "warning",
-                label: "Heads up",
-                items: ["its checks haven't passed; this merges anyway"],
-              },
-            ]
-          : [],
-        note,
-        yes: "Yes, merge",
-      });
-    case "mcp_write": {
-      const { app, action } = toolWords(purpose.tool);
-      return plain({
-        headline: app
-          ? `Let the agent ${action} in ${app}?`
-          : `Let the agent use ${quoted(action)}?`,
-        sentence: "One time only: it asks again next time.",
-        note,
-        yes: "Yes, allow it",
-      });
-    }
-    case "delegate":
-      return plain({
-        headline: source.question,
-        sentence: asSentence(source.detail),
-        yes: "Approve",
-        no: "Deny",
-      });
-    default:
-      return plain({
-        headline: source.question,
-        sentence: asSentence(source.detail),
-        yes: "Approve",
-        no: "Deny",
-      });
+  if (purpose?.kind === "workspace_change") {
+    return describeWorkspaceChange(purpose, source.change, options);
   }
+  const askFirst = source.askFirst?.trim();
+  return plain({
+    headline: asSentence(source.question) ?? FALLBACK_HEADLINE,
+    sentence: asSentence(source.detail),
+    facts: [
+      ...undoFact(source.canUndo),
+      ...(askFirst
+        ? [
+            {
+              icon: "asks" as const,
+              label: "You asked to be asked before",
+              items: [askFirst],
+            },
+          ]
+        : []),
+      ...purposeFacts(purpose),
+    ],
+    yes: "Yes, go ahead",
+    destructive: source.canUndo === false,
+  });
 };
 
 /** A fact's items as one line: "a, b, c … (+2)". */

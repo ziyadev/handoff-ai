@@ -153,6 +153,7 @@ const baseContext = (overrides: Partial<TurnContext> = {}): TurnContext => ({
     sourceLabel: "Sentry error",
     repoFullName: "acme/shop",
     permission: { mode: "acceptEdits", explicit: false },
+    askFirst: ["spending money", "posting anything public"],
   },
   lead: {
     key: "handoff",
@@ -230,7 +231,12 @@ describe("buildTurnContext", () => {
     expect(text).toContain(
       "Permission mode: Work, ask before big steps (the lead's default)."
     );
-    expect(text).toContain("request_approval before opening a pull request");
+    expect(text).toContain(
+      "A person says yes first to merges, workspace changes and anything on their Ask me first list"
+    );
+    expect(text).toContain(
+      "Ask me first: spending money; posting anything public."
+    );
     expect(text.toLowerCase()).not.toContain("budget");
     expect(text).toContain("- investigator (Investigator) [read-only;");
     expect(text).toContain("ask first: spending money; deleting things");
@@ -276,8 +282,10 @@ describe("buildTurnContext", () => {
       "Permission mode: Ask before every change (set on this thread)."
     );
     expect(text).toContain(
-      "Before you delegate any work, call request_approval"
+      "delegating and every step that changes something need a person's yes first"
     );
+    // Every step asks in this mode: the list isn't what decides.
+    expect(text).not.toContain("Ask me first:");
     const plan = buildTurnContext({
       ...context,
       thread: {
@@ -305,6 +313,7 @@ describe("buildTurnContext", () => {
         "request_approval is refused for every purpose except merge"
       );
       expect(text).toContain("Never ask before opening a PR");
+      expect(text).not.toContain("Ask me first:");
       expect(text.toLowerCase()).not.toContain("budget");
       expect(text).toContain("The merge gate still asks a person");
       expect(text).not.toContain("Merging still needs");

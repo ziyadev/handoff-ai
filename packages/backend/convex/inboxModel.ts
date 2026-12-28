@@ -386,6 +386,10 @@ export const inboxDetailValidator = v.union(
      */
     purpose: v.optional(approvalPurposeValidator),
     rawChange: v.optional(approvalChangeValidator),
+    /** The agent's word on whether it can be undone. */
+    canUndo: v.optional(v.boolean()),
+    /** The Ask me first line it falls under. */
+    askFirst: v.optional(v.string()),
   }),
   v.object({ kind: v.literal("mention"), body: v.string() }),
   v.object({

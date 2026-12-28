@@ -8,8 +8,6 @@ import type { TimelineRow } from "#/lib/threads.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 
 export interface ApprovalAnswerInput {
-  /** Also allow the same action for the rest of the thread. */
-  always?: boolean;
   approve: boolean;
 }
 
@@ -38,7 +36,6 @@ const applyAnswer = (
           row._id === activityId && row.type === "approval"
             ? {
                 ...row,
-                canAlways: false,
                 resolvedBy: viewerKeys.get(threadId),
                 state,
               }
@@ -83,11 +80,10 @@ export const useApprovalAnswer = (activityId: string) => {
     [mutate]
   );
   return useCallback(
-    ({ always, approve }: ApprovalAnswerInput) => {
+    ({ approve }: ApprovalAnswerInput) => {
       resolve({
         activityId: activityId as Id<"threadActivities">,
         approve,
-        ...(always ? { always } : {}),
       }).catch((error: unknown) => {
         toast.error(
           threadErrorMessage(error, "Couldn't save your answer. Try again.")

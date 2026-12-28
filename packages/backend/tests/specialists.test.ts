@@ -795,7 +795,7 @@ describe("pull requests open as drafts", () => {
     });
     expect(refused.ok).toBe(false);
     expect(refused.ok === false && refused.error).toContain(
-      "approval given after it opened"
+      "yes given after it opened"
     );
   });
 

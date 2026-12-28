@@ -384,6 +384,8 @@ const approvalDetail = (
     : {}),
   ...(activity.purpose ? { purpose: clientPurpose(activity.purpose) } : {}),
   ...(activity.change ? { rawChange: activity.change } : {}),
+  ...(activity.canUndo === undefined ? {} : { canUndo: activity.canUndo }),
+  ...(activity.askFirst ? { askFirst: activity.askFirst } : {}),
 });
 
 /** Detail of the kinds that point at a timeline entry or a failed session. */

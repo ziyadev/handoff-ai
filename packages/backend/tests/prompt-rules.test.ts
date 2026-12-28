@@ -445,22 +445,21 @@ describe("local folder repositories", () => {
       askFirst: ["spending money", "  publishing\nthe video "],
     });
     expect(prompt).toContain(
-      "Ask first: before any of these, stop and call ask_orchestrator"
+      "Ask me first: before any of these, call request_approval and end your turn"
     );
     expect(prompt).toContain(": spending money; publishing the video.");
-    expect(prompt).toContain("a person said yes");
     for (const word of snakeWords(prompt)) {
       expect([word, WORKER_TOOL_NAMES.includes(word)]).toEqual([word, true]);
     }
     expect(buildHarnessPrompt({ ...input, askFirst: [] })).not.toContain(
-      "Ask first"
+      "Ask me first"
     );
     expect(buildHarnessPrompt({ ...input, askFirst: [" "] })).not.toContain(
-      "Ask first"
+      "Ask me first"
     );
     expect(
       buildScratchHarnessPrompt({ ...input, askFirst: ["buying anything"] })
-    ).toContain("needing input: buying anything.");
+    ).toContain("end your turn: buying anything.");
   });
 
   test("the ask-first rule stays short", () => {

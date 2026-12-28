@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
@@ -14,9 +15,11 @@ import {
   markSessionReported,
   sessionAgent,
   setAgentStatus,
+  threadPermissionOf,
 } from "./threadCore";
 import type { Fact } from "./threadModel";
 import { clipLine, isTerminalSession } from "./threadModel";
+import { approvalsOff } from "./threadPermissions";
 import type { ReportStatus, WorkerReport } from "./workerReportModel";
 import {
   PROGRESS_TEXT_MAX,
@@ -35,6 +38,7 @@ import {
 //   model), then wakes the orchestrator with the structured report.
 // - post_progress sets the agent's live line (rate limited).
 // - ask_orchestrator wakes the owning orchestrator with a question.
+// - request_approval asks the people for a yes on the worker's next step.
 
 const MAX_PENDING = 20;
 const ACTIVITY_MAX = 120;
@@ -203,6 +207,58 @@ export const askOrchestrator = internalMutation({
       payload: { sessionId: session._id, agentKey: session.agentKey },
     });
     return QUESTION_SENT;
+  },
+});
+
+export const STEP_ASKED =
+  "Asked. End your turn now with report_result status needs_input; the person's answer arrives as your next message.";
+export const STEP_NOT_NEEDED =
+  "Approvals are off on this task: go ahead without asking.";
+
+/**
+ * A worker's request_approval: puts its "I'm about to …" in front of the
+ * people on the thread as one approval card for that step (purpose `step`).
+ * The answer comes back to this worker as its next message
+ * (threads.answerApproval); until then its orchestrator can't answer for
+ * the person (orchestratorContext.workerMessageGate).
+ */
+export const requestStepApproval = internalMutation({
+  args: {
+    actor: actorValidator,
+    aboutTo: v.string(),
+    changes: v.string(),
+    canUndo: v.boolean(),
+    askFirst: v.optional(v.string()),
+  },
+  returns: v.string(),
+  handler: async (ctx, { actor, aboutTo, changes, canUndo, askFirst }) => {
+    const session = await workerSession(ctx, actor);
+    const status = await rateLimiter.limit(ctx, "workerQuestion", {
+      key: session._id,
+    });
+    if (!status.ok) {
+      throw handoffError(
+        "rate_limited",
+        "Too many questions this hour. Finish with report_result status blocked instead."
+      );
+    }
+    const thread = await ctx.db.get("threads", session.threadId);
+    if (!thread) {
+      throw handoffError("not_found", "This task is gone.");
+    }
+    if (approvalsOff(await threadPermissionOf(ctx, thread))) {
+      return STEP_NOT_NEEDED;
+    }
+    await ctx.runMutation(internal.threadOps.requestApproval, {
+      threadId: thread._id,
+      question: aboutTo,
+      detail: changes,
+      canUndo,
+      ...(askFirst ? { askFirst } : {}),
+      authorKey: session.agentKey,
+      purpose: { kind: "step", agent: session.agentKey },
+    });
+    return STEP_ASKED;
   },
 });
 

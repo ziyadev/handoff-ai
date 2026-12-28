@@ -6,6 +6,12 @@
  * a card per agent; "Yes, add them" creates them all and the thread shows a
  * team card whose agents open their peek.
  *
+ * Every other gated step is one primitive: the agent's own "I'm about to …"
+ * sentence, what changes, whether it can be undone and which Ask me first
+ * line it falls under, with "Yes, go ahead" / "Not now" and no tool names.
+ * "Ask me first…" on the card opens the workspace list, where a person adds
+ * and removes lines in their own words.
+ *
  * The approvals are filed with the admin key exactly as the lead's
  * handoff_call files them (same purpose, same input hash), so the yes runs
  * the real apply.
@@ -35,6 +41,17 @@ const DETAILS_BUTTON = /^Details/u;
 const TEAM_CARD = /joined|team created/u;
 const COPYWRITER_LINK = /Copywriter/u;
 const DENIED_LINE = /^Denied by/u;
+const APPROVED_LINE = /^Approved by/u;
+const ASK_FIRST_PATH = "/settings/ask-first";
+/** Never on a step card: tool ids, services' tool names, developer words. */
+const STEP_JARGON = [
+  "mcp__",
+  "place_order",
+  "pull request",
+  "merge",
+  "purpose",
+  "undefined",
+];
 
 export interface ApprovalsCheck {
   adminKey: string;
@@ -259,10 +276,108 @@ const checkTeamProposal = async (
   );
 };
 
+const STEP = {
+  about:
+    "I'm about to order 12 kg of candle wax from Northwind Supplies for $48.",
+  changes: "It goes on the card ending 4417 and arrives Thursday.",
+};
+
+const checkPlainStep = async (
+  check: ApprovalsCheck,
+  page: Page,
+  seeded: Seeded
+) => {
+  const mutate = mutation(check.adminKey);
+  check.step("approvals: a gated step reads as the agent's own sentence");
+  await mutate("threadOps:requestApproval", {
+    threadId: seeded.threadId,
+    question: STEP.about,
+    detail: STEP.changes,
+    canUndo: false,
+    askFirst: "spending money",
+    authorKey: seeded.leadKey,
+    purpose: { kind: "mcp_write", tool: "mcp__shop__place_order" },
+  });
+  await page.goto(`${check.web}/threads/${seeded.key.toLowerCase()}`);
+  const card = cardOf(page, "Yes, go ahead");
+  await card.waitFor({ timeout: UI_TIMEOUT_MS });
+  await card.getByRole("heading", { name: STEP.about }).waitFor();
+  await card.getByText(STEP.changes).waitFor();
+  await card.getByText("it can't be undone").waitFor();
+  await card.getByText("You asked to be asked before").waitFor();
+  await card.getByText("spending money").waitFor();
+  await card.getByRole("button", { name: "Not now", exact: true }).waitFor();
+  const text = (await card.textContent()) ?? "";
+  for (const word of STEP_JARGON) {
+    if (text.includes(word)) {
+      throw new Error(`the step card shows "${word}": ${text}`);
+    }
+  }
+  await page.screenshot({ path: join(check.out, "approval-step.png") });
+
+  check.step("approvals: Ask me first… opens the list, which a person edits");
+  await card.getByRole("link", { name: "Ask me first…" }).click();
+  await page.waitForURL((url) => url.pathname === ASK_FIRST_PATH, {
+    timeout: UI_TIMEOUT_MS,
+  });
+  const list = page.getByRole("list", { name: "Ask me first before" });
+  await list.getByText("spending money", { exact: true }).waitFor();
+  const input = page.getByRole("textbox", {
+    name: "Something to ask you about first",
+  });
+  await input.fill("posting anything public");
+  await input.press("Enter");
+  await list.getByText("posting anything public", { exact: true }).waitFor();
+  await page
+    .getByRole("button", { name: "Remove: deleting things", exact: true })
+    .click();
+  await list
+    .getByText("deleting things", { exact: true })
+    .waitFor({ state: "detached" });
+  await waitForList(
+    check.adminKey,
+    (items) =>
+      items.includes("posting anything public") &&
+      items.includes("spending money") &&
+      !items.includes("deleting things")
+  );
+  await page.screenshot({ path: join(check.out, "ask-me-first.png") });
+
+  check.step("approvals: the yes on the step goes through");
+  await page.goBack();
+  await cardOf(page, "Yes, go ahead")
+    .getByRole("button", { name: "Yes, go ahead", exact: true })
+    .click();
+  await page
+    .getByText(APPROVED_LINE)
+    .first()
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+};
+
+/** Waits until the workspace's saved list is what `done` expects. */
+const waitForList = async (
+  adminKey: string,
+  done: (items: string[]) => boolean
+) => {
+  const deadline = Date.now() + UI_TIMEOUT_MS;
+  let items: string[] = [];
+  while (Date.now() < deadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: polling the saved row.
+    const rows = await tableRows(adminKey, "askFirstLists");
+    items = (rows[0]?.items ?? []) as string[];
+    if (done(items)) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`the saved Ask me first list is ${JSON.stringify(items)}`);
+};
+
 export const runApprovalChecks = async (check: ApprovalsCheck) => {
   const page = await newWindow(check.browser, {
     viewport: WINDOW,
     deviceScaleFactor: 2,
+    colorScheme: "dark",
   });
   try {
     await page.goto(check.openUrl);
@@ -283,6 +398,7 @@ export const runApprovalChecks = async (check: ApprovalsCheck) => {
       }
     );
     const team = await leadTeam(check.adminKey, organizationId);
+    await checkPlainStep(check, page, seeded);
     await checkSingleRole(check, page, seeded, team);
     await checkTeamProposal(check, page, seeded, team);
   } catch (error) {

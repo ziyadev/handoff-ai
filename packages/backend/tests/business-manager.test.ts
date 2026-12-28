@@ -512,6 +512,7 @@ describe("stress: the shop manager runs a hierarchy", () => {
     expect(plain.facts[0]?.items).toEqual([
       "you asked me to handle your taxes",
     ]);
+    expect(plain.facts[1]?.items).toEqual(["you can undo it"]);
     expect(JSON.stringify(plain)).not.toContain("takes care of");
     expect(rows("orchestrators").some((row) => row.name === "Taxes")).toBe(
       false

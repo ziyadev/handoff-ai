@@ -261,54 +261,95 @@ test("the client copy of a team proposal drops each role's instructions", () => 
   expect(input?.roles[0]?.name).toBe("Poster Designer");
 });
 
-test("gated actions are phrased per kind", () => {
-  const base = { question: "Open the PR?", detail: "Tests pass." };
-  const cases: [ApprovalSource, string][] = [
-    [
-      {
-        ...base,
-        purpose: {
-          kind: "update_role",
-          role: "copywriter",
-          harness: "antigravity",
-        },
-      } as ApprovalSource,
-      "Yes, switch it",
-    ],
-    [
-      {
-        ...base,
-        purpose: { kind: "open_pr", agent: "Fixer" },
-      } as ApprovalSource,
-      "Yes, open it",
-    ],
-    [
-      {
-        ...base,
-        purpose: { kind: "mark_ready", agent: "Fixer" },
-      } as ApprovalSource,
-      "Yes, mark it ready",
-    ],
-    [
-      { ...base, purpose: { kind: "merge", agent: "Fixer" } } as ApprovalSource,
-      "Yes, merge",
-    ],
-  ];
-  for (const [source, yes] of cases) {
-    const plain = describeApproval(source);
-    expect(plain.yes).toBe(yes);
-    expectPlain(plain);
+test("every gated step reads as the agent's own sentence, one yes for all kinds", () => {
+  const about = {
+    question: "I'm about to post the spring sale on our Instagram.",
+    detail: "Three photos and the caption we wrote together.",
+    canUndo: false,
+    askFirst: "posting anything public",
+  };
+  const kinds: ApprovalSource["purpose"][] = [
+    undefined,
+    { kind: "step", agent: "writer" },
+    { kind: "open_pr", agent: "fixer" },
+    { kind: "mark_ready", agent: "fixer" },
+    { kind: "merge", agent: "fixer" },
+    { kind: "mcp_write", tool: "mcp__linear__create_issue" },
+    { kind: "update_role", role: "copywriter", harness: "antigravity" },
+    { kind: "delegate", agent: "researcher" },
+  ] as ApprovalSource["purpose"][];
+  for (const purpose of kinds) {
+    const plain = describeApproval({ ...about, purpose } as ApprovalSource);
+    expect(plain.headline).toBe(
+      "I'm about to post the spring sale on our Instagram."
+    );
+    expect(plain.sentence).toBe(
+      "Three photos and the caption we wrote together."
+    );
+    expect(plain.yes).toBe("Yes, go ahead");
+    expect(plain.no).toBe("Not now");
+    expect(plain.destructive).toBe(true);
+    expect(plain.facts).toContainEqual({
+      icon: "warning",
+      label: "Afterwards",
+      items: ["it can't be undone"],
+    });
+    expect(plain.facts).toContainEqual({
+      icon: "asks",
+      label: "You asked to be asked before",
+      items: ["posting anything public"],
+    });
+    const text = visibleText(plain);
+    for (const leak of [
+      ...LEAKS,
+      "mcp__",
+      "pull request",
+      "PR",
+      "linear",
+      "@fixer",
+    ]) {
+      expect({ leak, found: text.includes(leak) }).toEqual({
+        leak,
+        found: false,
+      });
+    }
   }
 });
 
-test("free-form asks keep the agent's question with Approve / Deny", () => {
+test("an undoable step says so and isn't styled as dangerous", () => {
+  const plain = describeApproval({
+    question: "I'm about to rename the 40 photos in Holiday 2026.",
+    detail: "",
+    canUndo: true,
+  });
+  expect(plain.destructive).toBe(false);
+  expect(plain.facts).toEqual([
+    { icon: "undo", label: "Afterwards", items: ["you can undo it"] },
+  ]);
+});
+
+test("an ask without a sentence falls back to a safe plain line", () => {
+  const plain = describeApproval({
+    question: "",
+    detail: "",
+    purpose: { kind: "mcp_write", tool: "mcp__github__merge_pull_request" },
+  } as ApprovalSource);
+  expect(plain.headline).toBe(
+    "An agent wants to go ahead with a step that needs your OK."
+  );
+  expect(plain.yes).toBe("Yes, go ahead");
+  expect(visibleText(plain)).not.toContain("mcp__");
+});
+
+test("a free-form question keeps the agent's words", () => {
   const plain = describeApproval({
     question: "Buy $48 of candle wax from the usual supplier?",
     detail: "We are out of stock for the spring order.",
   });
   expect(plain.headline).toBe("Buy $48 of candle wax from the usual supplier?");
-  expect(plain.yes).toBe("Approve");
-  expect(plain.no).toBe("Deny");
+  expect(plain.sentence).toBe("We are out of stock for the spring order.");
+  expect(plain.yes).toBe("Yes, go ahead");
+  expect(plain.no).toBe("Not now");
 });
 
 test("inbox rows show the plain headline for approvals", () => {

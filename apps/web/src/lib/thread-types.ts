@@ -281,8 +281,6 @@ export interface ApprovalChange {
 
 export interface ApprovalActivity extends ActivityBase {
   authorId: string;
-  /** The viewer may answer "Always allow in this thread" (server-decided). */
-  canAlways?: boolean;
   /**
    * A workspace change (server-computed): what it touches, field-by-field
    * before -> after, and the capability an approver needs. Applied on yes.
@@ -298,8 +296,6 @@ export interface ApprovalActivity extends ActivityBase {
     /** Approving moves this draft PR (timeline `pr` activity) to open. */
     opensPrNumber?: number;
   };
-  /** What the yes authorizes ("switch @fixer to Claude Haiku 5.5"); absent on free-form asks. */
-  purpose?: string;
   question: string;
   resolvedBy?: string;
   /** The stored ask, structured: the plain card is built from it (approval-summary.ts). */

@@ -9,7 +9,6 @@ import {
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { partsOf } from "#/lib/artifacts.ts";
-import { toolLabel } from "#/lib/auto-approve.ts";
 import {
   formatDateTimeValue,
   formatDateValue,
@@ -419,38 +418,6 @@ export const orchestratorKeys = (agents: readonly Doc<"threadAgents">[]) =>
 
 type IdMap = (key: string) => string;
 
-type ApprovalPurpose = NonNullable<
-  Extract<Doc<"threadActivities">, { type: "approval" }>["purpose"]
->;
-
-/** "switch @fixer to Claude Haiku 5.5", "open @fixer's PR". */
-const approvalPurposeText = (purpose: ApprovalPurpose): string => {
-  switch (purpose.kind) {
-    case "update_role": {
-      const harness = purpose.harness ? harnessName(purpose.harness) : null;
-      const model = purpose.model
-        ? modelLabel(purpose.model, purpose.harness, [])
-        : null;
-      const target = [harness, model].filter(Boolean).join(" · ");
-      return target
-        ? `switch @${purpose.role} to ${target}`
-        : `change @${purpose.role}`;
-    }
-    case "open_pr":
-      return `open @${purpose.agent}'s pull request`;
-    case "mark_ready":
-      return `mark @${purpose.agent}'s pull request ready`;
-    case "merge":
-      return `merge @${purpose.agent}'s pull request`;
-    case "mcp_write":
-      return `use ${toolLabel(purpose.tool)}`;
-    case "workspace_change":
-      return "change the workspace";
-    default:
-      return "delegate work";
-  }
-};
-
 const optionalId = (map: IdMap, key: string | undefined) =>
   key === undefined ? undefined : map(key);
 
@@ -459,6 +426,18 @@ const optionalHow = (row: object): string | undefined => {
   const how: unknown = Reflect.get(row, "how");
   return typeof how === "string" ? how : undefined;
 };
+
+type ApprovalRow = Extract<TimelineRow, { type: "approval" }>;
+
+/** The stored ask the plain card is built from (approval-summary.ts). */
+const approvalSource = (row: ApprovalRow) => ({
+  question: row.question,
+  detail: row.detail,
+  purpose: row.purpose,
+  change: row.change,
+  ...(row.canUndo === undefined ? {} : { canUndo: row.canUndo }),
+  ...(row.askFirst ? { askFirst: row.askFirst } : {}),
+});
 
 /** A Convex timeline row as the UI `Activity` it mirrors. */
 export const toActivity = (
@@ -535,15 +514,8 @@ export const toActivity = (
         state: row.state,
         supersededReason: row.supersededReason,
         resolvedBy: optionalId(map, row.resolvedBy),
-        purpose: row.purpose ? approvalPurposeText(row.purpose) : undefined,
-        canAlways: row.canAlways,
         used: row.consumedAt !== undefined,
-        source: {
-          question: row.question,
-          detail: row.detail,
-          purpose: row.purpose,
-          change: row.change,
-        },
+        source: approvalSource(row),
         change:
           row.change && row.purpose?.kind === "workspace_change"
             ? {

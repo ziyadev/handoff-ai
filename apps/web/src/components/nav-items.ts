@@ -27,6 +27,7 @@ export type SettingsPath =
   | "/settings/connections"
   | "/settings/members"
   | "/settings/permissions"
+  | "/settings/ask-first"
   | "/settings/api-tokens"
   | "/settings/mcp-server"
   | "/settings/ai-subscription"
@@ -201,6 +202,7 @@ export const pageTitle: Record<AppPath, string> = {
   "/settings/workspace": "General",
   "/settings/members": "Members",
   "/settings/permissions": "Permissions",
+  "/settings/ask-first": "Ask me first",
   "/settings/api-tokens": "API tokens",
   "/settings/mcp-server": "MCP server",
   "/settings/connections": "Connections",
