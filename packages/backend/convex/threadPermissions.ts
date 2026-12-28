@@ -1,11 +1,5 @@
 import type { Autonomy } from "./teamModel";
-import type {
-  ApprovalPurpose,
-  AutoApproveKind,
-  AutoApproveRule,
-  PermissionMode,
-  WorkerPermissionMode,
-} from "./threadModel";
+import type { PermissionMode, WorkerPermissionMode } from "./threadModel";
 
 // Permission modes: ONE vocabulary for both controls. An orchestrator's
 // `defaultPermissionMode` (its settings) is the default for threads it
@@ -162,8 +156,12 @@ export type GatedAction =
   /** A Handoff workspace write (handoff_call, update_role). */
   | "workspace_write";
 
-/** allow: run now; approval: needs an approved request first; refuse: never. */
-export type GateDecision = "allow" | "approval" | "refuse";
+/**
+ * allow: run now; approval: needs an approved request first; ask_first:
+ * runs on its own only when it falls under none of the person's Ask me
+ * first lines (askFirstCheck); refuse: never.
+ */
+export type GateDecision = "allow" | "approval" | "ask_first" | "refuse";
 
 const POLICY: Record<PermissionMode, Record<GatedAction, GateDecision>> = {
   default: {
@@ -181,9 +179,9 @@ const POLICY: Record<PermissionMode, Record<GatedAction, GateDecision>> = {
     delegate_read_only: "allow",
     message_worker: "allow",
     message_read_only_worker: "allow",
-    pull_request: "approval",
+    pull_request: "ask_first",
     merge: "approval",
-    mcp_write: "approval",
+    mcp_write: "ask_first",
     workspace_write: "approval",
   },
   plan: {
@@ -235,135 +233,91 @@ export const roleGateApplies = ({ mode }: ThreadPermission): boolean =>
 export const approvalsOff = ({ mode }: ThreadPermission): boolean =>
   mode === "bypassPermissions";
 
-// ---- Always allow -------------------------------------------------------------------
+// ---- Ask me first ---------------------------------------------------------------------
 
-/**
- * The only MCP writes people may allow for good: creating and editing
- * tickets, comments and pages. Everything else asks every time: other
- * providers and custom servers, every GitHub write (files, branches,
- * reviews, workflow runs), and tools added to a server later. These names
- * are all short enough to be bridged unclipped (mcpGrants.mcpToolName).
- */
-const LOW_RISK_MCP_WRITES: Readonly<Record<string, readonly string[]>> = {
-  linear: [
-    "create_comment",
-    "create_document",
-    "create_issue",
-    "save_comment",
-    "save_issue",
-    "update_document",
-    "update_issue",
-  ],
-  notion: [
-    "notion-create-comment",
-    "notion-create-pages",
-    "notion-update-page",
-  ],
-};
+/** What a gated call says when it falls under none of the Ask me first lines. */
+export const ASK_FIRST_NONE = "none";
+
 const CAMEL_BOUNDARY = /(?<=[a-z0-9])(?=[A-Z])/u;
 const NAME_SEPARATOR = /[^A-Za-z0-9]+/u;
-/** Second layer: never allowed for good, even if listed above by mistake. */
+const WHITESPACE = /\s+/gu;
+/** Tool-name words that ask every time, whatever the agent says. */
 const ALWAYS_ASK_WORD =
   /^(?:auto)?merges?$|^secrets?$|^tokens?$|^credentials?$|^passwords?$|^passwd$|^(?:api|access|private|public|ssh|deploy)?keys?$|^(?:set|un)?env$|^environments?$|^push$|^delete$|^remove$|^run$|^exec$|^execute$|^deploys?$|^workflows?$/u;
 
-const asksEveryTime = (name: string): boolean =>
+/**
+ * The floor under the Ask me first list: an MCP write whose name deletes,
+ * merges, deploys, runs something or touches secrets asks a person every
+ * time, even when the agent says it falls under no line.
+ */
+export const mcpWriteAlwaysAsks = (name: string): boolean =>
   name
     .split(NAME_SEPARATOR)
     .flatMap((part) => part.split(CAMEL_BOUNDARY))
     .some((word) => ALWAYS_ASK_WORD.test(word.toLowerCase()));
 
-/** Each listed tool by every way an ask may name it, with its own server. */
-const LOW_RISK_TOOL_BY_NAME: ReadonlyMap<string, string> = new Map(
-  Object.entries(LOW_RISK_MCP_WRITES).flatMap(([integrationId, names]) =>
-    names
-      .filter((name) => !asksEveryTime(name))
-      .flatMap((name): [string, string][] => {
-        const bridged = `mcp__${integrationId}__${name}`;
-        return [
-          [bridged, bridged],
-          [`${integrationId}/${name}`, bridged],
-          [`${integrationId}.${name}`, bridged],
-        ];
-      })
-  )
-);
+const sameLine = (a: string, b: string): boolean =>
+  a.replace(WHITESPACE, " ").trim().toLowerCase() ===
+  b.replace(WHITESPACE, " ").trim().toLowerCase();
+
+export interface AskFirstCheck {
+  /** The call needs a person's yes before it runs. */
+  ask: boolean;
+  /** The list line it falls under (as the person wrote it), when one does. */
+  line?: string;
+}
 
 /**
- * The bridged name of an MCP write people may allow for good, else
- * undefined. A bare tool name doesn't say which server, so it never counts.
+ * The gate for an `ask_first` action (Work, ask before big steps): it runs
+ * on its own only when the agent said, on the call itself, that it falls
+ * under none of the person's lines (`ask_first: "none"`) and no floor
+ * applies. Saying nothing asks; naming a line (or anything else) asks.
  */
-export const alwaysAllowableTool = (tool: string): string | undefined =>
-  LOW_RISK_TOOL_BY_NAME.get(tool.trim());
-
-/**
- * Whether people may answer an approval with "Always allow on this thread".
- * An allow-list: merges, workspace changes, role changes and requests
- * without a purpose always ask.
- */
-export const autoApproveEligible = (
-  purpose: ApprovalPurpose | undefined
-): purpose is Extract<ApprovalPurpose, { kind: AutoApproveKind }> => {
-  switch (purpose?.kind) {
-    case "delegate":
-    case "open_pr":
-    case "mark_ready":
-      return true;
-    case "mcp_write":
-      return alwaysAllowableTool(purpose.tool) !== undefined;
-    default:
-      return false;
+export const askFirstCheck = (input: {
+  /** A floor that asks whatever the agent says (mcpWriteAlwaysAsks). */
+  alwaysAsks?: boolean;
+  /** The call's `ask_first` value. */
+  declared: string | undefined;
+  /** The Ask me first lines in force. */
+  lines: readonly string[];
+}): AskFirstCheck => {
+  const declared = input.declared?.trim() ?? "";
+  const line = declared
+    ? input.lines.find((item) => sameLine(item, declared))
+    : undefined;
+  if (input.alwaysAsks) {
+    return { ask: true, ...(line ? { line } : {}) };
   }
+  if (!declared) {
+    return { ask: true };
+  }
+  if (sameLine(declared, ASK_FIRST_NONE)) {
+    return { ask: false };
+  }
+  return { ask: true, line: line ?? declared };
 };
 
-/** Whether a stored rule is of a kind that may still be allowed for good. */
-export const autoApproveRuleEligible = (
-  rule: Pick<AutoApproveRule, "kind" | "tool">
+/** Whether a gated call needs a person's yes, given the mode's decision. */
+export const needsYes = (
+  decision: GateDecision,
+  check: () => AskFirstCheck
 ): boolean =>
-  rule.kind !== "mcp_write" ||
-  (rule.tool !== undefined && alwaysAllowableTool(rule.tool) === rule.tool);
+  decision === "approval" || (decision === "ask_first" && check().ask);
 
 /**
- * Whether one of `rules` allows this action. Pass the rules in force
- * (threadAutoApprove.activeAutoApprove), not the thread's stored ones.
+ * The tool result for an `ask_first` call that has to ask: names the lines
+ * so the agent can say "none" on the call when none fits, or ask.
  */
-export const autoApproved = (
-  rules: readonly AutoApproveRule[],
-  purpose: ApprovalPurpose | undefined
-): boolean => {
-  if (!autoApproveEligible(purpose)) {
-    return false;
-  }
-  const tool =
-    purpose.kind === "mcp_write"
-      ? alwaysAllowableTool(purpose.tool)
-      : undefined;
-  return rules.some((rule) => rule.kind === purpose.kind && rule.tool === tool);
-};
-
-/** `autoApproved` for one MCP call, by the server's own id and tool name. */
-export const mcpWriteAutoApproved = (
-  rules: readonly AutoApproveRule[],
-  target: { integrationId: string; name: string }
-): boolean =>
-  autoApproved(rules, {
-    kind: "mcp_write",
-    tool: `${target.integrationId}/${target.name}`,
-  });
-
-/** "opening pull requests", "using mcp__linear__create_issue". */
-export const autoApproveLabel = (
-  rule: Pick<AutoApproveRule, "kind" | "tool">
+export const askFirstRefusal = (
+  what: string,
+  lines: readonly string[],
+  alwaysAsks = false
 ): string => {
-  switch (rule.kind) {
-    case "delegate":
-      return "delegating work";
-    case "open_pr":
-      return "opening pull requests";
-    case "mark_ready":
-      return "marking pull requests ready";
-    default:
-      return `using ${rule.tool}`;
+  if (alwaysAsks) {
+    return `${what} always needs a person's yes. Ask with request_approval, then wait.`;
   }
+  const list = lines.length > 0 ? lines.join("; ") : "(empty)";
+  return `${what} needs a person's yes unless it falls under none of their Ask me first lines (${list}). If none fits, call again with ask_first: "${ASK_FIRST_NONE}"; otherwise ask with request_approval, then wait.`;
 };
 
 /** request_approval's refusal while approvals are off (Never ask mode). */
@@ -390,9 +344,9 @@ export const workerPermissionMode = ({
 /** Per-turn rule text for the orchestrator's thread state. */
 const PERMISSION_MODE_RULES: Record<PermissionMode, string> = {
   default:
-    "you only propose. Before you delegate any work, call request_approval (purpose delegate) and wait for a yes. Opening a PR, mark_pr_ready, merging, MCP writes and workspace changes each need their own approval too.",
+    "you only propose: delegating and every step that changes something need a person's yes first. A tool that needs one says so; ask with request_approval, then wait.",
   acceptEdits:
-    "you may delegate investigations and fixes on your own, and message workers. Call request_approval before opening a pull request, mark_pr_ready, merging, MCP writes or anything risky (migrations, production data, deleting things), then wait. Workspace changes file their own approval.",
+    "you do the work on your own. A person says yes first to merges, workspace changes and anything on their Ask me first list; a tool that needs one says so. Ask with request_approval, then wait.",
   plan: "no side effects. delegate (except to read-only roles), message_worker to workers that can edit, open_pull_request, mark_pr_ready, merge_pull_request, MCP writes, workspace changes and update_role are refused. Workers run in their CLI's plan mode: they read and investigate but can't edit or commit. Investigate with reads and read-only roles, post the plan in one message, and ask a person to switch the thread's mode to carry it out.",
   bypassPermissions:
     "people turned approvals off: you proceed on your own and don't ask for confirmation. Thread approvals and roles' ask-first lists are off: delegate, open_pull_request, mark_pr_ready, merge_pull_request, MCP writes and workspace changes run directly, and request_approval is refused for every purpose except merge. Never ask before opening a PR or merging a clean one, and don't tell people you're waiting on them. The merge gate still asks a person in this mode: a PR that touches dependencies, lockfiles, migrations, CI config or root config, or is large, and a PR whose failing checks also fail on the base branch (pre-existing), need request_approval with purpose {kind: \"merge\", agent} (or request_human when the repository blocks merges on a red base), then wait with on approval. Still enforced: read-only roles' scope (they never push), and GitHub's facts (a draft PR must be marked ready first; a closed or merged PR can't merge). When CI fails because of the branch, have the worker fix it and merge once green; never record ci_scope to get around red CI yourself. Workspace changes that always need a person (privilege raises, destructive changes) still file their own approval.",

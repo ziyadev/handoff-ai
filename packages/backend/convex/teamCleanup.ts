@@ -56,9 +56,7 @@ export const deleteWorkspaceTeam = async (
  * deleted, other profiles stop naming them as backup, and their assigned
  * threads (any status) become unassigned with their open `assignment` inbox
  * rows resolved. More than UNASSIGN_BATCH threads continue in a scheduled
- * mutation. The thread's timeline keeps who was assigned. What they always
- * allowed on threads asks again (threads.clearAutoApprove; the gates already
- * ignore it, this keeps it from coming back if they rejoin).
+ * mutation. The thread's timeline keeps who was assigned.
  */
 export const deleteMemberTeamData = async (
   ctx: MutationCtx,
@@ -84,11 +82,6 @@ export const deleteMemberTeamData = async (
     }
   }
   await unassignMember(ctx, organizationId, userId);
-  await ctx.scheduler.runAfter(0, internal.threads.clearAutoApprove, {
-    organizationId,
-    before: Date.now(),
-    target: { kind: "grantedBy", userId },
-  });
 };
 
 /** Unassigns up to UNASSIGN_BATCH of the member's threads; schedules the rest. */

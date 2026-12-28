@@ -11,7 +11,6 @@ import {
   attachmentNote,
   linkAttachments,
 } from "./attachments";
-import { recordAudit } from "./auditLog";
 import { errorMessage, memberPermissions } from "./handoffTools/actor";
 import { harnessIdValidator } from "./harnessProtocol";
 import { resolveInboxApproval } from "./inboxNotify";
@@ -39,7 +38,6 @@ import {
   threadReader,
 } from "./threadAccess";
 import { answerHumanRequests, settleAttention } from "./threadAttention";
-import { activeAutoApprove, dropAutoApprove } from "./threadAutoApprove";
 import type { MemberInfo } from "./threadCore";
 import {
   addHumanUser,
@@ -62,7 +60,6 @@ import {
 } from "./threadCore";
 import { parseLinkUrl } from "./threadLinkParse";
 import type {
-  AutoApproveRule,
   OrchestratorModelChoice,
   PermissionMode,
   ReasoningEffort,
@@ -119,10 +116,7 @@ import {
   takesHandoffs,
 } from "./threadOps";
 import {
-  alwaysAllowableTool,
   approvalsOff,
-  autoApproveEligible,
-  autoApproveLabel,
   effectivePermissionMode,
   orchestratorDefaultMode,
   PERMISSION_MODE_LABELS,
@@ -135,7 +129,6 @@ import {
   scheduleThreadStart,
 } from "./threadSchedule";
 import { cardPlanCounts, settleTodosOnClose } from "./threadTodos";
-import { resolveActive } from "./workspaces";
 
 // Threads of the active workspace (docs/threads-runtime-design.md). Reads:
 // any member. Writes (create, messages, approvals, status, links):
@@ -396,15 +389,12 @@ export const get = query({
     );
     const {
       scheduledStartJobId: _job,
-      autoApprove: _rules,
+      autoApprove: _legacy,
       ...visible
     } = thread;
-    // Only the rules that count now: one whose giver lost the right is off.
-    const autoApprove = await activeAutoApprove(ctx, thread);
     return {
       thread: {
         ...visible,
-        ...(autoApprove.length > 0 ? { autoApprove } : {}),
         key: threadKey(thread.number),
       },
       agents,
@@ -538,11 +528,7 @@ const timelineRowValidator = v.union(
   messageActivityValidator.extend(activitySystemFields),
   delegationActivityValidator.extend(activitySystemFields),
   updateActivityValidator.extend(activitySystemFields),
-  approvalActivityValidator.extend({
-    ...activitySystemFields,
-    /** The viewer may answer it with "Always allow on this thread". */
-    canAlways: v.boolean(),
-  }),
+  approvalActivityValidator.extend(activitySystemFields),
   prActivityValidator.extend(activitySystemFields),
   eventActivityValidator.extend(activitySystemFields),
   handoffActivityValidator.extend(activitySystemFields),
@@ -556,33 +542,6 @@ const MAX_TIMELINE_HELD = 2000;
 
 const clampLimit = (limit: number) =>
   Math.min(Math.max(1, Math.floor(limit)), MAX_TIMELINE);
-
-/** Rows as the timeline shows them: a pending ask says if "Always" is offered. */
-const toTimelineRows = async (ctx: QueryCtx, rows: readonly ActivityRow[]) => {
-  // Only a pending ask can be answered, so most reads skip the lookups.
-  const askable = rows.some(
-    (row) =>
-      row.type === "approval" &&
-      row.state === "pending" &&
-      autoApproveEligible(row.purpose)
-  );
-  const viewer = askable ? await resolveActive(ctx) : null;
-  const manages =
-    viewer?.access !== undefined &&
-    viewer.access !== null &&
-    hasCapability(viewer.permissions, "agent:manage");
-  return rows.map((row) =>
-    row.type === "approval"
-      ? {
-          ...row,
-          canAlways:
-            manages &&
-            row.state === "pending" &&
-            autoApproveEligible(row.purpose),
-        }
-      : row
-  );
-};
 
 /**
  * The `limit` newest entries before `before` (all of them when unset), oldest
@@ -648,7 +607,7 @@ export const timeline = query({
               .order("desc")
               .take(MAX_TIMELINE_HELD)
           ).reverse();
-    return await toTimelineRows(ctx, rows);
+    return rows;
   },
 });
 
@@ -658,10 +617,7 @@ export const timelineBefore = query({
   returns: v.array(timelineRowValidator),
   handler: async (ctx, { threadId, before, limit }) =>
     (await canRead(ctx, threadId))
-      ? await toTimelineRows(
-          ctx,
-          await newestRows(ctx, threadId, clampLimit(limit), before)
-        )
+      ? await newestRows(ctx, threadId, clampLimit(limit), before)
       : [],
 });
 
@@ -692,10 +648,7 @@ export const timelineCards = query({
     const pending = approvals.filter(
       (row) => row.type === "approval" && row.state === "pending"
     );
-    return await toTimelineRows(
-      ctx,
-      [...pending, ...prs].sort((a, b) => a.at - b.at)
-    );
+    return [...pending, ...prs].sort((a, b) => a.at - b.at);
   },
 });
 
@@ -1323,91 +1276,6 @@ const requireApproverCapability = async (
   }
 };
 
-const auditThread = async (
-  ctx: MutationCtx,
-  thread: Doc<"threads">,
-  input: {
-    after?: Record<string, unknown>;
-    approvalId?: string;
-    before?: Record<string, unknown>;
-    summary: string;
-    tool: string;
-    userId: string;
-  }
-) => {
-  const { approvalId, userId, ...entry } = input;
-  await recordAudit(ctx, {
-    ...entry,
-    organizationId: thread.organizationId,
-    actor: {
-      kind: "user",
-      userId,
-      threadId: thread._id,
-      ...(approvalId ? { approvalId } : {}),
-    },
-    target: {
-      kind: "thread",
-      ref: threadKey(thread.number),
-      label: thread.title,
-    },
-    outcome: "ok",
-  });
-};
-
-/**
- * "Always allow on this thread": the approver, who must also hold
- * `agent:manage` (it lifts an approval gate, like Never ask mode does),
- * allows the purpose's action from now on. Refused for anything
- * autoApproveEligible leaves out, whatever the client shows.
- */
-const alwaysAllow = async (
-  ctx: MutationCtx,
-  thread: Doc<"threads">,
-  activity: ApprovalRow,
-  userId: string
-) => {
-  const { purpose } = activity;
-  if (!autoApproveEligible(purpose)) {
-    throw threadError(
-      "forbidden",
-      "This needs a yes every time. Approve it once instead."
-    );
-  }
-  await requireApproverCapability(
-    ctx,
-    thread.organizationId,
-    userId,
-    "agent:manage"
-  );
-  // Rules no longer in force go; the giver of a new one is this approver.
-  const rules = await activeAutoApprove(ctx, thread);
-  const rule: AutoApproveRule = {
-    kind: purpose.kind,
-    ...(purpose.kind === "mcp_write"
-      ? { tool: alwaysAllowableTool(purpose.tool) }
-      : {}),
-    byUserId: userId,
-    at: Date.now(),
-  };
-  if (rules.some((row) => row.kind === rule.kind && row.tool === rule.tool)) {
-    return;
-  }
-  await ctx.db.patch("threads", thread._id, { autoApprove: [...rules, rule] });
-  const label = autoApproveLabel(rule);
-  await postEvent(ctx, thread, {
-    actorId: userKey(userId),
-    kind: "status",
-    text: `always allows ${label} on this thread`,
-  });
-  await auditThread(ctx, thread, {
-    tool: "thread_always_allow",
-    summary: `Always allow ${label} on ${threadKey(thread.number)}`,
-    after: { kind: rule.kind, ...(rule.tool ? { tool: rule.tool } : {}) },
-    approvalId: activity._id,
-    userId,
-  });
-};
-
 const requirePending = (activity: ApprovalRow) => {
   if (activity.state === "superseded") {
     throw threadError(
@@ -1422,15 +1290,11 @@ const requirePending = (activity: ApprovalRow) => {
   }
 };
 
-/** The workspace's approval; "always" only makes sense with a yes. */
+/** The workspace's approval. */
 const requireApproval = async (
   ctx: MutationCtx,
   organizationId: string,
-  input: {
-    activityId: Id<"threadActivities">;
-    always?: boolean;
-    approve: boolean;
-  }
+  input: { activityId: Id<"threadActivities"> }
 ): Promise<ApprovalRow> => {
   const activity = await ctx.db.get("threadActivities", input.activityId);
   if (
@@ -1439,28 +1303,55 @@ const requireApproval = async (
   ) {
     throw threadError("not_found", "Approval not found.");
   }
-  if (input.always && !input.approve) {
-    throw threadError("invalid", "Only an approval can be made permanent.");
-  }
   return activity;
+};
+
+/** A worker's answer to its own step (worker request_approval). */
+export const stepAnswerText = (
+  name: string,
+  approve: boolean,
+  aboutTo: string
+): string =>
+  approve
+    ? `${name} said yes to: "${aboutTo}". Go ahead.`
+    : `${name} said no to: "${aboutTo}". Don't do it; carry on without it, or report what's left.`;
+
+/** Forwards to a worker's session; false when it can't take messages now. */
+const tellWorker = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  agentKey: string,
+  message: { fromKey: string; text: string }
+): Promise<boolean> => {
+  try {
+    // A subtransaction: a refusal (paused, ended) rolls back on its own.
+    await ctx.runMutation(internal.threadOps.messageWorker, {
+      threadId,
+      agentKey,
+      ...message,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 /**
  * Answers a pending approval as member `userId`: state, attention, the
- * asker's status, and the asking orchestrator woken with the decision.
- * `always` also allows the action for the rest of the thread (alwaysAllow).
+ * asker's status, and the asker told the decision: a worker's own step
+ * goes back to that worker (it waits for it), anything else wakes the
+ * orchestrator that asked.
  */
 const answerApproval = async (
   ctx: MutationCtx,
   organizationId: string,
   input: {
     activityId: Id<"threadActivities">;
-    always?: boolean;
     approve: boolean;
     userId: string;
   }
 ) => {
-  const { always = false, approve, userId } = input;
+  const { approve, userId } = input;
   const activity = await requireApproval(ctx, organizationId, input);
   requirePending(activity);
   // [handoff tools] a workspace change runs as the approver, so only a
@@ -1476,9 +1367,6 @@ const answerApproval = async (
     );
   }
   const thread = await requireThread(ctx, activity.threadId, organizationId);
-  if (always) {
-    await alwaysAllow(ctx, thread, activity, userId);
-  }
   await ctx.db.patch("threadActivities", activity._id, {
     state: approve ? "approved" : "denied",
     resolvedBy: userKey(userId),
@@ -1531,6 +1419,18 @@ const answerApproval = async (
     );
     return;
   }
+  if (activity.purpose?.kind === "step") {
+    // A worker's own step: the answer goes straight back to it (it ended
+    // its turn waiting). Only if it can't take messages now does its
+    // orchestrator hear instead.
+    const sent = await tellWorker(ctx, thread._id, activity.purpose.agent, {
+      fromKey: userKey(userId),
+      text: stepAnswerText(nameOf(members, userId), approve, activity.question),
+    });
+    if (sent) {
+      return;
+    }
+  }
   // The orchestrator that asked (the lead, or a specialist) gets the answer.
   await wakeOrchestrator(ctx, thread._id, {
     agentKey: asker?.kind === "orchestrator" ? asker.key : undefined,
@@ -1540,53 +1440,18 @@ const answerApproval = async (
   });
 };
 
-/**
- * Answers a pending approval and wakes the orchestrator with the decision
- * (a suggested team note: saves or drops it, no wake). `always` with a yes
- * allows the same action for the rest of the thread (`agent:manage`).
- */
+/** Answers a pending approval and tells whoever asked. */
 export const resolveApproval = mutation({
   args: {
     activityId: v.id("threadActivities"),
     approve: v.boolean(),
-    always: v.optional(v.boolean()),
   },
   returns: v.null(),
-  handler: async (ctx, { activityId, approve, always }) => {
+  handler: async (ctx, { activityId, approve }) => {
     const actor = await requireThreadWriter(ctx);
     await answerApproval(ctx, actor.organizationId, {
       activityId,
       approve,
-      always,
-      userId: actor.userId,
-    });
-    return null;
-  },
-});
-
-/**
- * Stops always allowing an action on the thread: the rule at `index` of the
- * `autoApprove` that `get` returns (the rules in force), or all of them. Anyone who can write in the thread may, as
- * it only brings the question back.
- */
-export const revokeAutoApprove = mutation({
-  args: { threadId: v.id("threads"), index: v.optional(v.number()) },
-  returns: v.null(),
-  handler: async (ctx, { threadId, index }) => {
-    const actor = await requireThreadWriter(ctx);
-    const thread = await requireThread(ctx, threadId, actor.organizationId);
-    const removed =
-      index === undefined
-        ? (thread.autoApprove ?? [])
-        : (await activeAutoApprove(ctx, thread)).slice(index, index + 1);
-    if (removed.length === 0) {
-      if (index === undefined) {
-        return null;
-      }
-      throw threadError("not_found", "That action is no longer allowed.");
-    }
-    await dropAutoApprove(ctx, thread, removed, {
-      event: (label) => `stopped always allowing ${label}`,
       userId: actor.userId,
     });
     return null;
@@ -2022,75 +1887,6 @@ export const withdrawApprovalsForLeadDefault = internalMutation({
   },
 });
 
-const AUTO_APPROVE_BATCH = 100;
-
-/**
- * Takes "Always allow" rules given up to `before` off the workspace's
- * threads, closed ones included (they can be reopened), a page per run:
- * those a removed member gave (`grantedBy`), or all of them on the threads
- * following a lead whose default mode got stricter (`leadDefault`).
- */
-export const clearAutoApprove = internalMutation({
-  args: {
-    organizationId: v.string(),
-    before: v.number(),
-    cursor: v.optional(v.string()),
-    target: v.union(
-      v.object({ kind: v.literal("grantedBy"), userId: v.string() }),
-      v.object({
-        kind: v.literal("leadDefault"),
-        orchestratorId: v.id("orchestrators"),
-        changedBy: v.string(),
-      })
-    ),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const { before, cursor, organizationId, target } = args;
-    const page = await ctx.db
-      .query("threads")
-      .withIndex("by_organizationId_and_number", (q) =>
-        q.eq("organizationId", organizationId)
-      )
-      .paginate({ numItems: AUTO_APPROVE_BATCH, cursor: cursor ?? null });
-    for (const thread of page.page) {
-      const rules = (thread.autoApprove ?? []).filter(
-        (rule) => rule.at <= before
-      );
-      if (target.kind === "grantedBy") {
-        // biome-ignore lint/performance/noAwaitInLoops: one thread at a time.
-        await dropAutoApprove(
-          ctx,
-          thread,
-          rules.filter((rule) => rule.byUserId === target.userId),
-          {
-            event: (label) =>
-              `${label} asks again: whoever always allowed it left the workspace`,
-            why: "the member who allowed it left",
-          }
-        );
-      } else if (
-        thread.leadOrchestratorId === target.orchestratorId &&
-        thread.permissionMode === undefined
-      ) {
-        await dropAutoApprove(ctx, thread, rules, {
-          event: (label) =>
-            `made the default permission mode stricter, so ${label} asks again`,
-          userId: target.changedBy,
-          why: "default permission mode changed",
-        });
-      }
-    }
-    if (!page.isDone) {
-      await ctx.scheduler.runAfter(0, internal.threads.clearAutoApprove, {
-        ...args,
-        cursor: page.continueCursor,
-      });
-    }
-    return null;
-  },
-});
-
 /**
  * Sets the thread's permission mode (the composer's picker): a mode always
  * persists as the thread's override, even one equal to the lead's default;
@@ -2098,8 +1894,7 @@ export const clearAutoApprove = internalMutation({
  * The next orchestrator turn, every tool gate and every later worker turn
  * read it; a change of the effective mode posts a small status event. No
  * wake, except that switching to Never ask mode withdraws pending asks
- * and wakes whoever asked (withdrawApprovalsForBypass). Actions people always
- * allowed under the old mode ask again.
+ * and wakes whoever asked (withdrawApprovalsForBypass).
  */
 export const setPermissionMode = mutation({
   args: {
@@ -2119,11 +1914,6 @@ export const setPermissionMode = mutation({
     await requirePermissionModeSetter(ctx, after);
     await ctx.db.patch("threads", thread._id, {
       permissionMode: mode ?? undefined,
-    });
-    await dropAutoApprove(ctx, thread, thread.autoApprove ?? [], {
-      event: (label) => `changed the permission mode, so ${label} asks again`,
-      userId: actor.userId,
-      why: "permission mode changed",
     });
     if (before !== after) {
       await postEvent(ctx, thread, {

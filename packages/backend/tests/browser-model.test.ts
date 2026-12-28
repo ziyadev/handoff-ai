@@ -39,12 +39,12 @@ describe("prompt and thread line", () => {
   test("the prompt says stop and ask before sending, paying or publishing", () => {
     const line = browserPromptLine(true);
     expect(line).toContain("browser_navigate");
-    expect(line).toContain("stop and ask first");
+    expect(line).toContain("call request_approval first");
     expect(line).toContain("Publish");
     expect(line).toContain("log in");
     // Never ask mode: no ask, but still only when the task asks for it.
     const never = browserPromptLine(false);
-    expect(never).not.toContain("stop and ask first");
+    expect(never).not.toContain("call request_approval first");
     expect(never).toContain("clearly asks for it");
   });
 

@@ -553,7 +553,7 @@ describe("member removal", () => {
     expect(omar?.backupUserId).toBeUndefined();
     expect(thread(id).assigneeUserId).toBeUndefined();
     expect(inboxFor("u_sara")[0]?.resolvedAt).toBeNumber();
-    expect(scheduled).toEqual(["threads:clearAutoApprove"]);
+    expect(scheduled).toEqual([]);
   });
 });
 

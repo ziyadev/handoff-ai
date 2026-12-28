@@ -58,6 +58,7 @@ import { Route as AppSettingsAgentRolesRouteImport } from './routes/_app/setting
 import { Route as AppSettingsAiSubscriptionRouteImport } from './routes/_app/settings/ai-subscription'
 import { Route as AppSettingsApiTokensRouteImport } from './routes/_app/settings/api-tokens'
 import { Route as AppSettingsAppearanceRouteImport } from './routes/_app/settings/appearance'
+import { Route as AppSettingsAskFirstRouteImport } from './routes/_app/settings/ask-first'
 import { Route as AppSettingsConnectionsRouteImport } from './routes/_app/settings/connections'
 import { Route as AppSettingsHarnessesRouteImport } from './routes/_app/settings/harnesses'
 import { Route as AppSettingsMcpServerRouteImport } from './routes/_app/settings/mcp-server'
@@ -324,6 +325,11 @@ const AppSettingsAppearanceRoute = AppSettingsAppearanceRouteImport.update({
   path: '/appearance',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsAskFirstRoute = AppSettingsAskFirstRouteImport.update({
+  id: '/ask-first',
+  path: '/ask-first',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsConnectionsRoute = AppSettingsConnectionsRouteImport.update({
   id: '/connections',
   path: '/connections',
@@ -469,6 +475,7 @@ export interface FileRoutesByFullPath {
   '/settings/ai-subscription': typeof AppSettingsAiSubscriptionRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/settings/ask-first': typeof AppSettingsAskFirstRoute
   '/settings/connections': typeof AppSettingsConnectionsRoute
   '/settings/harnesses': typeof AppSettingsHarnessesRoute
   '/settings/mcp-server': typeof AppSettingsMcpServerRoute
@@ -537,6 +544,7 @@ export interface FileRoutesByTo {
   '/settings/ai-subscription': typeof AppSettingsAiSubscriptionRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/settings/ask-first': typeof AppSettingsAskFirstRoute
   '/settings/connections': typeof AppSettingsConnectionsRoute
   '/settings/harnesses': typeof AppSettingsHarnessesRoute
   '/settings/mcp-server': typeof AppSettingsMcpServerRoute
@@ -609,6 +617,7 @@ export interface FileRoutesById {
   '/_app/settings/ai-subscription': typeof AppSettingsAiSubscriptionRoute
   '/_app/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/_app/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/_app/settings/ask-first': typeof AppSettingsAskFirstRoute
   '/_app/settings/connections': typeof AppSettingsConnectionsRoute
   '/_app/settings/harnesses': typeof AppSettingsHarnessesRoute
   '/_app/settings/mcp-server': typeof AppSettingsMcpServerRoute
@@ -680,6 +689,7 @@ export interface FileRouteTypes {
     | '/settings/ai-subscription'
     | '/settings/api-tokens'
     | '/settings/appearance'
+    | '/settings/ask-first'
     | '/settings/connections'
     | '/settings/harnesses'
     | '/settings/mcp-server'
@@ -748,6 +758,7 @@ export interface FileRouteTypes {
     | '/settings/ai-subscription'
     | '/settings/api-tokens'
     | '/settings/appearance'
+    | '/settings/ask-first'
     | '/settings/connections'
     | '/settings/harnesses'
     | '/settings/mcp-server'
@@ -819,6 +830,7 @@ export interface FileRouteTypes {
     | '/_app/settings/ai-subscription'
     | '/_app/settings/api-tokens'
     | '/_app/settings/appearance'
+    | '/_app/settings/ask-first'
     | '/_app/settings/connections'
     | '/_app/settings/harnesses'
     | '/_app/settings/mcp-server'
@@ -1217,6 +1229,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsAppearanceRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/ask-first': {
+      id: '/_app/settings/ask-first'
+      path: '/ask-first'
+      fullPath: '/settings/ask-first'
+      preLoaderRoute: typeof AppSettingsAskFirstRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/connections': {
       id: '/_app/settings/connections'
       path: '/connections'
@@ -1378,6 +1397,7 @@ interface AppSettingsRouteChildren {
   AppSettingsAiSubscriptionRoute: typeof AppSettingsAiSubscriptionRoute
   AppSettingsApiTokensRoute: typeof AppSettingsApiTokensRoute
   AppSettingsAppearanceRoute: typeof AppSettingsAppearanceRoute
+  AppSettingsAskFirstRoute: typeof AppSettingsAskFirstRoute
   AppSettingsConnectionsRoute: typeof AppSettingsConnectionsRoute
   AppSettingsHarnessesRoute: typeof AppSettingsHarnessesRoute
   AppSettingsMcpServerRoute: typeof AppSettingsMcpServerRoute
@@ -1399,6 +1419,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsAiSubscriptionRoute: AppSettingsAiSubscriptionRoute,
   AppSettingsApiTokensRoute: AppSettingsApiTokensRoute,
   AppSettingsAppearanceRoute: AppSettingsAppearanceRoute,
+  AppSettingsAskFirstRoute: AppSettingsAskFirstRoute,
   AppSettingsConnectionsRoute: AppSettingsConnectionsRoute,
   AppSettingsHarnessesRoute: AppSettingsHarnessesRoute,
   AppSettingsMcpServerRoute: AppSettingsMcpServerRoute,

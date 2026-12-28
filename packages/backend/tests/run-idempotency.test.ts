@@ -591,7 +591,7 @@ describe("the web browser (desktop app)", () => {
       const started = starts.at(-1);
       expect(started?.browser).toBe(true);
       expect(String(started?.prompt)).toContain("Web browser:");
-      expect(String(started?.prompt)).toContain("stop and ask first");
+      expect(String(started?.prompt)).toContain("call request_approval first");
     } finally {
       if (before === undefined) {
         delete process.env.HANDOFF_DESKTOP;
@@ -599,6 +599,14 @@ describe("the web browser (desktop app)", () => {
         process.env.HANDOFF_DESKTOP = before;
       }
     }
+  });
+
+  test("a worker's prompt carries the workspace's Ask me first lines", async () => {
+    starts.length = 0;
+    await runningWorker();
+    expect(String(starts.at(-1)?.prompt)).toContain(
+      "Ask me first: before any of these, call request_approval and end your turn: spending money; deleting things; sending anything to people outside."
+    );
   });
 
   test("off the desktop app, or without the switch, no browser", async () => {

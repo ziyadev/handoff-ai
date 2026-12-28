@@ -10,6 +10,7 @@ import {
   writeAgentDraft,
   writeAgentLive,
 } from "./agentLive";
+import { ASK_FIRST_ITEM_MAX } from "./askFirst";
 import { recallPolicyOf, STALLED_HANDOFF_MS } from "./budgetModel";
 import {
   harnessLabel,
@@ -41,7 +42,6 @@ import { emitTaskFinished } from "./routineEvents";
 import { taskEndsInInstructions, taskReviewIssues } from "./taskCards";
 import { activeRoles, teamRoles } from "./teamModel";
 import { settleWorkerQuestion } from "./threadAttention";
-import { activeAutoApprove } from "./threadAutoApprove";
 import type { ForwardResult } from "./threadCore";
 import {
   addCost,
@@ -107,13 +107,7 @@ import {
   withLeadTurn,
   workBranch,
 } from "./threadModel";
-import {
-  alwaysAllowableTool,
-  approvalsOff,
-  autoApproved,
-  autoApproveLabel,
-  BYPASS_APPROVAL_REFUSAL,
-} from "./threadPermissions";
+import { approvalsOff, BYPASS_APPROVAL_REFUSAL } from "./threadPermissions";
 import type { RoleRun } from "./threadRoleOverrides";
 import { roleRunFor } from "./threadRoleOverrides";
 import { clearScheduleOnLeavingBacklog } from "./threadSchedule";
@@ -1439,6 +1433,16 @@ const normalizePurpose = (purpose: ApprovalPurpose): ApprovalPurpose => {
         ...(purpose.overrideCi ? { overrideCi: true } : {}),
       };
     }
+    case "step": {
+      const agent = purpose.agent.trim().replace(LEADING_AT_SIGN, "");
+      if (!agent) {
+        throw threadError(
+          "invalid",
+          "request_approval: a step purpose needs the worker's handle."
+        );
+      }
+      return { kind: "step", agent };
+    }
     // [handoff tools] filed by handoff_call with a server-computed preview.
     case "workspace_change":
       return purpose;
@@ -1517,30 +1521,6 @@ const pendingForHead = async (
   return null;
 };
 
-/** Refuses an ask for something people already always allow on the thread. */
-const refuseAlwaysAllowed = async (
-  ctx: MutationCtx,
-  thread: Doc<"threads">,
-  purpose: ApprovalPurpose | undefined
-) => {
-  if (
-    !(purpose && autoApproved(await activeAutoApprove(ctx, thread), purpose))
-  ) {
-    return;
-  }
-  const what =
-    purpose.kind === "mcp_write"
-      ? autoApproveLabel({
-          kind: "mcp_write",
-          tool: alwaysAllowableTool(purpose.tool),
-        })
-      : purpose.kind;
-  throw threadError(
-    "invalid",
-    `request_approval: people always allow this on the thread (${what}). Do it directly without asking.`
-  );
-};
-
 export const requestApproval = internalMutation({
   args: {
     threadId: v.id("threads"),
@@ -1550,6 +1530,10 @@ export const requestApproval = internalMutation({
     purpose: v.optional(approvalPurposeValidator),
     /** `workspace_change`: the server-computed diff the card shows. */
     change: v.optional(approvalChangeValidator),
+    /** Whether the person can take it back afterwards (the agent's word). */
+    canUndo: v.optional(v.boolean()),
+    /** The Ask me first line that made the agent ask. */
+    askFirst: v.optional(v.string()),
   },
   returns: v.object({
     activityId: v.id("threadActivities"),
@@ -1560,7 +1544,16 @@ export const requestApproval = internalMutation({
   }),
   handler: async (
     ctx,
-    { threadId, question, detail, authorKey, purpose, change }
+    {
+      threadId,
+      question,
+      detail,
+      authorKey,
+      purpose,
+      change,
+      canUndo,
+      askFirst,
+    }
   ) => {
     const thread = await requireThreadDoc(ctx, threadId);
     // A Done/Cancelled thread needs nobody: an ask racing the close is refused.
@@ -1589,7 +1582,6 @@ export const requestApproval = internalMutation({
     }
     const author = await actorKeyOf(ctx, thread, authorKey);
     const normalized = purpose ? normalizePurpose(purpose) : undefined;
-    await refuseAlwaysAllowed(ctx, thread, normalized);
     const recent = await ctx.db
       .query("threadActivities")
       .withIndex("by_threadId_and_type_and_at", (q) =>
@@ -1629,6 +1621,10 @@ export const requestApproval = internalMutation({
       state: "pending",
       ...(normalized ? { purpose: normalized } : {}),
       ...(change ? { change } : {}),
+      ...(canUndo === undefined ? {} : { canUndo }),
+      ...(askFirst?.trim()
+        ? { askFirst: clipLine(askFirst, ASK_FIRST_ITEM_MAX) }
+        : {}),
     });
     if (headSha !== null) {
       await ctx.db.insert("approvalHeads", {

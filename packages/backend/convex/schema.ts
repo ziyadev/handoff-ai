@@ -306,6 +306,14 @@ export default defineSchema({
   // The PR head a PR-scoped approval request (open_pr, mark_ready, merge)
   // was filed for: threadOps.requestApproval keeps one pending card per
   // thread, purpose and head.
+  // The workspace's "Ask me first" lines (askFirstLists.ts); one row per
+  // workspace, none until a person edits the defaults.
+  askFirstLists: defineTable({
+    organizationId: v.string(),
+    items: v.array(v.string()),
+    updatedAt: v.number(),
+    updatedBy: v.string(),
+  }).index("by_organizationId", ["organizationId"]),
   approvalHeads: defineTable({
     threadId: v.id("threads"),
     activityId: v.id("threadActivities"),

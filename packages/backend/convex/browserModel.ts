@@ -12,7 +12,7 @@ export const browserPromptLine = (askFirstApplies: boolean): string =>
   [
     "Web browser: you have a real web browser on the user's computer (the browser_* tools: browser_navigate, browser_snapshot, browser_click, browser_type, browser_take_screenshot, ...). The user can watch it, and it keeps the logins they made in it, so sites they signed in to are open to you. Read pages with browser_snapshot; use browser_take_screenshot when seeing the page matters. Work in a tab of your own (browser_tabs, action new): other agents may use the same window. If a site asks you to log in or solve a CAPTCHA, don't type a password; stop and ask the user to do it in the Handoff browser (Settings > Connections > Web browser > Open Handoff browser), then continue.",
     askFirstApplies
-      ? "Before anything in the browser that sends, posts, publishes, buys, pays, books or deletes (submitting such a form, pressing Send, Post, Publish, Buy or Delete), stop and ask first exactly as for your Ask first list, saying what you would submit and where. Filling in a form to show the user is fine; submitting it is not."
+      ? "Before anything in the browser that sends, posts, publishes, buys, pays, books or deletes (submitting such a form, pressing Send, Post, Publish, Buy or Delete), call request_approval first, saying what you would submit and where. Filling in a form to show the user is fine; submitting it is not."
       : "Only send, post, publish, buy, pay or delete in the browser when the task clearly asks for it.",
     "To show the user what you saw, take a screenshot and link the file path it returns in your reply.",
   ].join(" ");

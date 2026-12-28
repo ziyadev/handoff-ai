@@ -10,6 +10,7 @@ import {
 } from "./_generated/server";
 import { workerInstructions } from "./agentFileModel";
 import { roleNoteFiles } from "./agentFiles";
+import { workspaceAskFirst } from "./askFirstLists";
 import { baseHealthFor } from "./baseHealth";
 import { browserPromptLine } from "./browserModel";
 import {
@@ -241,12 +242,25 @@ type TargetLoad =
 const roleHasBrowser = (role: Doc<"agentRoles"> | null): boolean =>
   isDesktop() && role?.browser === true;
 
-/** The role's ask-first list on this thread: Never ask mode lifts it. */
-const askFirstFor = (
+/**
+ * What a worker asks a person about first on this thread: the workspace's
+ * Ask me first lines, then its role's own. Never ask mode lifts both.
+ */
+const askFirstFor = async (
+  ctx: QueryCtx,
   role: Doc<"agentRoles">,
   permission: Parameters<typeof roleGateApplies>[0]
-): readonly string[] =>
-  roleGateApplies(permission) ? (role.askFirst ?? []) : [];
+): Promise<readonly string[]> => {
+  if (!roleGateApplies(permission)) {
+    return [];
+  }
+  const lines = await workspaceAskFirst(ctx, role.organizationId);
+  const seen = new Set(lines.map((line) => line.trim().toLowerCase()));
+  const own = (role.askFirst ?? []).filter(
+    (line) => !seen.has(line.trim().toLowerCase())
+  );
+  return [...lines, ...own];
+};
 
 /** The run target of a session without a repository: a scratch workspace. */
 const scratchTarget = async (
@@ -343,7 +357,7 @@ const loadTarget = async (
     browser: roleHasBrowser(role),
     askFirstApplies: roleGateApplies(threadPermission),
   };
-  const askFirst = askFirstFor(role, threadPermission);
+  const askFirst = await askFirstFor(ctx, role, threadPermission);
   if (!repository) {
     return await scratchTarget(ctx, {
       askFirst,

@@ -7,6 +7,7 @@ import {
   findSkillsText,
   installSkill,
 } from "../agentFileToolKit";
+import { approvalAskFields } from "../approvalAsk";
 import type { ArtifactToolName } from "../artifactCalls";
 import { artifactCalls } from "../artifactCalls";
 import {
@@ -222,6 +223,28 @@ export const askOrchestrator: AnyHandoffTool = workerTool({
     return await ctx.runMutation(internal.workerReports.askOrchestrator, {
       actor,
       question: input.question,
+    });
+  },
+});
+
+const stepInput = z.object(approvalAskFields);
+
+export const requestStepApproval: AnyHandoffTool = workerTool({
+  name: "request_approval",
+  title: "Ask a person before a step",
+  description:
+    "Before anything on your Ask me first list, say what you're about to do. A person answers; their answer is your next message. Then end your turn with report_result needs_input.",
+  input: stepInput,
+  handler: async (ctx, actor, raw) => {
+    const input = parseToolInput(requestStepApproval, raw) as z.output<
+      typeof stepInput
+    >;
+    return await ctx.runMutation(internal.workerReports.requestStepApproval, {
+      actor,
+      aboutTo: input.about_to,
+      changes: input.changes ?? "",
+      canUndo: input.can_undo,
+      ...(input.ask_first ? { askFirst: input.ask_first } : {}),
     });
   },
 });
@@ -499,6 +522,7 @@ export const WORKER_TOOLS: readonly AnyHandoffTool[] = [
   reportResult,
   postProgress,
   askOrchestrator,
+  requestStepApproval,
   getPrFeedback,
   getCiFailures,
   submitReview,
