@@ -3,13 +3,9 @@ import {
   ArrowRight01Icon,
   BookOpen01Icon,
   Bug01Icon,
-  CheckmarkCircle02Icon,
-  Folder01Icon,
-  FolderAddIcon,
   GitCompareIcon,
   Idea01Icon,
   InboxIcon,
-  MessageMultiple01Icon,
   SparklesIcon,
   TestTube01Icon,
 } from "@hugeicons/core-free-icons";
@@ -17,376 +13,39 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { LiveBar } from "#/components/chat/chat-tasks.tsx";
+import { useCallback, useMemo } from "react";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
-import {
-  ParticipantAvatar,
-  PipDot,
-} from "#/components/thread/thread-parts.tsx";
+import type { PipTone } from "#/components/thread/thread-parts.tsx";
+import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
-import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { ChatSuggestion, SuggestionKind } from "#/lib/chat-home.ts";
-import {
-  homeSuggestions,
-  recentPreview,
-  shortDuration,
-} from "#/lib/chat-home.ts";
-import { chatLabel } from "#/lib/chats.ts";
-import type { ChatSummary } from "#/lib/chats-api.ts";
+import { homeSuggestions } from "#/lib/chat-home.ts";
 import { chatListQuery } from "#/lib/chats-api.ts";
-import type {
-  LiveSession,
-  NeedsYouItem,
-  NeedsYouKind,
-} from "#/lib/home-cards.ts";
+import type { LiveSession, NeedsYouItem } from "#/lib/home-cards.ts";
 import { useLiveSessions, useNeedsYou } from "#/lib/home-cards.ts";
 import { folderTail } from "#/lib/repo-label.ts";
 import type { Repository } from "#/lib/repositories.ts";
-import { formatAgo, repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import { useNow } from "#/lib/signals.ts";
+import type { Participant } from "#/lib/thread-types.ts";
+import type { ThreadListItem } from "#/lib/threads.ts";
+import {
+  formatAgoAt,
+  threadListQuery,
+  threadParam,
+  toListItem,
+} from "#/lib/threads.ts";
 
-const MAX_ROWS = 4;
-const SECOND_MS = 1000;
-const NO_CHATS: readonly ChatSummary[] = [];
+/** "Right now" stays a glance: at most this many lines. */
+const MAX_LINES = 3;
+/** A finished task stays worth a line for a day. */
+const DONE_FRESH_MS = 86_400_000;
 const NO_FOLDERS: readonly Repository[] = [];
-
-const ROW =
-  "hover:bg-surface-2 focus-visible:bg-surface-2 flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left outline-none transition-colors";
-
-/** `Date.now()` once a second, for the running clocks. */
-const useSecondTick = (): number => {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), SECOND_MS);
-    return () => window.clearInterval(timer);
-  }, []);
-  return now;
-};
-
-// ---- Panel ---------------------------------------------------------------------
-
-interface PanelProps {
-  action?: ReactNode;
-  children: ReactNode;
-  count?: number;
-  icon: AppIcon;
-  /** Tints the count (something waits on the person). */
-  loud?: boolean;
-  title: string;
-}
-
-/** One compact card of the Home board: an eyebrow, a count, a few rows. */
-const Panel = ({
-  action,
-  children,
-  count,
-  icon,
-  loud = false,
-  title,
-}: PanelProps) => (
-  <section
-    aria-label={title}
-    className="bg-background/70 flex min-w-0 flex-col rounded-xl border p-1.5 backdrop-blur-sm"
-  >
-    <header className="flex h-8 items-center gap-1.5 px-2.5">
-      <Icon className="text-fg-4 size-3.5" icon={icon} />
-      <h2 className="text-fg-3 text-2xs font-semibold tracking-[0.06em] uppercase">
-        {title}
-      </h2>
-      {count === undefined || count === 0 ? null : (
-        <span
-          className={cn(
-            "rounded-pill px-1.5 text-[11px] leading-[18px] font-semibold tabular-nums",
-            loud
-              ? "bg-brand-strong text-brand-foreground"
-              : "bg-surface-3 text-fg-2"
-          )}
-        >
-          {count}
-        </span>
-      )}
-      <span className="flex-1" />
-      {action}
-    </header>
-    <div className="flex flex-col">{children}</div>
-  </section>
-);
-
-const PanelLink = ({
-  children,
-  to,
-}: {
-  children: ReactNode;
-  to: "/inbox" | "/sessions" | "/repositories";
-}) => (
-  <Link
-    className="text-fg-3 hover:text-foreground focus-visible:ring-ring rounded-sm text-xs font-medium transition-colors outline-none focus-visible:ring-2"
-    to={to}
-  >
-    {children}
-  </Link>
-);
-
-const PanelRowsSkeleton = () => (
-  <div aria-busy="true" className="flex flex-col gap-1 px-2.5 py-1.5">
-    <span className="sr-only">Loading</span>
-    <Skeleton className="h-4 w-3/4" />
-    <Skeleton className="h-4 w-1/2" />
-  </div>
-);
-
-const PanelQuiet = ({ children }: { children: ReactNode }) => (
-  <p className="text-fg-3 px-2.5 pt-0.5 pb-2 text-sm">{children}</p>
-);
-
-// ---- Running now ---------------------------------------------------------------
-
-const RunningRow = ({
-  now,
-  session,
-}: {
-  now: number;
-  session: LiveSession;
-}) => (
-  <li>
-    <Link
-      className={cn(ROW, "group/row relative overflow-hidden")}
-      params={{ sessionId: session.id }}
-      to="/sessions/$sessionId"
-    >
-      <ParticipantAvatar
-        participant={session.participant}
-        showState
-        size={20}
-      />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-1.5 text-sm">
-          <span className="truncate font-medium">{session.agent}</span>
-          <span className="text-fg-3 shrink-0 font-mono text-[11.5px]">
-            {session.threadKey}
-          </span>
-        </span>
-        <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
-          <PipDot tone={session.tone} />
-          <span className="truncate">{session.note ?? session.label}</span>
-        </span>
-      </span>
-      <span className="text-fg-3 shrink-0 text-xs tabular-nums">
-        {shortDuration(now - session.startedAt)}
-      </span>
-      {session.tone === "working" ? (
-        <LiveBar className="absolute inset-x-2.5 bottom-0 opacity-60" />
-      ) : null}
-    </Link>
-  </li>
-);
-
-const RunningNow = ({
-  isPending,
-  running,
-  sessions,
-}: {
-  isPending: boolean;
-  running: number;
-  sessions: readonly LiveSession[];
-}) => {
-  const now = useSecondTick();
-  let body: ReactNode = <PanelRowsSkeleton />;
-  if (!isPending) {
-    body =
-      sessions.length === 0 ? (
-        <PanelQuiet>
-          No agent is working. Ask, and Handoff starts one.
-        </PanelQuiet>
-      ) : (
-        <ul className="flex flex-col">
-          {sessions.slice(0, MAX_ROWS).map((session) => (
-            <RunningRow key={session.id} now={now} session={session} />
-          ))}
-        </ul>
-      );
-  }
-  return (
-    <Panel
-      action={<PanelLink to="/sessions">All</PanelLink>}
-      count={running}
-      icon={Activity01Icon}
-      title="Running now"
-    >
-      {body}
-    </Panel>
-  );
-};
-
-// ---- Needs you -----------------------------------------------------------------
-
-const needsLabel: Record<NeedsYouKind, string> = {
-  approval: "Approve",
-  request: "Answer",
-  mention: "Mention",
-  pr: "Review",
-  failure: "Failed",
-  assignment: "Assigned",
-  connection: "Reconnect",
-};
-
-const NeedsRow = ({ item }: { item: NeedsYouItem }) => (
-  <li>
-    <ThreadLink
-      className={ROW}
-      hash={item.link.hash}
-      threadId={item.link.threadId}
-    >
-      <ParticipantAvatar participant={item.from} size={20} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm">{item.text}</span>
-        <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
-          <span className="text-brand font-medium">
-            {needsLabel[item.kind]}
-          </span>
-          <span className="font-mono text-[11.5px]">{item.threadKey}</span>
-          <span className="truncate">· {item.time}</span>
-        </span>
-      </span>
-    </ThreadLink>
-  </li>
-);
-
-const NeedsYou = ({
-  isPending,
-  items,
-}: {
-  isPending: boolean;
-  items: readonly NeedsYouItem[];
-}) => {
-  let body: ReactNode = <PanelRowsSkeleton />;
-  if (!isPending) {
-    body =
-      items.length === 0 ? (
-        <p className="text-fg-3 flex items-center gap-1.5 px-2.5 pt-0.5 pb-2 text-sm">
-          <Icon className="text-green size-4" icon={CheckmarkCircle02Icon} />
-          You're all caught up.
-        </p>
-      ) : (
-        <ul className="flex flex-col">
-          {items.slice(0, MAX_ROWS).map((item) => (
-            <NeedsRow item={item} key={item.id} />
-          ))}
-        </ul>
-      );
-  }
-  return (
-    <Panel
-      action={<PanelLink to="/inbox">Inbox</PanelLink>}
-      count={items.length}
-      icon={InboxIcon}
-      loud
-      title="Needs you"
-    >
-      {body}
-    </Panel>
-  );
-};
-
-// ---- Recent chats ----------------------------------------------------------------
-
-const RecentChats = ({
-  chats,
-  now,
-}: {
-  chats: readonly ChatSummary[];
-  now: number;
-}) => (
-  <Panel icon={MessageMultiple01Icon} title="Pick up where you left off">
-    <ul className="flex flex-col">
-      {chats.slice(0, MAX_ROWS).map((chat) => (
-        <li key={chat._id}>
-          <Link
-            className={cn(ROW, "group/row")}
-            params={{ chatId: chat._id }}
-            to="/chat/$chatId"
-          >
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-sm font-medium">
-                {chatLabel(chat.title)}
-              </span>
-              <span className="text-fg-3 truncate text-xs">
-                {recentPreview(chat.preview) || "No reply yet"}
-              </span>
-            </span>
-            <span className="text-fg-4 shrink-0 text-xs tabular-nums group-hover/row:hidden">
-              {formatAgo(chat.updatedAt, now)}
-            </span>
-            <Icon
-              className="text-fg-3 hidden size-4 shrink-0 group-hover/row:block"
-              icon={ArrowRight01Icon}
-            />
-          </Link>
-        </li>
-      ))}
-    </ul>
-  </Panel>
-);
-
-// ---- Folders ---------------------------------------------------------------------
+const NO_THREADS: readonly ThreadListItem[] = [];
 
 const folderName = (folder: Repository): string =>
   folder.localPath ? folderTail(folder.localPath) : folder.name;
-
-const FolderRow = ({
-  folder,
-  onAsk,
-}: {
-  folder: Repository;
-  onAsk: (id: string) => void;
-}) => {
-  const ask = useCallback(() => onAsk(folder._id), [folder._id, onAsk]);
-  const name = folderName(folder);
-  return (
-    <li>
-      <button
-        aria-label={`Ask about ${name}`}
-        className={cn(ROW, "group/row w-full")}
-        onClick={ask}
-        type="button"
-      >
-        <span className="bg-surface-2 text-fg-2 grid size-6 shrink-0 place-items-center rounded-md">
-          <Icon className="size-3.5" icon={Folder01Icon} />
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-medium">{name}</span>
-          <span className="text-fg-3 truncate text-xs">
-            {folder.localPath ?? folder.fullName}
-          </span>
-        </span>
-        <span className="text-fg-3 group-hover/row:text-foreground shrink-0 text-xs font-medium opacity-0 transition-opacity duration-140 group-hover/row:opacity-100 group-focus-visible/row:opacity-100">
-          Ask about it
-        </span>
-      </button>
-    </li>
-  );
-};
-
-const Folders = ({
-  folders,
-  onAsk,
-}: {
-  folders: readonly Repository[];
-  onAsk: (id: string) => void;
-}) => (
-  <Panel
-    action={<PanelLink to="/repositories">Manage</PanelLink>}
-    icon={Folder01Icon}
-    title="Your folders"
-  >
-    <ul className="flex flex-col">
-      {folders.slice(0, MAX_ROWS).map((folder) => (
-        <FolderRow folder={folder} key={folder._id} onAsk={onAsk} />
-      ))}
-    </ul>
-  </Panel>
-);
 
 // ---- Suggestions -----------------------------------------------------------------
 
@@ -406,7 +65,7 @@ const ideaIcon: Record<string, AppIcon> = {
   "What's running?": Activity01Icon,
 };
 
-const SuggestionCard = ({
+const SuggestionChip = ({
   onPick,
   suggestion,
 }: {
@@ -421,74 +80,206 @@ const SuggestionCard = ({
   return (
     <li className="min-w-0">
       <button
-        className="bg-background/70 hover:border-border-strong hover:bg-surface-2 focus-visible:ring-ring group/idea flex h-full w-full min-w-0 flex-col gap-2 rounded-xl border p-3 text-left backdrop-blur-sm transition-[background-color,border-color,transform] duration-140 outline-none hover:-translate-y-px focus-visible:ring-2"
+        className="bg-background text-fg-2 hover:border-border-strong hover:text-foreground focus-visible:ring-ring group/chip flex h-9 max-w-[19rem] min-w-0 items-center gap-2 rounded-full border px-3.5 text-sm transition-[color,border-color,transform] duration-140 outline-none hover:-translate-y-px focus-visible:ring-2"
         onClick={pick}
         type="button"
       >
         <Icon
-          className="text-fg-3 group-hover/idea:text-brand size-4 transition-colors"
+          className="text-fg-4 group-hover/chip:text-brand size-4 shrink-0 transition-colors"
           icon={icon}
         />
-        <span className="line-clamp-2 text-sm leading-snug font-medium">
-          {suggestion.title}
-        </span>
-        <span className="text-fg-3 mt-auto truncate text-xs">
-          {suggestion.detail}
-        </span>
+        <span className="truncate">{suggestion.title}</span>
       </button>
     </li>
   );
 };
 
-// ---- How it works (a new workspace) ----------------------------------------------
+// ---- Right now -------------------------------------------------------------------
 
-const STEPS = [
-  {
-    title: "Ask in plain words",
-    text: "A question, a bug, a feature. No setup, no forms.",
-  },
-  {
-    title: "Handoff plans it",
-    text: "It finds the folder and starts tasks for your agents.",
-  },
-  {
-    title: "Agents do the work",
-    text: "They run on your computer. You review what they made.",
-  },
-] as const;
+interface NowLine {
+  avatar?: Participant;
+  id: string;
+  /** The words before the rest, a little stronger ("Fixer", "Waiting for you:"). */
+  lead: string;
+  rest: string;
+  /** Where a click goes: the task, at the right message when there is one. */
+  thread: { hash?: string; id: string };
+  time?: string;
+  tone: PipTone;
+}
 
-const HowItWorks = () => (
-  <section
-    aria-label="How Handoff works"
-    className="bg-background/70 rounded-xl border p-4 backdrop-blur-sm"
-  >
-    <ol className="grid grid-cols-3 gap-4 max-[720px]:grid-cols-1">
-      {STEPS.map((step, index) => (
-        <li className="flex min-w-0 gap-2.5" key={step.title}>
-          <span className="bg-brand-soft text-brand grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums">
-            {index + 1}
-          </span>
-          <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-sm font-medium">{step.title}</span>
-            <span className="text-fg-3 text-xs leading-snug">{step.text}</span>
-          </span>
-        </li>
-      ))}
-    </ol>
-    <div className="border-divider mt-3.5 flex items-center gap-2 border-t pt-3">
-      <Icon className="text-fg-3 size-4" icon={FolderAddIcon} />
-      <span className="text-fg-2 flex-1 text-sm">
-        Add a folder so Handoff knows where your work lives.
+const dotClass: Record<PipTone, string> = {
+  working: "bg-st-progress live-dot",
+  attention: "bg-brand",
+  done: "bg-green",
+  error: "bg-red",
+  idle: "bg-fg-4",
+};
+
+const quoted = (title: string) => `“${title}”`;
+
+const needsLine = (item: NeedsYouItem): NowLine => ({
+  id: `needs-${item.id}`,
+  avatar: item.from,
+  lead: "Waiting for you:",
+  rest: item.text,
+  thread: { id: item.link.threadId, hash: item.link.hash },
+  time: item.time,
+  tone: item.kind === "failure" ? "error" : "attention",
+});
+
+const sessionLine = (
+  session: LiveSession,
+  titles: ReadonlyMap<string, string>
+): NowLine => {
+  const title = titles.get(session.threadKey);
+  const what = title ? quoted(title) : "a task";
+  const working = session.tone === "working";
+  return {
+    id: `session-${session.id}`,
+    avatar: session.participant,
+    lead: session.agent,
+    rest: working ? `is working on ${what}` : `is waiting on ${what}`,
+    thread: { id: threadParam(session.threadKey) },
+    tone: session.tone,
+  };
+};
+
+const doneLine = (thread: ThreadListItem, now: number): NowLine => {
+  const [agent] = thread.agents;
+  return {
+    id: `done-${thread.id}`,
+    avatar: agent,
+    lead: agent?.name ?? "Your agent",
+    rest: `finished ${quoted(thread.title)}`,
+    thread: { id: thread.id },
+    time: formatAgoAt(thread.updatedAt, now),
+    tone: "done",
+  };
+};
+
+/** What needs the person first, then who is working, then what just finished. */
+const useNowLines = () => {
+  const now = useNow();
+  const sessions = useLiveSessions();
+  const needsYou = useNeedsYou();
+  const { data: threadRows } = useQuery(threadListQuery);
+  const threads = useMemo(
+    () => (threadRows ? threadRows.map(toListItem) : NO_THREADS),
+    [threadRows]
+  );
+  const lines = useMemo(() => {
+    const titles = new Map(threads.map((item) => [item.key, item.title]));
+    const done = threads
+      .filter(
+        (item) => item.status === "done" && now - item.updatedAt < DONE_FRESH_MS
+      )
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    return [
+      ...needsYou.items.map(needsLine),
+      ...sessions.items.map((session) => sessionLine(session, titles)),
+      ...done.map((item) => doneLine(item, now)),
+    ];
+  }, [needsYou.items, now, sessions.items, threads]);
+  return {
+    lines,
+    isPending:
+      sessions.isPending || needsYou.isPending || threadRows === undefined,
+  };
+};
+
+const NowRow = ({ line }: { line: NowLine }) => (
+  <li>
+    <ThreadLink
+      className="hover:bg-surface-2 focus-visible:bg-surface-2 group/now -mx-3 flex min-h-12 min-w-0 items-center gap-3 rounded-xl px-3 py-2 transition-colors outline-none"
+      hash={line.thread.hash}
+      threadId={line.thread.id}
+    >
+      <span className="relative shrink-0">
+        <ParticipantAvatar participant={line.avatar} size={26} />
+        <span
+          aria-hidden="true"
+          className={cn(
+            "ring-app-bg absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2",
+            dotClass[line.tone]
+          )}
+        />
       </span>
-      <Link
-        className="text-brand hover:text-brand-strong focus-visible:ring-ring rounded-sm text-sm font-medium outline-none focus-visible:ring-2"
-        to="/repositories"
-      >
-        Add a folder
-      </Link>
-    </div>
-  </section>
+      <span className="min-w-0 flex-1 truncate text-base">
+        <span className="text-foreground font-medium">{line.lead}</span>{" "}
+        <span className="text-fg-2">{line.rest}</span>
+      </span>
+      {line.time ? (
+        <span className="text-fg-4 shrink-0 text-sm group-hover/now:hidden">
+          {line.time}
+        </span>
+      ) : null}
+      <Icon
+        className={cn(
+          "text-fg-3 size-4 shrink-0",
+          line.time
+            ? "hidden group-hover/now:block"
+            : "opacity-0 group-hover/now:opacity-100"
+        )}
+        icon={ArrowRight01Icon}
+      />
+    </ThreadLink>
+  </li>
 );
+
+const RightNow = ({ brandNew }: { brandNew: boolean }) => {
+  const { lines, isPending } = useNowLines();
+  if (isPending) {
+    return <div aria-busy="true" className="h-24" />;
+  }
+  let body: ReactNode = (
+    <ul className="flex flex-col">
+      {lines.slice(0, MAX_LINES).map((line) => (
+        <NowRow key={line.id} line={line} />
+      ))}
+    </ul>
+  );
+  if (lines.length === 0) {
+    body = brandNew ? (
+      <p className="text-fg-3 text-base leading-relaxed">
+        Nothing yet. Tell Handoff what you need, or{" "}
+        <Link
+          className="text-brand hover:text-brand-strong focus-visible:ring-ring rounded-sm font-medium outline-none focus-visible:ring-2"
+          to="/repositories"
+        >
+          add a folder
+        </Link>{" "}
+        so it knows where your work lives.
+      </p>
+    ) : (
+      <p className="text-fg-3 text-base">
+        All quiet. Your agents are ready when you are.
+      </p>
+    );
+  }
+  return (
+    <section
+      aria-labelledby="right-now"
+      className="animate-rise-in flex flex-col gap-3 [animation-delay:120ms]"
+    >
+      <header className="flex items-baseline justify-between">
+        <h2 className="text-fg-3 text-sm font-medium" id="right-now">
+          Right now
+        </h2>
+        {lines.length > 0 ? (
+          <Link
+            className="text-fg-3 hover:text-foreground focus-visible:ring-ring flex items-center gap-1 rounded-sm text-sm transition-colors outline-none focus-visible:ring-2"
+            to="/threads"
+          >
+            See everything
+            <Icon className="size-3.5" icon={ArrowRight01Icon} />
+          </Link>
+        ) : null}
+      </header>
+      {body}
+    </section>
+  );
+};
 
 // ---- The board ---------------------------------------------------------------------
 
@@ -501,23 +292,15 @@ interface ChatHomeBoardProps {
 }
 
 /**
- * Under the empty composer: ideas tied to the person's folders and work,
- * what runs, what waits on them, recent chats and folders. A new workspace
- * sees three steps instead.
+ * Under the empty composer, kept calm: a few soft ideas to start from, and
+ * one short "Right now" list in plain words (what waits on the person, who
+ * is working, what just finished). Everything else is one click away.
  */
-export const ChatHomeBoard = ({
-  className,
-  onAskFolder,
-  onPick,
-}: ChatHomeBoardProps) => {
+export const ChatHomeBoard = ({ className, onPick }: ChatHomeBoardProps) => {
   const sessions = useLiveSessions();
   const needsYou = useNeedsYou();
   const { data: chatsData } = useQuery(chatListQuery);
-  const { data: overview, isPending: foldersPending } = useQuery(
-    repositoriesOverviewQuery
-  );
-  const [now] = useState(() => Date.now());
-  const chats = chatsData ?? NO_CHATS;
+  const { data: overview } = useQuery(repositoriesOverviewQuery);
   const folders = useMemo(
     () =>
       [...(overview?.repositories ?? NO_FOLDERS)].sort(
@@ -537,74 +320,28 @@ export const ChatHomeBoard = ({
       }),
     [folders, needsYou.items.length, sessions.running]
   );
-  const loading =
-    chatsData === undefined ||
-    foldersPending ||
-    sessions.isPending ||
-    needsYou.isPending;
   const brandNew =
-    !loading &&
-    chats.length === 0 &&
+    overview !== undefined &&
     folders.length === 0 &&
-    sessions.items.length === 0 &&
-    needsYou.items.length === 0;
-  const hasWork = sessions.items.length > 0 || needsYou.items.length > 0;
-  const panels: ReactNode[] = [];
-  if (!(brandNew || loading)) {
-    if (hasWork) {
-      panels.push(
-        <RunningNow
-          isPending={sessions.isPending}
-          key="running"
-          running={sessions.running}
-          sessions={sessions.items}
-        />,
-        <NeedsYou
-          isPending={needsYou.isPending}
-          items={needsYou.items}
-          key="needs"
-        />
-      );
-    }
-    if (chats.length > 0) {
-      panels.push(<RecentChats chats={chats} key="chats" now={now} />);
-    }
-    if (folders.length > 0) {
-      panels.push(
-        <Folders folders={folders} key="folders" onAsk={onAskFolder} />
-      );
-    }
-  }
+    (chatsData?.length ?? 0) === 0;
 
   return (
-    <div className={cn("flex flex-col gap-3 pt-5 pb-8", className)}>
+    <div className={cn("flex flex-col gap-14 pt-5 pb-10", className)}>
       <ul
         aria-label="Ideas to start with"
-        className="animate-rise-in grid grid-cols-4 gap-2 [animation-delay:60ms] max-[860px]:grid-cols-2"
+        className="animate-rise-in flex flex-wrap justify-center gap-2 [animation-delay:60ms]"
       >
         {suggestions.map((suggestion) => (
-          <SuggestionCard
+          <SuggestionChip
             key={suggestion.id}
             onPick={onPick}
             suggestion={suggestion}
           />
         ))}
       </ul>
-      {brandNew ? (
-        <div className="animate-rise-in [animation-delay:120ms]">
-          <HowItWorks />
-        </div>
-      ) : null}
-      {panels.length > 0 ? (
-        <div
-          className={cn(
-            "animate-rise-in grid gap-3 [animation-delay:120ms]",
-            panels.length > 1 && "grid-cols-2 max-[760px]:grid-cols-1"
-          )}
-        >
-          {panels}
-        </div>
-      ) : null}
+      <div className="mx-auto w-full max-w-[600px]">
+        <RightNow brandNew={brandNew} />
+      </div>
     </div>
   );
 };

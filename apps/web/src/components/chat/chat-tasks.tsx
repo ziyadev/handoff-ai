@@ -81,13 +81,15 @@ const TaskProgress = ({
         showState
         size={18}
       />
-      <span className="text-fg-2 truncate font-medium">{session.agent}</span>
+      <span className="text-fg-2 truncate">
+        <span className="font-medium">{session.agent}</span>
+        {working ? " is on it" : " is waiting"}
+      </span>
       <span className="text-fg-3 flex shrink-0 items-center gap-1">
         <PipDot tone={session.tone} />
-        {session.label}
         {working ? (
           <span className="tabular-nums">
-            {` · ${shortDuration(now - session.startedAt)}`}
+            {`for ${shortDuration(now - session.startedAt)}`}
           </span>
         ) : null}
       </span>
@@ -114,7 +116,6 @@ export const TaskCard = ({ folder, session, task }: TaskCardProps) => {
           className="size-4 shrink-0"
           status={listStatusGlyph[status]}
         />
-        <span className="text-fg-3 shrink-0 font-mono text-[12px]">{key}</span>
         <span className="min-w-0 flex-1 truncate text-base font-[450]">
           {task.title}
         </span>

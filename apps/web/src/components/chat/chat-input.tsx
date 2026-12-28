@@ -350,6 +350,15 @@ interface ChatSettingsControlArgs {
   settings: ChatSettings;
 }
 
+/**
+ * The empty Home stays plain: the model and permission mode keep their
+ * defaults (no pickers) until the chat has started.
+ */
+const homeComposer = (
+  docked: boolean,
+  permissionMode: PermissionMode | undefined
+): { permissionMode?: PermissionMode } => (docked ? { permissionMode } : {});
+
 interface ChatModeAndModel {
   modelId?: string | null;
   modelPinned?: boolean;
@@ -784,6 +793,7 @@ export const ChatInput = ({
     [onChange, text]
   );
 
+  const calm = homeComposer(docked, permissionMode);
   let folderControl: ReactNode = null;
   if (onRepositoryChange) {
     folderControl = (
@@ -810,13 +820,15 @@ export const ChatInput = ({
           action="send"
           contextUsage={usage}
           onPermissionModeChange={changeMode}
-          permissionMode={permissionMode}
+          permissionMode={calm.permissionMode}
         >
-          <ChatModelPicker
-            leadModelId={defaults?.modelId}
-            onChange={changeModel}
-            value={modelValue}
-          />
+          {docked ? (
+            <ChatModelPicker
+              leadModelId={defaults?.modelId}
+              onChange={changeModel}
+              value={modelValue}
+            />
+          ) : null}
           {folderControl}
           {folder.dialog}
           {switcher}

@@ -34,7 +34,7 @@ describe("homeSuggestions", () => {
     expect(picks[1]).toMatchObject({
       kind: "changes",
       repositoryId: "r1",
-      title: "Summarize what changed in web",
+      title: "What changed in web?",
     });
     expect(picks[2]).toMatchObject({ kind: "tests", repositoryId: "r1" });
     expect(picks[3]).toMatchObject({ kind: "explain", repositoryId: "r2" });

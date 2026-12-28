@@ -74,7 +74,7 @@ export const homeSuggestions = ({
     picks.push({
       id: "needs",
       kind: "needs",
-      title: "Walk me through what needs me",
+      title: "What needs me?",
       detail: `${needsYou} waiting on you`,
       text: "What's waiting on me right now? Walk me through it, most urgent first.",
     });
@@ -84,7 +84,7 @@ export const homeSuggestions = ({
       {
         id: `changes-${first._id}`,
         kind: "changes",
-        title: `Summarize what changed in ${first.name}`,
+        title: `What changed in ${first.name}?`,
         detail: first.name,
         repositoryId: first._id,
         text: `Summarize what changed recently in ${first.name}.`,
@@ -92,7 +92,7 @@ export const homeSuggestions = ({
       {
         id: `tests-${first._id}`,
         kind: "tests",
-        title: `Fix failing tests in ${first.name}`,
+        title: `Fix tests in ${first.name}`,
         detail: first.name,
         repositoryId: first._id,
         text: `Run the tests in ${first.name} and fix whatever fails.`,
@@ -103,7 +103,7 @@ export const homeSuggestions = ({
     picks.push({
       id: `explain-${second._id}`,
       kind: "explain",
-      title: `Explain how ${second.name} is put together`,
+      title: `Explain ${second.name}`,
       detail: second.name,
       repositoryId: second._id,
       text: `Take a look at ${second.name} and tell me how it's put together.`,
