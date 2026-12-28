@@ -539,6 +539,14 @@ export const threadCounterFields = {
   next: v.number(),
 };
 
+/** A task number taken ahead of its create (threadNumbers.ts). */
+export const threadNumberReservationFields = {
+  organizationId: v.string(),
+  userId: v.string(),
+  number: v.number(),
+  reservedAt: v.number(),
+};
+
 // ---- Agents ---------------------------------------------------------------------
 
 export const agentStatusValidator = v.union(

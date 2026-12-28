@@ -79,6 +79,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   orchestratorStop:
     "The composer's Stop button: a person ends the orchestrator's reply in progress (an agent stops its own turn by ending it).",
   threadPresence: "Typing indicator heartbeats (ephemeral UI state).",
+  threadNumbers:
+    "Reserves the number of the task the member is about to start (threads.create takes it).",
 };
 
 const PUBLIC_WRITE = /export const \w+ = (?:mutation|action)\(/u;

@@ -52,6 +52,7 @@ mock.module("../convex/workspaces", () => ({
 const threads = await import("../convex/threads");
 const threadOps = await import("../convex/threadOps");
 const inbox = await import("../convex/inbox");
+const threadPlanning = await import("../convex/threadPlanning");
 const { pickRecipients, clampLine } = await import("../convex/inboxModel");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
@@ -275,6 +276,73 @@ describe("recipients", () => {
       await run(threads.setStatus, { threadId, status });
     }
     expect(items()).toHaveLength(0);
+  });
+});
+
+describe("reading the inbox", () => {
+  interface ListedView {
+    actor: { kind: string; name: string };
+    kind: string;
+    thread?: { key: string; title: string };
+  }
+  const openView = async (as: string) => {
+    viewer = as;
+    const { page } = await run<{ page: ListedView[] }>(inbox.list, {
+      filter: "open",
+      paginationOpts: { numItems: 20, cursor: null },
+    });
+    return page;
+  };
+
+  test("rows carry their thread and agent, so a busy thread never re-runs the list", async () => {
+    const threadId = await createThread();
+    await requestApproval(threadId);
+    const [row] = items().filter((item) => item.kind === "approval");
+    expect(row?.threadNumber).toBe(1);
+    expect(row?.threadTitle).toBe("Checkout fails");
+    expect(row?.actorView).toMatchObject({ kind: "orchestrator" });
+    const actorName = (row?.actorView as { name: string } | undefined)?.name;
+    // An agent step patches the thread and its agent rows all the time: the
+    // list reads neither (gone here, still listed as written).
+    await db.patch("threads", threadId, { title: "Changed under the list" });
+    for (const agent of db.rows("threadAgents") as Row[]) {
+      // biome-ignore lint/performance/noAwaitInLoops: a few rows.
+      await db.delete("threadAgents", agent._id);
+    }
+    const [view] = await openView(DANA);
+    expect(view?.thread).toMatchObject({
+      key: "HND-1",
+      title: "Checkout fails",
+    });
+    expect(view?.actor).toMatchObject({
+      kind: "orchestrator",
+      name: actorName,
+    });
+  });
+
+  test("renaming the thread renames its inbox rows", async () => {
+    const threadId = await createThread();
+    await requestApproval(threadId);
+    await run(threadPlanning.update, { threadId, title: "Saved cards fail" });
+    const [view] = await openView(DANA);
+    expect(view?.thread?.title).toBe("Saved cards fail");
+  });
+
+  test("older rows without the copy still read the live thread", async () => {
+    const threadId = await createThread();
+    await requestApproval(threadId);
+    for (const row of items()) {
+      // biome-ignore lint/performance/noAwaitInLoops: a few rows.
+      await db.patch("inboxItems", row._id, {
+        threadNumber: undefined,
+        threadTitle: undefined,
+        actorView: undefined,
+      });
+    }
+    await db.patch("threads", threadId, { title: "Live title" });
+    const [view] = await openView(DANA);
+    expect(view?.thread?.title).toBe("Live title");
+    expect(view?.actor.kind).toBe("orchestrator");
   });
 });
 

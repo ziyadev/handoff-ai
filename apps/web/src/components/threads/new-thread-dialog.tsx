@@ -35,6 +35,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "#/components/ui/select.tsx";
+import { useCreateThread } from "#/lib/create-thread.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import { NO_FOLDER_LABEL } from "#/lib/thread-kind.ts";
@@ -76,7 +77,7 @@ const NewThreadForm = ({
   onDone: () => void;
 }) => {
   const navigate = useNavigate();
-  const create = useMutation(api.threads.create);
+  const create = useCreateThread();
   const assign = useMutation(api.threadAssign.assign);
   const canCreate = useCan("thread:create");
   const { data: overview } = useQuery(repositoriesOverviewQuery);

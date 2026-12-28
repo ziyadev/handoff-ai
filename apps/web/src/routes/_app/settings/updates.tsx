@@ -8,6 +8,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { createFileRoute } from "@tanstack/react-router";
 import { cn } from "cn";
+import { useConvex } from "convex/react";
 import { useCallback, useState } from "react";
 import {
   SettingsNote,
@@ -27,6 +28,12 @@ import {
   restartToUpdate,
   useAppUpdate,
 } from "#/lib/desktop-updates.ts";
+import {
+  confirmDropping,
+  pendingSendCount,
+  pendingSendsWarning,
+  waitForSends,
+} from "#/lib/pending-sends.ts";
 import { seo } from "#/lib/seo.ts";
 
 export const Route = createFileRoute("/_app/settings/updates")({
@@ -48,13 +55,29 @@ const toneClass: Record<UpdateView["tone"], string> = {
   error: "text-red",
 };
 
+/** How long "Restart now" waits for unsent messages before asking. */
+const RESTART_SEND_WAIT_MS = 5000;
+
 const UpdateActions = ({ view }: { view: UpdateView }) => {
   const [restarting, setRestarting] = useState(false);
+  const convex = useConvex();
   const onRestart = useCallback(async () => {
     setRestarting(true);
+    // A restart drops messages still waiting to send: give them a moment,
+    // then ask.
+    const sent = await waitForSends(convex, RESTART_SEND_WAIT_MS);
+    const count = pendingSendCount(convex);
+    if (
+      !sent &&
+      count > 0 &&
+      !confirmDropping(pendingSendsWarning(count, "restart"))
+    ) {
+      setRestarting(false);
+      return;
+    }
     await restartToUpdate();
     setRestarting(false);
-  }, []);
+  }, [convex]);
   if (view.canRestart) {
     return (
       <Button disabled={restarting} onClick={onRestart}>

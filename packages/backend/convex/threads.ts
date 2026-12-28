@@ -881,6 +881,8 @@ export const createManualThread = async (
     kind?: ThreadKind;
     /** The chat this task was started from (the orchestrator's create_task). */
     parentChatId?: Id<"threads">;
+    /** A task number the creator reserved (threadNumbers.reserve). */
+    reservedNumber?: number;
     /** Runs right after the thread is created, before anyone wakes (chats.create picks who answers). */
     onCreated?: (thread: Doc<"threads">) => Promise<Doc<"threads">>;
   } & ManualThreadPick,
@@ -922,6 +924,7 @@ export const createManualThread = async (
       ? {}
       : { actingUserId: args.actingUserId }),
     leadModel: specialist ? undefined : model,
+    reservedNumber: args.reservedNumber,
   });
   const thread = args.onCreated ? await args.onCreated(created) : created;
   if (args.permissionMode) {
@@ -1011,10 +1014,16 @@ export const create = mutation({
      * todo at this time (scheduleStart). Not with a specialist pick.
      */
     startAt: v.optional(v.number()),
+    /**
+     * A number from threadNumbers.reserve: taken outside this (long)
+     * transaction so tasks started at once don't all retry on the counter.
+     */
+    number: v.optional(v.number()),
   },
   returns: v.object({ threadId: v.id("threads"), key: v.string() }),
-  handler: async (ctx, { startAt, ...args }) => {
+  handler: async (ctx, { startAt, number, ...rest }) => {
     const actor = await requireThreadWriter(ctx, "threadCreate");
+    const args = { ...rest, reservedNumber: number };
     await requirePermissionModeSetter(ctx, args.permissionMode);
     if (startAt === undefined) {
       return await createManualThread(ctx, actor, args);

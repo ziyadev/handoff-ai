@@ -614,10 +614,18 @@ const startTasks = async (
         const role = team?.roles[Math.floor(index / teams.length) % 4];
         const work = WORK_MIN_MS + ((index * 7919) % WORK_SPREAD_MS);
         try {
+          // As the web app does (lib/create-thread.ts): the number first,
+          // in its own small transaction, then the task.
+          const { number } = await api<{ number: number }>(
+            "mutation",
+            "threadNumbers:reserve",
+            {}
+          );
           const created = await api<{ key: string; threadId: string }>(
             "mutation",
             "threads:create",
             {
+              number,
               title: `${team?.name} job ${index + 1}`,
               brief: coTaskBrief(
                 task.id,

@@ -10,6 +10,7 @@ import {
 import { NEEDS_YOU_KINDS, needsYouTitle } from "./desktopNotifyModel";
 import { queueNotification } from "./desktopNotifyQueue";
 import { harnessLabel } from "./harnessModels";
+import { rowSnapshot } from "./inboxActor";
 import type { InboxKind, NotifyPrefs } from "./inboxModel";
 import {
   COLLAPSED_KINDS,
@@ -220,12 +221,17 @@ const refreshOpenRow = async (
     input.kind === "failure" &&
     input.sessionId === undefined &&
     row.sessionId !== undefined;
+  const snapshot = keepContent
+    ? null
+    : await rowSnapshot(ctx, input.thread, input.actorKey);
   await ctx.db.patch("inboxItems", row._id, {
     createdAt: now,
     readAt: muted ? (row.readAt ?? Date.now()) : undefined,
-    ...(keepContent
+    ...(snapshot === null
       ? {}
       : {
+          ...snapshot,
+          actorView: snapshot.actorView,
           activityId: input.activityId,
           sessionId: input.sessionId,
           actorKey: input.actorKey,
@@ -356,6 +362,7 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
       ? await approverIds(ctx, input.thread.organizationId)
       : new Set<string>();
   let inserted = 0;
+  const snapshot = await rowSnapshot(ctx, input.thread, input.actorKey);
   for (const userId of input.recipients) {
     // biome-ignore lint/performance/noAwaitInLoops: a few indexed reads per recipient.
     const viewing = await isViewing(ctx, threadId, userId, wallClock);
@@ -375,6 +382,7 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
       userId,
       kind: input.kind,
       threadId,
+      ...snapshot,
       activityId: input.activityId,
       sessionId: input.sessionId,
       actorKey: input.actorKey,
