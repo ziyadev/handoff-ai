@@ -1,10 +1,11 @@
 import { Download04Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
+import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { CatalogSkill } from "#/lib/skills.ts";
-import { formatInstalls } from "#/lib/skills.ts";
+import { formatInstalls, isCustomSkill } from "#/lib/skills.ts";
 
 // Skill cards for the marketplace (DESIGN.md 5.6 project card recipe).
 
@@ -65,6 +66,8 @@ const CardDescription = ({ text }: { text: string | undefined }) => {
 };
 
 interface SkillCardProps {
+  /** A button in the footer (the one-click "Add" when adding to an agent). */
+  action?: ReactNode;
   /** From SKILL.md; undefined while it loads. */
   description: string | undefined;
   /** Roles/orchestrators that have it (0 = not installed). */
@@ -73,7 +76,12 @@ interface SkillCardProps {
   skill: CatalogSkill;
 }
 
+/** Where a skill comes from, in words: written here, or the community. */
+export const skillOrigin = (skillId: string): string =>
+  isCustomSkill(skillId) ? "Written in this workspace" : "Community skill";
+
 export const SkillCard = ({
+  action,
   skill,
   description,
   installedOn,
@@ -81,33 +89,38 @@ export const SkillCard = ({
 }: SkillCardProps) => {
   const open = useCallback(() => onOpen(skill), [onOpen, skill]);
   return (
-    <button
-      className="bg-card hover:border-border-strong group flex min-w-0 flex-col gap-2.5 rounded-xl border p-3.5 text-left transition-[border-color,box-shadow,translate] duration-150 outline-none hover:-translate-y-0.5 hover:shadow-[0_4px_12px_-6px_rgba(0,0,0,.1)] focus-visible:shadow-[0_0_0_3px_var(--brand-soft)] motion-reduce:hover:translate-y-0"
-      onClick={open}
-      type="button"
-    >
-      <span className="flex min-w-0 items-start gap-2.5">
+    <div className="bg-card hover:border-border-strong relative flex min-w-0 flex-col gap-2.5 rounded-xl border p-3.5 transition-[border-color,box-shadow,translate] duration-150 hover:-translate-y-0.5 hover:shadow-[0_4px_12px_-6px_rgba(0,0,0,.1)] has-[button:focus-visible]:shadow-[0_0_0_3px_var(--brand-soft)] motion-reduce:hover:translate-y-0">
+      <button
+        className="flex min-w-0 items-start gap-2.5 text-left outline-none after:absolute after:inset-0 after:rounded-xl"
+        onClick={open}
+        type="button"
+      >
         <SkillTile name={skill.name} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-base font-medium">
             {skill.name}
           </span>
-          <span className="text-fg-3 block truncate font-mono text-xs">
-            {skill.source}
+          <span className="text-fg-3 block truncate text-xs">
+            {skillOrigin(skill.id)}
           </span>
         </span>
-      </span>
+      </button>
       <CardDescription text={description} />
-      <span className="border-divider flex items-center gap-2.5 border-t pt-2.5">
-        <InstallCount count={skill.installs} />
+      <span className="border-divider flex min-h-7 items-center gap-2.5 border-t pt-2.5">
+        {isCustomSkill(skill.id) ? null : (
+          <InstallCount count={skill.installs} />
+        )}
         {installedOn > 0 ? (
-          <span className="text-green ml-auto inline-flex items-center gap-1 text-xs font-medium">
+          <span className="text-green inline-flex items-center gap-1 text-xs font-medium">
             <Icon className="size-3" icon={Tick02Icon} />
             {installedOn === 1 ? "On 1 agent" : `On ${installedOn} agents`}
           </span>
         ) : null}
+        {action ? (
+          <span className="relative z-10 ml-auto">{action}</span>
+        ) : null}
       </span>
-    </button>
+    </div>
   );
 };
 

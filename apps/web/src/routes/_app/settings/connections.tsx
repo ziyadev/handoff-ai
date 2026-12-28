@@ -22,12 +22,13 @@ import { seo } from "#/lib/seo.ts";
 import { agentRolesQuery } from "#/lib/team.ts";
 import { activeWorkspaceQuery, membersQuery } from "#/lib/workspace.ts";
 
-// The desktop app's Connections are this computer's folders and the coding
-// agents' logins on it (DESIGN.md 10.5).
-const PAGE_TITLE = IS_DESKTOP ? "Folders & logins" : "Connections";
+// Connections, in the order people need them (DESIGN.md 10.5): the AI
+// accounts that do the work, the apps agents may use, and (desktop) the
+// folders on this computer.
+const PAGE_TITLE = "Connections";
 const PAGE_DESCRIPTION = IS_DESKTOP
-  ? "The project folders, coding agent logins and tools Handoff uses on this computer."
-  : "What Handoff can work with. Connect once; everyone in this workspace uses it.";
+  ? "The AI accounts, apps and folders your agents use on this computer."
+  : "What your agents can work with. Connect once; everyone in this workspace uses it.";
 
 const PAGE_QUERIES = [
   activeWorkspaceQuery,
@@ -112,6 +113,18 @@ function ConnectionsPage() {
 
   return (
     <SettingsPage description={PAGE_DESCRIPTION} title={PAGE_TITLE}>
+      <AgentsSection
+        connecting={connect === true}
+        harnessId={harness}
+        onClose={close}
+        stoppedRun={{ sessionId: run, thread }}
+      />
+      <ToolsSection
+        connecting={connect === true}
+        integrationId={mcp}
+        onClose={close}
+        onConnectChange={onConnectChange}
+      />
       {IS_DESKTOP ? (
         <LocalFoldersSection
           add={add === true}
@@ -130,18 +143,6 @@ function ConnectionsPage() {
           repoId={repo}
         />
       )}
-      <AgentsSection
-        connecting={connect === true}
-        harnessId={harness}
-        onClose={close}
-        stoppedRun={{ sessionId: run, thread }}
-      />
-      <ToolsSection
-        connecting={connect === true}
-        integrationId={mcp}
-        onClose={close}
-        onConnectChange={onConnectChange}
-      />
     </SettingsPage>
   );
 }

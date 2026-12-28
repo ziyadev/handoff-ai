@@ -82,16 +82,33 @@ export const SKILL_CATEGORIES = [
   {
     id: "popular",
     label: "Popular",
-    queries: ["skill", "best-practices", "frontend design"],
+    queries: ["skill", "writing", "pdf"],
   },
-  { id: "frontend", label: "Frontend", queries: ["frontend design"] },
-  { id: "testing", label: "Testing", queries: ["testing"] },
-  { id: "docs", label: "Docs & writing", queries: ["docs"] },
-  { id: "database", label: "Databases", queries: ["database"] },
-  { id: "security", label: "Security", queries: ["security"] },
-  { id: "git", label: "Git", queries: ["git"] },
-  { id: "documents", label: "Office files", queries: ["pdf"] },
-  { id: "marketing", label: "Marketing", queries: ["seo"] },
+  { id: "writing", label: "Writing", queries: ["writing", "copywriting"] },
+  {
+    id: "support",
+    label: "Customer support",
+    queries: ["customer support", "support"],
+  },
+  { id: "sales", label: "Sales", queries: ["sales", "crm"] },
+  { id: "marketing", label: "Marketing", queries: ["marketing", "seo"] },
+  { id: "research", label: "Research", queries: ["research"] },
+  {
+    id: "data",
+    label: "Data & spreadsheets",
+    queries: ["spreadsheet", "data analysis"],
+  },
+  {
+    id: "documents",
+    label: "Documents & slides",
+    queries: ["pdf", "pptx", "docx"],
+  },
+  { id: "media", label: "Video & images", queries: ["video", "image"] },
+  {
+    id: "software",
+    label: "Software",
+    queries: ["frontend design", "testing"],
+  },
 ] as const;
 export type SkillCategoryId = (typeof SKILL_CATEGORIES)[number]["id"];
 

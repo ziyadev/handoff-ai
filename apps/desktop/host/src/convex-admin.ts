@@ -220,3 +220,17 @@ export const runFunction = async (
   }
   return "value" in body ? body.value : null;
 };
+
+/**
+ * Moves notes agents saved the old way into their MEMORY.md (agent files;
+ * migrations.ts memoryToFilesNow). Safe on every start: one page now, the
+ * rest in the background. Returns how many moved in this page.
+ */
+export const moveMemoryIntoFiles = async (
+  adminKey: string
+): Promise<number> => {
+  const result = await runFunction(adminKey, "migrations:memoryToFilesNow");
+  return typeof result === "object" && result !== null && "moved" in result
+    ? Number(result.moved)
+    : 0;
+};

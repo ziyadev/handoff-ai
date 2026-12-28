@@ -1,8 +1,9 @@
 # Skills marketplace
 
 Agent Skills (a folder with a `SKILL.md` plus optional scripts and references)
-from the public [skills.sh](https://skills.sh) directory. Handoff lists theirs;
-it doesn't author or host skills.
+from the public [skills.sh](https://skills.sh) directory, plus skills written
+in the workspace (`custom/<team>/<name>`, by people or by agents with their
+file tools; see "Agent files" below).
 
 ## Catalog source (verified)
 
@@ -59,6 +60,29 @@ the `skill_use` tool.
 
 ## Web
 
-`/skills` (sidebar "Skills", `G` then `K`): search, categories, installed
-skills, a detail drawer with SKILL.md and "Add to…". A role's page lists its
-skills with remove and "Browse skills".
+`/skills` (sidebar "Skills", `G` then `K`): **Yours** (the workspace's skills
+and how many agents use each) and **Discover** (skills.sh by job category or
+search), a detail drawer with SKILL.md and "Add to…", and **New skill** (write
+one, or ask a finished task's lead to draft it). `?for=role:<id>` (or
+`orchestrator:<id>`) shows "Adding to <agent>" and a one-click Add on every
+card. `<SkillPicker roleId|orchestratorId>` (components/skills/skill-picker.tsx)
+adds a skill to one agent in place.
+
+## Agent files (`packages/backend/convex/agentFiles.ts`)
+
+Every orchestrator and agent role has its own files, stored in Handoff (never
+in a project folder): `AGENT.md` (its charter or instructions), `USER.md`
+(what it knows about the people), `MEMORY.md` (what it learned) and
+`skills/<name>/SKILL.md`. They are loaded into every turn's prompt (workers:
+the harness prompt; skills are listed, their bodies read on demand).
+Orchestrators change their own and their team's files with
+`read_agent_file`, `write_agent_file`, `edit_agent_file`, `delete_agent_file`,
+`find_skills` and `install_skill`; workers have the same tools for their own
+files. Guardrails (permission, Ask me first, approvals, tool grants) are not
+files and stay out of reach. Every change is in `agentFileChanges` with
+before/after and Undo; a thread gets one "updated AGENT.md · added skill …"
+line per turn. People see them in `<BrainFiles>`, `<ChangesFeed>` and
+`<TeachAction>` (apps/web/src/components/brain). Old memory facts and
+lessons move into MEMORY.md with `migrations:runAll` (cloud) or
+`migrations:memoryToFilesNow`, which the desktop host runs on every start.
+With files, the prompt tells agents to learn into them, not `memory_save`.
