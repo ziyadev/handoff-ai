@@ -268,17 +268,29 @@ const filePath = z
   .min(1)
   .describe('A path in the app, e.g. "js/app.js".');
 
+// Each text field's max is the app's whole size: applying the edit checks
+// the file's own limit (CUSTOM_FILE_MAX) with a clearer message.
 export const fileEditSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("write"),
     path: filePath,
-    content: z.string().describe("The whole file (adds it or replaces it)."),
+    content: z
+      .string()
+      .max(CUSTOM_FILES_TOTAL_MAX)
+      .describe("The whole file (adds it or replaces it)."),
   }),
   z.object({
     op: z.literal("edit"),
     path: filePath,
-    find: z.string().min(1).describe("Exact text in the file, found once."),
-    replace: z.string().describe("What it becomes."),
+    find: z
+      .string()
+      .min(1)
+      .max(CUSTOM_FILES_TOTAL_MAX)
+      .describe("Exact text in the file, found once."),
+    replace: z
+      .string()
+      .max(CUSTOM_FILES_TOTAL_MAX)
+      .describe("What it becomes."),
   }),
   z.object({ op: z.literal("delete"), path: filePath }),
   z.object({ op: z.literal("rename"), path: filePath, to: filePath }),
