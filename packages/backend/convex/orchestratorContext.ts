@@ -3,6 +3,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { brainOf } from "./agentFiles";
+import { teamHandoffContextOf } from "./agentHandoffContext";
+import { AGENT_HANDOFF_LIST_MAX } from "./agentHandoffModel";
 import { workspaceAskFirst } from "./askFirstLists";
 import type { EscalationRoute } from "./budgetModel";
 import { escalationPrompt, onCallFor } from "./budgetModel";
@@ -944,6 +946,7 @@ export const load = internalQuery({
                 ? roleSlugs.get(row.roleId)
                 : undefined,
           })),
+      teamHandoffs: await teamHandoffContextOf(ctx, thread, self._id),
       ...handoffContext(thread, self, {
         ...escalation,
         bypass: approvalsOff(permission),
@@ -1455,6 +1458,8 @@ export const WAIT_DEFAULT_MINUTES: Record<WaitOn, number> = {
   worker: 75,
   ci: 45,
   specialist: 60,
+  // Another team's task: it can take a while.
+  handoff: 240,
   timer: FORCED_WAIT_MINUTES,
   person: MINUTES_PER_DAY,
   approval: MINUTES_PER_DAY,
@@ -1524,7 +1529,7 @@ interface WaitContext {
 const waitBlockers = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
-  input: { agent?: string; postedThisTurn: boolean }
+  input: { agent?: string; postedThisTurn: boolean; selfKey?: string }
 ): Promise<WaitContext> => {
   const { agent } = input;
   const sessions = await ctx.db
@@ -1561,6 +1566,18 @@ const waitBlockers = async (
       isSpecialistOf(row, thread) &&
       row.status === "working" &&
       (agent === undefined || row.key === agent)
+  );
+  const handoffs = (
+    await ctx.db
+      .query("agentHandoffs")
+      .withIndex("by_fromThreadId_and_createdAt", (q) =>
+        q.eq("fromThreadId", thread._id)
+      )
+      .take(AGENT_HANDOFF_LIST_MAX)
+  ).filter(
+    (row) =>
+      row.status === "working" &&
+      (input.selfKey === undefined || row.fromAgentKey === input.selfKey)
   );
   const person =
     input.postedThisTurn ||
@@ -1600,6 +1617,10 @@ const waitBlockers = async (
       specialists.length > 0
         ? null
         : `${agent ? `@${agent} is not a working specialist` : "no specialist is working"}`,
+    handoff:
+      handoffs.length > 0
+        ? null
+        : "no hand-off to a teammate is working (handoff_to_agent)",
     timer: null,
   };
   return { blockers, unwatchedCi };
@@ -1689,6 +1710,7 @@ export const registerWait = internalMutation({
     }
     const { blockers, unwatchedCi } = await waitBlockers(ctx, thread, {
       ...(args.agent ? { agent: args.agent } : {}),
+      ...(args.agentKey ? { selfKey: args.agentKey } : {}),
       postedThisTurn: args.postedThisTurn,
     });
     const blocker = blockers[args.on];

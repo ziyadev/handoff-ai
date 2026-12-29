@@ -157,6 +157,10 @@ export const liveLabelFor = (name: string, input: unknown): LiveLabel => {
       return tool(
         `Handing off to ${handle(field(input, "orchestrator"), "a specialist")}`
       );
+    case "handoff_to_agent":
+      return tool(
+        `Handing work to ${handle(field(input, "agent"), "a teammate")}`
+      );
     case "recall_specialist":
       return tool(`Recalling ${handle(field(input, "agent"), "a specialist")}`);
     case "report":
@@ -294,6 +298,7 @@ export const WAIT_ON = [
   "approval",
   "pr_review",
   "specialist",
+  "handoff",
   "timer",
 ] as const;
 export type WaitOn = (typeof WAIT_ON)[number];

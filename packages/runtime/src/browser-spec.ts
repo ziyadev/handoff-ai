@@ -22,6 +22,24 @@ export const BROWSER_SERVER_NAME = "browser";
 export const BROWSER_MCP_PATH = "/browser/mcp";
 
 /**
+ * Handoff's own browser tool (not Playwright's, the proxy answers it): the
+ * agent hit a sign-in, so the person signs in in the agent's tab while the
+ * call waits (browser-guard.ts `SIGNIN_TOOL`).
+ */
+export const BROWSER_SIGNIN_TOOL = "browser_request_signin";
+
+/**
+ * The header that tells the proxy which Handoff session a turn's calls are
+ * from (its sign-in card, its answer). Set in the CLI's MCP config.
+ */
+export const BROWSER_SESSION_HEADER = "X-Handoff-Session";
+
+/** How long a sign-in request waits for the person before it gives up. */
+export const BROWSER_SIGNIN_WAIT_MS = 10 * 60_000;
+/** Room past the wait for the answer to reach the CLI. */
+const SIGNIN_SLACK_MS = 60_000;
+
+/**
  * Playwright MCP tools that only look (plan mode / read-only roles get only
  * these). Clicking, typing, forms, uploads, dialogs and running code can
  * change things on a site, so they are left out.
@@ -38,6 +56,8 @@ export const BROWSER_READ_TOOLS: readonly string[] = [
   "browser_resize",
   "browser_console_messages",
   "browser_network_requests",
+  // The person signs in; the agent only waits.
+  BROWSER_SIGNIN_TOOL,
 ];
 
 /**
@@ -49,7 +69,8 @@ export const BROWSER_DENIED_TOOLS: readonly string[] = [
 ];
 
 /**
- * Every tool `@playwright/mcp` 0.0.88 lists by default: a read-only turn
+ * Every tool `@playwright/mcp` 0.0.88 lists by default, and Handoff's
+ * sign-in request: a read-only turn
  * denies the ones outside `BROWSER_READ_TOOLS` by name (Claude Code and
  * Cursor have deny rules only, no allow list under bypassed permissions).
  */
@@ -144,6 +165,8 @@ export const browserAccessOf = (input: {
  */
 export const browserTurn = (input: {
   access: BrowserAccess;
+  /** The Handoff session the turn is in (its sign-in card). */
+  sessionId?: string;
   token: string;
   url: string;
 }): BrowserTurn => ({
@@ -152,7 +175,11 @@ export const browserTurn = (input: {
   server: {
     name: BROWSER_SERVER_NAME,
     url: input.url,
-    headers: { Authorization: `Bearer ${input.token}` },
+    toolTimeoutMs: BROWSER_SIGNIN_WAIT_MS + SIGNIN_SLACK_MS,
+    headers: {
+      Authorization: `Bearer ${input.token}`,
+      ...(input.sessionId ? { [BROWSER_SESSION_HEADER]: input.sessionId } : {}),
+    },
     ...(input.access === "look"
       ? {
           allowedTools: [...BROWSER_READ_TOOLS],

@@ -23,6 +23,9 @@ import { registerCloudflareShim } from "./plugin.ts";
 import type { ToolsStatus } from "./tools.ts";
 import { ensureClis, prepareTools } from "./tools.ts";
 
+/** The desktop host hears about failed runs (crash reports). */
+export { onRunFailure } from "../run-failure-listener.ts";
+
 export interface RuntimeOptions {
   /**
    * The Handoff browser (browser.ts): `mcpCli` is the bundled
@@ -61,6 +64,8 @@ export interface LlmGatewayHandler {
 }
 
 export interface RunningRuntime {
+  /** The agents' browser (tests watch its sign-in requests). */
+  browser: BrowserService;
   stop: () => Promise<void>;
   url: string;
 }
@@ -286,6 +291,7 @@ export const startRuntime = async (
 
   return {
     url,
+    browser,
     stop: async () => {
       server.stop(true);
       await browser.stop();
