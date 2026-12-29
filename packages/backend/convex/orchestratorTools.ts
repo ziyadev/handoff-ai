@@ -178,6 +178,7 @@ export const orchestratorToolSchemas = {
     title: z.string().min(1).max(200),
     body: z
       .string()
+      .max(TASK_MAX)
       .describe("PR description in markdown (this is for GitHub, not chat)."),
     draft: z
       .boolean()
