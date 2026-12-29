@@ -693,6 +693,117 @@ const twoWindows: JourneySpec = {
   },
 };
 
+const HELD_COUNT = 3;
+const CLOSED_COUNT = 2;
+
+/**
+ * Every message a chat has queued on disk, across all windows' keys
+ * (`handoff:outbox:chat:<id>:<window>`); null when there is no key at all.
+ */
+const savedOnDisk = (page: Page, chatId: string): Promise<unknown[] | null> =>
+  page.evaluate((prefix) => {
+    const keys = Object.keys(localStorage).filter((key) =>
+      key.startsWith(prefix)
+    );
+    return keys.length === 0
+      ? null
+      : keys.flatMap(
+          (key) => JSON.parse(localStorage.getItem(key) ?? "[]") as unknown[]
+        );
+  }, `handoff:outbox:chat:${chatId}:`);
+
+const windowsQueue: JourneySpec = {
+  id: "windows-queue",
+  persona:
+    "Types in one window while its connection hangs, types in a second window, closes it and opens it again",
+  expectation:
+    "Every message from both windows is stored exactly once, in the order typed; closing the second window loses nothing; nothing is left queued on disk.",
+  owner: "none",
+  run: async ({ context, page }) => {
+    // Window one's connection, with a switch: while `held`, the backend's
+    // answers wait (and then arrive, in order), so its messages stay queued.
+    const link: {
+      held: boolean;
+      release?: () => void;
+      waiting: (string | Buffer)[];
+    } = {
+      held: false,
+      waiting: [],
+    };
+    await page.routeWebSocket(ANY_SOCKET, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (link.held) {
+          link.waiting.push(message);
+        } else {
+          socket.send(message);
+        }
+      });
+      link.release = () => {
+        link.held = false;
+        for (const message of link.waiting.splice(0)) {
+          socket.send(message);
+        }
+      };
+    });
+    const url = await startChat(page, "queue 0");
+    const chatId = chatIdOf(url);
+    check(await waitForText(page, "Got it"), "the chat answers");
+    link.held = true;
+    for (let index = 1; index <= HELD_COUNT; index += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: typed one after the other.
+      await send(page, `queue ${index}`);
+      await page.waitForTimeout(300);
+    }
+    // Window two opens while those wait (its launch-time sender must leave
+    // them to window one), types, and is closed before its turn to send.
+    const second = await context.newPage();
+    watchConsole(second, "window2");
+    await second.goto(url);
+    await composer(second).waitFor({ timeout: UI_TIMEOUT_MS });
+    await second.waitForTimeout(2000);
+    const total = HELD_COUNT + CLOSED_COUNT;
+    for (let index = HELD_COUNT + 1; index <= total; index += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: typed one after the other.
+      await send(second, `queue ${index}`);
+      await second.waitForTimeout(300);
+    }
+    const saved = (await savedOnDisk(second, chatId))?.length ?? 0;
+    observe(`queued on disk before window two closes: ${saved}`);
+    check(saved === total, "both windows' messages are saved on disk");
+    await second.close();
+    // Opened again: it takes over what window two left, after window one's.
+    const reopened = await context.newPage();
+    watchConsole(reopened, "window2-again");
+    await reopened.goto(url);
+    await composer(reopened).waitFor({ timeout: UI_TIMEOUT_MS });
+    await reopened.waitForTimeout(2000);
+    link.release?.();
+    const last = `queue ${total}`;
+    check(
+      (await waitForText(page, last, UI_TIMEOUT_MS)) &&
+        (await waitForText(reopened, last, UI_TIMEOUT_MS)),
+      "both open windows show the last message"
+    );
+    const expected = Array.from(
+      { length: total + 1 },
+      (_, index) => `queue ${index}`
+    );
+    const stored = (await peopleBodies(chatId)).filter((body) =>
+      body.startsWith("queue ")
+    );
+    check(
+      JSON.stringify(stored) === JSON.stringify(expected),
+      `every message is stored exactly once, in the order typed (${stored.join(", ")})`
+    );
+    const left = await savedOnDisk(reopened, chatId);
+    check(left === null, "nothing is left queued on disk");
+    await shot(reopened, "window2-again");
+    await reopened.close();
+    await page.unrouteAll();
+  },
+};
+
 const offline: JourneySpec = {
   id: "offline",
   persona: "Uses the app while the internet (the model) is down",
@@ -878,10 +989,7 @@ const reload: JourneySpec = {
       await send(page, `reload ${index}`);
       await page.waitForTimeout(300);
     }
-    const saved = await page.evaluate((chatId) => {
-      const raw = localStorage.getItem(`handoff:outbox:chat:${chatId}`);
-      return raw ? (JSON.parse(raw) as unknown[]).length : 0;
-    }, chatIdOf(url));
+    const saved = (await savedOnDisk(page, chatIdOf(url)))?.length ?? 0;
     observe(`messages saved on disk before the reload: ${saved}`);
     check(saved === RELOAD_COUNT, "the queued messages are saved on disk");
     await shot(page, "before-reload");
@@ -908,10 +1016,13 @@ const reload: JourneySpec = {
       JSON.stringify(stored) === JSON.stringify(expected),
       `every message is stored exactly once, in order (${stored.join(", ")})`
     );
-    const left = await page.evaluate(
-      (chatId) => localStorage.getItem(`handoff:outbox:chat:${chatId}`),
-      chatIdOf(url)
-    );
+    // The backend has them (read above through the admin API) a moment
+    // before the page hears so: Convex answers a mutation only once the
+    // page's queries have caught up with it, often a second or two later on
+    // a busy machine. The page drops a message from disk when it hears, and
+    // shows it from the same update, so read the disk once it shows the last.
+    await waitForText(page, expected.at(-1) ?? "", UI_TIMEOUT_MS);
+    const left = await savedOnDisk(page, chatIdOf(url));
     check(left === null, "nothing is left queued on disk");
     await page.unrouteAll();
     await shot(page, "after-reload");
@@ -1272,6 +1383,7 @@ const ALL: JourneySpec[] = [
   destructive,
   impossible,
   twoWindows,
+  windowsQueue,
   spam,
   reload,
   questions,
