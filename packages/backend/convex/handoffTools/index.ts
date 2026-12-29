@@ -121,6 +121,8 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "agentFiles:undo": BRAIN_UI,
   "agentFiles:addSkill": BRAIN_UI,
   "agentFiles:teach": BRAIN_UI,
+  "agentRoles:setDesktopApps":
+    "Only a person may let an agent use the apps on their computer (docs/desktop.md); no agent may turn it on for itself or another.",
   "teamTemplates:apply":
     "A person's one-click starter team on the Agents page; agents add or change roles one at a time with the role tools.",
   "teamTemplates:createFromTemplate":

@@ -29,15 +29,15 @@ export interface Env {
    * get (docs/browser.md). The Cloudflare Worker has none.
    */
   BROWSER?: BrowserBinding;
+  /** Legacy Claude home archives; only ever deleted (`legacy-home.ts`). */
+  CLAUDE_HOMES: R2Bucket;
+  CONVEX_SITE_URL: string;
+  CRED_KEY: string;
   /**
    * Local runtime only: apps on the person's computer, for the agents they
    * turned it on for (docs/desktop.md). The Cloudflare Worker has none.
    */
   DESKTOP?: DesktopBinding;
-  /** Legacy Claude home archives; only ever deleted (`legacy-home.ts`). */
-  CLAUDE_HOMES: R2Bucket;
-  CONVEX_SITE_URL: string;
-  CRED_KEY: string;
   /** Set with `HOST_LOGINS` (`local/host-logins.ts`). */
   HOST_LOGIN_PROVIDER?: HostLogins;
   /**

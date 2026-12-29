@@ -346,8 +346,6 @@ interface SuspendSnapshot {
 interface SessionState {
   /** The role may use the web browser (`env.BROWSER`, docs/browser.md). */
   browser?: boolean;
-  /** The person let this agent use apps on their computer (docs/desktop.md). */
-  desktop?: boolean;
   /**
    * The CLI's cumulative `total_cost_usd` after the last turn of the
    * current CLI conversation (Claude Code carries it across `--resume`).
@@ -364,6 +362,8 @@ interface SessionState {
    * until it is deleted (`prepare` deletes it first).
    */
   credentialsOnDisk?: boolean;
+  /** The person let this agent use apps on their computer (docs/desktop.md). */
+  desktop?: boolean;
   /** What the last push left for the next turn's prompt (shown once). */
   gitNotice?: GitNotice;
   harnessId: RunHarnessId;
