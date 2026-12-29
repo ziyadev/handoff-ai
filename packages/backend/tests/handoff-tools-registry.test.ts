@@ -32,6 +32,7 @@ const DOC = fileURLToPath(
 /** Modules that hold workspace administration (their public writes need a tool or a reason). */
 const ADMIN_MODULES = [
   "agentFiles",
+  "agentMemories",
   "askFirstLists",
   "agentRoles",
   "orchestrators",
@@ -61,6 +62,8 @@ const ADMIN_MODULES = [
 
 /** Modules with public writes that aren't workspace administration. */
 const NON_ADMIN_MODULES: Record<string, string> = {
+  activity:
+    "A person's Undo on the Activity timeline of what agents changed; never something an agent may trigger.",
   routineWhen:
     'Reads a person\'s "When…" sentence into a preview while they write a routine; saves nothing (agents use create_routine).',
   routineFiles:
@@ -83,6 +86,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   avatars: "The signed-in user's own profile picture.",
   browser:
     "The desktop app's web browser window on this computer (open it to log in); agents browse through their own browser MCP server, not Handoff tools.",
+  desktopApps:
+    "Stop, turn back on and the computer's permission settings for agents using apps on this computer: a person's clicks, never an agent's.",
   computerActions:
     "A person's click on an agent's \"do this on my computer\" button, run on their own computer after their yes; never something an agent may trigger.",
   chats:
@@ -90,6 +95,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   workspaceLogo: "Looks up the workspace's own logo on the web.",
   llmGateway:
     "Signing the desktop app's local runtime in to an AI subscription (browser OAuth, API keys); secrets never go through MCP.",
+  aiAccounts:
+    'A person\'s "Use for Handoff" choice in Settings > AI accounts on the desktop app: which signed-in AI account the orchestrators think with; a setting of this computer, not something agents do.',
   preferences: "The signed-in user's own UI preferences.",
   desktopNotify:
     "Claims the signed-in user's own queued desktop notifications (a browser tab).",

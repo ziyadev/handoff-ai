@@ -56,6 +56,7 @@ import type { Page } from "playwright";
 import { chromium } from "playwright";
 import { RUNTIME_URL } from "../host/src/config.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
+import { runAgentMemoryChecks } from "./agent-memory.ts";
 import { runApprovalChecks } from "./approvals-ui.ts";
 import { runAskFormChecks } from "./ask-forms.ts";
 import { runBrowserChecks } from "./browser-use.ts";
@@ -105,6 +106,7 @@ import {
 } from "./lib/fake-computer.ts";
 import { adminKeyOf, startHost, WEB } from "./lib/host.ts";
 import { rememberSignIn } from "./lib/windows.ts";
+import { checkModelFailures } from "./model-failures.ts";
 import { expectPresentedFiles } from "./presented-files.ts";
 import {
   expectChatStrip,
@@ -593,7 +595,7 @@ try {
   await page.getByLabel("Message Handoff").waitFor();
   await shot("01c-home-chat");
 
-  step("the Claude Code login on this computer is used");
+  step("the Claude sign-in (carried over from Claude Code once) is used");
   await page.goto(`${WEB}/harnesses`);
   await page.waitForLoadState("networkidle");
   await shot("02-agents");
@@ -738,6 +740,15 @@ try {
       await newThread(text);
       return page.url();
     },
+    openUrl,
+    out: OUT,
+    role: ROLE,
+    step,
+    web: WEB,
+  });
+
+  await runAgentMemoryChecks({
+    browser,
     openUrl,
     out: OUT,
     role: ROLE,
@@ -1455,6 +1466,9 @@ try {
     path: join(OUT, "17-quick-prompt-ask.png"),
     omitBackground: true,
   });
+  // A failing model says why, in its own chats (before the manager takes
+  // new chats over).
+  await checkModelFailures(page, WEB, step);
   // Last: a business manager changes who new chats talk to.
   await runBusinessManagerChecks({
     browser,

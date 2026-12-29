@@ -50,7 +50,7 @@ export const ARTIFACT_TITLE_MAX = 120;
 export const DOCUMENT_MAX = 100_000;
 export const PAGE_MAX = 200_000;
 /** An app's definition as JSON (a custom app's HTML is most of it). */
-export const APP_DEFINITION_MAX = 400_000;
+export const APP_DEFINITION_MAX = 600_000;
 export const TABLE_COLUMNS_MAX = 30;
 export const TABLE_ROWS_MAX = 1000;
 export const CELL_MAX = 2000;

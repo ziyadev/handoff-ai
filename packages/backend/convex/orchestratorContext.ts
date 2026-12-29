@@ -1380,6 +1380,35 @@ export const postBlockedStatus = internalMutation({
   },
 });
 
+/**
+ * A status line about the turn's model ("Model: X isn't available on this
+ * subscription; using Y."), posted once: not again while it is the
+ * thread's latest event.
+ */
+export const postModelNote = internalMutation({
+  args: { threadId: v.id("threads"), text: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { threadId, text }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return null;
+    }
+    const latest = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", threadId).eq("type", "event")
+      )
+      .order("desc")
+      .first();
+    const line = clipLine(text, BLOCKED_REFUSAL_MAX);
+    if (latest?.type === "event" && latest.text === line) {
+      return null;
+    }
+    await postEvent(ctx, thread, { kind: "status", text: line });
+    return null;
+  },
+});
+
 const BLOCKED_REFUSAL_MAX = 240;
 
 /** "Blocked: <refusal>" (clipped to BLOCKED_REFUSAL_MAX). */

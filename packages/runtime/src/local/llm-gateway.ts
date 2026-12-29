@@ -1,20 +1,21 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   Api,
   AssistantMessage,
   AssistantMessageEvent,
   AuthCheck,
+  AuthContext,
   AuthInteraction,
   AuthPrompt,
-  CredentialInfo,
   CredentialStore,
   ImageContent,
   Model,
   ModelsSimpleStreamOptions,
   MutableModels,
   OAuthCredential,
+  ThinkingLevel,
 } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, createModels } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
@@ -48,8 +49,12 @@ import {
 // orchestrator runs on the user's Claude (Pro/Max) or ChatGPT (Plus/Pro,
 // Codex) subscription, GitHub Copilot, a Google AI Pro / Ultra subscription
 // (through the Antigravity CLI's own login, google-cli-provider.ts), or an
-// API key, instead of an OpenRouter key. Mounted under /llm/ by the local runtime; every route needs
-// `Authorization: Bearer <serviceSecret>`. Credentials: <dataDir>/llm/auth.json.
+// API key, instead of an OpenRouter key. Mounted under /llm/ by the local
+// runtime; every route needs `Authorization: Bearer <serviceSecret>`.
+//
+// It also owns the one sign-in per AI account: Settings > AI accounts signs
+// in with pi-ai's own OAuth, kept in <dataDir>/llm/auth.json, and agents'
+// runs use that same credential (`signedIn`, host-logins.ts).
 
 export interface GatewayProvider {
   /** Model used when a request names a model this provider can't serve. */
@@ -95,20 +100,20 @@ export const GATEWAY_PROVIDERS: readonly GatewayProvider[] = [
   },
 ];
 
-/** Logins already on this computer, used when nothing is signed in here. */
-export interface HostCredentials {
-  read: (providerId: string) => Promise<OAuthCredential | undefined>;
-  save: (providerId: string, credential: OAuthCredential) => void;
-}
-
 export interface LlmGatewayOptions {
   dataDir: string;
   /** Desktop: the Google CLIs on this computer (their own logins). */
   googleCli?: GoogleCliRunner;
-  /** Desktop: the Claude / Codex logins on this computer. */
-  hostCredentials?: HostCredentials;
+  /**
+   * Desktop, once per install: logins found in the CLIs on this computer
+   * (Claude Code, Codex, `gh`), copied into Handoff's own store for the
+   * providers it holds nothing for yet (cli-login-import.ts). After that
+   * the CLIs are never read again.
+   */
+  importLogins?: () => Promise<Record<string, OAuthCredential>>;
   /** Tests: an image loader instead of fetch. */
   loadImage?: ImageLoader;
+  log?: (message: string) => void;
   /** Tests: builds the collection (e.g. with pi-ai's faux provider). */
   models?: (credentials: CredentialStore) => MutableModels;
   /** Tests: the providers to offer, in fallback order. */
@@ -119,6 +124,16 @@ export interface LlmGatewayOptions {
 export interface LlmGateway {
   /** The response for a `/llm/...` request; undefined for any other path. */
   handle: (request: Request) => Promise<Response | undefined>;
+  /**
+   * The one sign-in for `providerId` (Settings > AI accounts), as agents'
+   * runs use it: refreshed by pi-ai when less than `minValidMs` is left.
+   * Undefined when nothing is signed in, or the sign-in expired and can't be
+   * renewed (Settings then says "Sign in again").
+   */
+  signedIn: (
+    providerId: string,
+    minValidMs?: number
+  ) => Promise<OAuthCredential | undefined>;
 }
 
 const PREFIX = "/llm/";
@@ -133,8 +148,15 @@ const HTTP_UNAUTHORIZED = 401;
 const HTTP_PAYMENT_REQUIRED = 402;
 const HTTP_NOT_FOUND = 404;
 const HTTP_TOO_MANY = 429;
+/** The model declined the request (a safety refusal): retrying won't help. */
+const HTTP_REFUSED = 451;
 const HTTP_CLIENT_CLOSED = 499;
 const HTTP_BAD_GATEWAY = 502;
+const HTTP_UNAVAILABLE = 503;
+/** Anthropic's "overloaded" status. */
+const HTTP_OVERLOADED = 529;
+const HTTP_ERROR_MIN = 400;
+const MS_PER_SECOND = 1000;
 
 const LOGIN_TTL_MS = 10 * 60 * 1000;
 const LOGIN_READY_WAIT_MS = 20_000;
@@ -146,7 +168,7 @@ const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const SESSION_ID_LENGTH = 32;
 
 const NOT_SIGNED_IN =
-  "No AI subscription or API key is signed in. Sign in under Settings > AI subscription.";
+  "No AI subscription or API key is signed in. Sign in under Settings > AI accounts.";
 
 // ---- small helpers -------------------------------------------------------------
 
@@ -203,27 +225,75 @@ const readBody = async (
 };
 
 const ERROR_STATUSES: readonly [RegExp, number][] = [
-  [
-    /\b429\b|rate.?limit|too many requests|usage limit|overloaded/iu,
-    HTTP_TOO_MANY,
-  ],
+  [/overloaded|\b529\b/iu, HTTP_UNAVAILABLE],
+  [/\b429\b|rate.?limit|too many requests|usage limit/iu, HTTP_TOO_MANY],
   [/\b402\b|credit|billing|payment/iu, HTTP_PAYMENT_REQUIRED],
   [
     /\b40[13]\b|unauthori[sz]ed|authentication|api key|oauth|token refresh|not configured|forbidden|log ?in/iu,
     HTTP_UNAUTHORIZED,
   ],
+  [
+    /\b404\b|not_found_error|model.{0,40}not (?:found|available)/iu,
+    HTTP_NOT_FOUND,
+  ],
+  [/\b400\b|invalid_request_error/iu, HTTP_BAD_REQUEST],
 ];
 
-/** An upstream failure's HTTP status (the orchestrator classifies by it). */
-export const errorStatus = (message: AssistantMessage): number => {
+/** What the provider answered with, when its request failed (onResponse). */
+export interface UpstreamFailure {
+  headers: Record<string, string>;
+  status: number;
+}
+
+/**
+ * An upstream failure's HTTP status (the orchestrator classifies by it): the
+ * provider's own status when it answered with one (529 "overloaded" is a
+ * 503: busy, not rate-limited), a refusal 451, else read from the message.
+ */
+export const errorStatus = (
+  message: AssistantMessage,
+  upstream?: UpstreamFailure
+): number => {
   if (message.stopReason === "aborted") {
     return HTTP_CLIENT_CLOSED;
+  }
+  if (upstream && upstream.status >= HTTP_ERROR_MIN) {
+    return upstream.status === HTTP_OVERLOADED
+      ? HTTP_UNAVAILABLE
+      : upstream.status;
+  }
+  if (message.rawStopReason === "refusal") {
+    return HTTP_REFUSED;
   }
   const text = message.errorMessage ?? "";
   return (
     ERROR_STATUSES.find(([pattern]) => pattern.test(text))?.[1] ??
     HTTP_BAD_GATEWAY
   );
+};
+
+/**
+ * Seconds until a rate or usage limit lifts, from the provider's headers
+ * (`retry-after`, or Anthropic's unified reset time), or undefined.
+ */
+export const retryAfterSeconds = (
+  headers: Record<string, string> | undefined,
+  now: number = Date.now()
+): number | undefined => {
+  if (!headers) {
+    return;
+  }
+  const lower = new Map(
+    Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value])
+  );
+  const after = Number(lower.get("retry-after"));
+  if (Number.isFinite(after) && after > 0) {
+    return Math.ceil(after);
+  }
+  const reset = Number(lower.get("anthropic-ratelimit-unified-reset"));
+  if (Number.isFinite(reset) && reset * MS_PER_SECOND > now) {
+    return Math.ceil(reset - now / MS_PER_SECOND);
+  }
 };
 
 const defaultImageLoader: ImageLoader = async (url) => {
@@ -250,8 +320,18 @@ const defaultImageLoader: ImageLoader = async (url) => {
   }
 };
 
+/**
+ * No ambient credentials (`ANTHROPIC_API_KEY`, `COPILOT_GITHUB_TOKEN`, …
+ * in the environment): the one store is the only source, so Settings,
+ * the orchestrator and the agents always agree on what is signed in.
+ */
+const NO_AMBIENT_AUTH: AuthContext = {
+  env: () => Promise.resolve(undefined),
+  fileExists: () => Promise.resolve(false),
+};
+
 const createDefaultModels = (credentials: CredentialStore): MutableModels => {
-  const models = createModels({ credentials });
+  const models = createModels({ credentials, authContext: NO_AMBIENT_AUTH });
   models.setProvider(anthropicProvider());
   models.setProvider(openaiCodexProvider());
   models.setProvider(githubCopilotProvider());
@@ -312,6 +392,43 @@ const candidates = (requested: string): [string, string][] => {
     out.push(["github-copilot", dotted], ["github-copilot", rest]);
   }
   return out;
+};
+
+/**
+ * Models that can't turn thinking off (Claude Sonnet / Opus 5.6, Haiku 5.5):
+ * a request without a reasoning effort still thinks, and pi then asks for
+ * effort "high" (its default effort marker).
+ */
+const thinksAlways = (model: Model<Api>): boolean =>
+  Boolean(model.reasoning) &&
+  Reflect.get(model.compat ?? {}, "forceAdaptiveThinking") === true &&
+  model.thinkingLevelMap?.off === null;
+
+/**
+ * The effort a model that always thinks gets when the request names none:
+ * the API's own default, not pi's "high", so a short message gets a quick
+ * answer.
+ */
+const DEFAULT_EFFORT: ThinkingLevel = "medium";
+
+/**
+ * Output tokens set aside for thinking on a model that always thinks:
+ * Anthropic counts thinking against `max_tokens`, so the orchestrator's
+ * 4096-token cap (meant for its reply) was spent thinking at effort "high"
+ * and the turn ended with no reply and no tool call.
+ */
+export const THINKING_HEADROOM_TOKENS = 16_000;
+
+/** The `max_tokens` to send: the request's, plus thinking room when needed. */
+export const outputCap = (
+  model: Model<Api>,
+  requested: number | undefined,
+  alwaysThinks: boolean
+): number | undefined => {
+  if (!(requested && alwaysThinks)) {
+    return requested;
+  }
+  return Math.min(model.maxTokens, requested + THINKING_HEADROOM_TOKENS);
 };
 
 // ---- OAuth login sessions ------------------------------------------------------
@@ -473,50 +590,6 @@ const loginInteraction = (session: LoginSession): AuthInteraction => ({
 
 // ---- the gateway ---------------------------------------------------------------
 
-/**
- * A credential store that falls back to this computer's logins for a
- * provider nothing was signed in to here. Host credentials are never copied
- * into the gateway's own file: a refresh goes back to where the CLI keeps it.
- */
-const withHostCredentials = (
-  stored: CredentialStore,
-  host: HostCredentials
-): CredentialStore => ({
-  read: async (providerId) =>
-    (await stored.read(providerId)) ?? (await host.read(providerId)),
-  list: async () => {
-    const own = await stored.list();
-    const extra: CredentialInfo[] = [];
-    for (const provider of GATEWAY_PROVIDERS) {
-      const known = own.some((info) => info.providerId === provider.id);
-      // biome-ignore lint/performance/noAwaitInLoops: a handful of providers.
-      if (!known && (await host.read(provider.id))) {
-        extra.push({ providerId: provider.id, type: "oauth" });
-      }
-    }
-    return [...own, ...extra];
-  },
-  modify: async (providerId, fn) => {
-    if (await stored.read(providerId)) {
-      return stored.modify(providerId, fn);
-    }
-    const current = await host.read(providerId);
-    if (!current) {
-      return stored.modify(providerId, fn);
-    }
-    const next = await fn(current);
-    if (next === undefined) {
-      return current;
-    }
-    if (next.type === "oauth") {
-      host.save(providerId, next);
-      return next;
-    }
-    return stored.modify(providerId, () => Promise.resolve(next));
-  },
-  delete: (providerId) => stored.delete(providerId),
-});
-
 /** The gateway providers served by a Google CLI, and which CLI. */
 const GOOGLE_CLIS: Readonly<Record<string, GoogleCliId>> = {
   [ANTIGRAVITY_PROVIDER.id]: ANTIGRAVITY_PROVIDER.cli,
@@ -531,10 +604,8 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
   // (pi-ai otherwise loads them from its own files through a variable path).
   registerLazyOAuthFlows();
   const llmDir = join(opts.dataDir, "llm");
-  const stored = createFileCredentialStore(join(llmDir, "auth.json"));
-  const credentials = opts.hostCredentials
-    ? withHostCredentials(stored, opts.hostCredentials)
-    : stored;
+  // The one place every AI sign-in lives (pi-ai's auth.json shape).
+  const credentials = createFileCredentialStore(join(llmDir, "auth.json"));
   const models = (opts.models ?? createDefaultModels)(credentials);
   if (opts.googleCli) {
     models.setProvider(googleCliProvider(ANTIGRAVITY_PROVIDER, opts.googleCli));
@@ -545,16 +616,56 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
   const getDeviceId = deviceIdReader(llmDir);
   const logins = new Map<string, LoginSession>();
 
+  /**
+   * The provider's auth when it can be used now: an OAuth sign-in pi-ai can
+   * still renew (an expired one that can't is signed out: "Sign in again").
+   */
   const authOf = async (providerId: string): Promise<AuthCheck | undefined> => {
     if (!models.getProvider(providerId)) {
       return;
     }
     try {
-      return await models.checkAuth(providerId);
+      const auth = await models.checkAuth(providerId);
+      if (auth?.type === "oauth") {
+        // Refreshes only when due; rejects when the refresh fails.
+        await models.getAuth(providerId);
+      }
+      return auth;
     } catch {
-      // A broken credential counts as signed out.
+      // A broken or expired credential counts as signed out.
     }
   };
+
+  /** Imports the CLIs' logins once per install (see `importLogins`). */
+  const importOnce = async (): Promise<void> => {
+    const marker = join(llmDir, "cli-logins-imported");
+    if (!opts.importLogins || existsSync(marker)) {
+      return;
+    }
+    try {
+      const found = await opts.importLogins();
+      for (const [providerId, credential] of Object.entries(found)) {
+        // biome-ignore lint/performance/noAwaitInLoops: a handful, in order.
+        if (await credentials.read(providerId)) {
+          continue;
+        }
+        await credentials.modify(providerId, () => Promise.resolve(credential));
+        // Kept only when pi-ai can use it (Copilot: GitHub gives it a token).
+        if (!(await authOf(providerId))) {
+          await credentials.delete(providerId);
+          continue;
+        }
+        opts.log?.(`AI accounts: imported the ${providerId} sign-in once`);
+      }
+    } catch (error) {
+      opts.log?.(
+        `AI accounts: importing CLI logins failed: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+    mkdirSync(llmDir, { recursive: true, mode: 0o700 });
+    writeFileSync(marker, new Date().toISOString(), { mode: 0o600 });
+  };
+  const ready = importOnce();
 
   const defaultModelOf = (provider: GatewayProvider) =>
     models.getModel(provider.id, provider.defaultModel) ??
@@ -593,12 +704,15 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     request: ParsedRequest,
     model: Model<Api>,
     signal: AbortSignal,
+    onFailure: (failure: UpstreamFailure) => void,
     limits: Headers
   ): ModelsSimpleStreamOptions => {
+    const alwaysThinks = thinksAlways(model);
+    const level =
+      request.reasoning ?? (alwaysThinks ? DEFAULT_EFFORT : undefined);
     const reasoning =
-      request.reasoning && model.reasoning
-        ? clampThinkingLevel(model, request.reasoning)
-        : undefined;
+      level && model.reasoning ? clampThinkingLevel(model, level) : undefined;
+    const maxTokens = outputCap(model, request.maxTokens, alwaysThinks);
     // Responses-API reasoning models reject a sampling temperature.
     const keepsTemperature =
       model.api === "anthropic-messages" || model.api === "openai-completions";
@@ -611,12 +725,15 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     return {
       signal,
       sessionId,
+      ...(maxTokens ? { maxTokens } : {}),
       // The provider's plan-limit headers ride on the gateway's answer, so
       // the usage meter sees what the provider really reported.
       onResponse: (response) => {
         copyLimitHeaders(response.headers, limits);
+        if (response.status >= HTTP_ERROR_MIN) {
+          onFailure(response);
+        }
       },
-      ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}),
       ...(keepsTemperature && request.temperature !== undefined
         ? { temperature: request.temperature }
         : {}),
@@ -690,6 +807,90 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     return new Response(body, { headers });
   };
 
+  /** Starts a model request: its events, first event, and failed response. */
+  const startStream = async (
+    model: Model<Api>,
+    parsed: ParsedRequest,
+    signal: AbortSignal,
+    limits: Headers
+  ) => {
+    let upstream: UpstreamFailure | undefined;
+    const stream = models.streamSimple(
+      model,
+      parsed.context,
+      streamOptions(
+        parsed,
+        model,
+        signal,
+        (failure) => {
+          upstream = failure;
+        },
+        limits
+      )
+    );
+    const events = stream[Symbol.asyncIterator]();
+    const first = await events.next();
+    return { stream, events, first, upstream };
+  };
+
+  /**
+   * A failed model request as an OpenAI error, with the provider's status and,
+   * for a rate or usage limit, when it lifts (`retry-after`, seconds).
+   */
+  const upstreamError = (
+    message: AssistantMessage,
+    upstream: UpstreamFailure | undefined,
+    headers?: Headers
+  ): Response => {
+    const response = errorJson(
+      errorStatus(message, upstream),
+      message.errorMessage ?? "Model error",
+      "error",
+      headers
+    );
+    const after = retryAfterSeconds(upstream?.headers);
+    if (after !== undefined) {
+      response.headers.set("retry-after", String(after));
+    }
+    return response;
+  };
+
+  /** The provider's default model, when it isn't `model` (a 404 fallback). */
+  const otherDefaultOf = (model: Model<Api>): Model<Api> | undefined => {
+    const provider = providers.find((entry) => entry.id === model.provider);
+    const fallback = provider ? defaultModelOf(provider) : undefined;
+    return fallback && fallback.id !== model.id ? fallback : undefined;
+  };
+
+  /**
+   * Starts the request on the resolved model; a model this subscription
+   * doesn't offer (404) is retried once on the provider's default model,
+   * with a note saying so.
+   */
+  const startWithFallback = async (
+    resolved: Resolved,
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+    limits: Headers
+  ) => {
+    const parsed = await parseChatRequest(body, resolved.model, loadImage);
+    const started = await startStream(resolved.model, parsed, signal, limits);
+    const notFound =
+      started.first.value?.type === "error" &&
+      started.upstream?.status === HTTP_NOT_FOUND;
+    const fallback = notFound ? otherDefaultOf(resolved.model) : undefined;
+    if (!fallback) {
+      return { ...resolved, parsed, started };
+    }
+    const retried = await parseChatRequest(body, fallback, loadImage);
+    return {
+      model: fallback,
+      note: `${resolved.model.provider}/${resolved.model.id} isn't available on this subscription; using ${fallback.provider}/${fallback.id}`,
+      parsed: retried,
+      started: await startStream(fallback, retried, signal, limits),
+    };
+  };
+
   const chatCompletions = async (request: Request): Promise<Response> => {
     const body = await readBody(request);
     if (!body) {
@@ -704,16 +905,17 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
         "authentication_error"
       );
     }
-    const { model, auth, note } = resolved;
-    const parsed = await parseChatRequest(body, model, loadImage);
     const abort = new AbortController();
     request.signal.addEventListener("abort", () => abort.abort());
+    const { auth } = resolved;
     const limits = new Headers();
-    const stream = models.streamSimple(
-      model,
-      parsed.context,
-      streamOptions(parsed, model, abort.signal, limits)
+    const { model, note, parsed, started } = await startWithFallback(
+      resolved,
+      body,
+      abort.signal,
+      limits
     );
+    const { stream, events, first, upstream } = started;
     const meta: ResponseMeta = {
       id: `chatcmpl-${randomUUID()}`,
       created: Math.floor(Date.now() / 1000),
@@ -727,21 +929,14 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     if (note) {
       headers.set("x-handoff-model-fallback", note);
     }
-    const events = stream[Symbol.asyncIterator]();
-    const first = await events.next();
     copyLimitHeaders(limits, headers);
     if (first.done) {
       return errorJson(HTTP_BAD_GATEWAY, "The model returned nothing");
     }
-    // A setup failure (no auth, refresh failed) or a provider refusal (a
-    // hit usage limit) answers with its status and the limit headers.
+    // A setup failure (no auth, refresh failed, the provider said no)
+    // answers with its status and the limit headers.
     if (first.value.type === "error") {
-      return errorJson(
-        errorStatus(first.value.error),
-        first.value.error.errorMessage ?? "Model error",
-        "error",
-        headers
-      );
+      return upstreamError(first.value.error, upstream, headers);
     }
     if (parsed.stream) {
       return sseResponse(events, first.value, meta, headers, abort);
@@ -749,12 +944,7 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     const message = await stream.result();
     if (message.stopReason === "error" || message.stopReason === "aborted") {
       copyLimitHeaders(limits, headers);
-      return errorJson(
-        errorStatus(message),
-        message.errorMessage ?? "Model error",
-        "error",
-        headers
-      );
+      return upstreamError(message, upstream, headers);
     }
     copyLimitHeaders(limits, headers);
     return Response.json(toCompletion(message, meta), { headers });
@@ -819,6 +1009,27 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     };
   };
 
+  /** A pi-ai provider's row: the one sign-in, or "Sign in again". */
+  const piStatus = async (
+    provider: GatewayProvider,
+    piProvider: { auth: { apiKey?: unknown; oauth?: unknown } }
+  ) => {
+    const auth = await authOf(provider.id);
+    const own = auth ? undefined : await credentials.read(provider.id);
+    return {
+      id: provider.id,
+      label: provider.label,
+      signedIn: Boolean(auth),
+      kind: auth?.type ?? null,
+      source: auth?.source ?? null,
+      // Signed in once, but it can't be renewed: "Sign in again".
+      ...(own?.type === "oauth" ? { expired: true } : {}),
+      supportsOAuth: Boolean(piProvider.auth.oauth),
+      supportsApiKey: Boolean(piProvider.auth.apiKey),
+      loginPending: loginPending(provider.id),
+    };
+  };
+
   const authStatus = async (): Promise<Response> => {
     const out: Record<string, unknown>[] = [];
     for (const provider of providers) {
@@ -829,21 +1040,7 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
       const cli = GOOGLE_CLIS[provider.id];
       // biome-ignore lint/performance/noAwaitInLoops: a handful of providers.
       const cliRow = cli ? await cliStatus(provider, cli) : undefined;
-      if (cliRow) {
-        out.push(cliRow);
-        continue;
-      }
-      const auth = await authOf(provider.id);
-      out.push({
-        id: provider.id,
-        label: provider.label,
-        signedIn: Boolean(auth),
-        kind: auth?.type ?? null,
-        source: auth?.source ?? null,
-        supportsOAuth: Boolean(piProvider.auth.oauth),
-        supportsApiKey: Boolean(piProvider.auth.apiKey),
-        loginPending: loginPending(provider.id),
-      });
+      out.push(cliRow ?? (await piStatus(provider, piProvider)));
     }
     const fallback = await resolveModel("");
     return Response.json({
@@ -963,7 +1160,7 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
   ): Promise<Response | undefined> => {
     if (cli === "gemini-cli" && request.apiKey) {
       const key = request.apiKey;
-      await stored.modify(providerId, () =>
+      await credentials.modify(providerId, () =>
         Promise.resolve({ type: "api_key" as const, key })
       );
       return Response.json({ status: "done", provider: providerId });
@@ -979,6 +1176,23 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     if (startCli) {
       return await startCliLogin(providerId, cli, startCli);
     }
+  };
+
+  const saveApiKey = async (
+    piProvider: { auth: { apiKey?: unknown }; name: string },
+    providerId: string,
+    apiKey: string
+  ): Promise<Response> => {
+    if (!piProvider.auth.apiKey) {
+      return errorJson(
+        HTTP_BAD_REQUEST,
+        `${piProvider.name} doesn't take an API key`
+      );
+    }
+    await credentials.modify(providerId, () =>
+      Promise.resolve({ type: "api_key" as const, key: apiKey })
+    );
+    return Response.json({ status: "done", provider: providerId });
   };
 
   const login = async (request: Request): Promise<Response> => {
@@ -1003,16 +1217,7 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
       return cliAnswer;
     }
     if (apiKey) {
-      if (!piProvider.auth.apiKey) {
-        return errorJson(
-          HTTP_BAD_REQUEST,
-          `${piProvider.name} doesn't take an API key`
-        );
-      }
-      await credentials.modify(providerId, () =>
-        Promise.resolve({ type: "api_key" as const, key: apiKey })
-      );
-      return Response.json({ status: "done", provider: providerId });
+      return await saveApiKey(piProvider, providerId, apiKey);
     }
     if (!piProvider.auth.oauth) {
       return errorJson(
@@ -1063,8 +1268,8 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     endPending(providerId, "Signed out");
     const cli = GOOGLE_CLIS[providerId];
     // Gemini CLI on a key saved here: removing the key is its sign-out.
-    if (cli === "gemini-cli" && (await stored.read(providerId))) {
-      await stored.delete(providerId);
+    if (cli === "gemini-cli" && (await credentials.read(providerId))) {
+      await credentials.delete(providerId);
       return Response.json({ status: "done", provider: providerId });
     }
     const cliLogout = opts.googleCli?.logout;
@@ -1074,6 +1279,33 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     }
     await models.logout(providerId);
     return Response.json({ status: "done", provider: providerId });
+  };
+
+  const signedIn = async (
+    providerId: string,
+    minValidMs?: number
+  ): Promise<OAuthCredential | undefined> => {
+    await ready;
+    if (!models.getProvider(providerId)?.auth.oauth) {
+      return;
+    }
+    if ((await credentials.read(providerId))?.type !== "oauth") {
+      return;
+    }
+    try {
+      // Renewed early when a run needs it to last (a CLI can't renew it).
+      await models.getAuth(
+        providerId,
+        minValidMs ? { minOAuthValidityMs: minValidMs } : {}
+      );
+    } catch {
+      // Can't renew it now: still usable while it hasn't expired.
+      if (!(await authOf(providerId))) {
+        return;
+      }
+    }
+    const after = await credentials.read(providerId);
+    return after?.type === "oauth" ? after : undefined;
   };
 
   /** A Google CLI: one real request exactly as an agent run makes it. */
@@ -1116,11 +1348,13 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
   };
 
   return {
+    signedIn,
     handle: async (request) => {
       const path = new URL(request.url).pathname;
       if (!path.startsWith(PREFIX)) {
         return;
       }
+      await ready;
       if (!isAuthorized(request, opts.serviceSecret)) {
         return errorJson(HTTP_UNAUTHORIZED, "Unauthorized");
       }

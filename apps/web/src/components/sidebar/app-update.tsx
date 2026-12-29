@@ -36,6 +36,7 @@ import {
   installWhileAway,
   noteVersionSeen,
   readPresence,
+  restartNotice,
   restartPlan,
   restartToUpdate,
   saveResumePoint,
@@ -71,6 +72,11 @@ import {
 
 /** How long a restart waits for unsent messages before asking. */
 const RESTART_SEND_WAIT_MS = 5000;
+/**
+ * Restart to update with the working-agents count still unknown: how long
+ * it waits for the count before asking instead (as if agents were working).
+ */
+const WORKING_COUNT_WAIT_MS = 5000;
 /** How often a waiting update asks whether the person is away. */
 const AWAY_CHECK_MS = 30_000;
 /**
@@ -84,8 +90,13 @@ const PANEL_TICK_MS = 30_000;
 // ---- one restart at a time, wherever it was asked for ----------------------
 
 interface RestartState {
-  /** "2 agents are working" is open. */
+  /** "2 agents are working" (or "Couldn't check your agents") is open. */
   asking: boolean;
+  /**
+   * What the card says about the last Restart to update while it waits or
+   * after it couldn't go ahead (restartNotice); null when nothing to say.
+   */
+  notice: string | null;
   /** A button asked to restart; the footer decides how. */
   requested: boolean;
   restarting: boolean;
@@ -95,6 +106,7 @@ interface RestartState {
 
 let restartState: RestartState = {
   asking: false,
+  notice: null,
   requested: false,
   restarting: false,
   waiting: false,
@@ -121,29 +133,42 @@ export const useRestartState = (): RestartState =>
   useSyncExternalStore(subscribeRestart, restartSnapshot, restartSnapshot);
 
 /** "Restart to update" anywhere (the card, Settings): the footer decides. */
-export const requestUpdateRestart = () => setRestartState({ requested: true });
+export const requestUpdateRestart = () =>
+  setRestartState({ notice: null, requested: true });
 
 // ---- the controller --------------------------------------------------------
 
 /**
  * Agents working right now in this workspace, once an update is ready
- * (`undefined` before that, and while loading).
+ * (`count` is `undefined` before that, and while loading). `failed`: the
+ * count couldn't be read, so it stays unknown.
  */
-const useWorkingAgents = (ready: boolean): number | undefined => {
-  const { data } = useQuery({ ...workingNowQuery, enabled: ready });
-  return ready ? data?.agents.length : undefined;
+const useWorkingAgents = (
+  ready: boolean
+): { count: number | undefined; failed: boolean } => {
+  const { data, isError } = useQuery({ ...workingNowQuery, enabled: ready });
+  return {
+    count: ready ? data?.agents.length : undefined,
+    failed: ready && isError && data === undefined,
+  };
 };
 
 const useUpdateController = (ready: boolean, needsPermission: boolean) => {
   const convex = useConvex();
   const router = useRouter();
-  const working = useWorkingAgents(ready);
+  const { count: working, failed: workingFailed } = useWorkingAgents(ready);
   const autoInstall = useAutoInstall();
   const state = useRestartState();
 
   /** Restart to update, or "Update when they finish": the person asked. */
   const restart = useCallback(async () => {
-    setRestartState({ asking: false, restarting: true });
+    const unsent = pendingSendCount(convex);
+    setRestartState({
+      asking: false,
+      notice:
+        unsent > 0 ? restartNotice({ kind: "sending", count: unsent }) : null,
+      restarting: true,
+    });
     const sent = await waitForSends(convex, RESTART_SEND_WAIT_MS);
     const count = pendingSendCount(convex);
     const keep =
@@ -151,13 +176,22 @@ const useUpdateController = (ready: boolean, needsPermission: boolean) => {
       count > 0 &&
       !confirmDropping(pendingSendsWarning(count, "restart"));
     if (keep) {
-      setRestartState({ restarting: false });
+      setRestartState({
+        notice: restartNotice({ kind: "kept", count }),
+        restarting: false,
+      });
       return;
     }
     saveResumePoint(router.state.location.href);
-    await restartToUpdate();
-    // Only reached when the install didn't take over (an error shows).
-    setRestartState({ restarting: false, waiting: false });
+    const refused = await restartToUpdate();
+    // Only reached when the install didn't take over: the card says why.
+    setRestartState({
+      notice: refused
+        ? restartNotice({ kind: "refused", message: refused })
+        : null,
+      restarting: false,
+      waiting: false,
+    });
   }, [convex, router]);
 
   /**
@@ -176,18 +210,28 @@ const useUpdateController = (ready: boolean, needsPermission: boolean) => {
   }, [convex, router]);
 
   useEffect(() => {
-    const plan = restartPlan(working);
-    // Still loading who's working: decide once it's known (this re-runs).
-    if (!state.requested || plan === "wait") {
+    if (!state.requested) {
       return;
     }
-    setRestartState({ requested: false });
-    if (plan === "ask") {
-      setRestartState({ asking: true });
-    } else {
-      restart();
+    const plan = restartPlan(working);
+    if (plan === "wait" && !workingFailed) {
+      // Still loading who's working: decide once it's known (this re-runs),
+      // saying so meanwhile; still unknown after a moment, ask instead.
+      setRestartState({ notice: restartNotice({ kind: "checking" }) });
+      const timer = setTimeout(
+        () => setRestartState({ asking: true, notice: null, requested: false }),
+        WORKING_COUNT_WAIT_MS
+      );
+      return () => clearTimeout(timer);
     }
-  }, [state.requested, working, restart]);
+    setRestartState({ notice: null, requested: false });
+    if (plan === "now") {
+      restart();
+    } else {
+      // Agents working, or the count couldn't be read: ask.
+      setRestartState({ asking: true });
+    }
+  }, [state.requested, working, workingFailed, restart]);
 
   /**
    * "Update when they finish", agents done: installs at the first moment
@@ -272,12 +316,31 @@ const useAfterUpdate = (currentVersion: string | undefined) => {
 };
 
 interface RestartDialogProps {
-  count: number;
+  /** Agents working; `undefined`: the count couldn't be read. */
+  count: number | undefined;
   onOpenChange: (open: boolean) => void;
   onRestartNow: () => void;
   onWait: () => void;
   open: boolean;
 }
+
+/** What the dialog says: working agents, or a count that couldn't be read. */
+const restartQuestion = (
+  count: number | undefined
+): { description: string; title: string } => {
+  if (count === undefined) {
+    return {
+      title: "Couldn't check your agents",
+      description:
+        "If an agent is working, restarting now stops it mid-step. Handoff can update by itself once your agents are done.",
+    };
+  }
+  const one = count === 1;
+  return {
+    title: workingLabel(count),
+    description: `Restarting now stops ${one ? "it" : "them"} mid-step. Handoff can update by itself as soon as ${one ? "it's" : "they're"} done.`,
+  };
+};
 
 /** "2 agents are working": update when they finish, or restart anyway. */
 const RestartDialog = ({
@@ -286,29 +349,28 @@ const RestartDialog = ({
   onRestartNow,
   onWait,
   open,
-}: RestartDialogProps) => (
-  <AlertDialog onOpenChange={onOpenChange} open={open}>
-    <AlertDialogContent className="sm:max-w-[420px]">
-      <AlertDialogHeader>
-        <AlertDialogTitle>{workingLabel(count)}</AlertDialogTitle>
-        <AlertDialogDescription>
-          Restarting now stops {count === 1 ? "it" : "them"} mid-step. Handoff
-          can update by itself as soon as {count === 1 ? "it's" : "they're"}{" "}
-          done.
-        </AlertDialogDescription>
-      </AlertDialogHeader>
-      <AlertDialogFooter>
-        <AlertDialogCancel>Cancel</AlertDialogCancel>
-        <Button onClick={onRestartNow} variant="outline">
-          Restart now
-        </Button>
-        <Button autoFocus onClick={onWait}>
-          Update when they finish
-        </Button>
-      </AlertDialogFooter>
-    </AlertDialogContent>
-  </AlertDialog>
-);
+}: RestartDialogProps) => {
+  const { description, title } = restartQuestion(count);
+  return (
+    <AlertDialog onOpenChange={onOpenChange} open={open}>
+      <AlertDialogContent className="sm:max-w-[420px]">
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <Button onClick={onRestartNow} variant="outline">
+            Restart now
+          </Button>
+          <Button autoFocus onClick={onWait}>
+            Update when they finish
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+};
 
 /**
  * Above the user row: the download line, then the "Update ready" card.
@@ -353,14 +415,15 @@ export const AppUpdateFooter = () => {
       <UpdateCard
         needsPermission={update.needsPermission}
         note={update.note}
+        notice={state.notice}
         onCancelWait={onCancelWait}
         onRestart={requestUpdateRestart}
         restarting={state.restarting}
         version={update.version}
-        waitingFor={state.waiting ? (working ?? null) : null}
+        waitingFor={state.waiting ? working : null}
       />
       <RestartDialog
-        count={working ?? 0}
+        count={working}
         onOpenChange={onOpenChange}
         onRestartNow={onRestartNow}
         onWait={onWait}

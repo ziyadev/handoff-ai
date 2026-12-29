@@ -86,3 +86,20 @@ line per turn. People see them in `<BrainFiles>`, `<ChangesFeed>` and
 lessons move into MEMORY.md with `migrations:runAll` (cloud) or
 `migrations:memoryToFilesNow`, which the desktop host runs on every start.
 With files, the prompt tells agents to learn into them, not `memory_save`.
+
+## What agents remember (`packages/backend/convex/agentMemories.ts`)
+
+Short facts and preferences ("Invoices go in /Accounting", "The gym closes
+at 10pm") are records in `agentMemories`, not lines in a file: text (max 300
+characters), scope (`agent`: one agent role's own; `team`: shared by every
+agent of a team and its lead), the thread and worker run it was learned in,
+and created/updated dates. Agents keep them with the `remember` tool (with
+`shared` for the team, `replaces` to correct one) and `forget`; orchestrator
+turns get them in `agentFileTools.ts`, workers on the Handoff MCP server. An
+agent's change posts a "Remembered: …" line in its thread with Undo; every
+change, people's too, is in `agentFileChanges` (path `Memory`) and undone by
+`agentFiles.undo`. Each run's prompt carries the agent's own entries, then
+its team's, within `MEMORY_PROMPT_MAX` characters (`buildMemoryBlock` in
+`agentMemoryModel.ts`); at most `AGENT_MEMORY_CAP` / `TEAM_MEMORY_CAP` live
+entries each. People see, add, edit and delete them in the Memory section of
+an agent's page and a team's page (`components/brain/memory-section.tsx`).

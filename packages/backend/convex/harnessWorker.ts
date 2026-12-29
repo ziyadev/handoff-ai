@@ -1,4 +1,5 @@
 import { env } from "./_generated/server";
+import type { FileUndo } from "./activityModel";
 import type { ContainerSize } from "./containerSizes";
 import type {
   Account,
@@ -425,6 +426,8 @@ export const deleteRepoPrep = async (
 export interface RunStart {
   /** The role may use the web browser (desktop runtime, docs/browser.md). */
   browser?: boolean;
+  /** A person let the role use apps on the computer (docs/desktop.md). */
+  desktop?: boolean;
   env: Record<string, string>;
   /** Installation token scoped to the repository (never stored). */
   gitToken: string;
@@ -522,6 +525,8 @@ export const messageRunRequest = async (
   run: {
     /** The role may use the web browser (replaces the stored flag). */
     browser?: boolean;
+    /** The role may use apps on the computer (replaces the stored flag). */
+    desktop?: boolean;
     /** Extra refs the runtime fetches before the turn. */
     fetchRefs?: string[];
     /** Fresh installation token (they expire); absent = keep the session's. */
@@ -1042,6 +1047,21 @@ export const browserRequest = async (
   return json;
 };
 
+/**
+ * Apps on the computer, on the desktop runtime (`/desktop/status`, `stop`,
+ * `resume`, `settings`; packages/runtime/src/local/desktop.ts).
+ */
+export const desktopRequest = async (
+  route: "resume" | "settings" | "status" | "stop",
+  body: Record<string, unknown> = {}
+): Promise<Record<string, unknown>> => {
+  const json = await callWorker("POST", `/desktop/${route}`, body);
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  return json;
+};
+
 /** Room past a command's own timeout for starting and stopping it. */
 const COMPUTER_SLACK_MS = 15_000;
 
@@ -1122,6 +1142,95 @@ export const moveRoutineFileRequest = async (input: {
     throw malformed();
   }
   return { ok: true, from, to };
+};
+
+/** An agent's file change on the person's computer, before Undo existed for it. */
+export type FileActionInput =
+  | { content: string; op: "write"; path: string; roots: string[] }
+  | {
+      find: string;
+      op: "edit";
+      path: string;
+      replace: string;
+      roots: string[];
+    }
+  | { op: "move"; path: string; roots: string[]; to: string }
+  | { op: "delete"; path: string; roots: string[] };
+
+export type FileActionReply =
+  | {
+      created: boolean;
+      noUndo?: string;
+      ok: true;
+      path: string;
+      to?: string;
+      undo: FileUndo | null;
+    }
+  | { code: string; message: string; ok: false };
+
+/**
+ * Makes one file change on the person's computer (desktop app: the host's
+ * `/local/file-actions/apply`, apps/desktop/host file-actions.ts), keeping
+ * what Undo needs first. Returns where it landed and the way back.
+ */
+export const fileActionRequest = async (
+  input: FileActionInput
+): Promise<FileActionReply> => {
+  const json = await callWorker(
+    "POST",
+    "/local/file-actions/apply",
+    input,
+    MOVE_FILE_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  const refusal = localRefusal(json);
+  if (refusal) {
+    return refusal;
+  }
+  const path = stringField(json, "path");
+  if (!path) {
+    throw malformed();
+  }
+  const to = stringField(json, "to");
+  const noUndo = stringField(json, "noUndo");
+  return {
+    ok: true,
+    path,
+    created: json.created === true,
+    ...(to ? { to } : {}),
+    ...(noUndo ? { noUndo } : {}),
+    undo: isRecordValue(json.undo) ? (json.undo as FileUndo) : null,
+  };
+};
+
+/**
+ * Puts one file change back (`/local/file-actions/undo`): a `conflict`
+ * says what changed since; `forceable` when `force` may put it back anyway.
+ */
+export const undoFileActionRequest = async (input: {
+  force: boolean;
+  roots: string[];
+  undo: FileUndo;
+}): Promise<
+  | { ok: true; path: string }
+  | { code: string; forceable?: boolean; message: string; ok: false }
+> => {
+  const json = await callWorker(
+    "POST",
+    "/local/file-actions/undo",
+    input,
+    MOVE_FILE_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  const refusal = localRefusal(json);
+  if (refusal) {
+    return { ...refusal, forceable: json.forceable === true };
+  }
+  return { ok: true, path: stringField(json, "path") };
 };
 
 /**

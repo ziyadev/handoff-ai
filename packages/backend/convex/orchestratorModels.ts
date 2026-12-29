@@ -79,7 +79,42 @@ const SUBSCRIPTION_MODELS: readonly OrchestratorModel[] = [
     provider: "Gemini CLI",
     via: "subscription",
   },
+  // GitHub Copilot's own catalog (pi-ai ids), on the user's Copilot plan.
+  {
+    id: "github-copilot/claude-sonnet-5.5",
+    label: "Claude Sonnet 5.5",
+    provider: "GitHub Copilot",
+    via: "subscription",
+  },
+  {
+    id: "github-copilot/gpt-6.2-sol",
+    label: "GPT 6.2 Sol",
+    provider: "GitHub Copilot",
+    via: "subscription",
+  },
 ];
+
+/**
+ * The AI accounts the orchestrators can think with (Settings > AI accounts,
+ * "Use for Handoff"), by gateway provider id, and the model each one
+ * starts on.
+ */
+export const ACCOUNT_DEFAULT_MODELS = {
+  anthropic: GATEWAY_DEFAULT_MODEL,
+  "openai-codex": "openai-codex/gpt-6.2-sol",
+  "github-copilot": "github-copilot/claude-sonnet-5.5",
+  "google-antigravity": "google-antigravity/gemini-4-neon",
+  "google-gemini-cli": "google-gemini-cli/gemini-3.1-pro-preview",
+} as const;
+
+export type AiAccountProvider = keyof typeof ACCOUNT_DEFAULT_MODELS;
+
+export const AI_ACCOUNT_PROVIDERS = Object.keys(
+  ACCOUNT_DEFAULT_MODELS
+) as AiAccountProvider[];
+
+const isAccountProvider = (value: string): value is AiAccountProvider =>
+  value in ACCOUNT_DEFAULT_MODELS;
 
 const OPENROUTER_MODELS: readonly OrchestratorModel[] = [
   {
@@ -187,6 +222,22 @@ export const toGatewaySlug = (modelId: string | undefined): string => {
   return GATEWAY_PREFIXES.some((prefix) => known.startsWith(prefix))
     ? known
     : GATEWAY_DEFAULT_MODEL;
+};
+
+/**
+ * The AI account a stored model id thinks with in the desktop app (its
+ * gateway provider); GLM and unknown ids run on the gateway's default.
+ * `openai/` (API key) counts as ChatGPT's account.
+ */
+export const accountOfModel = (
+  modelId: string | undefined
+): AiAccountProvider => {
+  const slug = toGatewaySlug(modelId);
+  const prefix = slug.slice(0, slug.indexOf("/"));
+  if (prefix === "openai") {
+    return "openai-codex";
+  }
+  return isAccountProvider(prefix) ? prefix : "anthropic";
 };
 
 /** The slug for a stored model id in this deployment's mode. */

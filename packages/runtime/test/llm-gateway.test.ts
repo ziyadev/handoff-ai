@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +7,7 @@ import type {
   AuthContext,
   CredentialStore,
   FauxProviderHandle,
+  OAuthCredential,
   TranscriptContext,
 } from "@earendil-works/pi-ai";
 import {
@@ -31,6 +31,10 @@ const OAUTH_TOKEN_EXPIRY_MS = 3_600_000;
 let dataDir = "";
 let faux: FauxProviderHandle;
 let seen: TranscriptContext[] = [];
+/** The fake subscription's token refresh (tests replace it). */
+let refreshFake: (credential: OAuthCredential) => Promise<OAuthCredential> = (
+  credential
+) => Promise.resolve(credential);
 
 /** Faux "anthropic" (Claude ids) and an OAuth-only provider. */
 const buildModels = (credentials: CredentialStore) => {
@@ -69,7 +73,7 @@ const buildModels = (credentials: CredentialStore) => {
             expires: Date.now() + OAUTH_TOKEN_EXPIRY_MS,
           };
         },
-        refresh: (credential) => Promise.resolve(credential),
+        refresh: (credential) => refreshFake(credential),
         toAuth: (credential) => Promise.resolve({ apiKey: credential.access }),
       },
     },
@@ -166,6 +170,7 @@ const TOOLS = [
 beforeEach(async () => {
   dataDir = await mkdtemp(join(tmpdir(), "llm-gateway-"));
   seen = [];
+  refreshFake = (credential) => Promise.resolve(credential);
 });
 
 afterEach(async () => {
@@ -568,36 +573,124 @@ describe("sign-in", () => {
   });
 });
 
-describe("logins on this computer", () => {
-  test("uses a host login and sends a refresh back to it", async () => {
-    const saved: string[] = [];
-    let expires = Date.now() + OAUTH_TOKEN_EXPIRY_MS;
+describe("one sign-in per AI account", () => {
+  const FAKE = [{ id: "fake-sub", label: "Fake", defaultModel: "none" }];
+  const fakeRow = async (gateway: ReturnType<typeof createLlmGateway>) =>
+    (
+      (await (await call(gateway, "/llm/auth/status")).json()) as {
+        providers: { expired?: boolean; id: string; signedIn: boolean }[];
+      }
+    ).providers.find((p) => p.id === "fake-sub");
+
+  test("a CLI login is carried over once, into the one store", async () => {
+    let asked = 0;
+    const importLogins = () => {
+      asked += 1;
+      return Promise.resolve({
+        "fake-sub": {
+          type: "oauth" as const,
+          access: "from-cli",
+          refresh: "",
+          expires: Date.now() + OAUTH_TOKEN_EXPIRY_MS,
+        },
+      });
+    };
+    const open = () =>
+      createLlmGateway({
+        dataDir,
+        serviceSecret: SECRET,
+        models: buildModels,
+        providers: FAKE,
+        importLogins,
+      });
+    const gateway = open();
+    expect(await fakeRow(gateway)).toMatchObject({ signedIn: true });
+    const file = JSON.parse(
+      await readFile(join(dataDir, "llm", "auth.json"), "utf8")
+    );
+    expect(file["fake-sub"]).toMatchObject({ access: "from-cli" });
+    // Agents read the same credential.
+    expect(await gateway.signedIn("fake-sub")).toMatchObject({
+      access: "from-cli",
+    });
+    // Signed out in Handoff: the CLI is never read again.
+    await call(gateway, "/llm/auth/logout", { provider: "fake-sub" });
+    const again = open();
+    expect(await fakeRow(again)).toMatchObject({ signedIn: false });
+    expect(asked).toBe(1);
+  });
+
+  test("an import pi-ai can't use is dropped", async () => {
+    refreshFake = () => Promise.reject(new Error("refused"));
     const gateway = createLlmGateway({
       dataDir,
       serviceSecret: SECRET,
       models: buildModels,
-      providers: [{ id: "fake-sub", label: "Fake", defaultModel: "none" }],
-      hostCredentials: {
-        read: (providerId) =>
-          Promise.resolve(
-            providerId === "fake-sub"
-              ? { type: "oauth", access: "host", refresh: "r", expires }
-              : undefined
-          ),
-        save: (_providerId, credential) => {
-          saved.push(credential.access);
-        },
-      },
+      providers: FAKE,
+      importLogins: () =>
+        Promise.resolve({
+          "fake-sub": {
+            type: "oauth" as const,
+            access: "",
+            refresh: "gh-token",
+            expires: 0,
+          },
+        }),
     });
-    const status = (await (await call(gateway, "/llm/auth/status")).json()) as {
-      providers: { id: string; signedIn: boolean }[];
-    };
-    expect(status.providers.find((p) => p.id === "fake-sub")?.signedIn).toBe(
-      true
-    );
-    expect(saved).toEqual([]);
-    expires = Date.now();
+    expect(await fakeRow(gateway)).toMatchObject({ signedIn: false });
+    expect(await fakeRow(gateway)).not.toHaveProperty("expired");
+  });
+
+  test("an expired sign-in that can't be renewed asks to sign in again", async () => {
+    refreshFake = () => Promise.reject(new Error("invalid_grant"));
+    const gateway = gatewayFor();
     await call(gateway, "/llm/auth/status");
-    expect(existsSync(join(dataDir, "llm", "auth.json"))).toBe(false);
+    const { createFileCredentialStore } = await import(
+      "../src/local/llm-credentials.ts"
+    );
+    await createFileCredentialStore(join(dataDir, "llm", "auth.json")).modify(
+      "fake-sub",
+      () =>
+        Promise.resolve({
+          type: "oauth",
+          access: "old",
+          refresh: "r",
+          expires: Date.now() - 1000,
+        })
+    );
+    expect(await fakeRow(gateway)).toMatchObject({
+      signedIn: false,
+      expired: true,
+    });
+    expect(await gateway.signedIn("fake-sub")).toBeUndefined();
+  });
+
+  test("a run gets a token renewed early when it would expire during it", async () => {
+    refreshFake = (credential) =>
+      Promise.resolve({
+        ...credential,
+        access: "renewed",
+        expires: Date.now() + 10 * OAUTH_TOKEN_EXPIRY_MS,
+      });
+    const gateway = gatewayFor();
+    const { createFileCredentialStore } = await import(
+      "../src/local/llm-credentials.ts"
+    );
+    await createFileCredentialStore(join(dataDir, "llm", "auth.json")).modify(
+      "fake-sub",
+      () =>
+        Promise.resolve({
+          type: "oauth",
+          access: "short",
+          refresh: "r",
+          expires: Date.now() + 20 * 60_000,
+        })
+    );
+    expect(await gateway.signedIn("fake-sub")).toMatchObject({
+      access: "short",
+    });
+    expect(
+      await gateway.signedIn("fake-sub", OAUTH_TOKEN_EXPIRY_MS)
+    ).toMatchObject({ access: "renewed" });
   });
 });

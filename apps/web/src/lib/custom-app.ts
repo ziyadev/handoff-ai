@@ -75,7 +75,7 @@ export const themeVarsOf = (element: Element): ThemeVars => {
 
 const CSS_VALUE = /^[^<>{};]*$/u;
 
-const rootRule = (vars: ThemeVars): string =>
+export const rootRule = (vars: ThemeVars): string =>
   `:root{${Object.entries(vars)
     .filter(([name, value]) => name.startsWith("--") && CSS_VALUE.test(value))
     .map(([name, value]) => `${name}:${value}`)
@@ -120,8 +120,14 @@ button,input,select,textarea{font:inherit;color:inherit}
 .hx-table tr:last-child td{border-bottom:0}
 `;
 
-/** `window.handoff` inside the frame: requests out, answers and events in. */
-export const BRIDGE_JS = `(()=>{let seq=0;const pending=new Map();const listeners=new Set();
+/**
+ * `window.handoff` inside the frame: requests out, answers and events in;
+ * with more members (object-literal entries, each ending
+ * in a comma) for multi-file apps (lib/custom-app-files.ts).
+ */
+export const bridgeJsWith = (
+  more: string
+): string => `(()=>{let seq=0;const pending=new Map();const listeners=new Set();
 const call=(method,params)=>new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});parent.postMessage({handoff:1,id,method,params},"*");});
 addEventListener("message",(event)=>{if(event.source!==parent)return;const m=event.data;if(!m||m.handoff!==1)return;
 if(m.id&&pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);if(m.error){p.reject(new Error(m.error))}else{p.resolve(m.result)}return}
@@ -131,9 +137,11 @@ window.handoff=Object.freeze({
 records:Object.freeze({list:(collection)=>call("records.list",{collection}),add:(collection,values)=>call("records.add",{collection,values}),update:(collection,id,values)=>call("records.update",{collection,id,values}),remove:(collection,ids)=>call("records.remove",{collection,ids:[].concat(ids)})}),
 source:(id)=>call("source",{id}),
 run:(action,options)=>call("run",Object.assign({action},options||{})),
-onChange:(fn)=>{listeners.add(fn);return()=>listeners.delete(fn)}});})();`;
+${more}onChange:(fn)=>{listeners.add(fn);return()=>listeners.delete(fn)}});})();`;
 
-const DOCTYPE = /^\s*<!doctype[^>]*>/iu;
+export const BRIDGE_JS = bridgeJsWith("");
+
+export const DOCTYPE = /^\s*<!doctype[^>]*>/iu;
 
 /**
  * The frame's document: the policy first, then the theme, the kit and the

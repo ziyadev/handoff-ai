@@ -624,7 +624,7 @@ describe("sign-ins never go through the chat", () => {
   test("a blocked Google run says to reconnect, with no code to paste", () => {
     const message = reconnectMessage("antigravity");
     expect(message).toBe(
-      "Google sign-in needed. Reconnect Google in Settings > AI subscription, then continue."
+      "Google sign-in needed. Reconnect Google in Settings > AI accounts, then continue."
     );
     expect(message).not.toMatch(ASKS_TO_PASTE_CODE);
     expect(SIGN_IN_WAKE_NOTE).toContain("Reconnect button");

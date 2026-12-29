@@ -4,6 +4,7 @@ import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { PATH_HELP } from "./agentFileModel";
 import type { FileActor } from "./agentFiles";
+import { MEMORY_TEXT_MAX } from "./agentMemoryModel";
 import { isSkillId, MAX_QUERY_LENGTH, MIN_QUERY_LENGTH } from "./skillModel";
 import type { SkillDownloadFields } from "./skills";
 import { downloadSkill, searchCatalog } from "./skills";
@@ -99,6 +100,44 @@ export const FILE_TOOL_DESCRIPTIONS = {
     "Search the skills marketplace (skills.sh) and this workspace's skills. Returns ids for install_skill.",
   install_skill:
     "Add a marketplace or workspace skill to yourself. People can undo it.",
+} as const;
+
+/** remember / forget (agentMemories.ts): the agent's own inputs, workers' too. */
+export const memoryToolSchemas = {
+  remember: z.object({
+    text: z
+      .string()
+      .min(1)
+      .max(MEMORY_TEXT_MAX)
+      .describe(
+        'One short fact or preference in plain words, e.g. "Invoices go in /Accounting".'
+      ),
+    shared: z
+      .boolean()
+      .optional()
+      .describe(
+        "Agents on a team: true keeps it for the whole team, not only you."
+      ),
+    replaces: z
+      .string()
+      .optional()
+      .describe(
+        "To correct something you remember: its text as listed under What you remember."
+      ),
+  }),
+  forget: z.object({
+    memory: z
+      .string()
+      .min(1)
+      .describe("Its text as listed under What you remember."),
+  }),
+};
+
+export const MEMORY_TOOL_DESCRIPTIONS = {
+  remember:
+    "Remember a fact or preference for every future run (one per call), or correct one with replaces. It shows in the chat as Remembered: … and people can undo it. Never store secrets.",
+  forget:
+    "Forget one thing you remember that is wrong or no longer true. People can undo it.",
 } as const;
 
 export const TEAM_NOTE =

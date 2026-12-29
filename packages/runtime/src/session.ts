@@ -363,6 +363,8 @@ interface SessionState {
    * until it is deleted (`prepare` deletes it first).
    */
   credentialsOnDisk?: boolean;
+  /** The person let this agent use apps on their computer (docs/desktop.md). */
+  desktop?: boolean;
   /** What the last push left for the next turn's prompt (shown once). */
   gitNotice?: GitNotice;
   harnessId: RunHarnessId;
@@ -1110,6 +1112,7 @@ export class RunSession {
       ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
       ...(input.readOnly ? { readOnly: true } : {}),
       ...(input.browser ? { browser: true } : {}),
+      ...(input.desktop ? { desktop: true } : {}),
       ...(input.snapshotKey ? { snapshotKey: input.snapshotKey } : {}),
       ...(input.threadId ? { threadId: input.threadId } : {}),
     });
@@ -1148,6 +1151,13 @@ export class RunSession {
       this.update((current) => {
         const { browser: _old, ...rest } = current;
         return browser ? { ...rest, browser: true } : rest;
+      });
+    }
+    if (input.desktop !== undefined) {
+      const { desktop } = input;
+      this.update((current) => {
+        const { desktop: _old, ...rest } = current;
+        return desktop ? { ...rest, desktop: true } : rest;
       });
     }
     if (input.fetchRefs) {
@@ -3345,6 +3355,28 @@ export class RunSession {
     return { args: turn.args, servers: turn.server ? [turn.server] : [] };
   }
 
+  /**
+   * Apps on the person's computer for this turn (desktop runtime,
+   * docs/desktop.md): only when they turned it on for this agent. Same
+   * access levels as the browser; its token joins the redaction list.
+   */
+  private desktopTurn(
+    state: SessionState,
+    plan: boolean,
+    prompt: string,
+    secretList: string[]
+  ): McpServer[] {
+    const binding = this.env.DESKTOP;
+    if (!(state.desktop && binding)) {
+      return [];
+    }
+    const turn = binding.turn(
+      browserAccessOf({ lookOnly: plan || state.readOnly === true, prompt })
+    );
+    secretList.push(turn.token);
+    return [turn.server];
+  }
+
   /** Runs the CLI, streaming items to Convex as they come. */
   private async runCli(
     prompt: string,
@@ -3422,10 +3454,11 @@ export class RunSession {
     // The Handoff browser (desktop): one more MCP server, or Claude in
     // Chrome's flag. A read-only role's agents may only look.
     const browser = this.browserTurn(state, plan, prompt, secretList);
+    const desktop = this.desktopTurn(state, plan, prompt, secretList);
     const mcp = await writeMcpConfig(
       container,
       state.harnessId,
-      [...(secrets.mcpServers ?? []), ...browser.servers],
+      [...(secrets.mcpServers ?? []), ...browser.servers, ...desktop],
       secretList,
       plan,
       turnFiles(state, credential)

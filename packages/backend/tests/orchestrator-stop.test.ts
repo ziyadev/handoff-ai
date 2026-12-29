@@ -178,6 +178,67 @@ describe("stop flag", () => {
     ).toBe(false);
   });
 
+  test("a turn waiting on its retry shows as working, and Stop drops it", async () => {
+    const chatId = await createChat();
+    await setLeadTurnRow(db, chatId, {
+      running: false,
+      pendingWakes: 1,
+      turnSeq: 1,
+      retryAttempt: 1,
+      retryAt: Date.now() + 60_000,
+      retryKind: "server",
+    });
+    // Thinking and Stop stay up through the backoff, also after a reload.
+    expect(
+      (await run<{ working: boolean }>(chats.get, { chatId })).working
+    ).toBe(true);
+    expect(await run(chats.stop, { chatId })).toBe("cancelled");
+    const state = threadRow(chatId).orchestrator;
+    expect(state).toMatchObject({ running: false, pendingWakes: 0 });
+    expect(state.retryAt).toBeUndefined();
+    expect(
+      rows("orchestratorEvents").every((row) => row.consumedAt !== undefined)
+    ).toBe(true);
+    expect(
+      (await run<{ working: boolean }>(chats.get, { chatId })).working
+    ).toBe(false);
+  });
+
+  test("a turn whose run died isn't shown as thinking", async () => {
+    const chatId = await createChat();
+    await setLeadTurnRow(db, chatId, {
+      running: true,
+      pendingWakes: 1,
+      turnSeq: 1,
+      // Started before this deployment did: its action is gone.
+      turnStartedAt: 1,
+    });
+    expect(
+      (await run<{ working: boolean }>(chats.get, { chatId })).working
+    ).toBe(false);
+  });
+
+  test("a turn that gave up offers Try again, which runs it again", async () => {
+    const chatId = await createChat();
+    // Escalated (a stalled model): its events still wait, nothing runs.
+    await setLeadTurnRow(db, chatId, {
+      running: false,
+      pendingWakes: 1,
+      turnSeq: 1,
+    });
+    const before = await run<{ canRetry: boolean; working: boolean }>(
+      chats.get,
+      { chatId }
+    );
+    expect(before).toMatchObject({ canRetry: true, working: false });
+    expect(await run(chats.retry, { chatId })).toBe(true);
+    const state = threadRow(chatId).orchestrator;
+    expect(state.running || state.heldSince !== undefined).toBe(true);
+    expect(
+      await run<{ canRetry: boolean; working: boolean }>(chats.get, { chatId })
+    ).toMatchObject({ canRetry: false, working: true });
+  });
+
   test("a stopped turn keeps its partial reply, then the stopped line", async () => {
     const chatId = await createChat();
     await run(stop.recordStopped, {

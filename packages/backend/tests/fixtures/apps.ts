@@ -707,3 +707,166 @@ export const sampleMembers = (today: string) => {
     },
   ];
 };
+
+// ---- A multi-file custom app ----------------------------------------------------------------
+
+const STUDIO_LOGO = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#7c3aed"/><path d="M9 21c3-8 11-8 14 0" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="16" cy="11" r="3" fill="#fff"/></svg>`;
+
+const STUDIO_CSS = `@import "./tokens.css";
+.studio{min-height:100vh;display:grid;grid-template-rows:auto 1fr;background:linear-gradient(180deg,color-mix(in oklch,var(--studio-accent) 10%,var(--background)),var(--background) 320px)}
+.studio-nav{display:flex;align-items:center;gap:6px;padding:14px 28px;border-bottom:1px solid var(--border)}
+.studio-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;margin-right:18px}
+.studio-brand img{width:28px;height:28px}
+.studio-nav a{color:var(--fg-2);text-decoration:none;padding:6px 12px;border-radius:8px;font-weight:500}
+.studio-nav a[aria-current="page"]{background:var(--studio-accent);color:#fff}
+a.hx-btn{text-decoration:none;align-self:flex-start}
+.studio-hero{border-left:4px solid var(--studio-accent);padding-left:14px}
+.studio-tag{display:inline-flex;padding:2px 8px;border-radius:999px;background:color-mix(in oklch,var(--studio-accent) 16%,transparent);color:var(--studio-accent);font-size:12px;font-weight:600}`;
+
+const STUDIO_TOKENS = ":root{--studio-accent: #7c3aed}";
+
+const STUDIO_NAV_JS = `export const PAGES = [
+  { path: "index.html", title: "Today" },
+  { path: "classes.html", title: "Classes" },
+  { path: "pages/about.html", title: "About" },
+];
+
+export const BRAND = "Pulse Studio";
+
+/** The shared header: brand, logo and links, the current page marked. */
+export const renderNav = () => {
+  const nav = document.createElement("nav");
+  nav.className = "studio-nav";
+  nav.setAttribute("aria-label", "Studio pages");
+  const brand = document.createElement("div");
+  brand.className = "studio-brand";
+  const logo = document.createElement("img");
+  logo.src = window.handoff.asset("img/logo.svg");
+  logo.alt = "";
+  brand.append(logo, BRAND);
+  nav.append(brand);
+  for (const page of PAGES) {
+    const link = document.createElement("a");
+    link.href = "/" + page.path;
+    link.textContent = page.title;
+    if (window.handoff.page.path === page.path) {
+      link.setAttribute("aria-current", "page");
+    }
+    nav.append(link);
+  }
+  document.querySelector(".studio").prepend(nav);
+};`;
+
+const STUDIO_DATA_JS = `import { BRAND } from "./nav.js";
+
+export const classes = async () =>
+  (await window.handoff.records.list("classes")).sort((a, b) =>
+    String(a.day).localeCompare(String(b.day))
+  );
+
+export const spotsLeft = (rows) =>
+  rows.reduce((sum, row) => sum + (Number(row.spots) || 0), 0);
+
+export const title = (page) => page + " · " + BRAND;`;
+
+const studioPage = (
+  body: string,
+  script: string,
+  depth = ""
+) => `<!doctype html>
+<html><head><title>Pulse Studio</title>
+<link rel="stylesheet" href="${depth}css/app.css">
+</head><body><div class="studio"><main class="hx-app">${body}</main></div>
+<script type="module">
+import { renderNav } from "${depth ? "../" : "./"}js/nav.js";
+renderNav();
+${script}
+</script></body></html>`;
+
+export const studioApp = {
+  kind: "custom",
+  name: "Pulse Studio",
+  description: "The studio's day, its classes and who we are, on three pages.",
+  icon: "dumbbell",
+  accent: "violet",
+  collections: {
+    classes: {
+      label: "Classes",
+      fields: [
+        { key: "name", label: "Class", type: "text" },
+        { key: "day", label: "Day", type: "text" },
+        { key: "spots", label: "Spots", type: "number" },
+      ],
+    },
+  },
+  files: {
+    "index.html": studioPage(
+      `<div class="studio-hero"><span class="studio-tag">Today</span><h1 class="hx-h1">Good morning</h1><p class="hx-muted" id="summary">Loading…</p></div>
+<a class="hx-btn hx-btn-brand" href="classes.html">See classes</a>`,
+      `import { classes, spotsLeft } from "./js/data.js";
+const draw = async () => {
+  const rows = await classes();
+  document.getElementById("summary").textContent = rows.length + " classes, " + spotsLeft(rows) + " spots open";
+};
+window.handoff.onChange(draw);
+await draw();`
+    ),
+    "classes.html": studioPage(
+      `<h1 class="hx-h1">Classes</h1>
+<table class="hx-table" aria-label="Classes"><thead><tr><th>Class</th><th>Day</th><th>Spots</th></tr></thead><tbody id="rows"></tbody></table>
+<p><a href="pages/about.html#team">Meet the team</a></p>`,
+      `import { classes, title } from "./js/data.js";
+document.title = title("Classes");
+const body = document.getElementById("rows");
+const draw = async () => {
+  const rows = await classes();
+  body.textContent = "";
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    for (const key of ["name", "day", "spots"]) {
+      const td = document.createElement("td");
+      td.textContent = String(row[key] ?? "");
+      tr.append(td);
+    }
+    body.append(tr);
+  }
+};
+window.handoff.onChange(draw);
+await draw();`
+    ),
+    "pages/about.html": studioPage(
+      `<div class="studio-hero"><span class="studio-tag">About</span><h1 class="hx-h1">About the studio</h1></div>
+<img src="../img/logo.svg" alt="Pulse Studio logo" width="64" height="64">
+<h2 class="hx-h2" id="team">The team</h2><p class="hx-muted">Small classes, big energy.</p>
+<p><a href="../index.html">Back to today</a></p>`,
+      "",
+      "../"
+    ),
+    "css/app.css": STUDIO_CSS,
+    "css/tokens.css": STUDIO_TOKENS,
+    "js/nav.js": STUDIO_NAV_JS,
+    "js/data.js": STUDIO_DATA_JS,
+    "img/logo.svg": STUDIO_LOGO,
+  },
+};
+
+export const sampleClasses = [
+  { name: "Sunrise Flow", day: "Mon", spots: 6 },
+  { name: "Power HIIT", day: "Tue", spots: 3 },
+  { name: "Core & Stretch", day: "Wed", spots: 9 },
+];
+
+/** update_app's file edits: rename the studio and recolour it, two files only. */
+export const studioEdits = [
+  {
+    op: "edit",
+    path: "js/nav.js",
+    find: 'export const BRAND = "Pulse Studio";',
+    replace: 'export const BRAND = "Pulse Studio Nine";',
+  },
+  {
+    op: "write",
+    path: "css/tokens.css",
+    content: ":root{--studio-accent: #db2777}",
+  },
+] as const;

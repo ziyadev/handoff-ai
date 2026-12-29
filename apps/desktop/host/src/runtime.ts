@@ -8,6 +8,8 @@ export const BROWSER_MCP_CLI =
   "browser-tools/node_modules/@playwright/mcp/cli.js";
 
 export interface LocalRuntime {
+  /** Stop: no agent acts in an app until the person turns it back on. */
+  desktopStop: () => { paused: boolean; stopped: boolean; using?: string };
   stop: () => Promise<void>;
   url: string;
 }
@@ -23,6 +25,14 @@ export const startLocalRuntime = async (opts: {
   credKey: string;
   dataDir: string;
   extraRoutes?: (request: Request) => Promise<Response | undefined>;
+  /**
+   * An agent started, changed or stopped using an app on this computer: the
+   * shell shows the "Agent is using <app>" bar (src-tauri desktop.rs).
+   */
+  onDesktopState?: (
+    state: { paused: boolean; stopped: boolean; using?: string },
+    overlayUrl: string | undefined
+  ) => void;
   /** A run failed: its class and harness only (crash reports). */
   onRunFailure?: (note: { errorClass: string; harness: string }) => void;
   /** `<resources>`: the bundled browser tools live under it. */
@@ -53,6 +63,9 @@ export const startLocalRuntime = async (opts: {
     log: (message: string) => log("runtime", message),
     ...(mcpCli && existsSync(mcpCli) ? { browser: { mcpCli } } : {}),
     ...(opts.extraRoutes ? { extraRoutes: opts.extraRoutes } : {}),
+    ...(opts.onDesktopState
+      ? { desktop: { onState: opts.onDesktopState } }
+      : {}),
   });
   log("runtime", `ready on ${runtime.url}`);
   return runtime;

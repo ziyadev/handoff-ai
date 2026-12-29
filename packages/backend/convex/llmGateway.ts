@@ -154,7 +154,7 @@ export const completeText = async (
   }
 };
 
-// ---- Settings > AI subscription ------------------------------------------------
+// ---- Settings > AI accounts ------------------------------------------------
 
 const providerValidator = v.union(
   v.literal("anthropic"),
@@ -193,6 +193,8 @@ const statusValidator = v.object({
       supportsOAuth: v.boolean(),
       supportsApiKey: v.boolean(),
       loginPending: v.boolean(),
+      /** Signed in once, but it expired and can't be renewed: sign in again. */
+      expired: v.optional(v.boolean()),
       cli: v.optional(cliValidator),
     })
   ),
@@ -290,6 +292,7 @@ const toStatusView = (json: unknown): StatusView => {
         supportsOAuth: provider.supportsOAuth === true,
         supportsApiKey: provider.supportsApiKey === true,
         loginPending: provider.loginPending === true,
+        ...(provider.expired === true ? { expired: true } : {}),
         ...(cli ? { cli } : {}),
       };
     }),
@@ -356,6 +359,35 @@ const requireMember = async (ctx: ActionCtx) => {
 const requireManager = async (ctx: ActionCtx) =>
   await ctx.runMutation(internal.harnesses.requireHarnessManager, {});
 
+/** Gateway provider -> the agents' harness on the same login. */
+const HARNESS_OF = {
+  anthropic: "claude-code",
+  "openai-codex": "codex",
+  "github-copilot": "github-copilot",
+  "google-antigravity": "antigravity",
+  "google-gemini-cli": "gemini-cli",
+} as const;
+
+/**
+ * One sign-in serves agents and the orchestrator (Settings > AI accounts):
+ * after a sign-in or sign-out, the agents' connection is checked again, so
+ * every place that shows it follows at once.
+ */
+const recheckAgents = async (
+  ctx: ActionCtx,
+  organizationId: string,
+  provider: string
+): Promise<void> => {
+  const harnessId = HARNESS_OF[provider as keyof typeof HARNESS_OF];
+  if (!harnessId) {
+    return;
+  }
+  await ctx.runAction(internal.harnesses.checkWorkspaceConnection, {
+    organizationId,
+    harnessId,
+  });
+};
+
 /** Whether this deployment runs models through the local gateway. */
 export const mode = query({
   args: {},
@@ -386,15 +418,19 @@ export const login = action({
   args: { provider: providerValidator, apiKey: v.optional(v.string()) },
   returns: loginValidator,
   handler: async (ctx, { provider, apiKey }) => {
-    await requireManager(ctx);
+    const { organizationId } = await requireManager(ctx);
     const key = apiKey?.trim();
-    return toLoginView(
+    const view = toLoginView(
       await callAuth(
         "POST",
         "/login",
         key ? { provider, apiKey: key } : { provider }
       )
     );
+    if (view.status === "done") {
+      await recheckAgents(ctx, organizationId, provider);
+    }
+    return view;
   },
 });
 
@@ -415,13 +451,21 @@ export const installCli = action({
 });
 
 export const loginStatus = action({
-  args: { loginId: v.string() },
+  args: {
+    loginId: v.string(),
+    /** The provider signing in: its agents are checked again once done. */
+    provider: v.optional(providerValidator),
+  },
   returns: loginValidator,
-  handler: async (ctx, { loginId }) => {
-    await requireManager(ctx);
-    return toLoginView(
+  handler: async (ctx, { loginId, provider }) => {
+    const { organizationId } = await requireManager(ctx);
+    const view = toLoginView(
       await callAuth("GET", `/login/${encodeURIComponent(loginId)}`)
     );
+    if (view.status === "done" && provider) {
+      await recheckAgents(ctx, organizationId, provider);
+    }
+    return view;
   },
 });
 
@@ -490,8 +534,20 @@ export const logout = action({
   args: { provider: providerValidator },
   returns: v.null(),
   handler: async (ctx, { provider }) => {
-    await requireManager(ctx);
+    const { organizationId, userId } = await requireManager(ctx);
     await callAuth("POST", "/logout", { provider });
+    // The one sign-in is gone (Claude, ChatGPT, Copilot): the agents'
+    // connection is signed out, not "expired".
+    const harnessId = HARNESS_OF[provider as keyof typeof HARNESS_OF];
+    if (harnessId && !(provider in GOOGLE_HARNESS_OF)) {
+      await ctx.runMutation(internal.harnesses.recordDisconnect, {
+        organizationId,
+        harnessId,
+        actorUserId: userId,
+        reason: "Signed out in Settings > AI accounts",
+      });
+    }
+    await recheckAgents(ctx, organizationId, provider);
     return null;
   },
 });

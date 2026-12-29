@@ -58,7 +58,6 @@ import {
   SLASH_COMMANDS,
   slashAt,
   spliceText,
-  submitMode,
   TASK_PREFIX,
   withoutMention,
   writeChatDraft,
@@ -168,13 +167,12 @@ const useEscapeToStop = (working: boolean, stop: () => void) => {
 };
 
 /**
- * Handoff is on a turn in this chat: the send button becomes Stop (while
- * nothing is typed) and Esc stops it too.
+ * Handoff is on a turn in this chat: Stop shows in the composer (next to
+ * Send once something is typed) and Esc stops it too.
  */
 const useChatStop = (
   chatId: Id<"threads"> | undefined,
-  chatWorking: boolean | undefined,
-  text: string
+  chatWorking: boolean | undefined
 ) => {
   const stopChat = useMutation(api.chats.stop);
   const working = chatWorking === true;
@@ -187,8 +185,8 @@ const useChatStop = (
     );
   }, [chatId, stopChat]);
   useEscapeToStop(working, stop);
-  const button = submitMode({ hasText: text.trim().length > 0, working });
-  return { onStop: button === "stop" ? stop : undefined, stop, working };
+  // Stop stays up the whole time Handoff works, also with text typed.
+  return { onStop: working ? stop : undefined, stop, working };
 };
 
 const NO_REPOSITORIES: readonly Repository[] = [];
@@ -576,7 +574,7 @@ export const ChatInput = ({
     };
   }, [folder, folderOffer, onFolderChange]);
 
-  const { onStop, stop, working } = useChatStop(chatId, chat?.working, text);
+  const { onStop, stop, working } = useChatStop(chatId, chat?.working);
 
   // A long paste becomes an attachment, so files alone can be sent too.
   const canSubmit =

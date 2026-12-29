@@ -17,6 +17,7 @@
  * `<dataDir>/logs/host.log`.
  */
 import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { format } from "node:util";
 import {
   CONVEX_SITE_URL,
@@ -46,6 +47,7 @@ import {
   createCrashReporter,
   hostCrashInput,
 } from "./crash-reports.ts";
+import { fileActionRoutes } from "./file-actions.ts";
 import { githubSetupRoutes } from "./github-setup.ts";
 import { installCrashGuards, watchHealth } from "./health.ts";
 import type { DesktopSignIn } from "./local-account.ts";
@@ -59,6 +61,7 @@ import { watchRoutines } from "./routine-watch.ts";
 import type { LocalRuntime } from "./runtime.ts";
 import { startLocalRuntime } from "./runtime.ts";
 import { loadSecrets } from "./secrets.ts";
+import { ACTIVITY_SNAPSHOTS_DIR, SnapshotStore } from "./snapshot-store.ts";
 import { startWebServer } from "./web.ts";
 
 const JWKS_ATTEMPTS = 10;
@@ -68,6 +71,10 @@ const ERROR_PREFIX = "HANDOFF_ERROR";
 const ONBOARDING_PREFIX = "HANDOFF_ONBOARDING";
 const ONBOARDING_PATH = "/onboarding";
 const SHUTDOWN_COMMAND = "shutdown";
+/** The shell's Stop shortcut (src-tauri desktop.rs): agents stop using apps. */
+const DESKTOP_STOP_COMMAND = "desktop-stop";
+/** `HANDOFF_DESKTOP {"using","paused","stopped","overlay"}`: the shell's bar. */
+const DESKTOP_PREFIX = "HANDOFF_DESKTOP";
 
 let backend: ConvexBackend | undefined;
 let runtime: LocalRuntime | undefined;
@@ -128,10 +135,15 @@ const watchStdin = (): void => {
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk: string) => {
     buffered += chunk;
+    if (buffered.includes(DESKTOP_STOP_COMMAND)) {
+      const state = runtime?.desktopStop();
+      log("host", `desktop: Stop pressed (${JSON.stringify(state)})`);
+      buffered = buffered.replaceAll(DESKTOP_STOP_COMMAND, "");
+    }
     if (buffered.includes(SHUTDOWN_COMMAND)) {
       shutdown(0, "shutdown requested");
     }
-    buffered = buffered.slice(-SHUTDOWN_COMMAND.length);
+    buffered = buffered.slice(-DESKTOP_STOP_COMMAND.length);
   });
   process.stdin.on("end", () => shutdown(0, "stdin closed"));
   process.stdin.on("close", () => shutdown(0, "stdin closed"));
@@ -337,8 +349,19 @@ const start = async (): Promise<void> => {
       githubSetupRoutes(backend.adminKey),
       crashTestRoutes(),
       // Folder routines' file moves (move_file and Undo).
-      routineFileRoutes(secrets.SERVICE_SECRET)
+      routineFileRoutes(secrets.SERVICE_SECRET),
+      // Agents' file changes with their way back (Activity's Undo).
+      fileActionRoutes(secrets.SERVICE_SECRET, {
+        snapshots: new SnapshotStore(
+          join(paths.dataDir, ACTIVITY_SNAPSHOTS_DIR)
+        ),
+      })
     ),
+    onDesktopState: (state, overlay) => {
+      process.stdout.write(
+        `${DESKTOP_PREFIX} ${JSON.stringify({ ...state, overlay })}\n`
+      );
+    },
   });
 
   status("Starting the app");

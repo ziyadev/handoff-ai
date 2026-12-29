@@ -8,6 +8,9 @@
  * @module
  */
 
+import type * as actingTool from "../actingTool.js";
+import type * as activity from "../activity.js";
+import type * as activityModel from "../activityModel.js";
 import type * as agentActivity from "../agentActivity.js";
 import type * as agentFileModel from "../agentFileModel.js";
 import type * as agentFileTables from "../agentFileTables.js";
@@ -20,8 +23,12 @@ import type * as agentHandoffModel from "../agentHandoffModel.js";
 import type * as agentHandoffs from "../agentHandoffs.js";
 import type * as agentLive from "../agentLive.js";
 import type * as agentMarks from "../agentMarks.js";
+import type * as agentMemories from "../agentMemories.js";
+import type * as agentMemoryModel from "../agentMemoryModel.js";
+import type * as agentMemoryStore from "../agentMemoryStore.js";
 import type * as agentRoles from "../agentRoles.js";
 import type * as agentSays from "../agentSays.js";
+import type * as aiAccounts from "../aiAccounts.js";
 import type * as apiTokenModel from "../apiTokenModel.js";
 import type * as apiTokens from "../apiTokens.js";
 import type * as appContent from "../appContent.js";
@@ -65,6 +72,8 @@ import type * as computerActions from "../computerActions.js";
 import type * as computerCommandModel from "../computerCommandModel.js";
 import type * as containerSizes from "../containerSizes.js";
 import type * as crons from "../crons.js";
+import type * as desktopApps from "../desktopApps.js";
+import type * as desktopModel from "../desktopModel.js";
 import type * as desktopNotify from "../desktopNotify.js";
 import type * as desktopNotifyModel from "../desktopNotifyModel.js";
 import type * as desktopNotifyQueue from "../desktopNotifyQueue.js";
@@ -129,6 +138,7 @@ import type * as integrationTools from "../integrationTools.js";
 import type * as integrations from "../integrations.js";
 import type * as linkModel from "../linkModel.js";
 import type * as llmGateway from "../llmGateway.js";
+import type * as localFileTools from "../localFileTools.js";
 import type * as longThreadSeed from "../longThreadSeed.js";
 import type * as marks_compose from "../marks/compose.js";
 import type * as marks_contour from "../marks/contour.js";
@@ -320,6 +330,9 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  actingTool: typeof actingTool;
+  activity: typeof activity;
+  activityModel: typeof activityModel;
   agentActivity: typeof agentActivity;
   agentFileModel: typeof agentFileModel;
   agentFileTables: typeof agentFileTables;
@@ -332,8 +345,12 @@ declare const fullApi: ApiFromModules<{
   agentHandoffs: typeof agentHandoffs;
   agentLive: typeof agentLive;
   agentMarks: typeof agentMarks;
+  agentMemories: typeof agentMemories;
+  agentMemoryModel: typeof agentMemoryModel;
+  agentMemoryStore: typeof agentMemoryStore;
   agentRoles: typeof agentRoles;
   agentSays: typeof agentSays;
+  aiAccounts: typeof aiAccounts;
   apiTokenModel: typeof apiTokenModel;
   apiTokens: typeof apiTokens;
   appContent: typeof appContent;
@@ -377,6 +394,8 @@ declare const fullApi: ApiFromModules<{
   computerCommandModel: typeof computerCommandModel;
   containerSizes: typeof containerSizes;
   crons: typeof crons;
+  desktopApps: typeof desktopApps;
+  desktopModel: typeof desktopModel;
   desktopNotify: typeof desktopNotify;
   desktopNotifyModel: typeof desktopNotifyModel;
   desktopNotifyQueue: typeof desktopNotifyQueue;
@@ -441,6 +460,7 @@ declare const fullApi: ApiFromModules<{
   integrations: typeof integrations;
   linkModel: typeof linkModel;
   llmGateway: typeof llmGateway;
+  localFileTools: typeof localFileTools;
   longThreadSeed: typeof longThreadSeed;
   "marks/compose": typeof marks_compose;
   "marks/contour": typeof marks_contour;

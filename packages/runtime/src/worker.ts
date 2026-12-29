@@ -70,14 +70,14 @@ const parked = (harnessId: HarnessId): Response =>
 
 /** What the desktop app says when asked to connect a harness itself. */
 const HOST_LOGIN_ONLY =
-  "Handoff uses the logins on this computer. Sign in once in a terminal (`claude`, `codex login`, `gh auth login` or `agy login`), then refresh.";
+  "Sign in to your AI accounts in Handoff: Settings > AI accounts.";
 
 const hostLoginOnly = (): Response =>
   errorResponse(400, "bad_request", HOST_LOGIN_ONLY);
 
 /**
  * `HOST_LOGINS`: `/connection/status | test | disconnect` for the
- * workspace answer from the logins on this computer (no vault, no prompt).
+ * workspace answer from the one sign-in per AI account (no vault, no prompt).
  */
 const hostConnection = async (
   hostLogins: HostLogins,
@@ -110,7 +110,7 @@ const hostConnection = async (
               error: {
                 code: "not_logged_in",
                 message: isRunHarnessId(harnessId)
-                  ? `${harnessId} isn't signed in on this computer.`
+                  ? `${harnessId} isn't signed in. Sign in under Settings > AI accounts.`
                   : HOST_LOGIN_ONLY,
               },
             }),
@@ -118,7 +118,7 @@ const hostConnection = async (
     );
   }
   if (action === "disconnect") {
-    // The login belongs to the user's own CLI: nothing of ours to delete.
+    // Signing out happens in Settings > AI accounts (the gateway's store).
     return respond(ok({ ok: true }));
   }
   return notFound();

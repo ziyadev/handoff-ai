@@ -574,7 +574,7 @@ const RoutineForm = ({
             </ul>
             <p className="text-fg-3 text-xs">
               {IS_DESKTOP
-                ? "Runs with the AI agent logins on this computer. Each run counts toward your own plan's usage."
+                ? "Runs on your AI account sign-ins. Each run counts toward your own plan's usage."
                 : "Runs on the workspace's connected Claude account. Each run counts toward that subscription's usage."}
             </p>
           </div>

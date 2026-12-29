@@ -18,6 +18,7 @@ import {
   stopResultValidator,
   stopThreadTurn,
 } from "./orchestratorStop";
+import { retryGivenUpTurns, threadGaveUp } from "./orchestratorWake";
 import { businessManager } from "./orgChartModel";
 import { findLead } from "./teamModel";
 import type { ThreadActor } from "./threadAccess";
@@ -40,7 +41,6 @@ import {
   threadKey,
   threadStatusValidator,
   userKey,
-  withLeadTurn,
 } from "./threadModel";
 import { haltThreadWork } from "./threadOps";
 import {
@@ -243,6 +243,8 @@ export const get = query({
       modelPinned: v.boolean(),
       /** Handoff is on a turn in this chat, or about to start one (Stop shows). */
       working: v.boolean(),
+      /** A turn gave up with the person's message unanswered (Try again shows). */
+      canRetry: v.boolean(),
       /** Who the chat talks to by default (the switcher); null = the workspace's lead. */
       chatWith: v.union(chatTargetValidator, v.null()),
       /** Who answers right now: the default, or the one the last message @mentioned. */
@@ -279,7 +281,8 @@ export const get = query({
         ? leadAgent.modelId
         : (lead?.modelId ?? leadAgent?.modelId ?? null),
       modelPinned: leadAgent?.modelPinned === true,
-      working: isWorking(await withLeadTurn(ctx, chat)),
+      working: await isWorking(ctx, chat),
+      canRetry: await threadGaveUp(ctx, chat),
       chatWith: chat.chatWith ?? null,
       answering: {
         orchestratorId: chat.leadOrchestratorId,
@@ -505,6 +508,20 @@ export const stop = mutation({
     const actor = await requireThreadWriter(ctx);
     const chat = await requireChat(ctx, actor, chatId);
     return await stopThreadTurn(ctx, chat);
+  },
+});
+
+/**
+ * Try again: a turn that gave up (a stalled model, a refused request)
+ * runs again on the messages still waiting. False when nothing was waiting.
+ */
+export const retry = mutation({
+  args: { chatId: v.id("threads") },
+  returns: v.boolean(),
+  handler: async (ctx, { chatId }) => {
+    const actor = await requireThreadWriter(ctx);
+    const chat = await requireChat(ctx, actor, chatId);
+    return await retryGivenUpTurns(ctx, chat);
   },
 });
 

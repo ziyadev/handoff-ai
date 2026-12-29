@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import {
   internalMutation,
   internalQuery,
@@ -8,7 +8,11 @@ import {
   query,
 } from "./_generated/server";
 import { CHAT_MESSAGE_MAX } from "./orchestratorChat";
-import { stopLeadTurn } from "./orchestratorWake";
+import {
+  ownerTurnState,
+  stopThreadTurns,
+  threadBusy,
+} from "./orchestratorWake";
 import {
   ownsThread,
   requireThread,
@@ -19,10 +23,8 @@ import { postEvent } from "./threadCore";
 import {
   clampSummary,
   isChatThread,
-  leadTurnState,
   ORCHESTRATOR_MESSAGE_MAX,
   threadError,
-  withLeadTurn,
 } from "./threadModel";
 import { postAgentMessage } from "./threadOps";
 
@@ -32,17 +34,15 @@ import { postAgentMessage } from "./threadOps";
 // writing is kept, then a "stopped" line. Workers it started keep running.
 
 /**
- * Whether the lead is on a turn or about to start one (a held message): what
- * the composer's Stop button stops. A turn already flagged stopped no longer
- * counts.
+ * Whether Handoff is on a turn in the thread or about to start one (a held
+ * message, a scheduled retry), the lead's or a specialist's: what shows it
+ * thinking and what the composer's Stop stops. A turn already flagged
+ * stopped, or whose run died, no longer counts.
  */
-export const isWorking = (thread: Doc<"threads">): boolean => {
-  const state = thread.orchestrator;
-  if (state.running) {
-    return state.stopSeq === undefined || state.stopSeq !== state.turnSeq;
-  }
-  return state.heldSince !== undefined;
-};
+export const isWorking = (
+  ctx: QueryCtx | MutationCtx,
+  thread: Doc<"threads">
+): Promise<boolean> => threadBusy(ctx, thread);
 
 /** The text of the "stopped" timeline line, after the lead's name. */
 export const STOPPED_TEXT = "was stopped (a person pressed Stop)";
@@ -54,15 +54,16 @@ export const stopResultValidator = v.union(
 );
 
 /**
- * Stops the lead's turn (orchestratorWake.stopLeadTurn). A turn that hadn't
- * started is gone at once, so its "stopped" line is written here; a running
- * one writes its own when it ends (recordStopped).
+ * Stops the thread's turns (orchestratorWake.stopThreadTurns): the lead's
+ * and any specialist's. A turn that hadn't started is gone at once, so its
+ * "stopped" line is written here; a running one writes its own when it ends
+ * (recordStopped).
  */
 export const stopThreadTurn = async (
   ctx: MutationCtx,
   thread: Doc<"threads">
 ) => {
-  const result = await stopLeadTurn(ctx, thread);
+  const result = await stopThreadTurns(ctx, thread);
   if (result === "cancelled") {
     await postEvent(ctx, thread, { kind: "stopped", text: STOPPED_TEXT });
   }
@@ -97,20 +98,26 @@ export const working = query({
     if (!thread || isChatThread(thread)) {
       return false;
     }
-    return isWorking(await withLeadTurn(ctx, thread));
+    return await isWorking(ctx, thread);
   },
 });
 
-/** Whether a person stopped turn `turnSeq` of the lead (polled by the turn). */
+/**
+ * Whether a person stopped turn `turnSeq` of the lead, or of the specialist
+ * `agentKey` (polled by the turn).
+ */
 export const stopRequested = internalQuery({
-  args: { threadId: v.id("threads"), turnSeq: v.number() },
+  args: {
+    threadId: v.id("threads"),
+    turnSeq: v.number(),
+    agentKey: v.optional(v.string()),
+  },
   returns: v.boolean(),
-  handler: async (ctx, { threadId, turnSeq }) => {
-    const thread = await ctx.db.get("threads", threadId);
-    if (!thread) {
+  handler: async (ctx, { threadId, turnSeq, agentKey }) => {
+    const state = await ownerTurnState(ctx, threadId, agentKey);
+    if (!state) {
       return true;
     }
-    const state = await leadTurnState(ctx, thread);
     return state.stopSeq === turnSeq || state.turnSeq !== turnSeq;
   },
 });

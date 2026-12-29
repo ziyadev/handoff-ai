@@ -9,7 +9,7 @@ import {
   LIVE_LABEL_MAX,
   LIVE_THROTTLE_MS,
   liveLabelFor,
-  MODEL_STEP_TIMEOUT_MS,
+  MODEL_SILENCE_MS,
   partialJsonStringField,
   shortLinkLabel,
   shownDraft,
@@ -186,11 +186,13 @@ describe("turn clock", () => {
     };
   };
 
-  test("a step past MODEL_STEP_TIMEOUT_MS aborts; steps reset it; idle fires after 60 s", () => {
+  test("silence past MODEL_SILENCE_MS aborts; steps and streamed chunks reset it; idle fires after 60 s", () => {
     const fake = fakeTimers();
     let idle = 0;
     const clock = createTurnClock({
       timers: fake.timers,
+      // The turn budget is its own clock (next test).
+      turnMs: 60 * 60_000,
       onIdle: () => {
         idle += 1;
       },
@@ -201,12 +203,16 @@ describe("turn clock", () => {
     expect(idle).toBe(0);
     fake.advance(2000);
     expect(idle).toBe(1);
+    // A model that keeps streaming (long thinking) is never cut off.
+    for (let elapsed = 0; elapsed < 3 * MODEL_SILENCE_MS; elapsed += 10_000) {
+      fake.advance(10_000);
+      clock.alive();
+    }
     expect(clock.signal.aborted).toBe(false);
-    // 61 s since the last step so far (still inside the turn budget).
-    fake.advance(MODEL_STEP_TIMEOUT_MS - 61_500);
+    fake.advance(MODEL_SILENCE_MS - 1000);
     expect(clock.signal.aborted).toBe(false);
     fake.advance(1000);
-    expect(clock.timedOut()).toBe("step");
+    expect(clock.timedOut()).toBe("silent");
     expect(clock.signal.aborted).toBe(true);
     clock.dispose();
   });

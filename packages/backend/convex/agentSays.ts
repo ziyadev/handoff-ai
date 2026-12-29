@@ -221,8 +221,8 @@ export const toSays = (input: SaysInput): AgentSays => ({
 
 // ---- Setup problems -----------------------------------------------------------------
 
-/** Where the person signs in again (Settings > AI subscription). */
-export const RECONNECT_HREF = "/settings/ai-subscription";
+/** Where the person signs in again (Settings > AI accounts). */
+export const RECONNECT_HREF = "/settings/ai-accounts";
 
 /** The account a harness signs in with, as the person knows it. */
 const SIGN_IN_SERVICE: Record<string, string> = {

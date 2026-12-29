@@ -10,6 +10,7 @@ import { cn } from "cn";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { NavIcon, NavItem } from "#/components/nav-items.ts";
 import {
+  AI_ACCOUNTS_PATH,
   CONNECTIONS_PATH,
   DESKTOP_ROW_CLASS,
   desktopToolSections,
@@ -81,6 +82,8 @@ type Badge =
 
 type Badges = Partial<Record<NavItem["to"], Badge>>;
 
+/** Where a dead AI sign-in is fixed: AI accounts in the desktop app. */
+const SIGN_IN_FIX_PATH = IS_DESKTOP ? AI_ACCOUNTS_PATH : CONNECTIONS_PATH;
 const CLAUDE_ATTENTION = "Claude sign-in needs attention";
 
 const badgeOf = (
@@ -398,7 +401,7 @@ const SettingsEntry = ({ badge }: { badge?: Badge }) => {
         tooltip={shortcutTooltip(settingsNav, badge)}
       >
         {/* A dead Claude login sends you straight to where it's fixed. */}
-        <Link to={badge ? CONNECTIONS_PATH : "/settings"}>
+        <Link to={badge ? SIGN_IN_FIX_PATH : "/settings"}>
           <Icon icon={Settings01Icon} />
           <span>Settings</span>
           {badge ? <NavBadge badge={badge} /> : null}
@@ -429,7 +432,7 @@ const SettingsGear = ({ badge }: { badge?: Badge }) => {
         >
           <Link
             aria-label="Settings"
-            to={badge ? CONNECTIONS_PATH : "/settings"}
+            to={badge ? SIGN_IN_FIX_PATH : "/settings"}
           >
             <Icon icon={Settings01Icon} />
             {badge ? (

@@ -1,36 +1,38 @@
 /**
- * The harness logins already on the user's computer (desktop app,
- * `HOST_LOGINS`). Like other local agent tools, Handoff uses the Claude
- * Code, Codex and GitHub Copilot logins the user made in a terminal instead
- * of asking them to connect again:
+ * Agents' sign-ins on the desktop app (`HOST_LOGINS`), and the CLIs they run.
  *
- * - Claude Code: `$CLAUDE_CONFIG_DIR` or `~/.claude/.credentials.json`
- *   (`claudeAiOauth`), on macOS the `Claude Code-credentials` keychain item,
- *   or a `CLAUDE_CODE_OAUTH_TOKEN` in the user's environment. Runs get only
- *   the access token (never the refresh token: a rotation in a sandbox
- *   would sign the user's own CLI out). Near expiry, the user's own login is
- *   refreshed in place by running the CLI once with their real home.
- * - Codex: `$CODEX_HOME` or `~/.codex/auth.json`; runs point `CODEX_HOME`
- *   at that directory (the CLI refreshes its own login there).
- * - GitHub Copilot: `COPILOT_GITHUB_TOKEN` / `GH_TOKEN` / `GITHUB_TOKEN`,
- *   then `gh auth token`, then a token in `~/.copilot/config.json`.
- * - Google Antigravity CLI (`agy`, Google AI Pro / Ultra): `agy login
- *   --status` (the login lives in the OS keyring, shared with the
- *   Antigravity desktop app, or in `~/.gemini/antigravity-cli/` where there
- *   is no keyring). `agy` is also looked for where its installers put it
- *   when that isn't on PATH (google-cli-paths.ts). Which keyring slot `agy`
- *   reads is picked by a marker file in `$HOME/.gemini`, so runs (which get
- *   their own home) get those markers, its token files and settings copied
- *   in (ANTIGRAVITY_LOGIN_FILES) plus the keyring's session variables. The
- *   sign-in only counts when `agy login --status` also passes in such a
- *   run-like home: what Settings shows is what agents get.
- * - Gemini CLI: `~/.gemini/oauth_creds.json` (Google sign-in; copied into
- *   the run's home for each turn and deleted after it: a refresh there
- *   never invalidates the user's own login), else `GEMINI_API_KEY`, or
- *   Vertex AI variables from the user's environment.
+ * One sign-in per AI account, made in Handoff (Settings > AI accounts) with
+ * pi-ai's own OAuth and kept in Handoff's one store (`<dataDir>/llm/auth.json`,
+ * llm-gateway.ts). The orchestrator's gateway and every agent run read that
+ * same credential (`signedIn`):
  *
- * Reads the real home directory and environment, never a sandbox's. Never
- * logs a secret.
+ * - Claude Code runs get the Claude access token as `CLAUDE_CODE_OAUTH_TOKEN`
+ *   (renewed by pi-ai before a run when it would expire during one).
+ * - GitHub Copilot runs get the GitHub token as `COPILOT_GITHUB_TOKEN`.
+ * - Codex runs get a `CODEX_HOME` Handoff owns, with an `auth.json` written
+ *   from the same sign-in before each turn (no refresh token: only pi-ai
+ *   renews it, so two copies never race to rotate it).
+ *
+ * The logins of the CLIs on the computer (`~/.claude`, `~/.codex`, `gh`)
+ * are read only once, by cli-login-import.ts, to carry an existing user
+ * over (`detectClaude`, `detectCodex`, `detectCopilot` below).
+ *
+ * Google is the exception, because Google lets only its own apps sign in to
+ * a Google AI plan: the Antigravity CLI (`agy`) and Gemini CLI keep their
+ * own Google sign-in, started from the same Settings page (`agy login`,
+ * Gemini CLI's ACP sign-in), and runs get its files:
+ *
+ * - Antigravity (`agy`): `agy login --status` (the login lives in the OS
+ *   keyring, or in `~/.gemini/antigravity-cli/` where there is none). Runs
+ *   get its marker and token files (ANTIGRAVITY_LOGIN_FILES) plus the
+ *   keyring's session variables. The sign-in only counts when `agy login
+ *   --status` also passes in such a run-like home: what Settings shows is
+ *   what agents get.
+ * - Gemini CLI: `~/.gemini/oauth_creds.json` (copied into the run's home for
+ *   each turn and deleted after it), else a Gemini API key saved in Settings,
+ *   `GEMINI_API_KEY`, or Vertex AI variables from the user's environment.
+ *
+ * Never logs a secret.
  */
 import { spawn } from "node:child_process";
 import {
@@ -39,6 +41,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -76,11 +79,11 @@ import { PASSTHROUGH, resolveCommand } from "./platform/host-env.ts";
 import type { Launch } from "./platform/pipe-exec.ts";
 import { hostLaunch } from "./platform/pipe-exec.ts";
 
-/** Below this the Claude access token is refreshed before a run. */
-// Above pi-ai's own 5-minute refresh window, so the orchestrator's gateway
-// never rotates the CLI's refresh token itself.
-export const CLAUDE_REFRESH_BELOW_MS = 10 * 60 * 1000;
-const REFRESH_TIMEOUT_MS = 120_000;
+/**
+ * A run (up to an hour) gets a token valid at least this long (pi-ai renews
+ * it first): the CLI never renews a token it was handed.
+ */
+export const RUN_MIN_VALID_MS = 90 * 60 * 1000;
 const COMMAND_TIMEOUT_MS = 20_000;
 /** Spawned checks (`gh auth token`, `codex login status`) are cached this long. */
 const COMMAND_CACHE_MS = 30_000;
@@ -122,6 +125,11 @@ export interface HostFiles {
 }
 
 export interface HostLoginOptions {
+  /**
+   * The `CODEX_HOME` Codex runs get (Handoff's own; default: a folder in the
+   * system temp directory). Its `auth.json` is written from the sign-in.
+   */
+  codexHome?: string;
   /** The user's environment (default `process.env`). */
   env?: Record<string, string | undefined>;
   /** Tests, a simulated computer: what is a program, a file's text. */
@@ -138,11 +146,40 @@ export interface HostLoginOptions {
   platform?: NodeJS.Platform;
   /** Runs a host command (tests replace it). */
   run?: RunHostCommand;
+  /**
+   * The one sign-in made in Handoff for a pi-ai provider (llm-gateway.ts
+   * `signedIn`): fresh for at least `minValidMs`, undefined when none or
+   * expired.
+   */
+  signedIn?: (
+    providerId: string,
+    minValidMs?: number
+  ) => Promise<SignedInCredential | undefined>;
   /** Spawns a Google CLI's sign-in and runs (tests replace it). */
   spawn?: CliLoginSpec["spawn"];
-  /** An API key saved in Settings > AI subscription, per gateway provider. */
+  /** An API key saved in Settings > AI accounts, per gateway provider. */
   storedApiKey?: (providerId: string) => string | undefined;
 }
+
+/** A pi-ai OAuth credential (`{ access, refresh, expires, ...extra }`). */
+export interface SignedInCredential {
+  access: string;
+  expires: number;
+  refresh: string;
+  [key: string]: unknown;
+}
+
+/** The pi-ai provider each CLI's account signs in with. */
+export const PROVIDER_OF_HARNESS = {
+  "claude-code": "anthropic",
+  codex: "openai-codex",
+  "github-copilot": "github-copilot",
+} as const satisfies Partial<Record<RunHarnessId, string>>;
+
+type SignedInHarness = keyof typeof PROVIDER_OF_HARNESS;
+
+const isSignedInHarness = (harnessId: string): harnessId is SignedInHarness =>
+  harnessId in PROVIDER_OF_HARNESS;
 
 export interface ClaudeHostLogin {
   accessToken: string;
@@ -906,7 +943,7 @@ export const detectGemini = (
   options: HostLoginOptions = {}
 ): GeminiHostLogin | undefined => geminiLogin(contextOf(options));
 
-// ---- Google CLI sign-in (Settings > AI subscription) ---------------------------
+// ---- Google CLI sign-in (Settings > AI accounts) ---------------------------
 
 /** Variables that make the CLIs skip the browser and ask for a pasted code. */
 const NO_BROWSER_VARS = ["CI", "DEBIAN_FRONTEND", "NO_BROWSER"];
@@ -1166,40 +1203,41 @@ const cached = async (
 
 const SIGN_IN_HINT: Record<RunHarnessId, string> = {
   "claude-code":
-    "Claude Code isn't signed in on this computer. Run `claude` in a terminal, sign in, then try again.",
+    "Claude isn't signed in. Sign in to Claude in Settings > AI accounts, then try again.",
   codex:
-    "Codex isn't signed in on this computer. Run `codex login` in a terminal, then try again.",
+    "ChatGPT isn't signed in. Sign in to ChatGPT in Settings > AI accounts, then try again.",
   "github-copilot":
-    "GitHub Copilot has no GitHub login on this computer. Run `gh auth login` (or `copilot` and /login) in a terminal, then try again.",
+    "GitHub Copilot isn't signed in. Sign in to GitHub Copilot in Settings > AI accounts, then try again.",
   cursor:
-    "Cursor isn't supported with the logins on this computer yet. Use Claude Code, Codex or GitHub Copilot.",
+    "Cursor isn't supported on the desktop app yet. Use Claude Code, Codex or GitHub Copilot.",
   antigravity:
-    "Google sign-in needed: the Antigravity CLI isn't signed in for Handoff's agents. Reconnect Google in Settings > AI subscription, then continue.",
+    "Google sign-in needed: the Antigravity CLI isn't signed in for Handoff's agents. Reconnect Google in Settings > AI accounts, then continue.",
   "gemini-cli":
-    "Google sign-in needed: Gemini CLI isn't signed in for Handoff's agents. Reconnect Google in Settings > AI subscription (or save a Gemini API key there), then continue.",
+    "Google sign-in needed: Gemini CLI isn't signed in for Handoff's agents. Reconnect Google in Settings > AI accounts (or save a Gemini API key there), then continue.",
 };
 
 export const signInHint = (harnessId: RunHarnessId): string =>
   SIGN_IN_HINT[harnessId];
 
-const isFresh = (login: ClaudeHostLogin, now: number): boolean =>
-  login.expiresAt === undefined ||
-  login.expiresAt - now >= CLAUDE_REFRESH_BELOW_MS;
-
-/**
- * The logins on this computer as the runtime's `HOST_LOGIN_PROVIDER`
- * (`HostLogins`). One Claude refresh at a time.
- */
-export interface GatewayCredential {
-  access: string;
-  expires: number;
-  refresh: string;
+/** A pi-ai OAuth credential, as the one-time import writes it. */
+export interface GatewayCredential extends SignedInCredential {
   type: "oauth";
-  [key: string]: unknown;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
 const MS_PER_S = 1000;
+
+/** The ChatGPT account a Codex access token was issued for. */
+const codexAccountId = (access: string): string | undefined => {
+  const auth = jwtClaims(access)?.["https://api.openai.com/auth"];
+  return isRecord(auth) ? asString(auth.chatgpt_account_id) : undefined;
+};
+
+/** The account email in a Codex (ChatGPT) access token. */
+const codexEmail = (access: string): string | undefined => {
+  const profile = jwtClaims(access)?.["https://api.openai.com/profile"];
+  return isRecord(profile) ? asString(profile.email) : undefined;
+};
 
 /** The Codex CLI's ChatGPT login as a pi-ai `openai-codex` credential. */
 export const codexGatewayCredential = (
@@ -1208,41 +1246,49 @@ export const codexGatewayCredential = (
   const auth = readJsonFile(join(codexHome, "auth.json"));
   const tokens = isRecord(auth) && isRecord(auth.tokens) ? auth.tokens : {};
   const access = asString(tokens.access_token);
-  const refresh = asString(tokens.refresh_token);
-  if (!(access && refresh)) {
+  if (!access) {
     return;
   }
   const exp = jwtClaims(access)?.exp;
-  const accountId = asString(tokens.account_id);
+  const accountId = asString(tokens.account_id) ?? codexAccountId(access);
   return {
     type: "oauth",
     access,
-    refresh,
+    refresh: asString(tokens.refresh_token) ?? "",
     expires: typeof exp === "number" ? exp * MS_PER_S : Date.now() + HOUR_MS,
     ...(accountId ? { accountId } : {}),
   };
 };
 
-/** Writes a refreshed Codex login into `auth.json`, keeping its other fields. */
-export const saveCodexTokens = (
+/**
+ * Writes the sign-in into the `CODEX_HOME` Codex runs get, the way the
+ * Codex CLI keeps a ChatGPT login (`auth.json`). The refresh token stays
+ * with pi-ai: the CLI gets a token fresh for the whole turn and never
+ * rotates it. The CLI reads plan and account from the id token, which
+ * pi-ai doesn't keep; the access token carries the same claims.
+ */
+export const writeCodexHome = (
   codexHome: string,
-  credential: GatewayCredential
+  credential: SignedInCredential
 ): void => {
-  const path = join(codexHome, "auth.json");
-  const auth = readJsonFile(path);
-  if (!(isRecord(auth) && isRecord(auth.tokens))) {
-    return;
-  }
-  const next = {
-    ...auth,
+  mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+  const accountId =
+    asString(credential.accountId) ?? codexAccountId(credential.access);
+  const auth = {
+    OPENAI_API_KEY: null,
     tokens: {
-      ...auth.tokens,
+      id_token: credential.access,
       access_token: credential.access,
-      refresh_token: credential.refresh,
+      refresh_token: "",
+      ...(accountId ? { account_id: accountId } : {}),
     },
     last_refresh: new Date().toISOString(),
   };
-  writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(
+    join(codexHome, "auth.json"),
+    `${JSON.stringify(auth, null, 2)}\n`,
+    { mode: 0o600 }
+  );
 };
 
 /** An orchestrator request through a Google CLI never runs longer. */
@@ -1467,21 +1513,31 @@ export const GEMINI_RUN_ENV: Record<string, string> = {
   NO_BROWSER: "true",
 };
 
+/**
+ * Codex conversations started before Handoff had its own `CODEX_HOME` live
+ * in `~/.codex/sessions`: linked in once, so they resume where they were.
+ */
+const keepCodexConversations = (codexHome: string, userHome: string): void => {
+  const sessions = join(codexHome, "sessions");
+  const before = join(userHome, "sessions");
+  if (existsSync(sessions) || !existsSync(before)) {
+    return;
+  }
+  try {
+    symlinkSync(before, sessions, "junction");
+  } catch {
+    // New conversations work regardless; only old ones start over.
+  }
+};
+
 export const createHostLogins = (
   options: HostLoginOptions = {}
 ): HostLogins & {
   /** The Google CLIs for the orchestrator's gateway (google-cli-provider.ts). */
   googleCli: GoogleCliRunner;
-  gatewayCredential: (
-    providerId: string
-  ) => Promise<GatewayCredential | undefined>;
-  saveGatewayCredential: (
-    providerId: string,
-    credential: GatewayCredential
-  ) => void;
 } => {
   const ctx = contextOf(options);
-  const log = options.log ?? (() => undefined);
+  const codexHome = options.codexHome ?? join(tmpdir(), "handoff-codex-home");
   const cache: CommandCache = new Map();
   const githubAccounts = new Map<string, Account | undefined>();
   const lookupGithub =
@@ -1490,7 +1546,6 @@ export const createHostLogins = (
       const check = await checkGitHubToken(token);
       return check.kind === "ok" ? check.account : undefined;
     });
-  let refreshing: Promise<void> | undefined;
 
   const githubAccount = async (token: string): Promise<Account | undefined> => {
     if (!githubAccounts.has(token)) {
@@ -1502,53 +1557,14 @@ export const createHostLogins = (
     return githubAccounts.get(token);
   };
 
-  /** Lets the user's own Claude CLI refresh its login in place. */
-  const refreshClaude = (): Promise<void> => {
-    refreshing ??= (async () => {
-      log("host logins: refreshing the Claude Code login on this computer");
-      const result = await runUserCommand(
-        ctx,
-        "claude",
-        ["-p", "Reply with OK", "--max-turns", "1"],
-        REFRESH_TIMEOUT_MS
-      );
-      if (result.code !== 0) {
-        log(`host logins: claude refresh exited with ${result.code}`);
-      }
-    })().finally(() => {
-      refreshing = undefined;
-    });
-    return refreshing;
-  };
-
-  const claudeToken = async (): Promise<string> => {
-    let login = await claudeLogin(ctx);
-    if (!login) {
-      throw new Error(signInHint("claude-code"));
-    }
-    if (!isFresh(login, Date.now()) && login.source !== "env") {
-      await refreshClaude();
-      login = await claudeLogin(ctx);
-    }
-    if (!(login && isFresh(login, Date.now()))) {
-      throw new Error(
-        "The Claude Code login on this computer has expired. Run `claude` in a terminal to sign in again, then try again."
-      );
-    }
-    return login.accessToken;
-  };
-
-  const connectedAs = (account: Account | undefined): HostLoginStatus => ({
-    connected: true,
-    ...(account ? { account } : {}),
-  });
-
-  const copilotStatus = async (): Promise<HostLoginStatus> => {
-    const login = await copilotLogin(ctx, cache);
-    return login
-      ? connectedAs(await githubAccount(login.token))
-      : { connected: false };
-  };
+  /** The one sign-in for the harness's account, or undefined. */
+  const signedIn = async (
+    harnessId: SignedInHarness,
+    minValidMs?: number
+  ): Promise<SignedInCredential | undefined> =>
+    (await options
+      .signedIn?.(PROVIDER_OF_HARNESS[harnessId], minValidMs)
+      .catch(() => undefined)) ?? undefined;
 
   /** Google harnesses a run found signed out (see `HostLogins.markRejected`). */
   const rejected = new Set<GoogleCliId>();
@@ -1565,20 +1581,39 @@ export const createHostLogins = (
     }
   };
 
+  const connectedAs = (account: Account | undefined): HostLoginStatus => ({
+    connected: true,
+    ...(account ? { account } : {}),
+  });
+
+  /** Who the sign-in belongs to, where the credential says. */
+  const accountOfSignIn = async (
+    harnessId: SignedInHarness,
+    credential: SignedInCredential
+  ): Promise<Account | undefined> => {
+    if (harnessId === "github-copilot") {
+      return await githubAccount(credential.refresh);
+    }
+    if (harnessId === "codex") {
+      return accountOf(codexEmail(credential.access));
+    }
+    // Carried over from Claude Code's login (cli-login-import.ts).
+    return accountOf(asString(credential.email), asString(credential.plan));
+  };
+
   const status = async (harnessId: HarnessId): Promise<HostLoginStatus> => {
+    if (isSignedInHarness(harnessId)) {
+      const credential = await signedIn(harnessId);
+      return credential
+        ? connectedAs(await accountOfSignIn(harnessId, credential))
+        : { connected: false };
+    }
     const cli = rejectedCli(harnessId);
     if (cli && rejected.has(cli)) {
       return { connected: false };
     }
-    if (harnessId === "github-copilot") {
-      return await copilotStatus();
-    }
     let login: { account?: Account } | undefined;
-    if (harnessId === "claude-code") {
-      login = await claudeLogin(ctx);
-    } else if (harnessId === "codex") {
-      login = await codexLogin(ctx, cache);
-    } else if (harnessId === "antigravity") {
+    if (harnessId === "antigravity") {
       login = await antigravityLogin(ctx, cache);
     } else if (harnessId === "gemini-cli") {
       login = geminiLogin(ctx);
@@ -1593,19 +1628,29 @@ export const createHostLogins = (
     return login;
   };
 
-  /** Per harness: what its CLI needs to run on this computer's login. */
+  /** The sign-in, fresh for a whole run, or the "Sign in" message. */
+  const runSignIn = async (
+    harnessId: SignedInHarness
+  ): Promise<SignedInCredential> =>
+    required(await signedIn(harnessId, RUN_MIN_VALID_MS), harnessId);
+
+  /** Per harness: what its CLI needs to run on the sign-in. */
   const RUN_CREDENTIALS: Partial<
     Record<RunHarnessId, () => Promise<HostRunCredential>>
   > = {
-    "claude-code": async () => ({ token: await claudeToken(), env: {} }),
+    "claude-code": async () => ({
+      token: (await runSignIn("claude-code")).access,
+      env: {},
+    }),
     codex: async () => {
-      const login = required(await codexLogin(ctx, cache), "codex");
-      return { token: "", env: { CODEX_HOME: login.codexHome } };
+      writeCodexHome(codexHome, await runSignIn("codex"));
+      keepCodexConversations(codexHome, codexHomeDir(ctx));
+      return { token: "", env: { CODEX_HOME: codexHome } };
     },
-    "github-copilot": async () => {
-      const login = required(await copilotLogin(ctx, cache), "github-copilot");
-      return { token: login.token, env: {} };
-    },
+    "github-copilot": async () => ({
+      token: (await runSignIn("github-copilot")).refresh,
+      env: {},
+    }),
     antigravity: async () => {
       required(await antigravityLogin(ctx, cache), "antigravity");
       return antigravityRunCredential(ctx);
@@ -1625,46 +1670,6 @@ export const createHostLogins = (
       throw new Error(signInHint(harnessId));
     }
     return await credential();
-  };
-
-  /**
-   * A pi-ai credential for the orchestrator's gateway from this computer's
-   * logins: Claude (kept fresh by the user's own CLI, never refreshed here)
-   * and Codex (`~/.codex/auth.json`; a refresh is written back there).
-   */
-  const gatewayCredential = async (
-    providerId: string
-  ): Promise<GatewayCredential | undefined> => {
-    if (providerId === "anthropic") {
-      const login = await claudeLogin(ctx);
-      if (!login) {
-        return;
-      }
-      const access = await claudeToken().catch(() => undefined);
-      if (!access) {
-        return;
-      }
-      const fresh = await claudeLogin(ctx);
-      return {
-        type: "oauth",
-        access,
-        refresh: "",
-        expires: fresh?.expiresAt ?? Date.now() + HOUR_MS,
-      };
-    }
-    if (providerId === "openai-codex") {
-      return codexGatewayCredential(codexHomeDir(ctx));
-    }
-  };
-
-  /** Saves a refreshed Codex login back where the Codex CLI reads it. */
-  const saveGatewayCredential = (
-    providerId: string,
-    credential: GatewayCredential
-  ): void => {
-    if (providerId === "openai-codex") {
-      saveCodexTokens(codexHomeDir(ctx), credential);
-    }
   };
 
   const googleCli: GoogleCliRunner = {
@@ -1701,12 +1706,5 @@ export const createHostLogins = (
       return check;
     },
   };
-  return {
-    markRejected,
-    status,
-    runCredential,
-    gatewayCredential,
-    saveGatewayCredential,
-    googleCli,
-  };
+  return { markRejected, status, runCredential, googleCli };
 };

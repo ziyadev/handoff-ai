@@ -31,7 +31,7 @@ const HTTP_UNAUTHORIZED = 401;
 
 /** The local gateway has no Claude / ChatGPT login to draw with. */
 export const NO_LOGIN_MESSAGE =
-  "No AI subscription is signed in on this computer. Sign in to Claude or ChatGPT under Settings > AI subscription, then try again.";
+  "No AI subscription is signed in on this computer. Sign in to Claude or ChatGPT under Settings > AI accounts, then try again.";
 const NAME_MAX = 64;
 const DESCRIPTION_MAX = 1000;
 /** Earlier tries a new one must differ from. */

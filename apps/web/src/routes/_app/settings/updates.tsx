@@ -68,13 +68,20 @@ const useNow = () => {
 };
 
 const UpdateActions = ({ view }: { view: UpdateView }) => {
-  const { restarting, waiting } = useRestartState();
+  const { notice, restarting, waiting } = useRestartState();
   if (view.canRestart) {
     return (
-      <Button disabled={restarting || waiting} onClick={requestUpdateRestart}>
-        <Icon icon={RepeatIcon} />
-        {waiting ? "Updates when agents finish" : "Restart to update"}
-      </Button>
+      <div className="flex flex-col items-start gap-1.5">
+        <Button disabled={restarting || waiting} onClick={requestUpdateRestart}>
+          <Icon icon={RepeatIcon} />
+          {waiting ? "Updates when agents finish" : "Restart to update"}
+        </Button>
+        {notice ? (
+          <p className="text-fg-2 text-xs" role="status">
+            {notice}
+          </p>
+        ) : null}
+      </div>
     );
   }
   return (
