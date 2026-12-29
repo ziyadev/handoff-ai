@@ -643,6 +643,7 @@ const mcpCall = async (
   sessionId: string | undefined,
   body: Record<string, unknown>
 ): Promise<{ sessionId: string | undefined; text: string }> => {
+  const t0 = Date.now();
   const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
     method: "POST",
     headers: {
@@ -652,9 +653,11 @@ const mcpCall = async (
     },
     body: JSON.stringify({ jsonrpc: "2.0", ...body }),
   });
+  const text = await response.text();
+  console.log(`DIAG ${new Date().toISOString()} mcpCall ${String(body.id)} ${JSON.stringify((body.params as {arguments?: unknown})?.arguments ?? "")} ${Date.now() - t0}ms`);
   return {
     sessionId: response.headers.get("mcp-session-id") ?? sessionId,
-    text: await response.text(),
+    text,
   };
 };
 
@@ -1339,6 +1342,7 @@ export class BrowserService {
     );
     let stderr = "";
     child.stderr?.on("data", (chunk: Buffer) => {
+      console.log(`DIAG mcp-stderr ${chunk.toString()}`);
       stderr = `${stderr}${chunk.toString()}`.slice(-2000);
     });
     child.once("exit", (code) => {
@@ -1775,9 +1779,12 @@ export class BrowserService {
     port: number,
     mcpSession: string | undefined
   ): Promise<Response> {
+    const t0 = Date.now();
+    const T = (w: string) => console.log(`DIAG ${new Date().toISOString()} signin ${w} ${Date.now() - t0}ms`);
     let tab = mcpSession
       ? await currentTab(port, mcpSession).catch(() => undefined)
       : undefined;
+    T("currentTab");
     const asked = signinRequestOf(call.args, tab?.url);
     if ("error" in asked) {
       return jsonText(signinResult(call.id, asked.error, true));
@@ -1809,10 +1816,12 @@ export class BrowserService {
     if (mcpSession) {
       await frontTab(port, mcpSession).catch(() => undefined);
     }
+    T("frontTab");
     const before =
       tab && this.cdpPort
         ? await probePage(this.cdpPort, tab.url).catch(() => undefined)
         : undefined;
+    T("probe");
     const waitMs = this.options.signinWaitMs ?? BROWSER_SIGNIN_WAIT_MS;
     const handoffSession =
       request.headers.get(BROWSER_SESSION_HEADER) ?? undefined;
@@ -1948,6 +1957,9 @@ export class BrowserService {
     }
     const [call] = calls;
     const sessionId = request.headers.get("mcp-session-id") ?? undefined;
+    const p0 = Date.now();
+    const P = (w: string) => console.log(`DIAG ${new Date().toISOString()} proxy ${call?.name ?? "-"} ${w} ${Date.now() - p0}ms`);
+    P("in");
     const verdict = call
       ? this.gate(call, access, sessionId)
       : { watch: false };
@@ -1959,12 +1971,14 @@ export class BrowserService {
     const endAgentCall = call ? this.network.beginAgentCall() : undefined;
     try {
       const ready = await this.readyFor(call, sessionId, verdict.watch);
+      P("ready");
       if (ready instanceof Response) {
         return ready;
       }
       const { port } = ready;
       ({ watch } = ready);
       const own = await this.answeredHere(call, request, port, sessionId);
+      P("own");
       if (own) {
         watch?.close();
         return own;
@@ -1979,6 +1993,7 @@ export class BrowserService {
       const out = new Headers(upstream.headers);
       out.delete("content-length");
       out.delete("content-encoding");
+      P("upstream");
       if (call) {
         return await this.afterCall(call, sessionId, upstream, out, watch);
       }

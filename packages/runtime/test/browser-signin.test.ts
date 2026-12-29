@@ -288,7 +288,7 @@ describe("the sign-in hand-off (real Chrome + Playwright MCP)", () => {
         skipToolInstall: true,
         hostLogins: false,
         llmGateway: { handle: () => Promise.resolve(undefined) },
-        log: (message) => process.env.BROWSER_TEST_LOG && console.log(message),
+        log: (message) => console.log(`DIAG ${new Date().toISOString()} ${message}`),
         browser: {
           executablePath: findChrome(),
           headless: true,
@@ -348,6 +348,7 @@ describe("the sign-in hand-off (real Chrome + Playwright MCP)", () => {
           site: "127.0.0.1",
           reason: "to read today's orders",
         });
+        asked.catch((e) => console.log(`DIAG asked rejected ${e}`));
         await until("the waiting card", () => events.length > 0);
         expect(events[0]).toMatchObject({
           state: "waiting",
