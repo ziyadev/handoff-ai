@@ -35,7 +35,6 @@ const DESKTOP_GITHUB_SETUP_URL = "http://127.0.0.1:14337/desktop/github/setup";
 // (GET /user/installations), so nobody can bind someone else's installation
 // by guessing its id.
 
-export const GITHUB_SETUP_PATH = "/github/setup";
 const MAX_ADD = 50;
 
 interface Viewer {

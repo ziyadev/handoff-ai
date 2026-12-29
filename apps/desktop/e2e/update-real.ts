@@ -695,6 +695,48 @@ const restartButton = (id: number) => {
   return { x: RESTART_BUTTON.x, y: height - RESTART_BUTTON.fromBottom };
 };
 
+const POINTER_WINDOW_LINE = /WINDOW=(?<id>\d+)/u;
+
+/** A window's name, pid and geometry, for the log. */
+const describeWindow = (id: number) => {
+  const info = x11("xwininfo", ["-id", String(id)]);
+  const left = LEFT_LINE.exec(info)?.groups?.x ?? "?";
+  const top = TOP_LINE.exec(info)?.groups?.y ?? "?";
+  const width = WIDTH_LINE.exec(info)?.groups?.width ?? "?";
+  const height = HEIGHT_LINE.exec(info)?.groups?.height ?? "?";
+  const name = x11("xdotool", ["getwindowname", String(id)]);
+  return `${id} "${name}" pid ${windowPid(id)} ${width}x${height}+${left}+${top}${isViewable(id) ? "" : " (not viewable)"}`;
+};
+
+/**
+ * What X says when a click wasn't taken: the window under the pointer, the
+ * focus, Handoff's windows on screen, and how busy the machine is.
+ */
+const missedClickFacts = (main: number) => {
+  const pointer = x11("xdotool", ["getmouselocation", "--shell"]);
+  const under = Number(POINTER_WINDOW_LINE.exec(pointer)?.groups?.id ?? 0);
+  const focus = Number(x11("xdotool", ["getwindowfocus"])) || 0;
+  const windows = x11("xdotool", ["search", "--onlyvisible", "--class", "."])
+    .split("\n")
+    .filter(Boolean)
+    .map(Number)
+    .filter((id) => appPids().includes(windowPid(id)))
+    .map(describeWindow);
+  const busiest = execFileSync("ps", ["-eo", "pcpu,rss,comm", "--sort=-pcpu"], {
+    encoding: "utf8",
+  })
+    .split("\n")
+    .slice(1, 7)
+    .map((line) => line.trim())
+    .join("; ");
+  return [
+    `pointer: ${pointer.replaceAll("\n", " ")}; under it: ${describeWindow(under)}`,
+    `main: ${describeWindow(main)}; focus: ${describeWindow(focus)}; active: ${activeWindow()}`,
+    `Handoff's windows on screen: ${windows.join(" | ") || "none"}`,
+    `load ${readFileSync("/proc/loadavg", "utf8").trim()}; busiest: ${busiest}`,
+  ].join("\n  ");
+};
+
 /**
  * Clicks "Restart to update" until the app starts installing: the
  * pointer goes there first and rests, then a real press and release.
@@ -723,6 +765,7 @@ const clickRestartToUpdate = async (id: number, tries = 1): Promise<number> => {
     return tries;
   }
   shot(`d-click-${tries}-not-taken`);
+  note(missedClickFacts(id));
   if (tries >= RESTART_CLICKS) {
     return fail(
       `Restart to update: ${tries} clicks, and the install never started`

@@ -4,7 +4,7 @@ import { v } from "convex/values";
 // An agent's own to-do list, as its harness keeps it (Claude Code's
 // TodoWrite / task tools, Codex plan items, Gemini's write_todos; the
 // runtime reads them, packages/runtime/src/run-todos.ts). One row per
-// session, written by its run callbacks (sessionTodos.ts), never on the
+// session, written by its run callbacks (sessionTodoWrites.ts), never on the
 // thread doc. Pure module so schema.ts and runProtocol.ts can import it.
 
 export const MAX_SESSION_TODOS = 50;

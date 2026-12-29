@@ -677,16 +677,45 @@ export const installWhenQuiet = async (): Promise<boolean> => {
 };
 
 /**
- * Installs the downloaded update and relaunches (the app exits, so this
- * normally never returns). When the app refuses: the reason, for the card
- * to say; the update stays ready, so the card stays up with it.
+ * How long Restart to update gives the app to exit into the new version
+ * (stopping the agents' host, replacing the app, relaunching) before the
+ * card says it didn't.
  */
-export const restartToUpdate = async (): Promise<string | null> => {
+export const RESTART_EXIT_MS = 30_000;
+
+/** Restart to update: the app neither refused nor exited in time. */
+export const RESTART_NO_EXIT =
+  "Handoff didn't close to install it. Try again, or quit Handoff to install it.";
+
+/**
+ * Installs the downloaded update and relaunches: the app exits, so this
+ * normally never returns. Otherwise it returns what the card says: the
+ * app's reason when it refuses, or RESTART_NO_EXIT once `exitMs` passed
+ * without the app exiting (no answer, or an answer and still running). It
+ * never waits for ever and never returns without a reason; the update stays
+ * ready, so the card stays up with it.
+ */
+export const restartToUpdate = async (
+  exitMs: number = RESTART_EXIT_MS,
+  send: () => Promise<unknown> = () => call("restart_to_update")
+): Promise<string> => {
+  let exitTimer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<string>((resolve) => {
+    exitTimer = setTimeout(() => resolve(RESTART_NO_EXIT), exitMs);
+  });
+  const answer = (async () => {
+    try {
+      await send();
+      // Accepted: the app exits now. Still here at the deadline: it didn't.
+      return await deadline;
+    } catch (error) {
+      return errorMessage(error);
+    }
+  })();
   try {
-    await call("restart_to_update");
-    return null;
-  } catch (error) {
-    return errorMessage(error);
+    return await Promise.race([answer, deadline]);
+  } finally {
+    clearTimeout(exitTimer);
   }
 };
 

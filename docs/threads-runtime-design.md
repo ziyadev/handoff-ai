@@ -434,7 +434,18 @@ What keeps threads moving when something fails (backend paths under
 - **Run-callback outbox and `seq` dedupe** (`outbox.ts` in the runtime,
   `sessions.ts`): every run callback carries a growing `seq` and is resent
   until Convex acknowledges it; a callback at or below the last applied `seq`
-  is ignored.
+  is ignored. A changed to-do list queued behind other callbacks (the run's
+  `started` above all) also goes ahead on its own as `kind: "run-todos"`
+  with its callback's `seq` (one attempt, `sessionTodoWrites.ts` keeps the
+  newest), so an agent's progress shows without waiting for them. The
+  session's DO writes its list one write at a time (`todoLane` in
+  `session.ts`): a list sent ahead never meets a callback carrying one at
+  Convex, and a callback whose list already landed goes without it, so the
+  list's row never sees a write conflict.
+- **Light HTTP path** (`http.ts`, `httpPaths.ts`): every HTTP request loads
+  `http.ts` and its static imports, so it imports only the run callback's
+  handler; Better Auth (`authHttp.ts`), MCP, signals, OAuth and GitHub
+  handlers are imported by the requests that use them.
 - **Pre-turn git sync and merge-based push recovery** (`git-sync.ts` in the
   runtime): each turn fetches the base, work and `fetchRefs` refs first; a
   rejected push is recovered by a merge, never by discarding commits.

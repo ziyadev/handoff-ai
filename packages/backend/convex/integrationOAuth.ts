@@ -13,6 +13,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { env } from "./_generated/server";
+import { OAUTH_CALLBACK_PATH } from "./httpPaths";
 import {
   decryptSecret,
   encryptSecret,
@@ -27,13 +28,12 @@ import { getIntegrationProvider } from "./integrationProviders";
 // helpers (discovery, DCR, authorization URL, code exchange). State lives in
 // integrationAuthRequests; tokens are encrypted before they are stored.
 
-export const CALLBACK_PATH = "/integrations/oauth/callback";
 /** How long the user has to finish signing in. */
 export const AUTH_REQUEST_TTL_MS = 10 * 60_000;
 const CLIENT_NAME = "Handoff";
 
 export const redirectUri = (): string =>
-  `${env.CONVEX_SITE_URL}${CALLBACK_PATH}`;
+  `${env.CONVEX_SITE_URL}${OAUTH_CALLBACK_PATH}`;
 
 const staticClient = (
   provider: IntegrationProvider

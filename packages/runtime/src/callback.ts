@@ -1,6 +1,7 @@
 /** Worker -> Convex status callback (`POST ${CONVEX_SITE_URL}/harness/callback`). */
 import type { SendOutcome } from "./outbox.ts";
 import { logWarning } from "./redact.ts";
+import type { RunTodo } from "./run-todos.ts";
 import type { Attempt, Owner } from "./types.ts";
 
 const RETRY_DELAYS_MS = [500, 1500, 4000];
@@ -80,6 +81,53 @@ export const sendRunCallback = async (
     return callbackOutcome(response.status);
   } catch {
     return "retry";
+  }
+};
+
+/**
+ * An agent's to-do list sent ahead of the run callback that carries it
+ * (`seq` is that callback's), while the callback waits in the outbox behind
+ * slower ones: the list shows without waiting for them. Once it landed,
+ * the callback goes without it (session.ts, `todoLane`); Convex keeps the
+ * newest `seq` either way.
+ */
+export interface RunTodosCallback {
+  kind: "run-todos";
+  organizationId: string;
+  seq: number;
+  sessionId: string;
+  todos: RunTodo[];
+  turn?: number;
+  userId: string;
+}
+
+/**
+ * One attempt at a `run-todos` callback; never throws. True when Convex has
+ * the list (or a newer one). Nothing to retry: the run callback it runs
+ * ahead of still carries the list, and sends it when this didn't land.
+ */
+export const sendRunTodos = async (
+  config: CallbackConfig,
+  payload: RunTodosCallback
+): Promise<boolean> => {
+  if (!config.siteUrl) {
+    return false;
+  }
+  try {
+    const response = await fetch(new URL("/harness/callback", config.siteUrl), {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${config.secret}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    await response.body?.cancel().catch(() => undefined);
+    return response.ok;
+  } catch {
+    // The run callback brings the list anyway.
+    return false;
   }
 };
 

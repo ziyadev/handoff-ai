@@ -1,41 +1,64 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
-import { authComponent, createAuth } from "./auth";
-import { GITHUB_SETUP_PATH, handleGithubSetup } from "./githubApp";
+import { handleHarnessCallback } from "./harnessCallback";
 import {
+  AUTH_BASE_PATH,
+  GITHUB_SETUP_PATH,
   HARNESS_CALLBACK_PATH,
-  handleHarnessCallback,
-} from "./harnessCallback";
-import { CALLBACK_PATH, handleOAuthCallback } from "./integrationOAuth";
-import { handleMcpRequest, MCP_PATH, methodNotAllowed } from "./mcpServer";
-import {
-  handleGithubDelivery,
-  handleSignalDelivery,
+  MCP_PATH,
+  OAUTH_CALLBACK_PATH,
   SIGNALS_GITHUB_PATH,
   SIGNALS_IN_PREFIX,
-} from "./signalIngest";
+} from "./httpPaths";
+
+// Every HTTP request evaluates this module and what it imports, so it
+// imports only the runtime's callback handler (small, and on the path of
+// every agent's live progress). The other handlers are imported by the
+// requests that use them: Better Auth alone is megabytes of code.
 
 const http = httpRouter();
 
-// Better Auth endpoints at /api/auth/* on the deployment's .convex.site URL.
-// The web app proxies same-origin /api/auth/* requests here (routes/api/auth/$.ts).
-authComponent.registerRoutes(http, createAuth);
+// Better Auth endpoints at /api/auth/* on the deployment's .convex.site URL
+// (authHttp.ts). The web app proxies same-origin /api/auth/* requests here
+// (routes/api/auth/$.ts).
+const authHandler = httpAction(async (_ctx, request) => {
+  const { handleAuthRequest } = await import("./authHttp");
+  return await handleAuthRequest(request);
+});
+http.route({
+  path: "/.well-known/openid-configuration",
+  method: "GET",
+  handler: authHandler,
+});
+for (const method of ["GET", "POST"] as const) {
+  http.route({
+    pathPrefix: `${AUTH_BASE_PATH}/`,
+    method,
+    handler: authHandler,
+  });
+}
 
 // OAuth redirect target for integration sign-ins (opened in a popup).
 http.route({
-  path: CALLBACK_PATH,
+  path: OAUTH_CALLBACK_PATH,
   method: "GET",
-  handler: httpAction(handleOAuthCallback),
+  handler: httpAction(async (ctx, request) => {
+    const { handleOAuthCallback } = await import("./integrationOAuth");
+    return await handleOAuthCallback(ctx, request);
+  }),
 });
 
 // GitHub App post-install redirect (Setup URL + OAuth callback URL).
 http.route({
   path: GITHUB_SETUP_PATH,
   method: "GET",
-  handler: httpAction(handleGithubSetup),
+  handler: httpAction(async (ctx, request) => {
+    const { handleGithubSetup } = await import("./githubApp");
+    return await handleGithubSetup(ctx, request);
+  }),
 });
 
-// Harness login progress from the runtime Worker (bearer SERVICE_SECRET).
+// Runtime callbacks: logins, repo prep and agent runs (bearer SERVICE_SECRET).
 http.route({
   path: HARNESS_CALLBACK_PATH,
   method: "POST",
@@ -47,12 +70,18 @@ http.route({
 http.route({
   pathPrefix: SIGNALS_IN_PREFIX,
   method: "POST",
-  handler: httpAction(handleSignalDelivery),
+  handler: httpAction(async (ctx, request) => {
+    const { handleSignalDelivery } = await import("./signalIngest");
+    return await handleSignalDelivery(ctx, request);
+  }),
 });
 http.route({
   path: SIGNALS_GITHUB_PATH,
   method: "POST",
-  handler: httpAction(handleGithubDelivery),
+  handler: httpAction(async (ctx, request) => {
+    const { handleGithubDelivery } = await import("./signalIngest");
+    return await handleGithubDelivery(ctx, request);
+  }),
 });
 
 // The Handoff MCP server (mcpServer.ts): stateless streamable HTTP, bearer
@@ -60,13 +89,19 @@ http.route({
 http.route({
   path: MCP_PATH,
   method: "POST",
-  handler: httpAction(handleMcpRequest),
+  handler: httpAction(async (ctx, request) => {
+    const { handleMcpRequest } = await import("./mcpServer");
+    return await handleMcpRequest(ctx, request);
+  }),
 });
 for (const method of ["GET", "DELETE"] as const) {
   http.route({
     path: MCP_PATH,
     method,
-    handler: httpAction(() => Promise.resolve(methodNotAllowed())),
+    handler: httpAction(async () => {
+      const { methodNotAllowed } = await import("./mcpServer");
+      return methodNotAllowed();
+    }),
   });
 }
 
