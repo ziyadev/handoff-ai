@@ -15,6 +15,7 @@
 // windesk window TITLE X Y W H       a normal window in front
 // windesk activate HWND              brings a window to the front
 // windesk maximize HWND              maximizes a window
+// windesk exists CLASS               whether a top-level window of CLASS exists
 // windesk client HWND                the client area's screen origin and size
 // windesk shot PATH                  a screenshot of the whole screen (PNG)
 // windesk tray PID                   the rectangle of PID's tray icon
@@ -83,6 +84,7 @@ static class WinDesk
     delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
 
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
     [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
@@ -184,6 +186,12 @@ static class WinDesk
                 Activate(new IntPtr(long.Parse(args[1])));
                 Console.WriteLine(Describe(GetForegroundWindow()));
                 return 0;
+            case "exists":
+                {
+                    IntPtr found = FindWindow(args[1], null);
+                    Console.WriteLine(found == IntPtr.Zero ? "no" : Describe(found));
+                    return found == IntPtr.Zero ? 3 : 0;
+                }
             case "maximize":
                 ShowWindow(new IntPtr(long.Parse(args[1])), SW_MAXIMIZE);
                 return 0;

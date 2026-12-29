@@ -484,9 +484,7 @@ const restartExplorer = async () => {
     "Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }"
   );
   await waitFor("Explorer and its taskbar", 60_000, () =>
-    visibleWindows().some((window) => window.cls === "Shell_TrayWnd")
-      ? true
-      : undefined
+    deskStatus(["exists", "Shell_TrayWnd"]).code === 0 ? true : undefined
   );
   await sleep(5000);
 };
