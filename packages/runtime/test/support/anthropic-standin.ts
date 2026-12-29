@@ -302,20 +302,51 @@ export const messagesRequestProblem = (
 
 type SseEvent = [string, Json];
 
-const sse = (events: SseEvent[]): Response =>
-  new Response(
-    events
-      .map(
-        ([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
-      )
-      .join(""),
-    { headers: { "content-type": "text/event-stream" } }
-  );
+const sseFrame = ([event, data]: SseEvent): string =>
+  `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
+/** The events at once, or one every `pacedMs` (a slow model, as a real one streams). */
+const sse = (events: SseEvent[], pacedMs?: number): Response => {
+  if (!pacedMs) {
+    return new Response(events.map(sseFrame).join(""), {
+      headers: { "content-type": "text/event-stream" },
+    });
+  }
+  const encoder = new TextEncoder();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let at = 0;
+      const next = () => {
+        const event = events[at];
+        if (!event) {
+          controller.close();
+          return;
+        }
+        at += 1;
+        controller.enqueue(encoder.encode(sseFrame(event)));
+        timer = setTimeout(next, pacedMs);
+      };
+      next();
+    },
+    cancel() {
+      clearTimeout(timer);
+    },
+  });
+  return new Response(body, {
+    headers: { "content-type": "text/event-stream" },
+  });
+};
 
 let replies = 0;
 
 /** What the model answers: text, tool calls, or both (text first). */
 export interface StandinReply {
+  /**
+   * Streams one SSE event every this many ms (thinking deltas, tool input
+   * in many small parts): a slow turn, to watch its progress.
+   */
+  pacedMs?: number;
   /** A redacted_thinking block before the thinking (safety-flagged thinking). */
   redacted?: boolean;
   text?: string;
@@ -341,10 +372,14 @@ const sseBlock = (index: number, start: Json, deltas: Json[]): SseEvent[] => [
   ["content_block_stop", { type: "content_block_stop", index }],
 ];
 
-/** Splits a tool input's JSON into a few deltas, as the API streams it. */
-const jsonDeltas = (input: Json): Json[] => {
+/** Tool input deltas: a few, or many for a paced (slow) reply. */
+const JSON_PARTS = 4;
+const PACED_JSON_PARTS = 16;
+
+/** Splits a tool input's JSON into `parts` deltas, as the API streams it. */
+const jsonDeltas = (input: Json, count = JSON_PARTS): Json[] => {
   const json = JSON.stringify(input);
-  const size = Math.max(1, Math.ceil(json.length / 4));
+  const size = Math.max(1, Math.ceil(json.length / count));
   const parts: Json[] = [];
   for (let at = 0; at < json.length; at += size) {
     parts.push({
@@ -403,37 +438,40 @@ const replyStream = (
       sseBlock(
         blocks.length,
         { type: "tool_use", id, name: tool.name, input: {} },
-        jsonDeltas(tool.input)
+        jsonDeltas(tool.input, reply.pacedMs ? PACED_JSON_PARTS : JSON_PARTS)
       )
     );
   }
-  return sse([
+  return sse(
     [
-      "message_start",
-      {
-        type: "message_start",
-        message: {
-          id: `msg_${replies}`,
-          type: "message",
-          role: "assistant",
-          model,
-          content: [],
-          stop_reason: null,
-          usage: { input_tokens: 100, output_tokens: 0 },
+      [
+        "message_start",
+        {
+          type: "message_start",
+          message: {
+            id: `msg_${replies}`,
+            type: "message",
+            role: "assistant",
+            model,
+            content: [],
+            stop_reason: null,
+            usage: { input_tokens: 100, output_tokens: 0 },
+          },
         },
-      },
+      ],
+      ...blocks.flat(),
+      [
+        "message_delta",
+        {
+          type: "message_delta",
+          delta: { stop_reason: reply.tools?.length ? "tool_use" : "end_turn" },
+          usage: { output_tokens: 20 },
+        },
+      ],
+      ["message_stop", { type: "message_stop" }],
     ],
-    ...blocks.flat(),
-    [
-      "message_delta",
-      {
-        type: "message_delta",
-        delta: { stop_reason: reply.tools?.length ? "tool_use" : "end_turn" },
-        usage: { output_tokens: 20 },
-      },
-    ],
-    ["message_stop", { type: "message_stop" }],
-  ]);
+    reply.pacedMs
+  );
 };
 
 /**

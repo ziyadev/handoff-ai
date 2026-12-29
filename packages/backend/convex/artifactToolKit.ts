@@ -318,6 +318,29 @@ export const ARTIFACT_TOOL_DESCRIPTIONS = {
     "Try a read on a connected database and see the rows, before putting it in an app's database source. One SELECT only (WITH is fine); writes, DDL, locks and several statements are refused. Read-only, with a row limit and a timeout.",
 } as const;
 
+/**
+ * What each tool shows while it runs, in the chat's step list ("Designing
+ * the app", "Saving records ×3"): set on the tool's definition as
+ * `metadata.activity` (orchestratorProgress.ts activityOf reads it).
+ */
+export const ARTIFACT_TOOL_ACTIVITY: Record<
+  keyof typeof ARTIFACT_TOOL_DESCRIPTIONS,
+  string
+> = {
+  create_artifact: "Making a document",
+  update_artifact: "Updating a document",
+  read_artifact: "Reading a document",
+  query_artifact_rows: "Looking through records",
+  create_app: "Designing the app",
+  list_app_templates: "Looking at app templates",
+  update_app: "Updating the app",
+  write_app_records: "Saving records",
+  show_ui: "Adding next steps",
+  list_databases: "Looking at your databases",
+  read_database_schema: "Reading a database's tables",
+  query_database: "Querying a database",
+};
+
 const fail = (message: string): never => {
   throw new ArtifactInputError(message);
 };

@@ -846,6 +846,7 @@ const FindingsLabel = () => (
 export const ThreadTimeline = ({
   activities: allActivities,
   after,
+  before,
   findingsId,
   newId,
   older,
@@ -861,6 +862,8 @@ export const ThreadTimeline = ({
   activities: Activity[];
   /** Shown under the entry with that id (the Home chat's task cards). */
   after?: ReadonlyMap<string, ReactNode>;
+  /** Shown over the entry with that id (a reply's "Worked for …" summary). */
+  before?: ReadonlyMap<string, ReactNode>;
   /** Research tasks: the agents' answer, labelled "Findings". */
   findingsId?: string;
   /** The first entry the reader hasn't seen: a line marks it. */
@@ -930,6 +933,7 @@ export const ThreadTimeline = ({
           {findingsId !== undefined && item?.id === findingsId ? (
             <FindingsLabel />
           ) : null}
+          {extrasOf(before, row)}
           <RowBody
             // Only a hand-off says how its specialist is doing.
             byId={item?.type === "handoff" ? byId : faces}
@@ -946,6 +950,7 @@ export const ThreadTimeline = ({
     });
   }, [
     after,
+    before,
     byId,
     context,
     entrances,

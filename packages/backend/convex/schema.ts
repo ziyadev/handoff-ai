@@ -94,6 +94,7 @@ import {
   threadFields,
   threadLinkFields,
   threadNumberReservationFields,
+  turnWorkFields,
 } from "./threadModel";
 import { threadRoleOverrideFields } from "./threadRoleOverrides";
 import { threadPlanFields, threadTodoFields } from "./threadTodoModel";
@@ -235,6 +236,11 @@ export default defineSchema({
     .index("by_fromThreadId_and_createdAt", ["fromThreadId", "createdAt"])
     .index("by_toThreadId", ["toThreadId"])
     .index("by_organizationId", ["organizationId"]),
+  // Finished orchestrator turns' steps ("Worked for 1m 12s", turnWork.ts).
+  turnWork: defineTable(turnWorkFields).index("by_threadId_and_endedAt", [
+    "threadId",
+    "endedAt",
+  ]),
   // Orchestrators' live progress during a turn (agentLive.ts).
   agentLive: defineTable(agentLiveFields)
     .index("by_threadId_and_agentKey", ["threadId", "agentKey"])
