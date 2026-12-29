@@ -15,6 +15,7 @@ import type { CellValue } from "@handoff/backend/convex/artifactModel";
 import type { ReactNode } from "react";
 import { createContext, useContext } from "react";
 import type { IntegrationSourceState } from "#/lib/apps.ts";
+import { isBlocked } from "#/lib/apps.ts";
 
 // What every component of a spec app reads while it draws (app-view.tsx
 // SpecAppView provides it): the definition, the sources' rows as they are
@@ -133,6 +134,65 @@ export const fieldFormat = (
   return {
     ...(shape ? { format: shape } : {}),
     ...(found?.currency ? { currency: found.currency } : {}),
+  };
+};
+
+const isRecord = (raw: unknown): raw is Record<string, unknown> =>
+  typeof raw === "object" && raw !== null && !Array.isArray(raw);
+
+/** Every source id a component or expression names (`source` keys), deep. */
+export const sourcesIn = (node: unknown, found = new Set<string>()) => {
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      sourcesIn(item, found);
+    }
+    return found;
+  }
+  if (!isRecord(node)) {
+    return found;
+  }
+  for (const [key, raw] of Object.entries(node)) {
+    if (key === "source" && typeof raw === "string") {
+      found.add(raw);
+    } else {
+      sourcesIn(raw, found);
+    }
+  }
+  return found;
+};
+
+/** A live integration source this component reads that can't be read now. */
+export const blockedSourceOf = (runtime: AppRuntime, node: unknown) => {
+  for (const sourceId of sourcesIn(node)) {
+    const state = runtime.integrations[sourceId];
+    if (isBlocked(state)) {
+      return state;
+    }
+  }
+  return null;
+};
+
+/**
+ * How a computed value shows: its own format and currency first, else the
+ * field it reads (`{ "expr": "sum", "source": "payments", "field":
+ * "amount" }` takes the amount field's money format and currency).
+ */
+export const valueFormat = (
+  app: SpecApp,
+  raw: unknown,
+  own: { currency?: string; format?: ValueFormat }
+): { currency?: string; format?: ValueFormat } => {
+  const read =
+    isRecord(raw) &&
+    typeof raw.source === "string" &&
+    typeof raw.field === "string"
+      ? fieldFormat(app, raw.source, raw.field, undefined)
+      : {};
+  const format = own.format ?? read.format;
+  const currency = own.currency ?? read.currency;
+  return {
+    ...(format ? { format } : {}),
+    ...(currency ? { currency } : {}),
   };
 };
 

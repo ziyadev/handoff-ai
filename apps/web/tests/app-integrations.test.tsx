@@ -106,7 +106,9 @@ describe("live integration sources", () => {
     expect(html).toContain("Maya Haddad");
     expect(html).toContain("lina@clinic.example");
     // 120 + 30 + 165 + 210 + 30 succeeded; the failed $30 is filtered out.
-    expect(html).toContain("555.00");
+    // Money takes the amount field's currency (USD), in the stat and the chart.
+    expect(html).toContain("$555.00");
+    expect(html).toContain("$400.00");
     expect(html).not.toContain("data-integration-gate");
     expect(html).not.toContain("Connect Stripe");
   });
@@ -128,6 +130,45 @@ describe("live integration sources", () => {
     expect(html).toContain('data-integration-gate="not_connected"');
     expect(html).toContain("Connect Stripe to see this");
     expect(html).not.toContain("No customers in Stripe yet.");
+    // Every view of a blocked source says so: the 3 stats, the chart and
+    // the table. No made-up zeros.
+    expect(html.split('data-integration-gate="not_connected"').length - 1).toBe(
+      5
+    );
+    expect(html).not.toContain("$0.00");
+    expect(html).not.toContain('tabular-nums">0<');
+  });
+
+  test("money uses the binding's currency code, never a hardcoded $", async () => {
+    const app = specOf({
+      ...stripeApp,
+      components: {
+        ...stripeApp.components,
+        stat_revenue: {
+          ...stripeApp.components.stat_revenue,
+          currency: "EUR",
+        },
+      },
+    });
+    const html = await renderAll(
+      <SpecAppView
+        app={app}
+        handlers={handlers}
+        inputs={{
+          collections: {},
+          computer: [],
+          integrations: {
+            customers: rowsOf("customers", customersAnswer(stripeCustomers)),
+            payments: rowsOf("payments", paymentsAnswer(stripeCustomers)),
+          },
+        }}
+        integrations={connected}
+        today={TODAY}
+      />
+    );
+    expect(html).toContain("€555.00");
+    // The chart still reads the field's own currency.
+    expect(html).toContain("$400.00");
   });
 
   test("expired and failed reads: reconnect, or the reason with Try again", async () => {

@@ -124,6 +124,20 @@ describe("the schema", () => {
     ).toContain("a key is there twice");
   });
 
+  test("money currencies are ISO codes, on fields, stats and charts", () => {
+    const withStat = (currency: string) => ({
+      ...stripeApp,
+      components: {
+        ...stripeApp.components,
+        stat_revenue: { ...stripeApp.components.stat_revenue, currency },
+        payments_chart: { ...stripeApp.components.payments_chart, currency },
+      },
+    });
+    expect(errorOf(withStat("EUR"))).toBe("");
+    expect(errorOf(withStat("eur"))).toContain("currency");
+    expect(errorOf(withStat("$"))).toContain("currency");
+  });
+
   test("a synced source still works as before", () => {
     const synced = {
       ...stripeApp,

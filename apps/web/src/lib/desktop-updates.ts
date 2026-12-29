@@ -357,11 +357,17 @@ export const shouldFinishWaitingUpdate = (
 
 /**
  * "Restart to update": at once when no agent is working, otherwise ask
- * (update when they finish, or restart anyway).
+ * (update when they finish, or restart anyway). While the count is still
+ * loading it waits: an unknown count is never taken as "nobody working".
  */
 export const restartPlan = (
   workingAgents: number | undefined
-): "now" | "ask" => ((workingAgents ?? 0) > 0 ? "ask" : "now");
+): "now" | "ask" | "wait" => {
+  if (workingAgents === undefined) {
+    return "wait";
+  }
+  return workingAgents > 0 ? "ask" : "now";
+};
 
 /** "2 agents are working" / "1 agent is working". */
 export const workingLabel = (count: number): string =>

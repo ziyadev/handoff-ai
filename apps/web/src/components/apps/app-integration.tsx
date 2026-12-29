@@ -15,7 +15,7 @@ import { isBlocked } from "#/lib/apps.ts";
 // with the button; each table, list and chart of that source says what's
 // missing where its data would be.
 
-type Blocked = Extract<
+export type Blocked = Extract<
   IntegrationSourceState,
   { status: "not_connected" | "expired" | "refused" | "error" }
 >;
@@ -23,7 +23,8 @@ type Blocked = Extract<
 const needsConnection = (state: Blocked): boolean =>
   state.status === "not_connected" || state.status === "expired";
 
-const titleOf = (state: Blocked): string => {
+/** What a blocked source is missing, in one line. */
+export const titleOf = (state: Blocked): string => {
   if (state.status === "not_connected") {
     return `Connect ${state.name} to see this`;
   }

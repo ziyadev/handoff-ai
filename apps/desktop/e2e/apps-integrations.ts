@@ -7,7 +7,7 @@
  * 1. "Build a Stripe revenue dashboard": Handoff calls create_app with an
  *    app whose sources read Stripe's list_customers and
  *    list_payment_intents tools live. Stripe isn't connected, so the app
- *    shows "Connect Stripe" (a banner, and each table and chart says so)
+ *    shows "Connect Stripe" (a banner, and each stat, table and chart says so)
  *    and nothing calls Stripe.
  * 2. Connect Stripe from the app: the button opens the usual connect steps,
  *    the sign-in window approves, Handoff lists Stripe's tools.
@@ -222,9 +222,9 @@ const notConnected = async (page: Page) => {
   await banner.getByText("Connect Stripe to see this").waitFor();
   const gates = page.locator('[data-integration-gate="not_connected"]');
   await gates.first().waitFor();
-  // The payments chart and the customers table.
-  if ((await gates.count()) !== 2) {
-    throw new Error(`expected 2 gated views, saw ${await gates.count()}`);
+  // The three stats, the payments chart and the customers table: no zeros.
+  if ((await gates.count()) !== 5) {
+    throw new Error(`expected 5 gated views, saw ${await gates.count()}`);
   }
   if (await page.getByText("Maya Haddad").count()) {
     throw new Error("Stripe data showed without a connection");
@@ -279,7 +279,7 @@ const connected = async (page: Page) => {
   // 120 + 30 + 165 + 210 + 30: the failed payment is filtered out.
   await page
     .locator('[data-stat="Revenue"]')
-    .getByText("555.00")
+    .getByText("$555.00")
     .waitFor({ timeout: UI_TIMEOUT_MS });
   const read = stripe.calls.filter((name) => name.startsWith("list_"));
   if (

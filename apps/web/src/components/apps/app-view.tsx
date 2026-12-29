@@ -68,9 +68,14 @@ import {
 } from "./app-blocks.tsx";
 import { ChartView, FormView, ListView, TableView } from "./app-data-views.tsx";
 import { AppIconTile, glyphOf } from "./app-icon.tsx";
-import { IntegrationBanner } from "./app-integration.tsx";
+import { IntegrationBanner, IntegrationGate } from "./app-integration.tsx";
 import type { AppHandlers, AppRuntime, RunContext } from "./app-runtime.tsx";
-import { evalContext, RuntimeProvider, selectedIds } from "./app-runtime.tsx";
+import {
+  blockedSourceOf,
+  evalContext,
+  RuntimeProvider,
+  selectedIds,
+} from "./app-runtime.tsx";
 import { CustomAppFrame } from "./custom-app-frame.tsx";
 
 // An app, drawn: a spec app's pages and components over Handoff's own
@@ -125,6 +130,20 @@ export const AppProblem = ({ message }: { message: string }) => (
   </div>
 );
 
+/**
+ * Components that show a source's values and have no Connect state of their
+ * own: one bound to a source that can't be read now shows the gate instead
+ * (stat, table, list and chart say it inside themselves).
+ */
+const GATED_HERE: ReadonlySet<string> = new Set([
+  "progress",
+  "key_value",
+  "badge",
+  "text",
+  "markdown",
+  "alert",
+]);
+
 const Node = ({ id, runtime }: { id: string; runtime: AppRuntime }) => {
   const component = runtime.app.components[id];
   if (!component) {
@@ -146,6 +165,16 @@ const Node = ({ id, runtime }: { id: string; runtime: AppRuntime }) => {
   const Block = BLOCKS[component.type] as ComponentType<{
     c: typeof component;
   }>;
+  const blocked = GATED_HERE.has(component.type)
+    ? blockedSourceOf(runtime, component)
+    : null;
+  if (blocked) {
+    return (
+      <div className="contents" data-component={id}>
+        <IntegrationGate state={blocked} />
+      </div>
+    );
+  }
   return (
     <div className="contents" data-component={id}>
       <Block c={component} />

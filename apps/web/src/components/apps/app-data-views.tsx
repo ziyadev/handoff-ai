@@ -440,6 +440,20 @@ const ListItem = ({ c, row }: { c: Of<"list">; row: Row }) => {
   );
 };
 
+/** A chart's format and currency: its own, else its first y field's. */
+const chartFormat = (runtime: AppRuntime, c: Of<"chart">) => {
+  const [first] = c.y;
+  const read = first
+    ? fieldFormat(runtime.app, c.source, first, undefined)
+    : {};
+  const format = c.format ?? read.format;
+  const currency = c.currency ?? read.currency;
+  return {
+    ...(format ? { format } : {}),
+    ...(currency ? { currency } : {}),
+  };
+};
+
 export const ListView = ({ c }: { c: Of<"list"> }) => {
   const runtime = useRuntime();
   const rows = runtime.sources[c.source] ?? [];
@@ -486,7 +500,7 @@ export const ChartView = ({ c }: { c: Of<"chart"> }) => {
           x={c.x}
           y={c.y}
           {...(c.title ? { title: c.title } : {})}
-          {...(c.format ? { format: c.format } : {})}
+          {...chartFormat(runtime, c)}
           {...(c.unit ? { unit: c.unit } : {})}
           {...(c.y_max === undefined ? {} : { yMax: c.y_max })}
           {...(c.height ? { height: c.height } : {})}

@@ -271,16 +271,18 @@ const condition = z.object({
 });
 export type Condition = z.infer<typeof condition>;
 
+const currencyCode = z
+  .string()
+  .regex(/^[A-Z]{3}$/u)
+  .describe("An ISO 4217 code, e.g. USD, EUR, SAR.");
+
 const field = z.object({
   key: id,
   label,
   type: z.enum(FIELD_TYPES),
   options: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   required: z.boolean().optional(),
-  currency: z
-    .string()
-    .regex(/^[A-Z]{3}$/u)
-    .optional(),
+  currency: currencyCode.optional(),
 });
 
 const collection = z.object({
@@ -351,10 +353,7 @@ const integrationField = z.object({
     .describe(
       "date reads ISO times and unix seconds or ms; number and money read numeric text."
     ),
-  currency: z
-    .string()
-    .regex(/^[A-Z]{3}$/u)
-    .optional(),
+  currency: currencyCode.optional(),
   scale: z
     .number()
     .positive()
@@ -569,6 +568,9 @@ const component = z.discriminatedUnion("type", [
     label,
     value,
     format: z.enum(FORMATS).optional(),
+    currency: currencyCode
+      .optional()
+      .describe("For money: the currency (default: the field's own)."),
     unit: z.string().max(12).optional(),
     icon: icon.optional(),
     tone: tone.optional(),
@@ -649,6 +651,9 @@ const component = z.discriminatedUnion("type", [
     y: z.array(z.string()).min(1).max(4).describe("Number fields plotted."),
     title: label.optional(),
     format: z.enum(FORMATS).optional(),
+    currency: currencyCode
+      .optional()
+      .describe("For money: the currency (default: the y field's own)."),
     unit: z.string().max(12).optional(),
     y_max: z.number().optional(),
     height: z.enum(["sm", "md", "lg"]).optional(),
