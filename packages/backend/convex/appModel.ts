@@ -760,8 +760,9 @@ export const customAppSchema = z.object({
     .describe(
       "One page: a whole HTML page with inline CSS/JS. Or give files instead. No network. window.handoff: records.list/add/update/remove(collection...), source(id), run(actionId, {recordIds, text}), onChange(fn). Handoff's CSS (tokens, .hx-* kit) is already loaded."
     ),
+  // Per-file limit: fileErrors (CUSTOM_FILE_MAX, with a clearer message).
   files: z
-    .record(z.string(), z.string())
+    .record(z.string(), z.string().max(CUSTOM_FILES_TOTAL_MAX))
     .optional()
     .describe(
       `Several files instead of html, by relative path: pages (.html), .css, .js modules, .svg, .json; .png/.jpg/.woff2 as base64. Relative links between pages, <link> stylesheets, <script src>, module imports and images work. Also window.handoff.navigate(href), .page, .asset(path). At most ${CUSTOM_FILES_MAX} files, ${CUSTOM_FILES_TOTAL_MAX.toLocaleString("en-US")} characters in all.`
@@ -785,7 +786,8 @@ export const patchOpSchema = z.object({
   path: z
     .string()
     .describe('A JSON pointer, e.g. "/components/members/columns/0".'),
-  value: z.unknown().optional(),
+  // Any value; a string (a custom app's whole html) at most CUSTOM_HTML_MAX.
+  value: z.union([z.string().max(CUSTOM_HTML_MAX), z.unknown()]).optional(),
 });
 export type PatchOp = z.infer<typeof patchOpSchema>;
 
