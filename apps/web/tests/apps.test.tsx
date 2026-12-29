@@ -9,6 +9,7 @@ import {
   laptopApp,
   ordersApp,
   sampleMembers,
+  studioApp,
 } from "@handoff/backend/tests/fixtures/apps";
 import type { ReactNode } from "react";
 import { renderToReadableStream } from "react-dom/server";
@@ -16,10 +17,23 @@ import { niceMax, uniqueKeys } from "../src/components/apps/app-chart.tsx";
 import { APP_ICON_GLYPHS } from "../src/components/apps/app-icon.tsx";
 import type { AppHandlers } from "../src/components/apps/app-runtime.tsx";
 import { AppProblem, SpecAppView } from "../src/components/apps/app-view.tsx";
-import { answerBridge } from "../src/components/apps/custom-app-frame.tsx";
+import {
+  answerBridge,
+  pageOfLink,
+  pageToShow,
+} from "../src/components/apps/custom-app-frame.tsx";
 import { accentStyle } from "../src/lib/apps.ts";
 import { PAGE_CSP } from "../src/lib/artifacts.ts";
 import { customAppSrcDoc, KIT_CSS } from "../src/lib/custom-app.ts";
+import {
+  APP_FILES_CSP,
+  customAppPageDoc,
+  fileDataUrl,
+  importMapOf,
+  inlineCss,
+  inlinePage,
+  rewriteModule,
+} from "../src/lib/custom-app-files.ts";
 
 // Apps in the web app: a spec app drawn from its definition (pages,
 // components, data, accent), its redesign, the laptop dashboard and the
@@ -226,7 +240,7 @@ describe("custom apps", () => {
   const app = (kiosk.ok ? kiosk.app : null) as CustomApp;
 
   test("the frame document: policy first, theme, kit, bridge, then the app", () => {
-    const doc = customAppSrcDoc(app.html, { "--brand": "red" }, "dark");
+    const doc = customAppSrcDoc(app.html ?? "", { "--brand": "red" }, "dark");
     expect(
       doc.startsWith(
         `<!doctype html><meta http-equiv="Content-Security-Policy" content="${PAGE_CSP}">`
@@ -280,5 +294,163 @@ describe("custom apps", () => {
       answerBridge(deps, "run", { action: "anything" })
     ).rejects.toThrow("no agent action");
     await expect(answerBridge(deps, "fetch", {})).rejects.toThrow("Unknown");
+  });
+});
+
+describe("multi-file custom apps", () => {
+  const { files } = studioApp;
+  const home = { path: "index.html", search: "", hash: "" };
+
+  test("a page's document: policy, theme, import map, bridge, then the page", () => {
+    const doc = customAppPageDoc(files, home, { "--brand": "red" }, "light");
+    expect(
+      doc.startsWith(
+        `<!doctype html><meta http-equiv="Content-Security-Policy" content="${APP_FILES_CSP}">`
+      )
+    ).toBe(true);
+    expect(APP_FILES_CSP).toContain("connect-src 'none'");
+    expect(APP_FILES_CSP).toContain("script-src 'unsafe-inline' data:");
+    expect(APP_FILES_CSP).not.toContain("http");
+    expect(doc).toContain('<script type="importmap">');
+    expect(doc).toContain('"path":"index.html"');
+    expect(doc).toContain('navigate:(href)=>call("navigate"');
+    expect(doc.indexOf("importmap")).toBeLessThan(doc.indexOf("Good morning"));
+    // Nothing is left pointing at a file to fetch.
+    expect(doc).not.toContain('href="css/app.css"');
+    expect(doc).toContain('<style data-file="css/app.css">');
+    expect(doc).toContain('from "@app/js/data.js"');
+    expect(doc).toContain('from "@app/js/nav.js"');
+  });
+
+  test("stylesheets are inlined, imports and url()s resolved", () => {
+    const css = inlineCss(files["css/app.css"], "css/app.css", files);
+    expect(css).toContain("--studio-accent: #7c3aed");
+    expect(css).not.toContain("@import");
+    expect(
+      inlineCss(
+        '.a{background:url("../img/logo.svg")} .b{background:url(https://x.test/a.png)}',
+        "css/x.css",
+        files
+      )
+    ).toBe(
+      `.a{background:url("${fileDataUrl("img/logo.svg", files["img/logo.svg"])}")} .b{background:url(https://x.test/a.png)}`
+    );
+    // An import cycle stops instead of looping.
+    const loop = {
+      "a.css": '@import "b.css"; .a{}',
+      "b.css": '@import "a.css"; .b{}',
+    };
+    expect(inlineCss(loop["a.css"], "a.css", loop)).toContain(".b{}");
+  });
+
+  test("modules import each other through the import map", () => {
+    expect(rewriteModule(files["js/data.js"], "js/data.js", files)).toContain(
+      'import { BRAND } from "@app/js/nav.js";'
+    );
+    expect(
+      rewriteModule(
+        'import x from "lodash"; import y from "./missing.js"; const z = await import("./nav.js");',
+        "js/a.js",
+        files
+      )
+    ).toBe(
+      'import x from "lodash"; import y from "./missing.js"; const z = await import("@app/js/nav.js");'
+    );
+    const map = importMapOf(files);
+    expect(Object.keys(map).sort()).toEqual([
+      "@app/js/data.js",
+      "@app/js/nav.js",
+    ]);
+    expect(map["@app/js/data.js"]).toStartWith(
+      "data:text/javascript;charset=utf-8,"
+    );
+    expect(decodeURIComponent(String(map["@app/js/data.js"]))).toContain(
+      '"@app/js/nav.js"'
+    );
+  });
+
+  test("pages in folders resolve against their own folder", () => {
+    const about = inlinePage(
+      files["pages/about.html"],
+      "pages/about.html",
+      files
+    );
+    expect(about).toContain('<style data-file="css/app.css">');
+    expect(about).toContain(
+      `src="${fileDataUrl("img/logo.svg", files["img/logo.svg"])}"`
+    );
+    expect(about).toContain('from "@app/js/nav.js"');
+    // Links stay as written: the frame asks Handoff to navigate.
+    expect(about).toContain('href="../index.html"');
+  });
+
+  test("classic scripts are inlined safely; outside references are left", () => {
+    const site = {
+      "index.html":
+        '<script src="a.js"></script><script src="https://cdn.test/x.js"></script><img src="https://x.test/p.png"><link rel="stylesheet" href="nope.css">',
+      "a.js": 'console.log("</script>")',
+    };
+    const page = inlinePage(site["index.html"], "index.html", site);
+    expect(page).toContain('<script>console.log("<\\/script>")</script>');
+    expect(page).toContain('<script src="https://cdn.test/x.js"></script>');
+    expect(page).toContain('<img src="https://x.test/p.png">');
+    expect(page).toContain('href="nope.css"');
+  });
+
+  test("navigation goes to the app's pages only", () => {
+    expect(pageOfLink(files, "index.html", "classes.html").path).toBe(
+      "classes.html"
+    );
+    expect(pageOfLink(files, "classes.html", "pages/about.html#team")).toEqual({
+      path: "pages/about.html",
+      search: "",
+      hash: "#team",
+    });
+    expect(pageOfLink(files, "pages/about.html", "/classes.html").path).toBe(
+      "classes.html"
+    );
+    expect(() => pageOfLink(files, "index.html", "js/nav.js")).toThrow(
+      "no page"
+    );
+    expect(() => pageOfLink(files, "index.html", "missing.html")).toThrow(
+      "no page"
+    );
+    expect(() =>
+      pageOfLink(files, "index.html", "https://example.com")
+    ).toThrow("no page");
+    // A page that an edit removed falls back to the entry.
+    expect(
+      pageToShow(files, "index.html", {
+        path: "gone.html",
+        search: "",
+        hash: "",
+      }).path
+    ).toBe("index.html");
+  });
+
+  test("the bridge navigates multi-file apps and refuses for one-page apps", async () => {
+    const base = {
+      app: studioApp as unknown as CustomApp,
+      handlers,
+      inputs: { collections: {}, computer: [] },
+      today: TODAY,
+    };
+    await expect(
+      answerBridge(base, "navigate", { href: "classes.html" })
+    ).rejects.toThrow("one page");
+    const went: string[] = [];
+    const deps = {
+      ...base,
+      navigate: (href: string) => {
+        went.push(href);
+        return href;
+      },
+      back: () => false,
+    };
+    expect(await answerBridge(deps, "navigate", { href: "classes.html" })).toBe(
+      "classes.html"
+    );
+    expect(went).toEqual(["classes.html"]);
+    expect(await answerBridge(deps, "back", {})).toBe(false);
   });
 });

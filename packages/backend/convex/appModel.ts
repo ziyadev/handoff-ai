@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  CUSTOM_FILES_MAX,
+  CUSTOM_FILES_TOTAL_MAX,
+  DEFAULT_ENTRY,
+  fileErrors,
+} from "./appFiles";
 import type { ArtifactField } from "./artifactModel";
 import { FIELD_TYPES } from "./artifactModel";
 
@@ -750,9 +756,20 @@ export const customAppSchema = z.object({
     .string()
     .min(1)
     .max(CUSTOM_HTML_MAX)
+    .optional()
     .describe(
-      "A whole HTML page with inline CSS/JS. No network. window.handoff: records.list/add/update/remove(collection...), source(id), run(actionId, {recordIds, text}), onChange(fn). Handoff's CSS (tokens, .hx-* kit) is already loaded."
+      "One page: a whole HTML page with inline CSS/JS. Or give files instead. No network. window.handoff: records.list/add/update/remove(collection...), source(id), run(actionId, {recordIds, text}), onChange(fn). Handoff's CSS (tokens, .hx-* kit) is already loaded."
     ),
+  files: z
+    .record(z.string(), z.string())
+    .optional()
+    .describe(
+      `Several files instead of html, by relative path: pages (.html), .css, .js modules, .svg, .json; .png/.jpg/.woff2 as base64. Relative links between pages, <link> stylesheets, <script src>, module imports and images work. Also window.handoff.navigate(href), .page, .asset(path). At most ${CUSTOM_FILES_MAX} files, ${CUSTOM_FILES_TOTAL_MAX.toLocaleString("en-US")} characters in all.`
+    ),
+  entry: z
+    .string()
+    .optional()
+    .describe(`With files: the first page (default ${DEFAULT_ENTRY}).`),
 });
 
 export const appDefinitionSchema = z.discriminatedUnion("kind", [
@@ -1304,6 +1321,8 @@ const crossErrors = (app: AppDefinition): string[] => {
       (name, index) => pageIds.indexOf(name) !== index
     );
     ctx.errors.push(...twice.map((name) => `pages: "${name}" is there twice`));
+  } else {
+    ctx.errors.push(...fileErrors(app));
   }
   return [...sizeErrors(app), ...duplicateKeys(app), ...ctx.errors];
 };

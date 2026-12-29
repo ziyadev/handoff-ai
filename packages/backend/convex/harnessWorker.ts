@@ -426,6 +426,8 @@ export const deleteRepoPrep = async (
 export interface RunStart {
   /** The role may use the web browser (desktop runtime, docs/browser.md). */
   browser?: boolean;
+  /** A person let the role use apps on the computer (docs/desktop.md). */
+  desktop?: boolean;
   env: Record<string, string>;
   /** Installation token scoped to the repository (never stored). */
   gitToken: string;
@@ -523,6 +525,8 @@ export const messageRunRequest = async (
   run: {
     /** The role may use the web browser (replaces the stored flag). */
     browser?: boolean;
+    /** The role may use apps on the computer (replaces the stored flag). */
+    desktop?: boolean;
     /** Extra refs the runtime fetches before the turn. */
     fetchRefs?: string[];
     /** Fresh installation token (they expire); absent = keep the session's. */
@@ -1037,6 +1041,21 @@ export const browserRequest = async (
     body,
     BROWSER_TIMEOUT_MS
   );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  return json;
+};
+
+/**
+ * Apps on the computer, on the desktop runtime (`/desktop/status`, `stop`,
+ * `resume`, `settings`; packages/runtime/src/local/desktop.ts).
+ */
+export const desktopRequest = async (
+  route: "resume" | "settings" | "status" | "stop",
+  body: Record<string, unknown> = {}
+): Promise<Record<string, unknown>> => {
+  const json = await callWorker("POST", `/desktop/${route}`, body);
   if (!isRecordValue(json)) {
     throw malformed();
   }

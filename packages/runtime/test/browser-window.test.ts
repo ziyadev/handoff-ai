@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -33,18 +34,26 @@ const tempDir = (): string => {
   return dir;
 };
 
-/** A stand-in Chrome DevTools endpoint; records the requests it gets. */
-const fakeChrome = async (id: string) => {
+/**
+ * A stand-in Chrome DevTools endpoint; records the requests it gets.
+ * `slowVersions`: how many of the first `/json/version` answers take
+ * `slowMs` (a busy Chrome).
+ */
+const fakeChrome = async (id: string, slowVersions = 0, slowMs = 0) => {
   const requests: string[] = [];
+  let versions = 0;
   const server: Server = createServer((request, response) => {
     requests.push(`${request.method} ${request.url}`);
     response.setHeader("content-type", "application/json");
     if (request.url === "/json/version") {
-      response.end(
-        JSON.stringify({
-          Browser: "Chrome/150",
-          webSocketDebuggerUrl: `ws://127.0.0.1/devtools/browser/${id}`,
-        })
+      versions += 1;
+      const answer = JSON.stringify({
+        Browser: "Chrome/150",
+        webSocketDebuggerUrl: `ws://127.0.0.1/devtools/browser/${id}`,
+      });
+      setTimeout(
+        () => response.end(answer),
+        versions <= slowVersions ? slowMs : 0
       );
       return;
     }
@@ -123,6 +132,41 @@ describe("the Handoff window", () => {
     // And brings that tab to the front.
     expect(chrome.requests).toContain("GET /json/activate/tab-1");
   });
+
+  test.skipIf(process.platform === "win32")(
+    "a busy window that answers slowly is still the open one: no second Chrome",
+    async () => {
+      // Slower than the quick look, twice: the first call's look and the
+      // look before starting a window.
+      const chrome = await fakeChrome("busy", 2, 2000);
+      const dir = tempDir();
+      mkdirSync(join(dir, "browser"), { recursive: true });
+      writeFileSync(
+        join(dir, "browser", "state.json"),
+        JSON.stringify({ cdpPort: chrome.port, browserId: "busy" })
+      );
+      const started = join(dir, "started");
+      const fake = join(dir, "chrome");
+      writeFileSync(fake, `#!/bin/sh\ntouch "${started}"\nexit 0\n`);
+      chmodSync(fake, 0o755);
+      const service = new BrowserService({
+        dataDir: dir,
+        serviceSecret: "s",
+        executablePath: fake,
+        headless: true,
+        ownBrowsers: [],
+      });
+      await service.open();
+      expect(existsSync(started)).toBe(false);
+      expect(
+        chrome.requests.some((line) => line.startsWith("PUT /json/new?"))
+      ).toBe(true);
+      expect(
+        JSON.parse(readFileSync(join(dir, "browser", "state.json"), "utf8"))
+      ).toEqual({ cdpPort: chrome.port, browserId: "busy" });
+    },
+    { timeout: 30_000 }
+  );
 
   test.skipIf(process.platform === "win32")(
     "a Chrome that hands its window to one already open without the agents' connection says so",
