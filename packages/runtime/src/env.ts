@@ -1,5 +1,6 @@
 import type { SigninEvent } from "./browser-signin.ts";
 import type { BrowserAccess, BrowserTurn } from "./browser-spec.ts";
+import type { DesktopAccess, DesktopTurn } from "./desktop-spec.ts";
 import type { LoginSession } from "./login-session.ts";
 import type { RepoPrep } from "./repo-prep.ts";
 import type { TaskRunner } from "./runner.ts";
@@ -25,6 +26,12 @@ export interface BrowserBinding {
   ) => () => void;
 }
 
+/** The local runtime's desktop apps (local/desktop.ts DesktopService). */
+export interface DesktopBinding {
+  /** The turn's server; its `token` is redacted from transcripts. */
+  turn: (access: DesktopAccess) => DesktopTurn;
+}
+
 export interface Env {
   /**
    * Local runtime only: the web browser every agent's runs
@@ -35,6 +42,11 @@ export interface Env {
   CLAUDE_HOMES: R2Bucket;
   CONVEX_SITE_URL: string;
   CRED_KEY: string;
+  /**
+   * Local runtime only: apps on the person's computer, for the agents they
+   * turned it on for (docs/desktop.md). The Cloudflare Worker has none.
+   */
+  DESKTOP?: DesktopBinding;
   /** Set with `HOST_LOGINS` (`local/host-logins.ts`). */
   HOST_LOGIN_PROVIDER?: HostLogins;
   /**

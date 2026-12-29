@@ -217,6 +217,26 @@ export const update = mutation({
   },
 });
 
+/**
+ * Lets an agent use apps on the person's computer, or stops it
+ * (docs/desktop.md). A signed-in manager only: agents' own tools patch roles
+ * through `updateRole`, which never touches this.
+ */
+export const setDesktopApps = mutation({
+  args: { id: v.id("agentRoles"), on: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { id, on }) => {
+    const actor = await requireTeamWriter(ctx);
+    const doc = await requireOwned(ctx, "agentRoles", id, actor.organizationId);
+    await ctx.db.patch("agentRoles", doc._id, {
+      desktopApps: on ? true : undefined,
+      updatedBy: actor.userId,
+      updatedAt: Date.now(),
+    });
+    return null;
+  },
+});
+
 /** Rules that start the role (`assignRoleId`), cleared when it's archived. */
 export const rulesAssigningRole = async (
   ctx: QueryCtx | MutationCtx,

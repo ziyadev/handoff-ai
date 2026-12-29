@@ -86,6 +86,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   avatars: "The signed-in user's own profile picture.",
   browser:
     "The desktop app's web browser window on this computer (open it to log in); agents browse through their own browser MCP server, not Handoff tools.",
+  desktopApps:
+    "Stop, turn back on and the computer's permission settings for agents using apps on this computer: a person's clicks, never an agent's.",
   computerActions:
     "A person's click on an agent's \"do this on my computer\" button, run on their own computer after their yes; never something an agent may trigger.",
   chats:

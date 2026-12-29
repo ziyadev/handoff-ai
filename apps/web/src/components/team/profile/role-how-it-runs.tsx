@@ -21,6 +21,7 @@ import {
   useTrackedSave,
 } from "#/components/team/peek/use-save.ts";
 import { SettingsCard } from "#/components/team/profile/profile-section.tsx";
+import { RoleDesktopApps } from "#/components/team/profile/role-desktop-apps.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import {
   Select,
@@ -240,6 +241,7 @@ export const RoleHowItRuns = ({
         <RunsOn onSave={save} role={role} />
         <TeamField onSave={save} role={role} teams={teams} />
         <ToolSwitches onSave={save} role={role} />
+        {IS_DESKTOP ? <RoleDesktopApps role={role} /> : null}
         {IS_DESKTOP ? null : (
           <div className="flex flex-col gap-1.5">
             <p className="text-sm font-medium">Machine</p>

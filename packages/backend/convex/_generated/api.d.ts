@@ -71,6 +71,8 @@ import type * as computerActions from "../computerActions.js";
 import type * as computerCommandModel from "../computerCommandModel.js";
 import type * as containerSizes from "../containerSizes.js";
 import type * as crons from "../crons.js";
+import type * as desktopApps from "../desktopApps.js";
+import type * as desktopModel from "../desktopModel.js";
 import type * as desktopNotify from "../desktopNotify.js";
 import type * as desktopNotifyModel from "../desktopNotifyModel.js";
 import type * as desktopNotifyQueue from "../desktopNotifyQueue.js";
@@ -388,6 +390,8 @@ declare const fullApi: ApiFromModules<{
   computerCommandModel: typeof computerCommandModel;
   containerSizes: typeof containerSizes;
   crons: typeof crons;
+  desktopApps: typeof desktopApps;
+  desktopModel: typeof desktopModel;
   desktopNotify: typeof desktopNotify;
   desktopNotifyModel: typeof desktopNotifyModel;
   desktopNotifyQueue: typeof desktopNotifyQueue;
