@@ -121,11 +121,21 @@ export const fieldOf = (
   if (!(source && "collection" in source && source.collection)) {
     return null;
   }
-  return (
-    app.collections?.[source.collection]?.fields.find(
-      (each) => each.key === key
-    ) ?? null
+  const own = app.collections?.[source.collection]?.fields.find(
+    (each) => each.key === key
   );
+  if (own) {
+    return own;
+  }
+  // A looked-up field is described where it comes from (its label, format).
+  const join =
+    source.kind === "records"
+      ? source.join?.find((each) => key in each.fields)
+      : undefined;
+  const from = join?.fields[key];
+  return join && from && join.source !== sourceId
+    ? fieldOf(app, join.source, from)
+    : null;
 };
 
 const FIELD_FORMATS: Record<string, ValueFormat> = {

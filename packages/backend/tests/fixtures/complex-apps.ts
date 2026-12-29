@@ -382,7 +382,7 @@ export const shopErpApp = {
       id: "customers",
       title: "Customers",
       icon: "users",
-      group: "Customers",
+      group: "CRM",
       children: ["customers_table"],
     },
     {
@@ -438,7 +438,7 @@ export const shopErpApp = {
     dash_grid: {
       type: "grid",
       columns: 3,
-      spans: { sales_chart: 2 },
+      spans: { sales_chart: 2, recent_orders: 3 },
       children: ["sales_chart", "status_chart", "recent_orders"],
     },
     sales_chart: {

@@ -101,7 +101,8 @@ describe("pages", () => {
       undefined,
       "Sales",
       "Catalog",
-      "Customers",
+      "CRM",
+      undefined,
     ]);
     const catalog = sections.find((each) => each.label === "Catalog");
     expect(

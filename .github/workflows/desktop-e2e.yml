@@ -133,6 +133,10 @@ jobs:
           # table (⋯ row menu, multi-select, floating bar, bulk delete),
           # plain HTML in a custom component styled like Handoff.
           - app-kit
+          # Three multi-page apps (shop ERP, gym in Arabic, agency CRM):
+          # nested pages, detail pages kept in the link, breadcrumbs and
+          # back, lookups, a board, a timetable, a side sheet.
+          - app-pages
           - when-routines
           # Handoff on your phone: pairing, chat, approvals and apps from an
           # emulated iPhone through the HTTPS gateway; unpaired/removed refused.

@@ -35,10 +35,7 @@ import {
   shopRecords,
 } from "../../../packages/backend/tests/fixtures/complex-apps.ts";
 import type { StandinReply } from "../../../packages/runtime/test/support/anthropic-standin.ts";
-import {
-  answeredTools,
-  startAnthropicStandin,
-} from "../../../packages/runtime/test/support/anthropic-standin.ts";
+import { startAnthropicStandin } from "../../../packages/runtime/test/support/anthropic-standin.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import { makeFakeComputer } from "./lib/fake-computer.ts";
 import { adminKeyOf, startHost, tableRows } from "./lib/host.ts";
@@ -124,11 +121,15 @@ const writesOf = (item: Build) =>
     return out;
   });
 
-/** The writes done in this turn (after the build's own create_app). */
-const writesDone = (body: Record<string, unknown>, ask: string): number => {
+/** How often a tool was called since the person's ask (this build's turn). */
+const callsSince = (
+  body: Record<string, unknown>,
+  ask: string,
+  tool: string
+): number => {
   const text = JSON.stringify(body.messages);
   const since = text.slice(text.lastIndexOf(ask));
-  return since.split('"name":"write_app_records"').length - 1;
+  return since.split(`"name":"${tool}"`).length - 1;
 };
 
 const answerFor = (body: Record<string, unknown>): StandinReply => {
@@ -139,24 +140,28 @@ const answerFor = (body: Record<string, unknown>): StandinReply => {
   if (!build) {
     return { text: "Okay." };
   }
-  const answered = answeredTools(body);
-  if (answered.includes("post_message")) {
+  if (callsSince(body, build.ask, "post_message") > 0) {
     return {
+      thinking: ["Told them; now I wait for their next message. "],
       tools: [
         { name: "wait", input: { on: "person", reason: "their next message" } },
       ],
     };
   }
-  if (!answered.includes("create_app")) {
+  if (callsSince(body, build.ask, "create_app") === 0) {
     return {
       thinking: ["Pages nest under their lists; details open from a row. "],
       tools: [{ name: "create_app", input: { app: build.app } }],
     };
   }
   const writes = writesOf(build);
-  const next = writes[writesDone(body, build.ask)];
+  const done = callsSince(body, build.ask, "write_app_records");
+  const next = writes[done];
   if (next) {
     return {
+      thinking: [
+        `Filling ${next.collection} (${done + 1} of ${writes.length}). `,
+      ],
       tools: [
         {
           name: "write_app_records",
@@ -165,7 +170,10 @@ const answerFor = (body: Record<string, unknown>): StandinReply => {
       ],
     };
   }
-  return { tools: [{ name: "post_message", input: { text: build.reply } }] };
+  return {
+    thinking: ["Everything is in; I'll tell them. "],
+    tools: [{ name: "post_message", input: { text: build.reply } }],
+  };
 };
 
 // ---- the app ----------------------------------------------------------------------------------
@@ -290,19 +298,23 @@ const shopErp = async (page: Page) => {
     `every record was written (${stored.length}/${expected})`
   );
   const scope = await openApp(page, shopErpApp.name);
-  await scope.getByText("Revenue by month").waitFor({ timeout: UI_TIMEOUT_MS });
+  await scope
+    .getByRole("figure", { name: "Revenue by month" })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
   const sections = await Promise.all(
-    ["Sales", "Catalog", "Customers"].map((section) =>
+    ["Sales", "Catalog", "CRM"].map((section) =>
       nav(scope).getByText(section, { exact: true }).isVisible()
     )
   );
   expect(
     sections.every(Boolean),
-    "the sidebar has Sales, Catalog and Customers sections"
+    "the sidebar has Sales, Catalog and CRM sections"
   );
   await shot(page, "shop-dashboard");
 
-  await nav(scope).getByRole("button", { name: "Categories" }).click();
+  await nav(scope)
+    .getByRole("button", { name: "Categories", exact: true })
+    .click();
   await trail(scope)
     .getByText("Categories")
     .waitFor({ timeout: UI_TIMEOUT_MS });
@@ -370,26 +382,37 @@ const shopErp = async (page: Page) => {
     .waitFor({ timeout: UI_TIMEOUT_MS });
   expect(true, "back returns to the orders list");
 
-  await nav(scope).getByRole("button", { name: "Customers" }).click();
+  await nav(scope)
+    .getByRole("button", { name: "Customers", exact: true })
+    .click();
   const first = (item.records.customers as { name: string }[])[0]?.name ?? "";
   await scope.getByRole("button", { name: first }).first().click();
-  await scope.getByText("Order history").waitFor({ timeout: UI_TIMEOUT_MS });
+  await scope
+    .getByText("Order history")
+    .first()
+    .waitFor({ timeout: UI_TIMEOUT_MS });
   expect(
     await scope.getByText("Lifetime value").first().isVisible(),
     `${first}'s page: lifetime value and order history`
   );
   await shot(page, "shop-customer-detail");
 
-  await nav(scope).getByRole("button", { name: "Suppliers" }).click();
+  await nav(scope)
+    .getByRole("button", { name: "Suppliers", exact: true })
+    .click();
   await scope.getByRole("button", { name: "Lumen Works" }).first().click();
-  await scope.getByText("Their products").waitFor({ timeout: UI_TIMEOUT_MS });
+  await scope
+    .getByText("Their products")
+    .first()
+    .waitFor({ timeout: UI_TIMEOUT_MS });
   expect(
-    await scope.getByText("Brass pendant lamp").isVisible(),
+    await scope.getByText("Brass pendant lamp").first().isVisible(),
     "a supplier's page lists their products"
   );
   expect(
-    (await trail(scope).getByRole("button").allTextContents()).join(" › ") ===
-      "Products › Suppliers",
+    (await trail(scope).getByRole("button").allTextContents())
+      .filter(Boolean)
+      .join(" › ") === "Products › Suppliers",
     "two levels of breadcrumbs: Products › Suppliers › Lumen Works"
   );
   await shot(page, "shop-supplier-detail");
@@ -401,7 +424,9 @@ const gymClub = async (page: Page) => {
   await sendAsk(page, item);
   const scope = await openApp(page, gymClubApp.name);
   const app = await appRow(gymClubApp.name);
-  await nav(scope).getByRole("button", { name: "Members" }).click();
+  await nav(scope)
+    .getByRole("button", { name: "Members", exact: true })
+    .click();
   const member = (item.records.members as { name: string }[])[0]?.name ?? "";
   await scope.getByRole("button", { name: member }).first().click();
   await scope.getByRole("tab", { name: "Payments" }).click();
@@ -420,8 +445,13 @@ const gymClub = async (page: Page) => {
   expect(true, "the side sheet recorded a payment for this member and closed");
   await shot(page, "gym-member-detail");
 
-  await nav(scope).getByRole("button", { name: "Classes" }).click();
-  await scope.getByText("Morning HIIT").waitFor({ timeout: UI_TIMEOUT_MS });
+  await nav(scope)
+    .getByRole("button", { name: "Classes", exact: true })
+    .click();
+  await scope
+    .getByText("Morning HIIT")
+    .first()
+    .waitFor({ timeout: UI_TIMEOUT_MS });
   await page
     .locator('[data-slot="app-languages"]')
     .getByRole("radio", { name: "العربية" })
@@ -433,7 +463,10 @@ const gymClub = async (page: Page) => {
   );
   await shot(page, "gym-timetable-ar");
   await scope.getByRole("button", { name: "Morning HIIT" }).click();
-  await scope.getByText("قائمة الحضور").waitFor({ timeout: UI_TIMEOUT_MS });
+  await scope
+    .getByText("قائمة الحضور")
+    .first()
+    .waitFor({ timeout: UI_TIMEOUT_MS });
   expect(true, "a class's page with its roster, in Arabic");
   await shot(page, "gym-class-roster-ar");
   await page
@@ -482,10 +515,15 @@ const agencyCrm = async (page: Page) => {
   expect(true, "the deal's page shows its activity timeline");
   await shot(page, "agency-deal-detail");
   await scope.getByRole("tab", { name: "Files" }).click();
-  await scope.getByText("Proposal.pdf").waitFor({ timeout: UI_TIMEOUT_MS });
+  await scope
+    .getByText("Proposal.pdf")
+    .first()
+    .waitFor({ timeout: UI_TIMEOUT_MS });
   expect(true, "and its files");
 
-  await nav(scope).getByRole("button", { name: "Contacts" }).click();
+  await nav(scope)
+    .getByRole("button", { name: "Contacts", exact: true })
+    .click();
   await scope.getByRole("button", { name: "Camille Leroy" }).click();
   await scope
     .getByRole("heading", { name: "Camille Leroy" })
@@ -493,7 +531,9 @@ const agencyCrm = async (page: Page) => {
   expect(true, "the contacts split view shows the picked contact beside");
   await shot(page, "agency-contacts-split");
 
-  await nav(scope).getByRole("button", { name: "Companies" }).click();
+  await nav(scope)
+    .getByRole("button", { name: "Companies", exact: true })
+    .click();
   await scope.getByRole("button", { name: "Helios Energy" }).first().click();
   await scope.getByRole("tab", { name: "People" }).waitFor({
     timeout: UI_TIMEOUT_MS,

@@ -416,19 +416,19 @@ const CalendarChip = ({
   return (
     <Clickable
       action={c.on_item_click}
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-md bg-[color-mix(in_oklch,var(--c)_12%,transparent)] px-1.5 py-1 text-xs no-underline hover:no-underline"
+      className="flex w-full min-w-0 items-start gap-1.5 rounded-md bg-[color-mix(in_oklch,var(--c)_12%,transparent)] px-1.5 py-1 text-xs no-underline hover:no-underline"
       row={item.row}
     >
       <span
         aria-hidden="true"
-        className="h-3 w-0.5 shrink-0 rounded-full"
+        className="mt-0.5 h-3 w-0.5 shrink-0 rounded-full"
         style={{ background: hue }}
       />
       {item.time ? (
         <span className="text-fg-2 shrink-0 tabular-nums">{item.time}</span>
       ) : null}
       <span
-        className="min-w-0 truncate font-medium"
+        className="min-w-0 font-medium break-words"
         style={{ ["--c" as string]: hue }}
       >
         {textOf(runtime, item.row[c.title])}

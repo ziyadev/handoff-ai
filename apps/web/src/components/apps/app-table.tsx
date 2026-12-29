@@ -292,17 +292,20 @@ export const CellValue = ({
 }) => {
   const runtime = useRuntime();
   const raw = row[column.field] ?? null;
+  // A date field shows as a date; other text as written (a choice's label).
+  const format = fieldFormat(
+    runtime.app,
+    sourceId,
+    column.field,
+    column.format
+  );
   let shown: string;
   if (typeof raw === "boolean") {
     shown = runtime.word(raw ? "yes" : "no");
-  } else if (typeof raw === "string" && !column.format) {
+  } else if (typeof raw === "string" && !format.format) {
     shown = runtime.optionLabel(raw);
   } else {
-    shown = showValue(
-      runtime,
-      raw,
-      fieldFormat(runtime.app, sourceId, column.field, column.format)
-    );
+    shown = showValue(runtime, raw, format);
   }
   if (column.display) {
     return (

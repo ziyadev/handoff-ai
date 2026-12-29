@@ -195,13 +195,23 @@ export const navSections = (pages: readonly AppPage[]): NavSection[] => {
   const ids = new Set(shown.map((each) => each.id));
   const childrenOf = (id: string) => shown.filter((each) => each.parent === id);
   const sections: NavSection[] = [];
+  // A section per run of pages: a labelled one is joined by its later
+  // pages; unlabelled pages stay where they are written (Settings last).
   const sectionFor = (label: string | undefined) => {
-    let found = sections.find((each) => each.label === label);
-    if (!found) {
-      found = { label, items: [] };
-      sections.push(found);
+    const found =
+      label === undefined
+        ? undefined
+        : sections.find((each) => each.label === label);
+    const last = sections.at(-1);
+    if (found) {
+      return found;
     }
-    return found;
+    if (last && last.label === undefined && label === undefined) {
+      return last;
+    }
+    const made: NavSection = { label, items: [] };
+    sections.push(made);
+    return made;
   };
   const add = (section: NavSection, page: AppPage, depth: number) => {
     section.items.push({ page, depth });
@@ -281,7 +291,7 @@ export const PageNav = ({
         className="flex flex-row gap-1 overflow-x-auto @3xl:w-52 @3xl:shrink-0 @3xl:flex-col @3xl:gap-0.5"
       >
         {sections.map((section) => (
-          <Fragment key={section.label ?? ""}>
+          <Fragment key={section.label ?? section.items[0]?.page.id}>
             {section.label ? (
               <span className="text-fg-3 hidden px-2.5 pt-3 pb-1 text-[11px] font-semibold tracking-wide uppercase @3xl:block">
                 {section.label}
