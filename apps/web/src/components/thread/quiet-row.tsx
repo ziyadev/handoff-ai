@@ -12,7 +12,7 @@ import type { QuietActivity } from "#/lib/timeline-rows.ts";
 // muted lines, so the conversation around it reads like a chat. A line with
 // more to it opens in place; a run of them folds into one.
 
-const LINE =
+export const LINE =
   "text-fg-3 flex min-h-7 w-full items-center gap-2.5 py-0.5 text-left text-sm";
 
 /** An icon and one line of text, cut to fit; opens `children` when there are any. */
