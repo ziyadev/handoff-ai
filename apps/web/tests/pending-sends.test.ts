@@ -73,11 +73,15 @@ describe("waitForSends", () => {
   const noSleep = () => Promise.resolve();
 
   test("resolves true once the queue drains", async () => {
-    expect(await waitForSends(clientWith([3, 1, 0]), 1000, noSleep, noQueue)).toBe(true);
+    expect(
+      await waitForSends(clientWith([3, 1, 0]), 1000, noSleep, noQueue)
+    ).toBe(true);
   });
 
   test("gives up after the timeout", async () => {
-    expect(await waitForSends(clientWith([1]), 300, noSleep, noQueue)).toBe(false);
+    expect(await waitForSends(clientWith([1]), 300, noSleep, noQueue)).toBe(
+      false
+    );
   });
 
   test("warning reads right for one and many", () => {
