@@ -433,6 +433,7 @@ pub fn run() {
             updater::restart_to_update,
             updater::update_presence,
             updater::install_update_while_away,
+            updater::install_update_when_quiet,
             quick::quick_prompt_hide,
             quick::quick_prompt_dispatch,
             startup::finish_onboarding,

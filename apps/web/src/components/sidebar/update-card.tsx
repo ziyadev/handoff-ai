@@ -24,15 +24,22 @@ interface UpdateCardProps {
   onRestart: () => void;
   restarting: boolean;
   version: string;
-  /** Waiting for this many agents to finish before restarting. */
+  /**
+   * "Update when they finish": this many agents still working (0: they
+   * are done, waiting for a moment nobody uses the computer).
+   */
   waitingFor: number | null;
 }
 
-/** "Updates when 2 agents finish". */
-const waitingLabel = (count: number) =>
-  count === 1
+/** "Updates when 2 agents finish", then "Updates when you step away". */
+const waitingLabel = (count: number) => {
+  if (count === 0) {
+    return "Updates when you step away";
+  }
+  return count === 1
     ? "Updates when the agent finishes"
     : `Updates when ${count} agents finish`;
+};
 
 /** "Update ready · v0.1.53", what's new in one line, Restart to update. */
 export const UpdateCard = ({
@@ -44,7 +51,7 @@ export const UpdateCard = ({
   version,
   waitingFor,
 }: UpdateCardProps) => {
-  const waiting = waitingFor !== null && waitingFor > 0;
+  const waiting = waitingFor !== null;
   return (
     <section
       aria-label="Update ready"

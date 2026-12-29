@@ -32,6 +32,7 @@ import {
 } from "#/components/ui/popover.tsx";
 import {
   checkForUpdates,
+  installWhenQuiet,
   installWhileAway,
   noteVersionSeen,
   readPresence,
@@ -39,6 +40,7 @@ import {
   restartToUpdate,
   saveResumePoint,
   shouldAutoInstall,
+  shouldFinishWaitingUpdate,
   sidebarUpdate,
   statusLine,
   takeResumePoint,
@@ -71,6 +73,11 @@ import {
 const RESTART_SEND_WAIT_MS = 5000;
 /** How often a waiting update asks whether the person is away. */
 const AWAY_CHECK_MS = 30_000;
+/**
+ * "Update when they finish", agents done: how often it looks for a moment
+ * the person isn't using the computer.
+ */
+const QUIET_CHECK_MS = 10_000;
 /** The version's "checked 2 min ago" stays current while the panel is open. */
 const PANEL_TICK_MS = 30_000;
 
@@ -180,11 +187,39 @@ const useUpdateController = (ready: boolean, needsPermission: boolean) => {
     }
   }, [state.requested, working, restart]);
 
-  useEffect(() => {
-    if (state.waiting && ready && working === 0 && !state.restarting) {
-      restart();
+  /**
+   * "Update when they finish", agents done: installs at the first moment
+   * the person isn't using the computer and nothing fullscreen is in front
+   * (the app checks again). Never asks anything, never drops a send.
+   */
+  const installQuiet = useCallback(async () => {
+    if (restartState.restarting || pendingSendCount(convex) > 0) {
+      return;
     }
-  }, [state.waiting, state.restarting, ready, working, restart]);
+    const due = shouldFinishWaitingUpdate({
+      needsPermission,
+      presence: await readPresence(),
+      ready,
+      waiting: restartState.waiting,
+      workingAgents: working,
+    });
+    if (!due) {
+      return;
+    }
+    saveResumePoint(router.state.location.href);
+    if (!(await installWhenQuiet())) {
+      takeResumePoint();
+    }
+  }, [convex, router, needsPermission, ready, working]);
+
+  useEffect(() => {
+    if (!(state.waiting && ready && working === 0)) {
+      return;
+    }
+    installQuiet();
+    const timer = setInterval(installQuiet, QUIET_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [state.waiting, ready, working, installQuiet]);
 
   useEffect(() => {
     if (!(ready && autoInstall) || needsPermission) {

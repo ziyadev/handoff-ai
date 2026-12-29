@@ -8,8 +8,10 @@ import {
   releaseBullets,
   restartPlan,
   shouldAutoInstall,
+  shouldFinishWaitingUpdate,
   sidebarUpdate,
   statusLine,
+  WAITING_QUIET_MS,
   whatsNew,
   workingLabel,
 } from "../src/lib/desktop-updates.ts";
@@ -284,6 +286,51 @@ describe("safe restarts", () => {
     expect(shouldAutoInstall({ ...away, pendingSends: 1 })).toBe(false);
     expect(shouldAutoInstall({ ...away, ready: false })).toBe(false);
     expect(shouldAutoInstall({ ...away, needsPermission: true })).toBe(false);
+  });
+
+  test("Update when they finish: waits for the agents, then for a quiet moment", () => {
+    const quiet = {
+      needsPermission: false,
+      presence: { userIdleMs: WAITING_QUIET_MS, fullscreen: false },
+      ready: true,
+      waiting: true,
+      workingAgents: 0,
+    };
+    expect(shouldFinishWaitingUpdate(quiet)).toBe(true);
+    // Agents still working, or not known yet.
+    expect(shouldFinishWaitingUpdate({ ...quiet, workingAgents: 1 })).toBe(
+      false
+    );
+    expect(
+      shouldFinishWaitingUpdate({ ...quiet, workingAgents: undefined })
+    ).toBe(false);
+    // Agents done, but the person is now in a game (gamepad: no input).
+    expect(
+      shouldFinishWaitingUpdate({
+        ...quiet,
+        presence: { userIdleMs: 60 * MINUTE, fullscreen: true },
+      })
+    ).toBe(false);
+    // Agents done, the person is typing (in Handoff or anywhere else).
+    expect(
+      shouldFinishWaitingUpdate({
+        ...quiet,
+        presence: { userIdleMs: WAITING_QUIET_MS - 1, fullscreen: false },
+      })
+    ).toBe(false);
+    expect(shouldFinishWaitingUpdate({ ...quiet, needsPermission: true })).toBe(
+      false
+    );
+    expect(shouldFinishWaitingUpdate({ ...quiet, waiting: false })).toBe(false);
+    expect(shouldFinishWaitingUpdate({ ...quiet, ready: false })).toBe(false);
+    // The computer can't say: they asked, so it goes ahead.
+    expect(shouldFinishWaitingUpdate({ ...quiet, presence: null })).toBe(true);
+    expect(
+      shouldFinishWaitingUpdate({
+        ...quiet,
+        presence: { userIdleMs: null, fullscreen: null },
+      })
+    ).toBe(true);
   });
 
   test("Restart to update asks only when agents are working", () => {

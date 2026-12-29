@@ -26,6 +26,9 @@ use serde::Serialize;
 /// Away from the computer at least this long before an update installs on
 /// its own.
 pub const AWAY_MS: u64 = 10 * 60_000;
+/// "Update when they finish" (the person asked earlier) goes ahead only
+/// once nobody has touched the computer for this long.
+pub const QUIET_MS: u64 = 2 * 60_000;
 /// A probe command that takes longer than this gives no answer.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -92,6 +95,24 @@ pub fn may_install_unattended(presence: Presence, needs_permission: bool) -> Res
     }
     if presence.fullscreen == Some(true) {
         return Err(Hold::Fullscreen);
+    }
+    Ok(())
+}
+
+/// "Update when they finish": the person asked for this update earlier, and
+/// the agents are done. It still waits while they use the computer (input
+/// in the last 2 minutes) or a game, video or fullscreen app is in front,
+/// and never pops up a permission prompt. An unknown idle time doesn't hold
+/// it (they asked), an unknown fullscreen state neither.
+pub fn may_install_requested(presence: Presence, needs_permission: bool) -> Result<(), Hold> {
+    if needs_permission {
+        return Err(Hold::NeedsPermission);
+    }
+    if presence.fullscreen == Some(true) {
+        return Err(Hold::Fullscreen);
+    }
+    if presence.user_idle_ms.is_some_and(|idle| idle < QUIET_MS) {
+        return Err(Hold::InUse);
     }
     Ok(())
 }
@@ -568,6 +589,31 @@ mod tests {
             may_install_unattended(presence(Some(60 * MINUTE), Some(false)), true),
             Err(Hold::NeedsPermission)
         );
+    }
+
+    #[test]
+    fn a_requested_update_waits_for_a_quiet_moment() {
+        // The person asked earlier; now they're playing or typing.
+        assert_eq!(
+            may_install_requested(presence(Some(60 * MINUTE), Some(true)), false),
+            Err(Hold::Fullscreen)
+        );
+        assert_eq!(
+            may_install_requested(presence(Some(QUIET_MS - 1), Some(false)), false),
+            Err(Hold::InUse)
+        );
+        assert_eq!(
+            may_install_requested(presence(Some(QUIET_MS), Some(false)), true),
+            Err(Hold::NeedsPermission)
+        );
+        // Two quiet minutes are enough: no need for the ten of an
+        // unattended install.
+        assert_eq!(
+            may_install_requested(presence(Some(QUIET_MS), Some(false)), false),
+            Ok(())
+        );
+        // Unknown: they asked, so it goes ahead.
+        assert_eq!(may_install_requested(presence(None, None), false), Ok(()));
     }
 
     #[test]

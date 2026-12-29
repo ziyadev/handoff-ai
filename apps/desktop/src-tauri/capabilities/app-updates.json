@@ -11,6 +11,7 @@
     "allow-check-for-updates",
     "allow-restart-to-update",
     "allow-update-presence",
-    "allow-install-update-while-away"
+    "allow-install-update-while-away",
+    "allow-install-update-when-quiet"
   ]
 }

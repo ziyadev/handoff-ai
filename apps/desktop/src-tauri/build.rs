@@ -15,6 +15,7 @@ const COMMANDS: &[&str] = &[
     "restart_to_update",
     "update_presence",
     "install_update_while_away",
+    "install_update_when_quiet",
     "quick_prompt_hide",
     "quick_prompt_dispatch",
     "finish_onboarding",

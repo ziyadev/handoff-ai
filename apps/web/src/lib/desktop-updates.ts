@@ -309,6 +309,48 @@ export const shouldAutoInstall = (input: AutoInstallInput): boolean => {
 };
 
 /**
+ * "Update when they finish" goes ahead once nobody has touched the computer
+ * for this long (`QUIET_MS` in presence.rs).
+ */
+export const WAITING_QUIET_MS = 2 * MINUTE_MS;
+
+export interface WaitingInstallInput {
+  needsPermission: boolean;
+  /** The computer's answer; `null` when it couldn't say. */
+  presence: Presence | null;
+  ready: boolean;
+  /** "Update when they finish" was chosen. */
+  waiting: boolean;
+  workingAgents: number | undefined;
+}
+
+/**
+ * "Update when they finish": the person asked for it, but it still never
+ * restarts on top of what they are doing. Only once the agents are done,
+ * no game, video or fullscreen app is in front, nobody has used the
+ * computer for 2 minutes, and no permission prompt would pop up. Until
+ * then it keeps waiting quietly (or installs on quit). An unknown idle
+ * time doesn't hold it: they asked.
+ */
+export const shouldFinishWaitingUpdate = (
+  input: WaitingInstallInput
+): boolean => {
+  const { presence } = input;
+  const inUse =
+    presence?.userIdleMs !== null &&
+    presence?.userIdleMs !== undefined &&
+    presence.userIdleMs < WAITING_QUIET_MS;
+  return (
+    input.ready &&
+    input.waiting &&
+    input.workingAgents === 0 &&
+    !input.needsPermission &&
+    presence?.fullscreen !== true &&
+    !inUse
+  );
+};
+
+/**
  * "Restart to update": at once when no agent is working, otherwise ask
  * (update when they finish, or restart anyway).
  */
@@ -576,6 +618,20 @@ export const readPresence = async (): Promise<Presence | null> => {
 export const installWhileAway = async (): Promise<boolean> => {
   try {
     await call("install_update_while_away");
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * "Update when they finish", agents done: the app checks again that the
+ * person isn't using the computer and refuses ("Not now: …") otherwise,
+ * which is not an error. True when the install went ahead.
+ */
+export const installWhenQuiet = async (): Promise<boolean> => {
+  try {
+    await call("install_update_when_quiet");
     return true;
   } catch {
     return false;

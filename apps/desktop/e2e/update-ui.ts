@@ -11,8 +11,9 @@
  *   first note and Restart to update,
  * - with an agent working (fake-llm.ts UPDATE_HOLD_ASK, held by its cue),
  *   Restart to update asks "… working" instead of restarting; "Update when
- *   they finish" restarts by itself once the agent is done, and saves the
- *   screen to come back to,
+ *   they finish" waits for the agent, then still waits while the person
+ *   plays a game or types, and installs at the first quiet moment, saving
+ *   the screen to come back to,
  * - nobody asked: it never installs while the person plays a game (no
  *   input, something fullscreen in front) or uses another app (recent input
  *   anywhere on the computer), and installs once they are away
@@ -55,6 +56,11 @@ const IN_A_GAME = { userIdleMs: 60 * MINUTE_MS, fullscreen: true };
 /** Typing in another app: Handoff's window saw nothing, the computer did. */
 const IN_ANOTHER_APP = { userIdleMs: 1000, fullscreen: false };
 const AWAY = { userIdleMs: 11 * MINUTE_MS, fullscreen: false };
+/** Two minutes without input: enough for an update the person asked for. */
+const QUIET = { userIdleMs: 3 * MINUTE_MS, fullscreen: false };
+/** "Update when they finish" looks for a quiet moment every 10 s. */
+const QUIET_POLL_WAIT_MS = 13_000;
+const STEP_AWAY = "Updates when you step away";
 
 interface UpdateUiCheck {
   bin: string;
@@ -73,6 +79,7 @@ interface UpdateUiCheck {
 const FAKE_SHELL = `(() => {
   window.__restartCalls = 0;
   window.__awayInstalls = 0;
+  window.__quietInstalls = 0;
   window.__presenceCalls = 0;
   window.__presence = { userIdleMs: 0, fullscreen: false };
   window.__updateReply = null;
@@ -88,6 +95,10 @@ const FAKE_SHELL = `(() => {
       if (command === "update_presence") {
         window.__presenceCalls += 1;
         return window.__presence;
+      }
+      if (command === "install_update_when_quiet") {
+        window.__quietInstalls += 1;
+        return null;
       }
       if (command === "install_update_while_away") {
         window.__awayInstalls += 1;
@@ -205,55 +216,6 @@ const pressUntilAsked = async (page: Page, deadline: number): Promise<void> => {
   await pressUntilAsked(page, deadline);
 };
 
-const checkSafeRestart = async (
-  check: UpdateUiCheck,
-  page: Page,
-  threadUrl: string,
-  shot: (name: string) => Promise<void>
-) => {
-  const { step } = check;
-  await page.goto(threadUrl);
-  await setReply(page, ready());
-  const card = page.locator('[data-slot="update-card"]');
-  await card
-    .getByRole("button", { name: "Restart to update" })
-    .waitFor({ timeout: STEP_TIMEOUT_MS });
-  const dialog = page.getByRole("alertdialog");
-  // The agent may still be starting: press until the question comes.
-  await pressUntilAsked(page, Date.now() + STEP_TIMEOUT_MS);
-  await dialog.getByText(WORKING).waitFor();
-  await page.waitForTimeout(SETTLE_MS);
-  await shot("agents-working-prompt");
-  step(`asks first: "${await dialog.getByRole("heading").textContent()}"`);
-
-  await dialog.getByRole("button", { name: "Update when they finish" }).click();
-  await card.getByText(WAITING).waitFor({ timeout: UI_TIMEOUT_MS });
-  if ((await restartCalls(page)) > 0) {
-    throw new Error("restarted before the agent finished");
-  }
-  step("Update when they finish: waits, nothing restarted yet");
-
-  writeFileSync(join(check.bin, UPDATE_HOLD_RELEASE), "");
-  await page
-    .getByText(UPDATE_HOLD_DONE_REPLY)
-    .first()
-    .waitFor({ timeout: STEP_TIMEOUT_MS });
-  await page.waitForFunction(
-    () => (window as unknown as { __restartCalls: number }).__restartCalls > 0,
-    undefined,
-    { timeout: STEP_TIMEOUT_MS }
-  );
-  const resume = await page.evaluate(
-    (key) => localStorage.getItem(key),
-    RESUME_KEY
-  );
-  const path = resume ? (JSON.parse(resume) as { path: string }).path : "";
-  if (!threadUrl.endsWith(path)) {
-    throw new Error(`saved ${path} to come back to, not ${threadUrl}`);
-  }
-  step(`the agent finished: restarted by itself, coming back to ${path}`);
-};
-
 interface ShellCounters {
   awayInstalls: number;
   presenceCalls: number;
@@ -299,6 +261,94 @@ const expectNoInstall = async (
   if (after.awayInstalls > 0 || after.restartCalls > 0) {
     throw new Error(`installed on its own while ${what}`);
   }
+};
+
+/** "Update when they finish", agents done: `what` holds it for a while. */
+const expectNoQuietInstall = async (
+  page: Page,
+  presence: unknown,
+  what: string
+): Promise<void> => {
+  await setPresence(page, presence);
+  await page.waitForTimeout(QUIET_POLL_WAIT_MS);
+  const after = await page.evaluate(() => {
+    const shell = window as unknown as {
+      __presenceCalls: number;
+      __quietInstalls: number;
+      __restartCalls: number;
+    };
+    return {
+      asked: shell.__presenceCalls,
+      installs: shell.__quietInstalls + shell.__restartCalls,
+    };
+  });
+  if (after.asked === 0) {
+    throw new Error(`never asked whether the person is there (${what})`);
+  }
+  if (after.installs > 0) {
+    throw new Error(`Update when they finish installed while ${what}`);
+  }
+};
+
+const checkSafeRestart = async (
+  check: UpdateUiCheck,
+  page: Page,
+  threadUrl: string,
+  shot: (name: string) => Promise<void>
+) => {
+  const { step } = check;
+  await page.goto(threadUrl);
+  await setReply(page, ready());
+  const card = page.locator('[data-slot="update-card"]');
+  await card
+    .getByRole("button", { name: "Restart to update" })
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  const dialog = page.getByRole("alertdialog");
+  // The agent may still be starting: press until the question comes.
+  await pressUntilAsked(page, Date.now() + STEP_TIMEOUT_MS);
+  await dialog.getByText(WORKING).waitFor();
+  await page.waitForTimeout(SETTLE_MS);
+  await shot("agents-working-prompt");
+  step(`asks first: "${await dialog.getByRole("heading").textContent()}"`);
+
+  await dialog.getByRole("button", { name: "Update when they finish" }).click();
+  await card.getByText(WAITING).waitFor({ timeout: UI_TIMEOUT_MS });
+  if ((await restartCalls(page)) > 0) {
+    throw new Error("restarted before the agent finished");
+  }
+  step("Update when they finish: waits, nothing restarted yet");
+
+  // The agent finishes while the person is typing: still waits.
+  writeFileSync(join(check.bin, UPDATE_HOLD_RELEASE), "");
+  await page
+    .getByText(UPDATE_HOLD_DONE_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await card.getByText(STEP_AWAY).waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("update-waits-for-a-quiet-moment");
+  await expectNoQuietInstall(page, IN_ANOTHER_APP, "the person is typing");
+  step("the agent finished while the person types: still waits");
+  await expectNoQuietInstall(page, IN_A_GAME, "a game is in front");
+  step("then a game in front: still waits");
+  await setPresence(page, QUIET);
+  await page.waitForFunction(
+    () =>
+      (window as unknown as { __quietInstalls: number }).__quietInstalls > 0,
+    undefined,
+    { timeout: STEP_TIMEOUT_MS }
+  );
+  if ((await restartCalls(page)) > 0) {
+    throw new Error("Update when they finish restarted without checking");
+  }
+  const resume = await page.evaluate(
+    (key) => localStorage.getItem(key),
+    RESUME_KEY
+  );
+  const path = resume ? (JSON.parse(resume) as { path: string }).path : "";
+  if (!threadUrl.endsWith(path)) {
+    throw new Error(`saved ${path} to come back to, not ${threadUrl}`);
+  }
+  step(`a quiet moment: installed by itself, coming back to ${path}`);
 };
 
 const checkAwayInstall = async (

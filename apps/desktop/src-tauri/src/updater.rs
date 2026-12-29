@@ -764,6 +764,22 @@ pub async fn install_update_while_away(app: AppHandle) -> Result<(), String> {
     install_and_restart(&app)
 }
 
+/// "Update when they finish", once the agents are done: installs only if
+/// the person isn't using the computer right now and nothing fullscreen is
+/// in front (checked here, right before installing). Otherwise it refuses
+/// ("Not now: …") and the web app keeps waiting, or it installs on quit.
+#[tauri::command]
+pub async fn install_update_when_quiet(app: AppHandle) -> Result<(), String> {
+    let now = tauri::async_runtime::spawn_blocking(presence::current)
+        .await
+        .unwrap_or_default();
+    if let Err(hold) = presence::may_install_requested(now, needs_permission(&app)) {
+        log(&app, &format!("update when they finish: waiting, {}", hold.reason()));
+        return Err(format!("Not now: {}.", hold.reason()));
+    }
+    install_and_restart(&app)
+}
+
 /// Background checks on the schedule (update_schedule.rs).
 pub fn start(app: &AppHandle) {
     if !self_update_supported() {

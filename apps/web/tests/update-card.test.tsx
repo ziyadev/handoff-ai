@@ -55,8 +55,22 @@ describe("UpdateCard", () => {
     );
   });
 
-  test("waiting with no agent left shows the button again", () => {
-    expect(card({ waitingFor: 0 })).toContain("Restart to update");
+  test("agents done: still waits, for a moment the person steps away", () => {
+    const html = card({ waitingFor: 0 });
+    expect(html).toContain("Updates when you step away");
+    expect(html).toContain("Cancel");
+    expect(html).not.toContain("Restart to update");
+  });
+
+  test("not waiting: the button", () => {
+    expect(card({ waitingFor: null })).toContain("Restart to update");
+  });
+
+  test("needs permission: says it waits for the next launch", () => {
+    expect(card({ needsPermission: true })).toContain(
+      "Needs your permission to install"
+    );
+    expect(card()).not.toContain("Needs your permission");
   });
 });
 
