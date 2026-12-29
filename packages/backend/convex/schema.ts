@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { agentActionFields } from "./activityModel";
 import {
   agentFileChangeFields,
   agentFileFields,
@@ -254,6 +255,16 @@ export default defineSchema({
     ["threadId", "roleId"]
   ),
   // Handoff tool writes and denied calls (auditModel.ts, auditLog.ts).
+  // The Activity timeline: what agents did, each with its way back
+  // (activityModel.ts, activity.ts).
+  agentActions: defineTable(agentActionFields)
+    .index("by_organizationId_and_at", ["organizationId", "at"])
+    .index("by_organizationId_and_agentName_and_at", [
+      "organizationId",
+      "agentName",
+      "at",
+    ])
+    .index("by_at", ["at"]),
   auditLog: defineTable(auditLogFields)
     .index("by_organizationId_and_at", ["organizationId", "at"])
     .index("by_organizationId_and_target_ref", ["organizationId", "target.ref"])

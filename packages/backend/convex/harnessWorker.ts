@@ -1,4 +1,5 @@
 import { env } from "./_generated/server";
+import type { FileUndo } from "./activityModel";
 import type { ContainerSize } from "./containerSizes";
 import type {
   Account,
@@ -1122,6 +1123,95 @@ export const moveRoutineFileRequest = async (input: {
     throw malformed();
   }
   return { ok: true, from, to };
+};
+
+/** An agent's file change on the person's computer, before Undo existed for it. */
+export type FileActionInput =
+  | { content: string; op: "write"; path: string; roots: string[] }
+  | {
+      find: string;
+      op: "edit";
+      path: string;
+      replace: string;
+      roots: string[];
+    }
+  | { op: "move"; path: string; roots: string[]; to: string }
+  | { op: "delete"; path: string; roots: string[] };
+
+export type FileActionReply =
+  | {
+      created: boolean;
+      noUndo?: string;
+      ok: true;
+      path: string;
+      to?: string;
+      undo: FileUndo | null;
+    }
+  | { code: string; message: string; ok: false };
+
+/**
+ * Makes one file change on the person's computer (desktop app: the host's
+ * `/local/file-actions/apply`, apps/desktop/host file-actions.ts), keeping
+ * what Undo needs first. Returns where it landed and the way back.
+ */
+export const fileActionRequest = async (
+  input: FileActionInput
+): Promise<FileActionReply> => {
+  const json = await callWorker(
+    "POST",
+    "/local/file-actions/apply",
+    input,
+    MOVE_FILE_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  const refusal = localRefusal(json);
+  if (refusal) {
+    return refusal;
+  }
+  const path = stringField(json, "path");
+  if (!path) {
+    throw malformed();
+  }
+  const to = stringField(json, "to");
+  const noUndo = stringField(json, "noUndo");
+  return {
+    ok: true,
+    path,
+    created: json.created === true,
+    ...(to ? { to } : {}),
+    ...(noUndo ? { noUndo } : {}),
+    undo: isRecordValue(json.undo) ? (json.undo as FileUndo) : null,
+  };
+};
+
+/**
+ * Puts one file change back (`/local/file-actions/undo`): a `conflict`
+ * says what changed since; `forceable` when `force` may put it back anyway.
+ */
+export const undoFileActionRequest = async (input: {
+  force: boolean;
+  roots: string[];
+  undo: FileUndo;
+}): Promise<
+  | { ok: true; path: string }
+  | { code: string; forceable?: boolean; message: string; ok: false }
+> => {
+  const json = await callWorker(
+    "POST",
+    "/local/file-actions/undo",
+    input,
+    MOVE_FILE_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  const refusal = localRefusal(json);
+  if (refusal) {
+    return { ...refusal, forceable: json.forceable === true };
+  }
+  return { ok: true, path: stringField(json, "path") };
 };
 
 /**

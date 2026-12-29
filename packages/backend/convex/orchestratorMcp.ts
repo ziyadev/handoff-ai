@@ -14,6 +14,8 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery, query } from "./_generated/server";
+import { recordOutcome } from "./actingTool";
+import { serviceEntry } from "./activityModel";
 import { workspaceAskFirst } from "./askFirstLists";
 import { serverUrlOf } from "./integrationEndpoints";
 import { getIntegrationProvider } from "./integrationProviders";
@@ -915,6 +917,20 @@ const recordWrite = async (
     text: `used ${spec.providerName} · ${spec.name}`,
     actorKey: options.agentKey,
   });
+  // On the Activity timeline, saying plainly it can't be taken back.
+  await recordOutcome(
+    ctx,
+    {
+      threadId: options.threadId,
+      ...(options.agentKey ? { agentKey: options.agentKey } : {}),
+    },
+    spec.bridgedName,
+    {
+      changed: true,
+      result: null,
+      activity: serviceEntry(spec.providerName, spec.name),
+    }
+  );
 };
 
 const UNDERSCORES = /_+/gu;

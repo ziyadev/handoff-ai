@@ -121,6 +121,7 @@ jobs:
           - apps-integrations
           - todo-progress
           - when-routines
+          - activity-undo
           - newcomers
           - personas
           - usage-meter

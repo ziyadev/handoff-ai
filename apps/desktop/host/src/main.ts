@@ -17,6 +17,7 @@
  * `<dataDir>/logs/host.log`.
  */
 import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { format } from "node:util";
 import {
   CONVEX_SITE_URL,
@@ -46,6 +47,7 @@ import {
   createCrashReporter,
   hostCrashInput,
 } from "./crash-reports.ts";
+import { fileActionRoutes } from "./file-actions.ts";
 import { githubSetupRoutes } from "./github-setup.ts";
 import { installCrashGuards, watchHealth } from "./health.ts";
 import type { DesktopSignIn } from "./local-account.ts";
@@ -59,6 +61,7 @@ import { watchRoutines } from "./routine-watch.ts";
 import type { LocalRuntime } from "./runtime.ts";
 import { startLocalRuntime } from "./runtime.ts";
 import { loadSecrets } from "./secrets.ts";
+import { ACTIVITY_SNAPSHOTS_DIR, SnapshotStore } from "./snapshot-store.ts";
 import { startWebServer } from "./web.ts";
 
 const JWKS_ATTEMPTS = 10;
@@ -337,7 +340,13 @@ const start = async (): Promise<void> => {
       githubSetupRoutes(backend.adminKey),
       crashTestRoutes(),
       // Folder routines' file moves (move_file and Undo).
-      routineFileRoutes(secrets.SERVICE_SECRET)
+      routineFileRoutes(secrets.SERVICE_SECRET),
+      // Agents' file changes with their way back (Activity's Undo).
+      fileActionRoutes(secrets.SERVICE_SECRET, {
+        snapshots: new SnapshotStore(
+          join(paths.dataDir, ACTIVITY_SNAPSHOTS_DIR)
+        ),
+      })
     ),
   });
 

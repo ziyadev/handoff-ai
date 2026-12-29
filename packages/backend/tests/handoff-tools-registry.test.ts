@@ -61,6 +61,8 @@ const ADMIN_MODULES = [
 
 /** Modules with public writes that aren't workspace administration. */
 const NON_ADMIN_MODULES: Record<string, string> = {
+  activity:
+    "A person's Undo on the Activity timeline of what agents changed; never something an agent may trigger.",
   routineWhen:
     'Reads a person\'s "When…" sentence into a preview while they write a routine; saves nothing (agents use create_routine).',
   routineFiles:
