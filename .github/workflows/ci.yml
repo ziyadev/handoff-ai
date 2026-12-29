@@ -13,6 +13,18 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # A real MySQL for the runtime's read-only database tests (Postgres runs
+    # from the runner's own binaries; SQLite is Bun's).
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root-pass-1
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot-pass-1"
+          --health-interval=5s --health-timeout=5s --health-retries=30
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -26,4 +38,7 @@ jobs:
       - run: bun run --filter @handoff/backend test
       - run: bun run --filter @handoff/web test
       - run: bun run --filter @handoff/runtime test
+        env:
+          HANDOFF_TEST_MYSQL_URL: mysql://root:root-pass-1@127.0.0.1:3306/
+          HANDOFF_REQUIRE_DB_TESTS: "1"
       - run: bun run --filter @handoff/desktop-host test

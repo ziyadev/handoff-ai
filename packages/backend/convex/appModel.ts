@@ -57,6 +57,15 @@ export const HISTORY_MAX = 120;
 export const INTEGRATION_REFRESH_MIN = 15;
 export const INTEGRATION_REFRESH_MAX = 86_400;
 export const INTEGRATION_REFRESH_DEFAULT = 300;
+/** How often a database source reads again while open (seconds). */
+export const DATABASE_REFRESH_MIN = 30;
+export const DATABASE_REFRESH_MAX = 86_400;
+export const DATABASE_REFRESH_DEFAULT = 120;
+/** Rows one database query hands an app at most. */
+export const DATABASE_ROWS_MAX = 5000;
+export const DATABASE_QUERY_MAX = 20_000;
+/** Databases an app may read. */
+export const DATABASES_MAX = 4;
 
 // ---- Vocabulary -------------------------------------------------------------------------
 
@@ -436,6 +445,87 @@ export const isLiveIntegration = (
 ): item is IntegrationSource & { operation: string } =>
   item?.kind === "integration" && typeof item.operation === "string";
 
+const databaseParam = z.union([
+  scalar,
+  z
+    .object({ expr: z.literal("state"), key: id })
+    .describe("The current value of a state key (a filter, a date)."),
+  z
+    .object({ expr: z.literal("today"), days: z.number().int().optional() })
+    .describe("Today as YYYY-MM-DD, plus `days` (negative: before)."),
+]);
+export type DatabaseParam = z.infer<typeof databaseParam>;
+
+const databaseSource = z
+  .object({
+    kind: z.literal("database"),
+    database: id.describe(
+      'A database on this computer, by its key in the app\'s "databases" (list_databases shows the connected ones).'
+    ),
+    query: z
+      .string()
+      .min(1)
+      .max(DATABASE_QUERY_MAX)
+      .describe(
+        "One SELECT (WITH ... SELECT is fine) in the database's own SQL, tried first with query_database. Name values :name and give them in params, never paste them in. Aggregate in SQL (GROUP BY, SUM, COUNT) so few rows come back. Anything but a single read is refused."
+      ),
+    params: z
+      .record(id, databaseParam)
+      .optional()
+      .describe(
+        'Values for the query\'s :names: fixed, a state key ({"expr":"state","key":"from"}) or a day ({"expr":"today","days":-30}). A state change reads again.'
+      ),
+    fields: z
+      .array(integrationField)
+      .min(1)
+      .max(COLLECTION_FIELDS_MAX)
+      .describe(
+        "The columns each row has: key (lowercase, as the query names it, or give path: the column's exact name), type number/money/date/yesno/text."
+      ),
+    refresh_seconds: z
+      .number()
+      .int()
+      .min(DATABASE_REFRESH_MIN)
+      .max(DATABASE_REFRESH_MAX)
+      .optional()
+      .describe(
+        `How often it reads again while someone has the app open (default ${DATABASE_REFRESH_DEFAULT}; people can change it). Nothing is read while nobody looks.`
+      ),
+    limit: z.number().int().min(1).max(DATABASE_ROWS_MAX).optional(),
+    where: z.array(condition).max(10).optional(),
+    sort: sort.optional(),
+  })
+  .describe(
+    "Live rows from a database on this computer (another app's Postgres, MySQL, SQLite or SQL Server), read-only: Handoff runs your query on a read-only connection with a row limit and a timeout, caches it, and re-reads it while the app is open. People connect the database from the app; you never see its password."
+  );
+export type DatabaseSource = z.infer<typeof databaseSource>;
+
+/** What the app says about a database it reads, for its Connect card. */
+const databaseHint = z
+  .object({
+    label: label.describe('What people call it, e.g. "Shop database".'),
+    kind: z
+      .enum(["postgres", "mysql", "sqlite", "sqlserver"])
+      .optional()
+      .describe("Prefills the Connect card."),
+    host: z.string().max(200).optional(),
+    port: z.number().int().min(1).max(65_535).optional(),
+    database: z.string().max(120).optional(),
+    user: z.string().max(120).optional(),
+    file: z
+      .string()
+      .max(500)
+      .optional()
+      .describe("SQLite: the file's full path, if you found it."),
+    note: text
+      .optional()
+      .describe("One line on where it comes from, e.g. which app uses it."),
+  })
+  .describe(
+    "A database the app reads. People connect it from the app (passwords never reach you); its key is what database sources name."
+  );
+export type DatabaseHint = z.infer<typeof databaseHint>;
+
 const staticSource = z
   .object({
     kind: z.literal("static"),
@@ -447,6 +537,7 @@ const source = z.discriminatedUnion("kind", [
   recordsSource,
   computerSource,
   integrationSource,
+  databaseSource,
   staticSource,
 ]);
 export type AppSource = z.infer<typeof source>;
@@ -734,6 +825,12 @@ const identity = {
     .optional()
     .describe("Where the app's records live (people and agents add them)."),
   sources: z.record(id, source).optional(),
+  databases: z
+    .record(id, databaseHint)
+    .optional()
+    .describe(
+      "Databases on this computer the app reads (another app's Postgres, MySQL, SQLite, SQL Server), by key. Each gets a Connect card; database sources name the key."
+    ),
   actions: z.record(id, actionSpec).optional(),
 };
 
@@ -813,6 +910,7 @@ interface RefContext {
   askActions: Set<string>;
   collections: Map<string, Set<string>>;
   components: Set<string>;
+  databases: Set<string>;
   errors: string[];
   pages: Set<string>;
   sourceFields: Map<string, Set<string> | null>;
@@ -923,6 +1021,9 @@ const fieldsOfSource = (
   if (item.kind === "integration") {
     return integrationFields(ctx, at, item);
   }
+  if (item.kind === "database") {
+    return databaseFields(ctx, at, item);
+  }
   const fields = collectionFields(ctx, `${at}.collection`, item.collection);
   if (!fields) {
     return null;
@@ -940,6 +1041,35 @@ const fieldsOfSource = (
     }
     fields.add(key);
   }
+  return fields;
+};
+
+/** A database source's columns; its database must be one the app declares. */
+const databaseFields = (
+  ctx: RefContext,
+  at: string,
+  item: DatabaseSource
+): Set<string> => {
+  if (!ctx.databases.has(item.database)) {
+    ctx.errors.push(
+      `${at}.database: no database "${item.database}" in the app's "databases" (there are: ${listOf(ctx.databases)}); declare it there so people can connect it`
+    );
+  }
+  const fields = new Set(item.fields.map((each) => each.key));
+  if (fields.size !== item.fields.length) {
+    ctx.errors.push(`${at}.fields: a key is there twice`);
+  }
+  for (const name of Object.keys(item.params ?? {})) {
+    if (!item.query.includes(`:${name}`)) {
+      ctx.errors.push(`${at}.params.${name}: the query has no :${name}`);
+    }
+  }
+  for (const [name, param] of Object.entries(item.params ?? {})) {
+    if (typeof param === "object" && param !== null && param.expr === "state") {
+      want(ctx, `${at}.params.${name}`, "state key", param.key);
+    }
+  }
+  checkConditions(ctx, `${at}.where`, item.where, fields);
   return fields;
 };
 
@@ -1252,6 +1382,7 @@ const refContext = (app: AppDefinition): RefContext => {
       ])
     ),
     components: new Set(app.kind === "spec" ? Object.keys(app.components) : []),
+    databases: new Set(Object.keys(app.databases ?? {})),
     errors: [],
     pages: new Set(app.kind === "spec" ? app.pages.map((item) => item.id) : []),
     sourceFields: new Map(),
@@ -1270,6 +1401,7 @@ const sizeErrors = (app: AppDefinition): string[] => {
     ["collections", Object.keys(app.collections ?? {}).length, COLLECTIONS_MAX],
     ["sources", Object.keys(app.sources ?? {}).length, SOURCES_MAX],
     ["actions", Object.keys(app.actions ?? {}).length, ACTIONS_MAX],
+    ["databases", Object.keys(app.databases ?? {}).length, DATABASES_MAX],
   ];
   if (app.kind === "spec") {
     limits.push(
