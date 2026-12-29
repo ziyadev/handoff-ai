@@ -10,7 +10,20 @@
 
 /** The one harness prompt line for the browser. */
 export const BROWSER_PROMPT_LINE =
-  "Web browser: the browser_* tools drive a real browser on the user's computer, with their logins; if a site wants a password or a CAPTCHA, ask the user to do that part.";
+  "Web browser: the browser_* tools drive a real browser on the user's computer, with their logins; a password or CAPTCHA is the user's to do. Say each action's effect honestly.";
+
+/**
+ * The line a worker's next turn carries when a person said yes to its own
+ * step (request_approval). The runtime then lets that turn do the change it
+ * declared in the browser (packages/runtime/src/browser-spec.ts, same text).
+ * Only `followUpText` adds it, for a person's yes; it is stripped from every
+ * other text bound for a worker, so no agent can approve itself.
+ */
+export const PERSON_APPROVED_MARK = "[Handoff: a person approved this step.]";
+
+/** `text` without the approval line (whoever wrote it). */
+export const withoutApprovalMark = (text: string): string =>
+  text.replaceAll(PERSON_APPROVED_MARK, "").trim();
 
 /** The bare Playwright tool name of a tool call, whatever the CLI calls it. */
 const PLAYWRIGHT_TOOL = /(?:^|__|[./:])(?<name>browser_[a-z]+(?:_[a-z]+)*)$/u;

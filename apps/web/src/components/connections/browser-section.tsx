@@ -22,55 +22,50 @@ const Dot = () => (
   <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
 );
 
+/** Ready (open, or the person's own Chrome), or not open yet. */
+const isReady = (status: BrowserStatus | undefined): boolean =>
+  Boolean(status?.yours) || status?.running === true;
+
 const StatusBadge = ({ status }: { status: BrowserStatus | undefined }) => {
-  if (!status) {
+  if (!status?.available) {
     return <Badge>Checking…</Badge>;
   }
   if (status.installing) {
     return (
       <Badge variant="blue">
         <Spinner className="size-2.5 border-[1.5px]" />
-        Installing…
+        Getting it ready…
       </Badge>
     );
   }
-  if (!status.available) {
-    return <Badge variant="amber">Starting…</Badge>;
-  }
-  if (status.yours) {
-    return (
-      <Badge variant="green">
-        <Dot />
-        Your {status.yours}
-      </Badge>
-    );
-  }
-  return status.running ? (
+  return isReady(status) ? (
     <Badge variant="green">
       <Dot />
-      Open
+      Ready
     </Badge>
   ) : (
     <Badge>
       <Dot />
-      Ready
+      Not open
     </Badge>
   );
 };
 
+/** One plain line: can agents use it now, and what happens otherwise. */
 const metaOf = (status: BrowserStatus | undefined): string => {
   if (!status?.available) {
-    return "Opens when an agent first needs it.";
+    return "Checking the browser on this computer…";
+  }
+  if (status.installing) {
+    return "Downloading a browser for agents. This happens once.";
   }
   if (status.yours) {
-    return `Agents use your ${status.yours}, with your logins.`;
+    return `Ready: agents can use your ${status.yours}, where you're already signed in.`;
   }
-  if (!status.browserName) {
-    return "No Chrome or Edge here: Handoff downloads Chromium the first time an agent needs a browser.";
+  if (status.running) {
+    return "Ready: agents can use this browser. Sites you sign in to there stay signed in.";
   }
-  return status.running
-    ? `${status.browserName} · open now. Logins you make here stay.`
-    : `${status.browserName} · opens when an agent needs it. Logins you make here stay.`;
+  return "Not open: opens by itself when an agent needs it. Open it now to sign in to sites.";
 };
 
 export const BrowserSection = ({ canManage }: { canManage: boolean }) => {
@@ -113,7 +108,7 @@ export const BrowserSection = ({ canManage }: { canManage: boolean }) => {
   );
   return (
     <ConnectionSection
-      description="Every agent can open sites, read pages, fill in forms and take screenshots when a task needs it, in a browser you can watch. Before anything on your “Ask me first” list, like paying or posting, it asks you."
+      description="Agents can open websites, read them, fill in forms and take screenshots, in a browser window you can watch. Before paying, posting or sending anything there, they ask you first."
       id="browser"
       title="Web browser"
     >

@@ -122,6 +122,10 @@ jobs:
           # Real network changes, a fake battery sysfs and a faked clock:
           # runs as root in its own namespaces (see the script's header).
           - real-triggers
+          # A real Playwright MCP session drives the Handoff browser
+          # (Chrome on the runner) through the runtime: start page,
+          # typing and clicking, an order stopped, sign-ins that stay.
+          - browser-real
     steps:
       - uses: actions/checkout@v4
 

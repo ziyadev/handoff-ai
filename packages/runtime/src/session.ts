@@ -29,6 +29,7 @@
  * from `UserVault` on every turn and only ever lives in the exec's env.
  */
 
+import { browserAccessOf } from "./browser-spec.ts";
 import { sendRunCallback } from "./callback.ts";
 import {
   ACCESS_FLOOR_MS,
@@ -3303,16 +3304,21 @@ export class RunSession {
   private browserTurn(
     state: SessionState,
     plan: boolean,
+    prompt: string,
     secretList: string[]
   ): { args: string[]; servers: McpServer[] } {
     const binding = this.env.BROWSER;
     if (!(state.browser && binding)) {
       return { args: [], servers: [] };
     }
-    // A read-only role's agents may only look.
-    const turn = binding.turn(plan || state.readOnly === true);
+    // A plan turn or a read-only role's agents may only look; a turn a
+    // person's yes started may do the step they approved (the runtime's
+    // proxy enforces both, browser-guard.ts).
+    const turn = binding.turn(
+      browserAccessOf({ lookOnly: plan || state.readOnly === true, prompt })
+    );
     if (turn.server) {
-      secretList.push(binding.secret);
+      secretList.push(turn.token);
     }
     return { args: turn.args, servers: turn.server ? [turn.server] : [] };
   }
@@ -3393,7 +3399,7 @@ export class RunSession {
     const plan = state.permissionMode === "plan";
     // The Handoff browser (desktop): one more MCP server, or Claude in
     // Chrome's flag. A read-only role's agents may only look.
-    const browser = this.browserTurn(state, plan, secretList);
+    const browser = this.browserTurn(state, plan, prompt, secretList);
     const mcp = await writeMcpConfig(
       container,
       state.harnessId,

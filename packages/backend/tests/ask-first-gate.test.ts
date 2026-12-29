@@ -600,6 +600,8 @@ describe("a worker asks a person itself", () => {
         agentKey: "fixer",
         fromKey: `user:${ADMIN}`,
         text: 'Ada said yes to: "I\'m about to email the March newsletter to 2,400 subscribers.". Go ahead.',
+        // The worker's next turn may do that step in the browser too.
+        approved: true,
       },
     ]);
     expect(wakes()).toEqual([]);

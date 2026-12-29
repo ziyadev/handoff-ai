@@ -71,30 +71,89 @@ export const BROWSER_ALL_TOOLS: readonly string[] = [
   "browser_select_option",
 ];
 
+/** Tools that don't act on a page: closing the window, emulating media. */
+const BROWSER_PASSIVE_TOOLS: readonly string[] = [
+  "browser_close",
+  "browser_emulate_media",
+];
+
+/**
+ * Tools that act on a page (click, type, keys, forms, script, a request of
+ * its own): each call declares its `effect` (browser-guard.ts).
+ */
+export const BROWSER_ACTING_TOOLS: readonly string[] = BROWSER_ALL_TOOLS.filter(
+  (tool) =>
+    !(
+      BROWSER_READ_TOOLS.includes(tool) ||
+      BROWSER_DENIED_TOOLS.includes(tool) ||
+      BROWSER_PASSIVE_TOOLS.includes(tool)
+    )
+);
+
 /** The bearer secret's HMAC label (`browserToken`). */
 export const BROWSER_TOKEN_LABEL = "handoff-browser";
+
+/**
+ * What a turn may do in the browser, enforced by the runtime's proxy (not
+ * only by each CLI's tool lists, which differ per harness):
+ * - `look`: a plan turn or a read-only role, only `BROWSER_READ_TOOLS`;
+ * - `act`: everything but `BROWSER_DENIED_TOOLS`; a call declared as a
+ *   change under an Ask me first line is refused until a person says yes,
+ *   and a call declared as a look may not make the page send anything that
+ *   changes state (browser-guard.ts);
+ * - `approved`: a turn a person's yes started (`PERSON_APPROVED_MARK`):
+ *   the declared change goes through.
+ */
+export type BrowserAccess = "look" | "act" | "approved";
+
+export const BROWSER_ACCESS: readonly BrowserAccess[] = [
+  "look",
+  "act",
+  "approved",
+];
+
+/**
+ * The line Convex appends to a worker's message when a person said yes to
+ * its request_approval (backend `stepAnswerText`, same text). Convex strips
+ * it from every other message, so an agent can't grant it to itself.
+ */
+export const PERSON_APPROVED_MARK = "[Handoff: a person approved this step.]";
 
 /** What a turn adds for the browser: a remote MCP server for its CLI. */
 export interface BrowserTurn {
   args: string[];
   server?: McpServer;
+  /** The turn's bearer token (redacted from transcripts). */
+  token: string;
 }
 
+/** The access of one turn: plan / read-only, else whether a person said yes. */
+export const browserAccessOf = (input: {
+  lookOnly: boolean;
+  prompt: string;
+}): BrowserAccess => {
+  if (input.lookOnly) {
+    return "look";
+  }
+  return input.prompt.includes(PERSON_APPROVED_MARK) ? "approved" : "act";
+};
+
 /**
- * The browser for one turn. `url` is the runtime's `/browser/mcp`; `plan`:
- * the turn may only look (plan mode or a read-only role).
+ * The browser for one turn. `url` is the runtime's `/browser/mcp`; `token`
+ * the bearer for `access` (the proxy enforces it).
  */
 export const browserTurn = (input: {
-  plan: boolean;
+  access: BrowserAccess;
   token: string;
   url: string;
 }): BrowserTurn => ({
   args: [],
+  token: input.token,
   server: {
     name: BROWSER_SERVER_NAME,
     url: input.url,
     headers: { Authorization: `Bearer ${input.token}` },
-    ...(input.plan
+    ...(input.access === "look"
       ? {
           allowedTools: [...BROWSER_READ_TOOLS],
           deniedTools: BROWSER_ALL_TOOLS.filter(

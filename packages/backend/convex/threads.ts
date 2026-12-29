@@ -1394,7 +1394,7 @@ const tellWorker = async (
   ctx: MutationCtx,
   threadId: Id<"threads">,
   agentKey: string,
-  message: { fromKey: string; text: string }
+  message: { approved?: boolean; fromKey: string; text: string }
 ): Promise<boolean> => {
   try {
     // A subtransaction: a refusal (paused, ended) rolls back on its own.
@@ -1499,6 +1499,9 @@ const answerApproval = async (
     const sent = await tellWorker(ctx, thread._id, activity.purpose.agent, {
       fromKey: userKey(userId),
       text: stepAnswerText(nameOf(members, userId), approve, activity.question),
+      // A yes lets the worker's next turn do that step in the browser too
+      // (the runtime's Ask me first check, PERSON_APPROVED_MARK).
+      approved: approve,
     });
     if (sent) {
       return;

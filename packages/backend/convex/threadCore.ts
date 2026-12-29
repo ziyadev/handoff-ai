@@ -2,6 +2,7 @@ import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { env } from "./_generated/server";
+import { PERSON_APPROVED_MARK, withoutApprovalMark } from "./browserModel";
 import { notifyActivity } from "./inboxNotify";
 import { withPendingParts } from "./messageParts";
 import type { PresentedFile } from "./presentedFileModel";
@@ -896,13 +897,24 @@ export type ForwardResult =
 
 /** One message of a follow-up turn and who wrote it. */
 export interface FollowUpMessage {
+  /** A person's yes to the worker's own step (PERSON_APPROVED_MARK). */
+  approved?: boolean;
   authorKey: string;
   text: string;
 }
 
-/** The text of a follow-up turn of several messages (oldest first). */
-export const followUpText = (messages: readonly FollowUpMessage[]) =>
-  messages.map((message) => message.text).join("\n\n");
+/**
+ * The text of a follow-up turn of several messages (oldest first). Only a
+ * person's yes carries the approval line.
+ */
+export const followUpText = (messages: readonly FollowUpMessage[]) => {
+  const text = messages
+    .map((message) => withoutApprovalMark(message.text))
+    .join("\n\n");
+  return messages.some((message) => message.approved)
+    ? `${text}\n\n${PERSON_APPROVED_MARK}`
+    : text;
+};
 
 /**
  * Sends `messages` to a session as one follow-up turn: a transcript
@@ -975,11 +987,22 @@ export const deliverToSession = async (
 export const forwardToSession = async (
   ctx: MutationCtx,
   session: Doc<"sessions">,
-  input: { asDriver?: boolean; authorKey: string; text: string }
+  input: {
+    approved?: boolean;
+    asDriver?: boolean;
+    authorKey: string;
+    text: string;
+  }
 ): Promise<ForwardResult> =>
   await deliverToSession(ctx, session, {
     ...(input.asDriver ? { asDriver: true } : {}),
-    messages: [{ authorKey: input.authorKey, text: input.text }],
+    messages: [
+      {
+        authorKey: input.authorKey,
+        text: input.text,
+        ...(input.approved ? { approved: true } : {}),
+      },
+    ],
   });
 
 /** The session of a worker agent, or `not_found`. */

@@ -1,8 +1,11 @@
 # Agents use a web browser
 
 Status: built (desktop app only). Code: `packages/runtime/src/browser-spec.ts`
-(what a turn gets), `packages/runtime/src/local/browser.ts` (the window, the
-MCP server, the routes), `packages/backend/convex/browser.ts` and
+(what a turn gets), `packages/runtime/src/browser-guard.ts` (what the proxy
+lets through), `packages/runtime/src/local/browser.ts` (the window, the
+MCP server, the routes), `packages/runtime/src/local/browser-network.ts`
+(the request check), `packages/runtime/src/local/browser-start-page.ts`
+(the start page and the agent banner), `packages/backend/convex/browser.ts` and
 `browserModel.ts` (status, prompt line, thread line), and the web UI in
 `apps/web/src/components/connections/browser-section.tsx`.
 
@@ -22,22 +25,88 @@ MCP server, the routes), `packages/backend/convex/browser.ts` and
      `<dataDir>/browser/profile`, in a visible window. When the computer has
      no browser, Chromium is downloaded the first time an agent needs one.
 - **Settings → Connections → Web browser:** which one agents use ("Your
-  Chrome" or "Handoff browser"), whether it is open, **Open browser** (to log
-  in to sites once: the profile keeps the logins) and **Download now** when
-  the computer has no browser.
+  Chrome" or "Handoff browser") and one plain status: "Ready: agents can use
+  this browser" or "Not open: opens by itself when an agent needs it".
+  **Open browser** (to sign in to sites once: the profile keeps the logins)
+  and **Download now** when the computer has no browser.
+- **The start page** (`/browser/start`, served by the runtime): what Open
+  browser shows, and the first tab when an agent opens the window, instead
+  of about:blank. In plain words: agents use this window; sign in to the
+  sites you want them to use, they stay signed in; you can watch them work.
+  It shows whether the window is connected and what an agent did last (the
+  tab title turns into "● Agent working" while one works), and **Try it**
+  opens a little page in a new tab, types and clicks there, through the same
+  MCP server agents use. It answers only on loopback host names (no DNS
+  rebinding), and Try it needs the page's per-run nonce.
+- **Each agent works in its own tab.** Playwright starts every MCP session on
+  the newest tab, which can be the start page or a site the person is using,
+  so before a session's first action the proxy opens a fresh tab unless the
+  current one is blank or a page an agent left (idle for 15 s), so turns
+  don't stack tabs. The tab an agent drives shows a small "Handoff agent at
+  work · clicked “Say hi”" banner (CDP `Runtime.evaluate`, hidden from the
+  accessibility tree so it never shows in snapshots, removed before the
+  agent's own screenshots, gone 20 s after its last action). A screenshot
+  brings the agent's tab to the front first: Chrome doesn't paint a
+  background tab.
 - **In the thread:** one line per site and session, for example "Marketing used
   the browser · opened instagram.com". While it works, the session's activity
   shows "Browsing instagram.com". Screenshots are saved under
   `<dataDir>/presented/browser/` and the agent links them, so they show as
   presented files.
-- **Safety is in code, not the prompt:**
-  - The agent's **Ask me first** list (paying, posting, sending…) applies to
-    the browser like everything else: the run stops and asks through the
-    thread's question card.
-  - A plan turn, or a read-only role, gets only the tools that look:
-    navigate, snapshot, screenshot, tabs, console and network. Every tool
-    that clicks, types or uploads is denied by name.
-  - `browser_run_code_unsafe` is never offered.
+- **Safety is in code, not the prompt.** Each turn gets a bearer token for
+  its access (`look`, `act` or `approved`), and the runtime's proxy enforces
+  it on every `tools/call`, whatever the CLI's own tool lists do:
+  - A plan turn, or a read-only role (`look`), may only call the tools that
+    look: navigate, snapshot, screenshot, tabs, console and network. The
+    CLIs also get these as allow/deny lists.
+  - **Ask me first, declared (schema level).** The proxy adds three fields
+    to every acting tool's schema in `tools/list` (click, type, keys,
+    forms, select, drag, upload, dialogs, `browser_evaluate`,
+    `browser_network_request`) and strips them before Playwright sees the
+    call: `effect` (required: `"look"` or `"change"`), and for a change a
+    plain `summary` ("order 2 lattes") and `ask_first`, the person's Ask
+    me first line it falls under or `"none"`, as Handoff's other gated
+    tools declare it (`askFirstCheck`: left out, it asks). A change that
+    asks is refused with the site and the summary in plain words, telling
+    the agent to call request_approval ("I'm about to order 2 lattes on
+    shop.example") and end its turn; the banner and start page say
+    "waiting for your OK". When a person says yes on the card, Convex
+    appends `PERSON_APPROVED_MARK` to the worker's next message
+    (`followUpText`, only for a person's yes; stripped from every other
+    text bound for a worker), and that turn gets the `approved` token. If
+    request_approval answers that no approval is needed (Never ask), the
+    agent does it again with `ask_first: "none"`.
+  - **What the page sends (network level).** The runtime keeps one
+    DevTools connection to the window (`local/browser-network.ts`) and
+    intercepts the requests of the agents' own tabs, and their cross-site
+    frames, with CDP `Fetch` (request stage). The person's tabs are never
+    intercepted: a tab is an agent's when it opened during an agent's call
+    (the tab Handoff gives each agent, a popup it clicked open), or when it
+    is the only tab on the page the agent is on; when that can't be told,
+    the agent is asked to open the page in a new tab. While a call that said `"look"` and commits
+    something runs (a click, a key, a submit, a dialog answer, a script;
+    typing into a field without submitting commits nothing), and 1.5 s
+    after, a request that changes state is failed before it leaves the
+    browser, and the call's answer gets a note: "Held back: … what the page
+    was about to send was stopped before it left (POST
+    shop.example/orders); nothing was sent", with what to do next. Failing
+    the request is the safety; the note keeps the agent going when what was
+    held was only the page's logging. That is
+    POST, PUT, PATCH and DELETE: fetches, form submits, beacons to the same
+    site, a payment call to another site, whatever the button says
+    ("Continue", "Weiter") and whether a script clicked it. General rules,
+    no site lists, keep browsing usable (`requestVerdict`): GET, HEAD and
+    OPTIONS go (navigation, GET searches); a beacon to another site goes
+    (analytics: the page can't even read its answer); a GraphQL read sent
+    as POST goes (a `query` operation, or a persisted one named `…Query`,
+    Relay's rule, as Instagram's pages are). Nothing is held outside an
+    agent's call, nor in any tab of the person's (signing in, browsing),
+    and a call declared as an allowed change isn't watched. Real sites log
+    a lot by POST (Google's `/gen_204` and `/log`, Instagram's
+    `/ajax/route-definition/`): those are held back with a note and the
+    page keeps working; if a page breaks because a read it needed was held,
+    the agent does it again with `effect: "change"`, `ask_first: "none"`.
+  - `browser_run_code_unsafe` is never offered or forwarded.
   - The prompt gets one short line: the tools exist, the logins are the
     user's, and a password or CAPTCHA is theirs to do.
 
@@ -93,8 +162,20 @@ through the MCP plumbing it already has.** Why:
   - The window outlives one MCP server and one turn.
   - "Open Handoff browser" opens it for the user to log in.
   - The remote-debugging port is fixed and saved (`browser/state.json`,
-    from 19222), and the MCP server reconnects after the user closes and
-    reopens the window. This was checked by hand.
+    from 19222) with the window's DevTools id (from `/json/version`). The
+    window counts as open only when that port answers with that id, so
+    another program on the port is never driven, and a window still open
+    after a runtime restart is reused rather than started twice. Chrome
+    writes `DevToolsActivePort` only for an ephemeral port, never for this
+    fixed one, so it can't identify the window. A Chrome that hands its
+    window to one already open on the profile without the debugging port
+    (exit 0, no port) fails with "Close every Handoff browser window, then
+    open it again" instead of a minute's wait.
+  - A window opened right after one closed waits (up to 20 s) for the old
+    Chrome to finish exiting: started while it still holds the profile, the
+    new one hands its window to the dying one and never opens its port.
+  - The MCP server reconnects after the user closes and reopens the window
+    (e2e `browser-real.ts`).
   - Chrome is only started on the first `tools/call`. Listing tools, which
     every turn does, opens nothing.
   - Chrome 136+ refuses remote debugging on the default profile, so the
@@ -138,13 +219,50 @@ through the MCP plumbing it already has.** Why:
   through `remote-debugging://chrome` gets the same result with no install
   on Chrome 144+.
 
+## Verified
+
+- `apps/desktop/e2e/browser-real.ts` (CI: the `scripts` job) drives the
+  built host with a scripted model and the stand-in `claude` making real MCP
+  calls: Settings → Open browser opens the start page in the Handoff window,
+  the agent navigates, types and clicks in its own tab of that same window
+  (checked over CDP, with the banner and the start page's "agent working"),
+  the shop page's "Continue" (it really POSTs an order) is stopped at the
+  network when the agent said it only looks and asked first when it said it
+  changes something, with no order reaching the shop, while its GET search
+  and a plain link go through and a tab the person drives keeps posting
+  (none held) during that click; Try it works, and a cookie survives closing
+  and reopening the window. With `E2E_REAL_SITES=1` it also opens Instagram's
+  sign-in page and types in it, searches Google and opens BBC News; each
+  shows in the thread with its screenshot. Google answered with its "unusual
+  traffic" CAPTCHA from a data-centre address; Instagram and BBC loaded.
+- `packages/runtime/test/browser*.test.ts`: the real Playwright MCP + Chrome
+  path (the declared fields in `tools/list`, type, click, an order stopped
+  at the network, asked first, approved), and with a stand-in DevTools
+  endpoint: which window is ours, reuse after a restart, the start page URL
+  (`&` and `#` kept), a Chrome that hands off, the proxy's refusals.
+
 ## Not covered or untested
 
 - **Cloud (non-desktop) workers have no browser.** The Connections row only
   shows in the desktop app.
 - **The user's own Chrome** was tested with a stand-in `DevToolsActivePort`
   and port, not a real Chrome 144+ with the chrome://inspect allowance.
-  Chrome may still ask the user to allow the first connection.
+  Chrome may still ask the user to allow the first connection. There is no
+  start page, banner or tab of its own there (no DevTools port Handoff
+  knows), but the proxy's checks apply.
+- **Windows** was checked by code review and unit tests (Chrome/Edge lookup,
+  the profile folder, `DevToolsActivePort` line endings, reuse of an open
+  window), not by driving a real Windows Chrome in this change.
+- **What the network check can't see:** requests a service worker makes
+  for the page, a tab opened by the page in the instant before the check
+  attaches to it, and WebSocket messages (a chat sent over a socket). It
+  also trusts the agent's `ask_first: "none"` for a declared change, as
+  every Handoff gate does. A tab the person opens during an agent's call
+  counts as the agent's (it is checked only while that agent's "look"
+  calls run).
+- **The user's own Chrome:** the check connects through its
+  `DevToolsActivePort`; when it can't, acting calls that said "look" are
+  refused ("the browser's safety check isn't ready").
 
 ## Sources
 

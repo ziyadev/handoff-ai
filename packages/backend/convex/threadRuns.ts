@@ -12,7 +12,7 @@ import { workerInstructions } from "./agentFileModel";
 import { roleNoteFiles } from "./agentFiles";
 import { workspaceAskFirst } from "./askFirstLists";
 import { baseHealthFor } from "./baseHealth";
-import { BROWSER_PROMPT_LINE } from "./browserModel";
+import { BROWSER_PROMPT_LINE, withoutApprovalMark } from "./browserModel";
 import {
   containerSizeValidator,
   largerContainerSize,
@@ -723,7 +723,13 @@ export const startSessionRun = internalAction({
       const { skills } = target;
       const skillsLine = skillsPromptLine(target.harnessId, skills);
       const browserLine = target.browser ? BROWSER_PROMPT_LINE : "";
-      const prompt = [target.prompt, mcpLine, browserLine, skillsLine]
+      // A task never starts approved: only a person's yes to a step does.
+      const prompt = [
+        withoutApprovalMark(target.prompt),
+        mcpLine,
+        browserLine,
+        skillsLine,
+      ]
         .filter(Boolean)
         .join("\n\n");
       // ---- end workerMcp ----
