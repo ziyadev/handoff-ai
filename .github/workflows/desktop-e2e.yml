@@ -388,7 +388,10 @@ jobs:
         shell: bash
         env:
           E2E_OUT: ${{ runner.temp }}/handoff-desktop-apps
-        run: bun apps/desktop/e2e/desktop-apps.ts
+        run: |
+          echo "notepad on this shell's PATH:"
+          powershell.exe -NoProfile -Command "Get-Command notepad -All | ForEach-Object { \$_.Source }"
+          bun apps/desktop/e2e/desktop-apps.ts
 
       - name: Windows desktop diagnostics
         if: failure() && runner.os == 'Windows'

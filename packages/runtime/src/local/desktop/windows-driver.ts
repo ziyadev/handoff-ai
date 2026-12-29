@@ -59,27 +59,64 @@ public static class HandoffInput {
   $script:Native = $true
 }
 
-function Get-Apps {
-  $found = @()
-  foreach ($p in (Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle })) {
-    $found += @{ name = $p.ProcessName; pid = $p.Id; windows = @($p.MainWindowTitle) }
+# Top-level windows on this desktop, from UI Automation: Process.MainWindowHandle
+# only knows one window per process and misses packaged apps (the Windows 11
+# Notepad, Calculator, Settings), whose frame belongs to ApplicationFrameHost.
+$SkipClasses = @('Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Progman', 'WorkerW', 'NotifyIconOverflowWindow')
+
+function Get-Windows {
+  $found = New-Object System.Collections.ArrayList
+  $names = @{}
+  $root = [System.Windows.Automation.AutomationElement]::RootElement
+  $all = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+  foreach ($window in $all) {
+    try {
+      $current = $window.Current
+      $title = ("" + $current.Name).Trim()
+      if (-not $title -or $SkipClasses -contains $current.ClassName -or $current.NativeWindowHandle -eq 0) { continue }
+      $box = $current.BoundingRectangle
+      if (-not $box.IsEmpty -and $box.Width -le 1 -and $box.Height -le 1) { continue }
+      $id = $current.ProcessId
+      if (-not $names.ContainsKey($id)) { $names[$id] = (Get-Process -Id $id -ErrorAction SilentlyContinue).ProcessName }
+      if ($names[$id] -eq 'ApplicationFrameHost') {
+        # A packaged app's frame: the app itself is the child from another process.
+        $child = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetFirstChild($window)
+        while ($null -ne $child) {
+          if ($child.Current.ProcessId -ne $current.ProcessId) { $id = $child.Current.ProcessId; break }
+          $child = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetNextSibling($child)
+        }
+        if (-not $names.ContainsKey($id)) { $names[$id] = (Get-Process -Id $id -ErrorAction SilentlyContinue).ProcessName }
+      }
+      if (-not $names[$id]) { continue }
+      [void]$found.Add(@{ name = $names[$id]; pid = $id; title = $title; element = $window; hwnd = [IntPtr]$current.NativeWindowHandle })
+    } catch { }
   }
   return ,$found
+}
+
+function Get-Apps {
+  $apps = [ordered]@{}
+  foreach ($window in (Get-Windows)) {
+    $key = $window.name.ToLowerInvariant()
+    if (-not $apps.Contains($key)) { $apps[$key] = @{ name = $window.name; pid = $window.pid; windows = @() } }
+    $apps[$key].windows += $window.title
+  }
+  return ,@($apps.Values)
 }
 
 function Find-App($wanted) {
   $wanted = ("" + $wanted).Trim().ToLowerInvariant()
   if (-not $wanted) { Fail 'Say which app (its name from desktop_apps).' }
-  $windows = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle }
-  foreach ($p in $windows) { if ($p.ProcessName.ToLowerInvariant() -eq $wanted) { return $p } }
-  foreach ($p in $windows) {
-    if ($p.ProcessName.ToLowerInvariant().Contains($wanted) -or $p.MainWindowTitle.ToLowerInvariant().Contains($wanted)) { return $p }
+  $windows = Get-Windows
+  foreach ($w in $windows) { if ($w.name.ToLowerInvariant() -eq $wanted) { return $w } }
+  foreach ($w in $windows) {
+    if ($w.name.ToLowerInvariant().Contains($wanted) -or $w.title.ToLowerInvariant().Contains($wanted)) { return $w }
   }
   Fail ('No app called "' + $wanted + '" is open. desktop_apps lists the open ones; desktop_open_app opens one.')
 }
 
-function Get-Root($process) {
-  return [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+function Get-Root($window) {
+  return $window.element
 }
 
 function Get-Role($element) {
@@ -160,7 +197,7 @@ function Get-Node($root, $target) {
 
 function Set-Front($process) {
   Use-Native
-  [HandoffInput]::Front($process.MainWindowHandle)
+  [HandoffInput]::Front($process.hwnd)
   Start-Sleep -Milliseconds 150
 }
 
@@ -242,6 +279,24 @@ function Send-Keys($process, $keys) {
   return @{ ok = $true; input = $true }
 }
 
+# Opens an app by name. Only a real program on PATH (an extension in PATHEXT)
+# counts: a PATH can hold same-named scripts Windows can't run (Git's
+# usr\bin\notepad, a shell script), which Start-Process would hand to
+# "Open with". Else Windows resolves the name itself (App Paths: chrome,
+# winword...). Shown normally even though this helper runs hidden.
+function Open-App($name) {
+  $name = ("" + $name).Trim()
+  if (-not $name) { Fail 'Say which app to open.' }
+  $runnable = @(("" + $env:PATHEXT).ToLowerInvariant() -split ';' | Where-Object { $_ })
+  if ($runnable.Count -eq 0) { $runnable = @('.exe', '.com', '.bat', '.cmd') }
+  $program = Get-Command -Name $name -CommandType Application -All -ErrorAction SilentlyContinue |
+    Where-Object { $runnable -contains ([System.IO.Path]::GetExtension($_.Source)).ToLowerInvariant() } |
+    Select-Object -First 1
+  $file = if ($program) { $program.Source } else { $name }
+  Start-Process -FilePath $file -WindowStyle Normal
+  return @{ ok = $true; path = $file }
+}
+
 function Save-Screenshot($process, $path) {
   if ($process) {
     $box = (Get-Root $process).Current.BoundingRectangle
@@ -271,7 +326,7 @@ try {
     }
     'apps' { Send-Answer @{ ok = $true; apps = (Get-Apps) } }
     'settings' { Send-Answer @{ ok = $true } }
-    'open' { Start-Process -FilePath $command.name; Send-Answer @{ ok = $true } }
+    'open' { Send-Answer (Open-App $command.name) }
     'screenshot' {
       $process = $null
       if ($command.app) { $process = Find-App $command.app }
@@ -281,7 +336,7 @@ try {
   $process = Find-App $command.app
   $root = Get-Root $process
   switch ($command.cmd) {
-    'tree' { Send-Answer @{ ok = $true; app = $process.ProcessName; nodes = (Get-Tree $root) } }
+    'tree' { Send-Answer @{ ok = $true; app = $process.name; nodes = (Get-Tree $root) } }
     'click' { Send-Answer (Invoke-Click $process (Get-Node $root $command.target)) }
     'type' {
       $element = $null
