@@ -115,7 +115,13 @@ const SKILLS_UI =
 const BRAIN_UI =
   "An agent's own files (AGENT.md, MEMORY.md, USER.md, skills): agents change theirs with the read/write/edit/delete_agent_file tools; these are the Brain tab's, for people.";
 
+const MEMORY_UI =
+  "What an agent remembers, on its page: agents keep theirs with the remember and forget tools; these are for people.";
+
 export const EXCLUDED: Readonly<Record<string, string>> = {
+  "agentMemories:add": MEMORY_UI,
+  "agentMemories:edit": MEMORY_UI,
+  "agentMemories:forget": MEMORY_UI,
   "agentFiles:write": BRAIN_UI,
   "agentFiles:remove": BRAIN_UI,
   "agentFiles:undo": BRAIN_UI,

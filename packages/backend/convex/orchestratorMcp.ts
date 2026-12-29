@@ -14,7 +14,10 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery, query } from "./_generated/server";
+import { recordOutcome } from "./actingTool";
+import { serviceEntry } from "./activityModel";
 import { workspaceAskFirst } from "./askFirstLists";
+import { serverUrlOf } from "./integrationEndpoints";
 import { getIntegrationProvider } from "./integrationProviders";
 import { accessTokenFor, canRefresh } from "./integrationTokens";
 import { commandToolFor } from "./mcpCommandTools";
@@ -683,7 +686,7 @@ const noValidation: jsonSchemaValidator = {
   },
 };
 
-class McpTimeoutError extends Error {}
+export class McpTimeoutError extends Error {}
 
 const withTimeout = async <T>(
   promise: Promise<T>,
@@ -707,8 +710,10 @@ const withTimeout = async <T>(
 const isUnauthorized = (error: unknown) =>
   error instanceof StreamableHTTPError && error.code === 401;
 
-interface CallOutcome {
+export interface CallOutcome {
   isError: boolean;
+  /** The result's structuredContent, when the tool sent one. */
+  structured?: unknown;
   text: string;
 }
 
@@ -731,6 +736,9 @@ const callServerTool = async (
     return {
       isError: result.isError === true,
       text: resultText(result),
+      ...(result.structuredContent === undefined
+        ? {}
+        : { structured: result.structuredContent }),
     };
   };
   try {
@@ -743,9 +751,12 @@ const callServerTool = async (
 };
 
 /** tools/call with the connection's token; refreshes once on a 401. */
-const callWithToken = async (
+export const callWithToken = async (
   ctx: ActionCtx,
-  spec: McpToolSpec,
+  spec: Pick<
+    McpToolSpec,
+    "connectionId" | "integrationId" | "name" | "providerName"
+  >,
   args: Record<string, unknown>
 ): Promise<CallOutcome & { token: string }> => {
   const provider = getIntegrationProvider(spec.integrationId);
@@ -755,7 +766,7 @@ const callWithToken = async (
   const token = await accessTokenFor(ctx, spec.connectionId);
   try {
     return {
-      ...(await callServerTool(provider.serverUrl, token, spec.name, args)),
+      ...(await callServerTool(serverUrlOf(provider), token, spec.name, args)),
       token,
     };
   } catch (error) {
@@ -777,7 +788,7 @@ const callWithToken = async (
       forceRefresh: true,
     });
     return {
-      ...(await callServerTool(provider.serverUrl, fresh, spec.name, args)),
+      ...(await callServerTool(serverUrlOf(provider), fresh, spec.name, args)),
       token: fresh,
     };
   }
@@ -906,6 +917,20 @@ const recordWrite = async (
     text: `used ${spec.providerName} · ${spec.name}`,
     actorKey: options.agentKey,
   });
+  // On the Activity timeline, saying plainly it can't be taken back.
+  await recordOutcome(
+    ctx,
+    {
+      threadId: options.threadId,
+      ...(options.agentKey ? { agentKey: options.agentKey } : {}),
+    },
+    spec.bridgedName,
+    {
+      changed: true,
+      result: null,
+      activity: serviceEntry(spec.providerName, spec.name),
+    }
+  );
 };
 
 const UNDERSCORES = /_+/gu;

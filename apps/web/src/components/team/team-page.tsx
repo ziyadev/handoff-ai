@@ -25,6 +25,7 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
+import { LimitAlerts } from "#/components/usage/usage-meter.tsx";
 import { parsePeek } from "#/lib/peek.ts";
 import type { SessionSummary } from "#/lib/sessions.ts";
 import { useWorkspaceSessions } from "#/lib/sessions.ts";
@@ -38,6 +39,7 @@ import {
 import { openNewAgent, openNewTeam } from "#/lib/team-create.ts";
 import type { AgentRoleView, OrchestratorView } from "#/lib/team-types.ts";
 import { formatAgoAt } from "#/lib/threads.ts";
+import { useUsageOverview } from "#/lib/usage.ts";
 
 // The Team page (/teams): every team and its agents at a glance. Lead first
 // ("Handoff · runs every task"), then each team as a header over cards. One
@@ -83,6 +85,14 @@ const groupByTeam = (
 
 const matches = (query: string, ...texts: string[]) =>
   texts.some((text) => text.toLowerCase().includes(query));
+
+/** A login near or past its plan's limit shows above the agents. */
+const TeamLimitAlerts = () => {
+  const { overview, now } = useUsageOverview();
+  return overview ? (
+    <LimitAlerts className="mb-5" logins={overview.logins} now={now} />
+  ) : null;
+};
 
 const TeamSkeleton = () => (
   <div aria-busy="true">
@@ -290,6 +300,7 @@ export const TeamPage = ({
       subtitle={subtitle}
       title="Team"
     >
+      <TeamLimitAlerts />
       <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="relative w-[min(320px,100%)]">
           <Icon

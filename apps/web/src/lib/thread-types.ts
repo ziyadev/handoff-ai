@@ -357,6 +357,8 @@ export type EventKind =
   | "stopped"
   /** An agent changed its own (or a teammate's) files: AGENT.md, skills… */
   | "self-update"
+  /** An agent remembered, corrected or forgot a fact (agentMemories.ts). */
+  | "memory"
   | "team-created"
   /** An agent's browser reached a sign-in: the person signs in (a card). */
   | "browser-signin";

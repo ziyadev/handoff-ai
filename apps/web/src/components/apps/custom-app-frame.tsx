@@ -4,6 +4,8 @@ import type { CustomApp } from "@handoff/backend/convex/appModel";
 import type { CellValue } from "@handoff/backend/convex/artifactModel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import type { IntegrationSourceState } from "#/lib/apps.ts";
+import { isBlocked } from "#/lib/apps.ts";
 import type { ThemeVars } from "#/lib/custom-app.ts";
 import { customAppSrcDoc, themeVarsOf } from "#/lib/custom-app.ts";
 import type { AppHandlers } from "./app-runtime.tsx";
@@ -60,8 +62,24 @@ export interface BridgeDeps {
   app: CustomApp;
   handlers: AppHandlers;
   inputs: AppInputs;
+  /** Live integration sources as read now (a blocked one rejects source()). */
+  integrations?: Record<string, IntegrationSourceState>;
   today: string;
 }
+
+/** Why a live integration source has no rows now, as the app's error. */
+const blockedMessage = (state: IntegrationSourceState | undefined) => {
+  if (!isBlocked(state)) {
+    return null;
+  }
+  if (state.status === "not_connected") {
+    return `Connect ${state.name} to see this (not connected).`;
+  }
+  if (state.status === "expired") {
+    return `Reconnect ${state.name} to see this (sign-in expired).`;
+  }
+  return state.message;
+};
 
 const knownCollection = (app: CustomApp, raw: unknown): string => {
   const name = text(raw);
@@ -117,6 +135,10 @@ export const answerBridge = async (
       if (!app.sources?.[id]) {
         throw new Error(`This app has no source "${id}".`);
       }
+      const blocked = blockedMessage(deps.integrations?.[id]);
+      if (blocked) {
+        throw new Error(blocked);
+      }
       const rows: Row[] =
         evaluateSources(app, inputs, {}, deps.today)[id] ?? [];
       return rows;
@@ -154,6 +176,7 @@ export const CustomAppFrame = ({
   app,
   handlers,
   inputs,
+  integrations,
   today,
 }: BridgeDeps) => {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -161,8 +184,20 @@ export const CustomAppFrame = ({
   const [start, setStart] = useState<{ mode: string; vars: ThemeVars } | null>(
     null
   );
-  const deps = useRef<BridgeDeps>({ app, handlers, inputs, today });
-  deps.current = { app, handlers, inputs, today };
+  const deps = useRef<BridgeDeps>({
+    app,
+    handlers,
+    inputs,
+    today,
+    ...(integrations ? { integrations } : {}),
+  });
+  deps.current = {
+    app,
+    handlers,
+    inputs,
+    today,
+    ...(integrations ? { integrations } : {}),
+  };
 
   // The theme as it is when the app opens; later changes are posted in.
   useEffect(() => {
@@ -235,6 +270,17 @@ export const CustomAppFrame = ({
       );
     }
   }, [version]);
+
+  // A live integration source was read again: tell the app.
+  const liveRows = inputs.integrations;
+  useEffect(() => {
+    if (liveRows && Object.keys(liveRows).length > 0) {
+      frame.current?.contentWindow?.postMessage(
+        { handoff: 1, event: "change", detail: { kind: "sources" } },
+        "*"
+      );
+    }
+  }, [liveRows]);
 
   const srcDoc = useMemo(
     () => (start ? customAppSrcDoc(app.html, start.vars, start.mode) : null),

@@ -15,6 +15,7 @@ import {
   isAppKind,
   storedApp,
 } from "./appContent";
+import { bindingErrors } from "./appIntegrationChecks";
 import { collectionOf, DEFAULT_COLLECTION } from "./appModel";
 import type {
   AppCard,
@@ -1134,7 +1135,8 @@ export const recordApps = async (
 };
 
 /**
- * Copies each linked collection's fields from the app it shares records
+ * Checks live integration sources (appIntegrationChecks.ts), then copies
+ * each linked collection's fields from the app it shares records
  * with (checked to exist in the workspace, not itself linked), so the
  * stored definition always says what its records hold.
  */
@@ -1147,6 +1149,13 @@ const withLinkedFields = async (
     return stored;
   }
   const read = appOfContent(stored.content, "App");
+  if (read.ok) {
+    // Live integration sources: a real integration and a read-only tool.
+    const wrong = await bindingErrors(ctx, organizationId, read.app);
+    if (wrong.length > 0) {
+      return refuse(`The app isn't valid: ${wrong.slice(0, 6).join("; ")}`);
+    }
+  }
   const collections = read.ok ? (read.app.collections ?? {}) : {};
   if (!(read.ok && Object.values(collections).some((each) => each.link))) {
     return stored;

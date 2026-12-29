@@ -2744,6 +2744,12 @@ export class RunSession {
         ),
         ...git.result,
         ...(summary.costUsd === undefined ? {} : { costUsd: summary.costUsd }),
+        ...(summary.usage
+          ? {
+              inputTokens: summary.usage.inputTokens,
+              outputTokens: summary.usage.outputTokens,
+            }
+          : {}),
         ...(summary.timedOut ? { cutOff: "timeout" as const } : {}),
       };
       const error = summary.error ?? git.error;
