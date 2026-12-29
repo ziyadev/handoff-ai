@@ -6,6 +6,8 @@ import {
   fileToolSchemas,
   findSkillsText,
   installSkill,
+  MEMORY_TOOL_DESCRIPTIONS,
+  memoryToolSchemas,
 } from "../agentFileToolKit";
 import {
   reportSaysFields,
@@ -503,6 +505,49 @@ export const installSkillTool: AnyHandoffTool = workerTool({
   },
 });
 
+// ---- What the worker remembers (agentMemories.ts) --------------------------------------
+
+const rememberInput = memoryToolSchemas.remember;
+const forgetInput = memoryToolSchemas.forget;
+
+export const rememberTool: AnyHandoffTool = workerTool({
+  name: "remember",
+  title: "Remember a fact or preference",
+  description: MEMORY_TOOL_DESCRIPTIONS.remember,
+  input: rememberInput,
+  handler: async (ctx, actor, raw) => {
+    const input = parseToolInput(rememberTool, raw) as z.output<
+      typeof rememberInput
+    >;
+    return changed(
+      await ctx.runMutation(internal.agentMemories.rememberForAgent, {
+        actor: fileActorOf(actor),
+        text: input.text,
+        ...(input.shared === undefined ? {} : { shared: input.shared }),
+        ...(input.replaces ? { replaces: input.replaces } : {}),
+      })
+    );
+  },
+});
+
+export const forgetTool: AnyHandoffTool = workerTool({
+  name: "forget",
+  title: "Forget something you remember",
+  description: MEMORY_TOOL_DESCRIPTIONS.forget,
+  input: forgetInput,
+  handler: async (ctx, actor, raw) => {
+    const input = parseToolInput(forgetTool, raw) as z.output<
+      typeof forgetInput
+    >;
+    return changed(
+      await ctx.runMutation(internal.agentMemories.forgetForAgent, {
+        actor: fileActorOf(actor),
+        memory: input.memory,
+      })
+    );
+  },
+});
+
 // ---- Artifacts and UI blocks (artifactTools.ts) -------------------------------------
 
 const artifactActorOf = (actor: Parameters<AnyHandoffTool["handler"]>[1]) => {
@@ -555,6 +600,11 @@ export const createAppTool = artifactTool(
   "Build an app (records, pages, forms, charts)",
   "write"
 );
+export const listAppTemplatesTool = artifactTool(
+  "list_app_templates",
+  "List app templates to start from",
+  "read"
+);
 export const updateAppTool = artifactTool(
   "update_app",
   "Change or redesign an app (a new version)",
@@ -586,11 +636,14 @@ export const WORKER_TOOLS: readonly AnyHandoffTool[] = [
   deleteAgentFile,
   findSkills,
   installSkillTool,
+  rememberTool,
+  forgetTool,
   createArtifactTool,
   updateArtifactTool,
   readArtifactTool,
   queryArtifactRowsTool,
   createAppTool,
+  listAppTemplatesTool,
   updateAppTool,
   writeAppRecordsTool,
   showUiTool,

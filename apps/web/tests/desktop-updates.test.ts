@@ -351,7 +351,7 @@ describe("safe restarts", () => {
 
   test("Restart to update asks only when agents are working", () => {
     expect(restartPlan(0)).toBe("now");
-    expect(restartPlan(undefined)).toBe("now");
+    expect(restartPlan(undefined)).toBe("wait");
     expect(restartPlan(2)).toBe("ask");
     expect(workingLabel(2)).toBe("2 agents are working");
     expect(workingLabel(1)).toBe("1 agent is working");

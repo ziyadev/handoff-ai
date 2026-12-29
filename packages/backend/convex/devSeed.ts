@@ -4,10 +4,13 @@ import type { MutationCtx } from "./_generated/server";
 import { env, internalMutation, internalQuery } from "./_generated/server";
 import { clearAgentLive, writeAgentDraft, writeAgentLive } from "./agentLive";
 import { longReply, seededActivity } from "./longThreadSeed";
+import { createOrchestrator } from "./orchestrators";
+import { activeOrchestrators } from "./teamModel";
 import {
   findAgent,
   insertActivity,
   pickRepository,
+  requireLead,
   threadAgents,
   workspaceMembers,
   workspaceRepositories,
@@ -638,5 +641,79 @@ export const ask = internalMutation({
       detail: "Two files changed, tests pass on the branch.",
       state: "pending",
     });
+  },
+});
+
+// Agents handing work to each other (agentHandoffs.ts), for the desktop e2e:
+// teams that take hand-offs, and a task one of them starts with.
+//   bunx convex run devSeed:handoffTeams '{"organizationId":"…","userId":"…","teams":[{"name":"Sales","charter":"…"}]}'
+//   bunx convex run devSeed:teamTask '{"organizationId":"…","userId":"…","team":"sales","title":"…","brief":"…"}'
+
+/** Teams that take hand-offs (an existing name is kept). */
+export const handoffTeams = internalMutation({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    teams: v.array(v.object({ name: v.string(), charter: v.string() })),
+  },
+  returns: v.array(v.object({ name: v.string(), slug: v.string() })),
+  handler: async (ctx, { organizationId, userId, teams }) => {
+    assertLocal();
+    await requireLead(ctx, organizationId, userId);
+    const made: { name: string; slug: string }[] = [];
+    for (const team of teams) {
+      // biome-ignore lint/performance/noAwaitInLoops: in order (slugs and positions).
+      const existing = (await activeOrchestrators(ctx, organizationId)).find(
+        (row) => row.name === team.name
+      );
+      if (existing) {
+        made.push({ name: existing.name, slug: existing.slug });
+        continue;
+      }
+      const created = await createOrchestrator(
+        ctx,
+        { organizationId, userId },
+        {
+          name: team.name,
+          charter: team.charter,
+          icon: "rocket",
+          scope: [],
+          copyRoleIds: [],
+        }
+      );
+      made.push({ name: team.name, slug: created.slug });
+    }
+    return made;
+  },
+});
+
+/** A task picked up by `team` (a specialist that takes hand-offs). */
+export const teamTask = internalMutation({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    team: v.string(),
+    title: v.string(),
+    brief: v.string(),
+  },
+  returns: v.object({ threadId: v.id("threads"), key: v.string() }),
+  handler: async (ctx, args) => {
+    assertLocal();
+    const team = (await activeOrchestrators(ctx, args.organizationId)).find(
+      (row) => row.slug === args.team
+    );
+    if (!team) {
+      throw new Error(`No team ${args.team}.`);
+    }
+    return await createManualThread(
+      ctx,
+      { organizationId: args.organizationId, userId: args.userId },
+      {
+        title: args.title,
+        brief: args.brief,
+        repositoryId: null,
+        orchestratorId: team._id,
+      }
+    );
   },
 });

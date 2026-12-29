@@ -19,6 +19,7 @@ import {
   INTEGRATION_KEY_VERSION,
   randomToken,
 } from "./integrationCrypto";
+import { serverUrlOf } from "./integrationEndpoints";
 import type { IntegrationProvider } from "./integrationProviders";
 import { getIntegrationProvider } from "./integrationProviders";
 
@@ -117,7 +118,7 @@ export const beginAuthorization = async (
   ctx: ActionCtx,
   provider: IntegrationProvider
 ) => {
-  const info = await discoverOAuthServerInfo(provider.serverUrl);
+  const info = await discoverOAuthServerInfo(serverUrlOf(provider));
   const issuer = info.authorizationServerUrl;
   const metadata = info.authorizationServerMetadata;
   const clientInformation = await resolveClient(
@@ -246,7 +247,7 @@ const exchange = async (
       typeof tokens.expires_in === "number"
         ? Date.now() + tokens.expires_in * 1000
         : undefined,
-    resource: request.resource ?? provider.serverUrl,
+    resource: request.resource ?? serverUrlOf(provider),
     issuer: request.issuer,
     oauthClientId: request.clientId,
     keyVersion: INTEGRATION_KEY_VERSION,

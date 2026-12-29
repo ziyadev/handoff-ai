@@ -32,6 +32,7 @@ const DOC = fileURLToPath(
 /** Modules that hold workspace administration (their public writes need a tool or a reason). */
 const ADMIN_MODULES = [
   "agentFiles",
+  "agentMemories",
   "askFirstLists",
   "agentRoles",
   "orchestrators",
@@ -61,6 +62,8 @@ const ADMIN_MODULES = [
 
 /** Modules with public writes that aren't workspace administration. */
 const NON_ADMIN_MODULES: Record<string, string> = {
+  activity:
+    "A person's Undo on the Activity timeline of what agents changed; never something an agent may trigger.",
   routineWhen:
     'Reads a person\'s "When…" sentence into a preview while they write a routine; saves nothing (agents use create_routine).',
   routineFiles:
@@ -69,6 +72,10 @@ const NON_ADMIN_MODULES: Record<string, string> = {
     "The signed-in member's own MCP API tokens; create returns a secret (shown once).",
   artifacts:
     "People's own entries in agent-made forms and edits to agent-made tables; agents use create_artifact and friends.",
+  appGallery:
+    "A person picking a starter app under Apps (Start from a template); agents use create_app with template.",
+  appIntegrations:
+    "An open app reading its live integration sources with the viewer's own connection (read-only tools only); agents call integrations directly.",
   apps: "A person using an agent-made app: removing records and pressing its agent buttons (people's clicks); agents use create_app and friends.",
   attachments:
     "Uploading files the member then sends with their own thread messages.",
@@ -95,6 +102,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   orchestratorStop:
     "The composer's Stop button: a person ends the orchestrator's reply in progress (an agent stops its own turn by ending it).",
   threadPresence: "Typing indicator heartbeats (ephemeral UI state).",
+  usage:
+    "A person's click on the usage meter's limit alert: moves the leads off a login that hit its plan limit to another one they signed in to.",
   threadNumbers:
     "Reserves the number of the task the member is about to start (threads.create takes it).",
 };

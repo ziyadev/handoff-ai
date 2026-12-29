@@ -71,12 +71,14 @@ import { Route as AppSettingsProfileRouteImport } from './routes/_app/settings/p
 import { Route as AppSettingsRepositoriesRouteImport } from './routes/_app/settings/repositories'
 import { Route as AppSettingsSecurityRouteImport } from './routes/_app/settings/security'
 import { Route as AppSettingsUpdatesRouteImport } from './routes/_app/settings/updates'
+import { Route as AppSettingsUsageRouteImport } from './routes/_app/settings/usage'
 import { Route as AppSettingsWorkspaceRouteImport } from './routes/_app/settings/workspace'
 import { Route as AppSignalsRevealRouteImport } from './routes/_app/signals_.reveal'
 import { Route as AppThreadsIndexRouteImport } from './routes/_app/threads.index'
 import { Route as AppThreadsThreadIdRouteImport } from './routes/_app/threads.$threadId'
 import { Route as AppThreadsNewRouteImport } from './routes/_app/threads.new'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiDesktopCrashReportsRouteImport } from './routes/api/desktop/crash-reports'
 import { Route as ApiDesktopSignInRouteImport } from './routes/api/desktop/sign-in'
 import { Route as AppChatChatChatIdRouteImport } from './routes/_app/_chat/chat.$chatId'
 
@@ -391,6 +393,11 @@ const AppSettingsUpdatesRoute = AppSettingsUpdatesRouteImport.update({
   path: '/updates',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsUsageRoute = AppSettingsUsageRouteImport.update({
+  id: '/usage',
+  path: '/usage',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsWorkspaceRoute = AppSettingsWorkspaceRouteImport.update({
   id: '/workspace',
   path: '/workspace',
@@ -419,6 +426,11 @@ const AppThreadsNewRoute = AppThreadsNewRouteImport.update({
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDesktopCrashReportsRoute = ApiDesktopCrashReportsRouteImport.update({
+  id: '/api/desktop/crash-reports',
+  path: '/api/desktop/crash-reports',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiDesktopSignInRoute = ApiDesktopSignInRouteImport.update({
@@ -488,11 +500,13 @@ export interface FileRoutesByFullPath {
   '/settings/repositories': typeof AppSettingsRepositoriesRoute
   '/settings/security': typeof AppSettingsSecurityRoute
   '/settings/updates': typeof AppSettingsUpdatesRoute
+  '/settings/usage': typeof AppSettingsUsageRoute
   '/settings/workspace': typeof AppSettingsWorkspaceRoute
   '/signals/reveal': typeof AppSignalsRevealRoute
   '/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/threads/new': typeof AppThreadsNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/desktop/crash-reports': typeof ApiDesktopCrashReportsRoute
   '/api/desktop/sign-in': typeof ApiDesktopSignInRoute
   '/agents/': typeof AppAgentsIndexRoute
   '/orchestrators/': typeof AppOrchestratorsIndexRoute
@@ -557,11 +571,13 @@ export interface FileRoutesByTo {
   '/settings/repositories': typeof AppSettingsRepositoriesRoute
   '/settings/security': typeof AppSettingsSecurityRoute
   '/settings/updates': typeof AppSettingsUpdatesRoute
+  '/settings/usage': typeof AppSettingsUsageRoute
   '/settings/workspace': typeof AppSettingsWorkspaceRoute
   '/signals/reveal': typeof AppSignalsRevealRoute
   '/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/threads/new': typeof AppThreadsNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/desktop/crash-reports': typeof ApiDesktopCrashReportsRoute
   '/api/desktop/sign-in': typeof ApiDesktopSignInRoute
   '/agents': typeof AppAgentsIndexRoute
   '/orchestrators': typeof AppOrchestratorsIndexRoute
@@ -630,11 +646,13 @@ export interface FileRoutesById {
   '/_app/settings/repositories': typeof AppSettingsRepositoriesRoute
   '/_app/settings/security': typeof AppSettingsSecurityRoute
   '/_app/settings/updates': typeof AppSettingsUpdatesRoute
+  '/_app/settings/usage': typeof AppSettingsUsageRoute
   '/_app/settings/workspace': typeof AppSettingsWorkspaceRoute
   '/_app/signals_/reveal': typeof AppSignalsRevealRoute
   '/_app/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/_app/threads/new': typeof AppThreadsNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/desktop/crash-reports': typeof ApiDesktopCrashReportsRoute
   '/api/desktop/sign-in': typeof ApiDesktopSignInRoute
   '/_app/agents/': typeof AppAgentsIndexRoute
   '/_app/orchestrators/': typeof AppOrchestratorsIndexRoute
@@ -702,11 +720,13 @@ export interface FileRouteTypes {
     | '/settings/repositories'
     | '/settings/security'
     | '/settings/updates'
+    | '/settings/usage'
     | '/settings/workspace'
     | '/signals/reveal'
     | '/threads/$threadId'
     | '/threads/new'
     | '/api/auth/$'
+    | '/api/desktop/crash-reports'
     | '/api/desktop/sign-in'
     | '/agents/'
     | '/orchestrators/'
@@ -771,11 +791,13 @@ export interface FileRouteTypes {
     | '/settings/repositories'
     | '/settings/security'
     | '/settings/updates'
+    | '/settings/usage'
     | '/settings/workspace'
     | '/signals/reveal'
     | '/threads/$threadId'
     | '/threads/new'
     | '/api/auth/$'
+    | '/api/desktop/crash-reports'
     | '/api/desktop/sign-in'
     | '/agents'
     | '/orchestrators'
@@ -843,11 +865,13 @@ export interface FileRouteTypes {
     | '/_app/settings/repositories'
     | '/_app/settings/security'
     | '/_app/settings/updates'
+    | '/_app/settings/usage'
     | '/_app/settings/workspace'
     | '/_app/signals_/reveal'
     | '/_app/threads/$threadId'
     | '/_app/threads/new'
     | '/api/auth/$'
+    | '/api/desktop/crash-reports'
     | '/api/desktop/sign-in'
     | '/_app/agents/'
     | '/_app/orchestrators/'
@@ -881,6 +905,7 @@ export interface RootRouteChildren {
   authVerifyEmailRoute: typeof authVerifyEmailRoute
   InviteInvitationIdRoute: typeof InviteInvitationIdRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiDesktopCrashReportsRoute: typeof ApiDesktopCrashReportsRoute
   ApiDesktopSignInRoute: typeof ApiDesktopSignInRoute
 }
 
@@ -1320,6 +1345,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsUpdatesRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/usage': {
+      id: '/_app/settings/usage'
+      path: '/usage'
+      fullPath: '/settings/usage'
+      preLoaderRoute: typeof AppSettingsUsageRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/workspace': {
       id: '/_app/settings/workspace'
       path: '/workspace'
@@ -1360,6 +1392,13 @@ declare module '@tanstack/react-router' {
       path: '/api/auth/$'
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/desktop/crash-reports': {
+      id: '/api/desktop/crash-reports'
+      path: '/api/desktop/crash-reports'
+      fullPath: '/api/desktop/crash-reports'
+      preLoaderRoute: typeof ApiDesktopCrashReportsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/desktop/sign-in': {
@@ -1410,6 +1449,7 @@ interface AppSettingsRouteChildren {
   AppSettingsRepositoriesRoute: typeof AppSettingsRepositoriesRoute
   AppSettingsSecurityRoute: typeof AppSettingsSecurityRoute
   AppSettingsUpdatesRoute: typeof AppSettingsUpdatesRoute
+  AppSettingsUsageRoute: typeof AppSettingsUsageRoute
   AppSettingsWorkspaceRoute: typeof AppSettingsWorkspaceRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
 }
@@ -1432,6 +1472,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsRepositoriesRoute: AppSettingsRepositoriesRoute,
   AppSettingsSecurityRoute: AppSettingsSecurityRoute,
   AppSettingsUpdatesRoute: AppSettingsUpdatesRoute,
+  AppSettingsUsageRoute: AppSettingsUsageRoute,
   AppSettingsWorkspaceRoute: AppSettingsWorkspaceRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
 }
@@ -1523,6 +1564,7 @@ const rootRouteChildren: RootRouteChildren = {
   authVerifyEmailRoute: authVerifyEmailRoute,
   InviteInvitationIdRoute: InviteInvitationIdRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiDesktopCrashReportsRoute: ApiDesktopCrashReportsRoute,
   ApiDesktopSignInRoute: ApiDesktopSignInRoute,
 }
 export const routeTree = rootRouteImport

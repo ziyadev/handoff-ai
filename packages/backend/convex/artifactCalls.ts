@@ -2,6 +2,9 @@ import type { z } from "zod";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
+import type { AppDefinition } from "./appModel";
+import { APP_NAME_MAX } from "./appModel";
+import { appTemplate, templatesText } from "./appTemplates";
 import { ArtifactInputError } from "./artifactModel";
 import type { artifactToolSchemas } from "./artifactToolKit";
 import { contentFromInput, hasContent, kindOfInput } from "./artifactToolKit";
@@ -23,6 +26,28 @@ const asToolError = (error: unknown): never => {
     throw new Error(error.message);
   }
   throw error;
+};
+
+/** What create_app makes: the agent's definition, or a template (renamed). */
+export const appOfCreateInput = (
+  input: Pick<Input<"create_app">, "app" | "template" | "name">
+): AppDefinition => {
+  if (input.app) {
+    return input.app;
+  }
+  if (!input.template) {
+    throw new Error(
+      "Pass app (the whole definition) or template (list_app_templates)."
+    );
+  }
+  const found = appTemplate(input.template);
+  if (!found) {
+    throw new Error(
+      `No template "${input.template}". list_app_templates lists them.`
+    );
+  }
+  const name = input.name?.trim().slice(0, APP_NAME_MAX);
+  return name ? { ...found.app, name } : found.app;
 };
 
 /** The tools' work, for one agent; `afterPost`: it already posted this turn. */
@@ -88,16 +113,20 @@ export const artifactCalls = (
       ...(input.collection ? { collection: input.collection } : {}),
     }),
   // The definition travels as JSON: its expressions aren't Convex field names.
-  create_app: async (input: Input<"create_app">) =>
-    await ctx.runMutation(internal.artifacts.createForAgent, {
+  create_app: async (input: Input<"create_app">) => {
+    const app = appOfCreateInput(input);
+    return await ctx.runMutation(internal.artifacts.createForAgent, {
       actor,
-      title: input.app.name,
-      content: { kind: "app", definition: JSON.stringify(input.app) },
+      title: app.name,
+      content: { kind: "app", definition: JSON.stringify(app) },
       afterPost: afterPost(),
       ...(input.tell_me_on_new_entry
         ? { onRowAdded: "tell_agent" as const }
         : {}),
-    }),
+    });
+  },
+  list_app_templates: async (_input: Input<"list_app_templates">) =>
+    await Promise.resolve(templatesText()),
   update_app: async (input: Input<"update_app">) => {
     let onRowAdded: "tell_agent" | "nothing" | undefined;
     if (input.tell_me_on_new_entry !== undefined) {

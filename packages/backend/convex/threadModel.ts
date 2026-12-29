@@ -6,6 +6,7 @@ import type { AgentSays } from "./agentSays";
 import { agentSaysValidator, signInSays } from "./agentSays";
 import { artifactRefsField } from "./artifactModel";
 import { askAnswerValidator, askQuestionValidator } from "./askFormModel";
+import { signinCardValidator } from "./browserSigninModel";
 import { harnessIdValidator } from "./harnessProtocol";
 import { presentedFilesField } from "./presentedFileModel";
 import type { Severity } from "./signalModel";
@@ -741,8 +742,12 @@ export const EVENT_KINDS = [
   "stopped",
   // An agent changed its own setup or its team's (selfUpdates.ts).
   "self-update",
+  // An agent remembered, updated or forgot a fact (agentMemories.ts).
+  "memory",
   // An approved proposal added agents to a team (threadOps.finishWorkspaceChange).
   "team-created",
+  // An agent's browser hit a sign-in: the person signs in (browserSigninModel.ts).
+  "browser-signin",
 ] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 export const eventKindValidator = v.union(
@@ -760,7 +765,9 @@ export const eventKindValidator = v.union(
   v.literal("plan-finished"),
   v.literal("stopped"),
   v.literal("self-update"),
-  v.literal("team-created")
+  v.literal("memory"),
+  v.literal("team-created"),
+  v.literal("browser-signin")
 );
 
 /** A `team-created` event's card: the team and the agents just added. */
@@ -1059,6 +1066,8 @@ export const eventActivityValidator = v.object({
   plan: v.optional(planCountsValidator),
   /** team-created: the team and its new agents (a card in the timeline). */
   team: v.optional(teamCardValidator),
+  /** browser-signin: the agent's sign-in request (a card with buttons). */
+  signin: v.optional(signinCardValidator),
 });
 export const handoffActivityValidator = v.object({
   ...activityBase,

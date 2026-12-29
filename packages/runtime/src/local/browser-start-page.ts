@@ -213,13 +213,8 @@ document.getElementById("form").addEventListener("submit", (event) => {
 </script>
 </body></html>`;
 
-/**
- * The small banner on the tab an agent is driving (injected over CDP after
- * each of its actions; gone 20 s after the last one). Hidden from the page's
- * accessibility tree so it never shows in the agent's own snapshots, and it
- * lets every click through.
- */
-export const agentBannerScript = (words: string): string => `(() => {
+/** A pill at the bottom of the page (`fades`: gone 20 s later). */
+const bannerScript = (text: string, fades: boolean): string => `(() => {
   const id = "__handoff_agent_banner";
   let host = document.getElementById(id);
   if (!host) {
@@ -237,10 +232,29 @@ export const agentBannerScript = (words: string): string => `(() => {
     host.attachShadow({ mode: "open" }).append(pill);
     document.documentElement.append(host);
   }
-  host.shadowRoot.querySelector(".t").textContent = ${JSON.stringify(`Handoff agent at work · ${words}`)};
+  host.shadowRoot.querySelector(".t").textContent = ${JSON.stringify(text)};
   clearTimeout(window.__handoffAgentTimer);
-  window.__handoffAgentTimer = setTimeout(() => host.remove(), 20000);
+  ${fades ? "window.__handoffAgentTimer = setTimeout(() => host.remove(), 20000);" : ""}
 })()`;
+
+/**
+ * The small banner on the tab an agent is driving (injected over CDP after
+ * each of its actions; gone 20 s after the last one). Hidden from the page's
+ * accessibility tree so it never shows in the agent's own snapshots, and it
+ * lets every click through.
+ */
+export const agentBannerScript = (words: string): string =>
+  bannerScript(`Handoff agent at work · ${words}`, true);
+
+/**
+ * The banner while an agent waits for the person to sign in on its tab: it
+ * stays until the request ends (shown again after each page load).
+ */
+export const signinBannerScript = (site: string): string =>
+  bannerScript(
+    `Sign in to ${site} here · your agent is waiting and never sees your password`,
+    false
+  );
 
 /** Takes the banner away (before the agent's own screenshot). */
 export const HIDE_BANNER_SCRIPT =

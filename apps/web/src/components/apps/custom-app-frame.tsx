@@ -10,6 +10,8 @@ import type { CustomApp } from "@handoff/backend/convex/appModel";
 import type { CellValue } from "@handoff/backend/convex/artifactModel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import type { IntegrationSourceState } from "#/lib/apps.ts";
+import { isBlocked } from "#/lib/apps.ts";
 import type { ThemeVars } from "#/lib/custom-app.ts";
 import { customAppSrcDoc, themeVarsOf } from "#/lib/custom-app.ts";
 import { customAppPageDoc } from "#/lib/custom-app-files.ts";
@@ -72,10 +74,26 @@ export interface BridgeDeps {
   back?: () => boolean;
   handlers: AppHandlers;
   inputs: AppInputs;
+  /** Live integration sources as read now (a blocked one rejects source()). */
+  integrations?: Record<string, IntegrationSourceState>;
   /** Opens another page (multi-file apps): its path. Throws if there's none. */
   navigate?: (href: string) => string;
   today: string;
 }
+
+/** Why a live integration source has no rows now, as the app's error. */
+const blockedMessage = (state: IntegrationSourceState | undefined) => {
+  if (!isBlocked(state)) {
+    return null;
+  }
+  if (state.status === "not_connected") {
+    return `Connect ${state.name} to see this (not connected).`;
+  }
+  if (state.status === "expired") {
+    return `Reconnect ${state.name} to see this (sign-in expired).`;
+  }
+  return state.message;
+};
 
 const knownCollection = (app: CustomApp, raw: unknown): string => {
   const name = text(raw);
@@ -91,6 +109,47 @@ const recordIn = (deps: BridgeDeps, collection: string, id: string) => {
   ) {
     throw new Error(`No record "${id}" in ${collection}.`);
   }
+};
+
+/** A source's rows now, or why there are none (a blocked integration). */
+const sourceRows = (deps: BridgeDeps, params: Record<string, unknown>) => {
+  const { app, inputs } = deps;
+  const id = text(params.id);
+  if (!app.sources?.[id]) {
+    throw new Error(`This app has no source "${id}".`);
+  }
+  const blocked = blockedMessage(deps.integrations?.[id]);
+  if (blocked) {
+    throw new Error(blocked);
+  }
+  const rows: Row[] = evaluateSources(app, inputs, {}, deps.today)[id] ?? [];
+  return rows;
+};
+
+/** Runs one of the app's actions. */
+const runAction = async (
+  deps: BridgeDeps,
+  params: Record<string, unknown>
+): Promise<unknown> => {
+  const { app, handlers } = deps;
+  const action = text(params.action);
+  const spec = app.actions?.[action];
+  if (spec?.kind === "ask_agent") {
+    const typed = text(params.text);
+    return await handlers.ask(action, {
+      recordIds: idList(params.recordIds),
+      ...(typed ? { text: typed } : {}),
+    });
+  }
+  if (spec?.kind === "refresh") {
+    await handlers.refresh(spec.source);
+    return true;
+  }
+  if (spec?.kind === "open_url") {
+    await handlers.openUrl(spec.url);
+    return true;
+  }
+  throw new Error(`This app has no agent action "${action}".`);
 };
 
 /** Answers one bridge request (exported for tests). */
@@ -126,35 +185,10 @@ export const answerBridge = async (
       await handlers.deleteRecords(ids);
       return ids.length;
     }
-    case "source": {
-      const id = text(params.id);
-      if (!app.sources?.[id]) {
-        throw new Error(`This app has no source "${id}".`);
-      }
-      const rows: Row[] =
-        evaluateSources(app, inputs, {}, deps.today)[id] ?? [];
-      return rows;
-    }
-    case "run": {
-      const action = text(params.action);
-      const spec = app.actions?.[action];
-      if (spec?.kind === "ask_agent") {
-        const typed = text(params.text);
-        return await handlers.ask(action, {
-          recordIds: idList(params.recordIds),
-          ...(typed ? { text: typed } : {}),
-        });
-      }
-      if (spec?.kind === "refresh") {
-        await handlers.refresh(spec.source);
-        return true;
-      }
-      if (spec?.kind === "open_url") {
-        await handlers.openUrl(spec.url);
-        return true;
-      }
-      throw new Error(`This app has no agent action "${action}".`);
-    }
+    case "source":
+      return sourceRows(deps, params);
+    case "run":
+      return await runAction(deps, params);
     case "navigate": {
       if (!deps.navigate) {
         throw new Error("This app has one page.");
@@ -199,6 +233,7 @@ export const CustomAppFrame = ({
   app,
   handlers,
   inputs,
+  integrations,
   today,
 }: BridgeDeps) => {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -235,12 +270,19 @@ export const CustomAppFrame = ({
     show(previous);
     return true;
   };
-  const deps = useRef<BridgeDeps>({ app, handlers, inputs, today });
+  const deps = useRef<BridgeDeps>({
+    app,
+    handlers,
+    inputs,
+    today,
+    ...(integrations ? { integrations } : {}),
+  });
   deps.current = {
     app,
     handlers,
     inputs,
     today,
+    ...(integrations ? { integrations } : {}),
     ...(site ? { navigate, back } : {}),
   };
 
@@ -315,6 +357,17 @@ export const CustomAppFrame = ({
       );
     }
   }, [version]);
+
+  // A live integration source was read again: tell the app.
+  const liveRows = inputs.integrations;
+  useEffect(() => {
+    if (liveRows && Object.keys(liveRows).length > 0) {
+      frame.current?.contentWindow?.postMessage(
+        { handoff: 1, event: "change", detail: { kind: "sources" } },
+        "*"
+      );
+    }
+  }, [liveRows]);
 
   const path = current?.path;
   const search = current?.search ?? "";

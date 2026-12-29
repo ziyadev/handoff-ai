@@ -10,6 +10,7 @@ import {
   MAX_ANNOUNCED_SITES,
   openedSite,
 } from "./browserModel";
+import { signinActivity, signinEventText } from "./browserSigninModel";
 import { WORKER_TOOL_NAMES } from "./handoffTools/worker";
 import {
   findWorkspaceConnection,
@@ -89,6 +90,7 @@ import {
 } from "./threadModel";
 import { afterCost, stopSession } from "./threadOps";
 import { notPushedSummary, WRAPPING_UP } from "./threadSummaries";
+import { recordAgentRun } from "./usage";
 import {
   clearPendingReports,
   mergeReportFacts,
@@ -1703,6 +1705,15 @@ const finishTurn = async (
   const deltaUsd = result.costUsd ?? 0;
   const sessionCostBefore = session.costUsd;
   await addCost(ctx, thread, deltaUsd, { agent, session });
+  if (session.roleId) {
+    await recordAgentRun(ctx, {
+      organizationId: session.organizationId,
+      agentKey: `role:${session.roleId}`,
+      inputTokens: result.inputTokens,
+      outputTokens: result.outputTokens,
+      costUsd: deltaUsd,
+    });
+  }
   const spend = {
     thread,
     agent,
@@ -1814,6 +1825,59 @@ const announceBrowserSites = async (
       kind: "status",
       text: browserEventText(site),
     });
+  }
+};
+
+/** Thread events read when looking for a sign-in request's card. */
+const SIGNIN_CARD_SCAN = 100;
+
+/**
+ * A browser sign-in request (`signin` on an items callback): its card in
+ * the thread when it starts waiting, the card's state when it ends, and
+ * the agent's line ("Waiting for you to sign in to instagram.com").
+ */
+const applySignin = async (ctx: MutationCtx, run: RunContext) => {
+  const { session, thread, agent, event } = run;
+  const { signin } = event;
+  if (!signin) {
+    return;
+  }
+  const recent = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", thread._id).eq("type", "event")
+    )
+    .order("desc")
+    .take(SIGNIN_CARD_SCAN);
+  const card = recent.find(
+    (row) => row.type === "event" && row.signin?.id === signin.id
+  );
+  if (card?.type === "event" && card.signin) {
+    if (card.signin.state === "waiting" && signin.state !== "waiting") {
+      await ctx.db.patch("threadActivities", card._id, {
+        signin: {
+          ...card.signin,
+          state: signin.state,
+          ...(signin.detected ? { detected: true } : {}),
+          resolvedAt: Date.now(),
+        },
+      });
+    }
+  } else if (signin.state === "waiting") {
+    await postEvent(ctx, thread, {
+      actorId: session.agentKey,
+      kind: "browser-signin",
+      text: signinEventText(signin.site),
+      signin: { ...signin, sessionId: session._id },
+    });
+  }
+  if (agent && session.driver.kind === "agent") {
+    await setAgentStatus(
+      ctx,
+      agent,
+      signin.state === "waiting" ? "needs-you" : "working",
+      signinActivity(signin)
+    );
   }
 };
 
@@ -2331,6 +2395,7 @@ export const applyRunEventTo = async (
     case "started":
     case "items":
       await applyProgress(ctx, run);
+      await applySignin(ctx, run);
       return "ok";
     case "turn-finished":
       await ctx.db.patch("sessions", session._id, run.cli);

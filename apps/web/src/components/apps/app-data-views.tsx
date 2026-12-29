@@ -21,12 +21,14 @@ import {
   TableHeader,
   TableRow,
 } from "#/components/ui/table.tsx";
+import { isBlocked } from "#/lib/apps.ts";
 import { blankEntry, entryValues, missingRequired } from "#/lib/artifacts.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 import type { Of } from "./app-blocks.tsx";
 import { ToneBadge } from "./app-blocks.tsx";
 import { AppChart, uniqueKeys } from "./app-chart.tsx";
 import { glyphOf } from "./app-icon.tsx";
+import { IntegrationGate } from "./app-integration.tsx";
 import type { AppRuntime } from "./app-runtime.tsx";
 import {
   evalContext,
@@ -55,6 +57,15 @@ const ComputerNote = () => {
 
 const isComputer = (runtime: AppRuntime, sourceId: string): boolean =>
   runtime.app.sources?.[sourceId]?.kind === "computer";
+
+/** A live integration source that can't be read now: what to show instead. */
+const SourceGate = ({ sourceId }: { sourceId: string }) => {
+  const state = useRuntime().integrations[sourceId];
+  return isBlocked(state) ? <IntegrationGate state={state} /> : null;
+};
+
+const isGated = (runtime: AppRuntime, sourceId: string): boolean =>
+  isBlocked(runtime.integrations[sourceId]);
 
 interface RowAction {
   action: AppActionRef;
@@ -276,9 +287,11 @@ export const TableView = ({ c }: { c: Of<"table"> }) => {
     >
       {c.title ? <h3 className="text-base font-semibold">{c.title}</h3> : null}
       {isComputer(runtime, c.source) ? <ComputerNote /> : null}
-      {rows.length === 0 ? (
+      <SourceGate sourceId={c.source} />
+      {rows.length === 0 && !isGated(runtime, c.source) ? (
         <Empty text={c.empty_text ?? "Nothing here yet."} />
-      ) : (
+      ) : null}
+      {rows.length === 0 ? null : (
         <div className="bg-card overflow-x-auto rounded-xl border">
           <Table>
             <TableHeader>
@@ -427,15 +440,31 @@ const ListItem = ({ c, row }: { c: Of<"list">; row: Row }) => {
   );
 };
 
+/** A chart's format and currency: its own, else its first y field's. */
+const chartFormat = (runtime: AppRuntime, c: Of<"chart">) => {
+  const [first] = c.y;
+  const read = first
+    ? fieldFormat(runtime.app, c.source, first, undefined)
+    : {};
+  const format = c.format ?? read.format;
+  const currency = c.currency ?? read.currency;
+  return {
+    ...(format ? { format } : {}),
+    ...(currency ? { currency } : {}),
+  };
+};
+
 export const ListView = ({ c }: { c: Of<"list"> }) => {
   const runtime = useRuntime();
   const rows = runtime.sources[c.source] ?? [];
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {isComputer(runtime, c.source) ? <ComputerNote /> : null}
-      {rows.length === 0 ? (
+      <SourceGate sourceId={c.source} />
+      {rows.length === 0 && !isGated(runtime, c.source) ? (
         <Empty text={c.empty_text ?? "Nothing here yet."} />
-      ) : (
+      ) : null}
+      {rows.length === 0 ? null : (
         <ul className="bg-card flex flex-col divide-y rounded-xl border">
           {rows.map((row) => (
             <ListItem c={c} key={rowId(row) || JSON.stringify(row)} row={row} />
@@ -459,21 +488,24 @@ export const ChartView = ({ c }: { c: Of<"chart"> }) => {
         </figcaption>
       ) : null}
       {isComputer(runtime, c.source) ? <ComputerNote /> : null}
-      <AppChart
-        chart={c.chart}
-        labels={Object.fromEntries(
-          c.y.map((name) => [name, fieldLabel(runtime.app, c.source, name)])
-        )}
-        rows={rows}
-        today={runtime.today}
-        x={c.x}
-        y={c.y}
-        {...(c.title ? { title: c.title } : {})}
-        {...(c.format ? { format: c.format } : {})}
-        {...(c.unit ? { unit: c.unit } : {})}
-        {...(c.y_max === undefined ? {} : { yMax: c.y_max })}
-        {...(c.height ? { height: c.height } : {})}
-      />
+      <SourceGate sourceId={c.source} />
+      {isGated(runtime, c.source) ? null : (
+        <AppChart
+          chart={c.chart}
+          labels={Object.fromEntries(
+            c.y.map((name) => [name, fieldLabel(runtime.app, c.source, name)])
+          )}
+          rows={rows}
+          today={runtime.today}
+          x={c.x}
+          y={c.y}
+          {...(c.title ? { title: c.title } : {})}
+          {...chartFormat(runtime, c)}
+          {...(c.unit ? { unit: c.unit } : {})}
+          {...(c.y_max === undefined ? {} : { yMax: c.y_max })}
+          {...(c.height ? { height: c.height } : {})}
+        />
+      )}
     </figure>
   );
 };

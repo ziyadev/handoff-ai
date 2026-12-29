@@ -9,6 +9,7 @@ import {
   mutation,
   query,
 } from "./_generated/server";
+import { recordActivity } from "./activity";
 import { appOfContent, isAppKind, storedApp } from "./appContent";
 import type { ComputerSnapshot } from "./appData";
 import type { FileEdit } from "./appFiles";
@@ -215,7 +216,8 @@ const syncText = (
   sourceId: string
 ): string | null => {
   const source = app.sources?.[sourceId];
-  if (source?.kind !== "integration") {
+  // Live sources are read by Handoff itself (appIntegrations.ts).
+  if (!(source?.kind === "integration" && source.collection)) {
     return null;
   }
   return [
@@ -350,7 +352,12 @@ export const computerSnapshot = action({
   args: { artifactId: v.id("artifacts") },
   returns: v.union(
     v.object({ ok: v.literal(true), snapshot: snapshotValidator }),
-    v.object({ ok: v.literal(false), message: v.string() })
+    v.object({
+      ok: v.literal(false),
+      message: v.string(),
+      /** elsewhere: this deployment isn't on that computer; failed: reading broke. */
+      reason: v.optional(v.union(v.literal("elsewhere"), v.literal("failed"))),
+    })
   ),
   handler: async (ctx, args) => {
     const allowed: boolean = await ctx.runQuery(internal.apps.canUse, {
@@ -362,6 +369,7 @@ export const computerSnapshot = action({
     if (!(isDesktop() && workerConfigured())) {
       return {
         ok: false as const,
+        reason: "elsewhere" as const,
         message:
           "Open this app in the Handoff desktop app to see your computer.",
       };
@@ -372,7 +380,11 @@ export const computerSnapshot = action({
         snapshot: parseSnapshot(await computerMetricsRequest()),
       };
     } catch (error) {
-      return { ok: false as const, message: attemptErrorOf(error).message };
+      return {
+        ok: false as const,
+        reason: "failed" as const,
+        message: attemptErrorOf(error).message,
+      };
     }
   },
 });
@@ -489,6 +501,44 @@ const rowLine = (
     .join(", ");
 
 /** write_app_records: an agent adds, changes and removes an app's records. */
+interface RecordChange {
+  after: Record<string, unknown>;
+  before: Record<string, unknown>;
+  id: Id<"artifactRows">;
+}
+
+/** The fields a change touched, before and after (Activity's Undo). */
+const recordChange = (
+  row: Doc<"artifactRows">,
+  after: Record<string, unknown>,
+  keys: readonly string[]
+): RecordChange => {
+  const before: Record<string, unknown> = {};
+  const now: Record<string, unknown> = {};
+  for (const key of keys) {
+    before[key] = row.values[key] ?? null;
+    now[key] = after[key] ?? null;
+  }
+  return { id: row._id, before, after: now };
+};
+
+const plural = (count: number, word: string): string =>
+  `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** "Added 2 records to Daily sales" (the timeline's line). */
+export const recordsSummary = (
+  title: string,
+  counts: { added: number; changed: number; removed: number }
+): string => {
+  const parts = [
+    counts.added > 0 ? `added ${plural(counts.added, "record")}` : "",
+    counts.changed > 0 ? `changed ${plural(counts.changed, "record")}` : "",
+    counts.removed > 0 ? `removed ${plural(counts.removed, "record")}` : "",
+  ].filter(Boolean);
+  const line = parts.join(", ");
+  return `${line.charAt(0).toUpperCase()}${line.slice(1)} in ${title}`;
+};
+
 export const writeRecordsForAgent = internalMutation({
   args: {
     actor: agentActorValidator,
@@ -527,6 +577,7 @@ export const writeRecordsForAgent = internalMutation({
       artifact,
       changes.map((each) => each.id)
     );
+    const changed: RecordChange[] = [];
     for (const change of changes) {
       const row = rows.find((item) => item._id === change.id);
       if (!row) {
@@ -534,6 +585,8 @@ export const writeRecordsForAgent = internalMutation({
       }
       // biome-ignore lint/performance/noAwaitInLoops: one record at a time, checked.
       await patchRecord(ctx, artifact, row, change.values);
+      const after = (await ctx.db.get("artifactRows", row._id))?.values ?? {};
+      changed.push(recordChange(row, after, Object.keys(change.values)));
     }
     const gone = await ownRecords(ctx, artifact, args.remove ?? []);
     for (const row of gone) {
@@ -545,6 +598,37 @@ export const writeRecordsForAgent = internalMutation({
     const example = firstAdded
       ? ` (first: ${rowLine(fields, firstAdded)})`
       : "";
+    if (added.length + changed.length + gone.length > 0) {
+      await recordActivity(
+        ctx,
+        {
+          organizationId: thread.organizationId,
+          threadId: thread._id,
+          ...(args.actor.authorKey ? { agentKey: args.actor.authorKey } : {}),
+        },
+        "write_app_records",
+        {
+          kind: "app_records",
+          summary: recordsSummary(artifact.title, {
+            added: added.length,
+            changed: changed.length,
+            removed: gone.length,
+          }),
+          detail: `${artifact.title} › ${name}`,
+          inverse: {
+            kind: "app_records",
+            artifactId: artifact._id,
+            added,
+            changed,
+            removed: gone.map((row) => ({
+              ...(row.collection ? { collection: row.collection } : {}),
+              values: row.values,
+              createdBy: row.createdBy,
+            })),
+          },
+        }
+      );
+    }
     return {
       added,
       note: `In "${artifact.title}" › ${name}: ${added.length} added${example}, ${changes.length} changed, ${gone.length} removed. People see it in the app now.`,

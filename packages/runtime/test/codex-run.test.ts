@@ -113,6 +113,7 @@ describe("Codex turns", () => {
       finalText: "Fixed the bug.",
       sawResult: true,
       cliSessionId: "0199a2a7-4ade-74c0-b902-54d68be17858",
+      usage: { inputTokens: 10, outputTokens: 5 },
     });
   });
 

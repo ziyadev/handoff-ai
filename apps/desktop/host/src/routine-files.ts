@@ -71,7 +71,7 @@ export const isInside = (root: string, child: string): boolean => {
 };
 
 /** The real path of `path`'s nearest existing folder, plus the rest. */
-const realTarget = async (
+export const realTarget = async (
   path: string,
   missing: string[] = []
 ): Promise<{ missing: string[]; real: string }> => {
@@ -86,7 +86,9 @@ const realTarget = async (
   }
 };
 
-const realRoots = async (roots: readonly string[]): Promise<string[]> => {
+export const realRoots = async (
+  roots: readonly string[]
+): Promise<string[]> => {
   const real: string[] = [];
   for (const root of roots) {
     try {
@@ -125,7 +127,7 @@ const moveAcrossDisks = async (from: string, to: string): Promise<void> => {
   await unlink(from);
 };
 
-const checkName = (to: string): string | null => {
+export const checkName = (to: string): string | null => {
   const name = basename(to);
   if (!name || name === "." || name === "..") {
     return "Give the file a name.";
@@ -247,7 +249,7 @@ export const moveRoutineFile = async (
   return { ok: true, from: source, to: target };
 };
 
-const authorized = (request: Request, secret: string): boolean => {
+export const authorized = (request: Request, secret: string): boolean => {
   const header = request.headers.get("authorization") ?? "";
   const expected = Buffer.from(`Bearer ${secret}`);
   const given = Buffer.from(header);
