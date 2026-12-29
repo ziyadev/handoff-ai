@@ -139,9 +139,15 @@ export const EDIT_FILE_DESCRIPTION =
 export const DELETE_FILE_DESCRIPTION =
   "Delete a file on the person's computer (inside a folder they added). It always asks the person first (request_approval with purpose file_move, then call again once they said yes). A copy is kept so they can undo it from Activity.";
 
+/** Characters the lead writes into a file in one call (the desktop allows 5 MB). */
+export const FILE_TEXT_MAX = 200_000;
+
 const writeFileSchema = z.object({
   path: pathField,
-  content: z.string().describe("The whole new content (text)."),
+  content: z
+    .string()
+    .max(FILE_TEXT_MAX)
+    .describe("The whole new content (text)."),
   ask_first: askFirstField,
 });
 const editFileSchema = z.object({
@@ -149,8 +155,9 @@ const editFileSchema = z.object({
   find: z
     .string()
     .min(1)
+    .max(FILE_TEXT_MAX)
     .describe("The exact passage to change (once in the file)."),
-  replace: z.string().describe("What it becomes."),
+  replace: z.string().max(FILE_TEXT_MAX).describe("What it becomes."),
   ask_first: askFirstField,
 });
 const deleteFileSchema = z.object({

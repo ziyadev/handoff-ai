@@ -1,6 +1,14 @@
 import { z } from "zod";
-import { FILE_EDITS_MAX, fileEditSchema } from "./appFiles";
-import { appDefinitionSchema, patchOpSchema } from "./appModel";
+import {
+  CUSTOM_FILES_TOTAL_MAX,
+  FILE_EDITS_MAX,
+  fileEditSchema,
+} from "./appFiles";
+import {
+  appDefinitionSchema,
+  CUSTOM_HTML_MAX,
+  patchOpSchema,
+} from "./appModel";
 import { APP_TEMPLATE_IDS } from "./appTemplates";
 import type {
   ArtifactContent,
@@ -11,8 +19,10 @@ import type {
 import {
   ARTIFACT_KINDS,
   ArtifactInputError,
+  DOCUMENT_MAX,
   FIELD_TYPES,
   normalizeFields,
+  PAGE_MAX,
 } from "./artifactModel";
 import { uiBlocksSchema } from "./uiBlockModel";
 
@@ -60,6 +70,7 @@ const step = z.object({
 const contentFields = {
   markdown: z
     .string()
+    .max(DOCUMENT_MAX)
     .optional()
     .describe("document: the whole text, Markdown."),
   summary: z
@@ -97,6 +108,7 @@ const contentFields = {
     .describe("images: full paths of image files you made, or https links."),
   html: z
     .string()
+    .max(PAGE_MAX)
     .optional()
     .describe(
       "page: a whole HTML page. It runs sandboxed with no network: inline its CSS and JS."
@@ -196,8 +208,14 @@ export const artifactToolSchemas = {
       .describe(
         "JSON-patch operations on the current definition (read_artifact shows it)."
       ),
+    // Checked whole by update_app; declared here only for the length limits.
     app: z
-      .unknown()
+      .looseObject({
+        html: z.string().max(CUSTOM_HTML_MAX).optional(),
+        files: z
+          .record(z.string(), z.string().max(CUSTOM_FILES_TOTAL_MAX))
+          .optional(),
+      })
       .optional()
       .describe(
         "Or a whole new definition, same shape as create_app's app (e.g. kind custom)."

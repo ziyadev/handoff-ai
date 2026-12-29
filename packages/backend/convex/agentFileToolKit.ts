@@ -2,7 +2,7 @@ import { z } from "zod";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
-import { PATH_HELP } from "./agentFileModel";
+import { PATH_HELP, SKILL_TEXT_MAX } from "./agentFileModel";
 import type { FileActor } from "./agentFiles";
 import { MEMORY_TEXT_MAX } from "./agentMemoryModel";
 import { isSkillId, MAX_QUERY_LENGTH, MIN_QUERY_LENGTH } from "./skillModel";
@@ -46,6 +46,7 @@ export const fileToolSchemas = {
     path,
     content: z
       .string()
+      .max(SKILL_TEXT_MAX)
       .describe(
         "The whole new file. SKILL.md starts with front matter: ---\\nname: <name>\\ndescription: <when to use it>\\n---, then the steps."
       ),
@@ -54,8 +55,12 @@ export const fileToolSchemas = {
   }),
   edit_agent_file: z.object({
     path,
-    find: z.string().min(1).describe("Exact text now in the file (unique)."),
-    replace: z.string().describe("What it becomes."),
+    find: z
+      .string()
+      .min(1)
+      .max(SKILL_TEXT_MAX)
+      .describe("Exact text now in the file (unique)."),
+    replace: z.string().max(SKILL_TEXT_MAX).describe("What it becomes."),
     reason,
     ...agentField,
   }),
