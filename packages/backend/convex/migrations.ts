@@ -10,6 +10,8 @@ import {
   sessionIsActive,
 } from "./agentActivity";
 import { appendMemoryLine } from "./agentFiles";
+import { appCardOf, appOfContent } from "./appContent";
+import { DEFAULT_COLLECTION } from "./appModel";
 import { RETIRED_ESCALATION_KEYS } from "./budgetModel";
 import { settleLead } from "./orchestratorWake";
 import { permissionsFromCapabilities } from "./permissions";
@@ -498,6 +500,111 @@ export const routineWhenWordsNow = internalMutation({
 });
 
 // Runs every migration listed, in order (each is skipped once it has completed).
+// Forms became apps (appModel.ts): every form artifact's versions are
+// rewritten as app definitions (formToApp: the fields as the `entries`
+// collection, a page with the form and its entries), the artifact's kind
+// becomes "app" with its Apps card, and entries get `collection: "entries"`.
+// Readers take both shapes meanwhile (appContent.appOfContent), so the
+// "form" literals can be dropped from the validators in a later release.
+const formVersionToApp = async (
+  ctx: MutationCtx,
+  doc: Doc<"artifactVersions">
+): Promise<Partial<Doc<"artifactVersions">> | undefined> => {
+  if (doc.content.kind !== "form") {
+    return;
+  }
+  const artifact = await ctx.db.get("artifacts", doc.artifactId);
+  const read = appOfContent(doc.content, artifact?.title ?? "App");
+  return read.ok
+    ? { content: { kind: "app", definition: JSON.stringify(read.app) } }
+    : undefined;
+};
+
+const formArtifactToApp = async (
+  ctx: MutationCtx,
+  doc: Doc<"artifacts">
+): Promise<Partial<Doc<"artifacts">> | undefined> => {
+  if (doc.kind !== "form") {
+    return;
+  }
+  const latest = await ctx.db
+    .query("artifactVersions")
+    .withIndex("by_artifactId_and_version", (q) =>
+      q.eq("artifactId", doc._id).eq("version", doc.latestVersion)
+    )
+    .unique();
+  const read = latest ? appOfContent(latest.content, doc.title) : null;
+  return read?.ok ? { kind: "app", app: appCardOf(read.app) } : { kind: "app" };
+};
+
+export const formVersionsToApps = migrations.define({
+  table: "artifactVersions",
+  migrateOne: async (ctx, doc) => await formVersionToApp(ctx, doc),
+});
+
+export const formsToApps = migrations.define({
+  table: "artifacts",
+  migrateOne: async (ctx, doc) => await formArtifactToApp(ctx, doc),
+});
+
+export const formEntriesCollection = migrations.define({
+  table: "artifactRows",
+  migrateOne: (_ctx, doc) =>
+    doc.collection === undefined
+      ? { collection: DEFAULT_COLLECTION }
+      : undefined,
+});
+
+const FORM_BATCH = 50;
+const FORM_VERSIONS_MAX = 200;
+
+/**
+ * Forms to apps now, from the desktop host's start (convex-admin.ts
+ * `formsToAppsNow`): a page of artifacts per run, the rest scheduled.
+ * Entries keep no collection (read as `entries`); formEntriesCollection
+ * backfills them in runAll.
+ */
+export const formsToAppsNow = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  returns: v.object({ converted: v.number(), done: v.boolean() }),
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db
+      .query("artifacts")
+      .paginate({ cursor: cursor ?? null, numItems: FORM_BATCH });
+    let converted = 0;
+    for (const doc of page.page) {
+      if (doc.kind !== "form") {
+        continue;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: a few versions per form.
+      const versions = await ctx.db
+        .query("artifactVersions")
+        .withIndex("by_artifactId_and_version", (q) =>
+          q.eq("artifactId", doc._id)
+        )
+        .take(FORM_VERSIONS_MAX);
+      for (const version of versions) {
+        // biome-ignore lint/performance/noAwaitInLoops: one version at a time, in order.
+        const patch = await formVersionToApp(ctx, version);
+        if (patch) {
+          await ctx.db.patch("artifactVersions", version._id, patch);
+        }
+      }
+      const patch = await formArtifactToApp(ctx, doc);
+      if (patch) {
+        await ctx.db.patch("artifacts", doc._id, patch);
+        converted += 1;
+      }
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.migrations.formsToAppsNow, {
+        cursor: page.continueCursor,
+      });
+    }
+    return { converted, done: page.isDone };
+  },
+});
+
 // Append new migrations here and run: bunx convex run migrations:runAll
 export const runAll = migrations.runner([
   internal.migrations.exampleNoop,
@@ -516,4 +623,7 @@ export const runAll = migrations.runner([
   internal.migrations.memoryToFiles,
   internal.migrations.dropRoleBrowserFlag,
   internal.migrations.routineWhenWords,
+  internal.migrations.formVersionsToApps,
+  internal.migrations.formsToApps,
+  internal.migrations.formEntriesCollection,
 ]);

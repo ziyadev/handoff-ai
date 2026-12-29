@@ -85,6 +85,44 @@ export const artifactCalls = (
       ...(input.from ? { from: input.from } : {}),
       ...(input.to ? { to: input.to } : {}),
       ...(input.limit ? { limit: input.limit } : {}),
+      ...(input.collection ? { collection: input.collection } : {}),
+    }),
+  // The definition travels as JSON: its expressions aren't Convex field names.
+  create_app: async (input: Input<"create_app">) =>
+    await ctx.runMutation(internal.artifacts.createForAgent, {
+      actor,
+      title: input.app.name,
+      content: { kind: "app", definition: JSON.stringify(input.app) },
+      afterPost: afterPost(),
+      ...(input.tell_me_on_new_entry
+        ? { onRowAdded: "tell_agent" as const }
+        : {}),
+    }),
+  update_app: async (input: Input<"update_app">) => {
+    let onRowAdded: "tell_agent" | "nothing" | undefined;
+    if (input.tell_me_on_new_entry !== undefined) {
+      onRowAdded = input.tell_me_on_new_entry ? "tell_agent" : "nothing";
+    }
+    return await ctx.runMutation(internal.apps.updateAppForAgent, {
+      actor,
+      artifactId: input.app_id,
+      afterPost: afterPost(),
+      ...(input.app === undefined
+        ? {}
+        : { definition: JSON.stringify(input.app) }),
+      ...(input.patch ? { patch: JSON.stringify(input.patch) } : {}),
+      ...(input.change ? { note: input.change } : {}),
+      ...(onRowAdded ? { onRowAdded } : {}),
+    });
+  },
+  write_app_records: async (input: Input<"write_app_records">) =>
+    await ctx.runMutation(internal.apps.writeRecordsForAgent, {
+      actor,
+      artifactId: input.app_id,
+      ...(input.collection ? { collection: input.collection } : {}),
+      ...(input.add ? { add: input.add } : {}),
+      ...(input.update ? { update: input.update } : {}),
+      ...(input.remove ? { remove: input.remove } : {}),
     }),
   show_ui: async (input: Input<"show_ui">) =>
     await ctx.runMutation(internal.artifacts.showUiForAgent, {

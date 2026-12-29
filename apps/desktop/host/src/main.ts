@@ -29,6 +29,7 @@ import {
 } from "./config.ts";
 import {
   fillRoutineWhenWords,
+  formsToApps,
   moveMemoryIntoFiles,
   pushFunctions,
   runFunction,
@@ -285,6 +286,9 @@ const start = async (): Promise<void> => {
 
   fillRoutineWhenWords(backend.adminKey).catch((error: unknown) =>
     log("host", `routine words migration failed: ${errorMessage(error)}`)
+  );
+  formsToApps(backend.adminKey).catch((error: unknown) =>
+    log("host", `forms to apps migration failed: ${errorMessage(error)}`)
   );
 
   status("Starting the agent runtime");

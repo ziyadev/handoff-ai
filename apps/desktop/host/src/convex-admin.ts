@@ -242,3 +242,11 @@ export const moveMemoryIntoFiles = async (
 export const fillRoutineWhenWords = async (adminKey: string): Promise<void> => {
   await runFunction(adminKey, "migrations:routineWhenWordsNow");
 };
+
+/**
+ * Turns forms made before apps into apps (migrations.ts formsToAppsNow):
+ * their versions become app definitions. Safe on every start.
+ */
+export const formsToApps = async (adminKey: string): Promise<void> => {
+  await runFunction(adminKey, "migrations:formsToAppsNow");
+};

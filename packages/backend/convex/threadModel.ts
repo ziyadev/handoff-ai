@@ -1861,7 +1861,7 @@ const gitRuleFor = (input: {
 
 /** How a worker hands over what it made: artifacts and next-step buttons. */
 export const HARNESS_ARTIFACT_RULE =
-  "Do the work yourself; never hand people a how-to guide to follow. Deliverables people read or reuse (a plan, a report, a draft, a table; anything over ~5 lines) go in the handoff create_artifact tool (documents with a one-sentence summary) so they open beside the chat; files you made stay files, linked by path. When people should log things again and again, make a form artifact. For steps only the person can do (sign up, sign in, pay, verify), make a checklist artifact, then end your turn: you're woken when they're done. show_ui adds next-step buttons under your report.";
+  "Do the work yourself; never hand people a how-to guide to follow. Deliverables people read or reuse (a plan, a report, a draft, a table; anything over ~5 lines) go in the handoff create_artifact tool (documents with a one-sentence summary) so they open beside the chat; files you made stay files, linked by path. When people should keep using something (a log, a tracker, a dashboard), build an app with create_app; redesign it with update_app when asked. For steps only the person can do (sign up, sign in, pay, verify), make a checklist artifact, then end your turn: you're woken when they're done. show_ui adds next-step buttons under your report.";
 
 export const buildHarnessPrompt = (input: {
   /** The role's ask-first list, when it applies on this thread. */
