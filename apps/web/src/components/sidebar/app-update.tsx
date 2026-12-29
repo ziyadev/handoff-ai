@@ -186,9 +186,7 @@ const useUpdateController = (ready: boolean, needsPermission: boolean) => {
     const refused = await restartToUpdate();
     // Only reached when the install didn't take over: the card says why.
     setRestartState({
-      notice: refused
-        ? restartNotice({ kind: "refused", message: refused })
-        : null,
+      notice: restartNotice({ kind: "refused", message: refused }),
       restarting: false,
       waiting: false,
     });

@@ -5,9 +5,11 @@ import {
   agoLabel,
   compareVersions,
   describeUpdate,
+  RESTART_NO_EXIT,
   releaseBullets,
   restartNotice,
   restartPlan,
+  restartToUpdate,
   shouldAutoInstall,
   shouldFinishWaitingUpdate,
   sidebarUpdate,
@@ -377,6 +379,20 @@ describe("safe restarts", () => {
         message: "No downloaded update to install.",
       })
     ).toBe("Couldn't restart: No downloaded update to install.");
+  });
+
+  test("Restart to update never waits for ever on the app", async () => {
+    const never = () => new Promise<unknown>(() => undefined);
+    expect(await restartToUpdate(20, never)).toBe(RESTART_NO_EXIT);
+    // Accepted, yet still running past the deadline: it didn't restart.
+    expect(await restartToUpdate(20, () => Promise.resolve())).toBe(
+      RESTART_NO_EXIT
+    );
+    const refuse = () =>
+      Promise.reject(new Error("No downloaded update to install."));
+    expect(await restartToUpdate(60_000, refuse)).toBe(
+      "No downloaded update to install."
+    );
   });
 });
 
