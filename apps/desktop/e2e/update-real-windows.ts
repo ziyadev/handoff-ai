@@ -869,8 +869,14 @@ try {
   const [pidBefore] = appPids();
   killTree(present.pid);
   const game = await openWindow(["fullscreen", "Fullscreen game"]);
-  const inFront = await waitFor("the fullscreen window in front", 20_000, () =>
-    foreground()?.hwnd === game.window.hwnd ? foreground() : undefined
+  const inFront = await waitFor(
+    "the fullscreen window on screen and in front",
+    20_000,
+    () =>
+      foreground()?.hwnd === game.window.hwnd &&
+      visibleWindows().some((window) => window.hwnd === game.window.hwnd)
+        ? foreground()
+        : undefined
   );
   const coversScreen =
     inFront.left <= 0 &&
@@ -912,8 +918,11 @@ try {
     "900",
     "560",
   ]);
-  await waitFor("the working window in front", 20_000, () =>
-    foreground()?.hwnd === working.window.hwnd ? true : undefined
+  await waitFor("the working window on screen and in front", 20_000, () =>
+    foreground()?.hwnd === working.window.hwnd &&
+    visibleWindows().some((window) => window.hwnd === working.window.hwnd)
+      ? true
+      : undefined
   );
   const jiggle = deskBackground([
     "jiggle",

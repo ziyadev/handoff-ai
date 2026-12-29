@@ -130,6 +130,7 @@ static class WinDesk
     const uint LWA_ALPHA = 0x2;
     const int SW_RESTORE = 9;
     const int SW_MAXIMIZE = 3;
+    const int SW_SHOWNORMAL = 1;
     const uint THREAD_QUERY_LIMITED_INFORMATION = 0x0800;
 
     static int Main(string[] args)
@@ -454,6 +455,9 @@ static class WinDesk
         }
         form.Shown += delegate
         {
+            // Started hidden (no console window for this process): Windows
+            // gives the first ShowWindow the hidden state; this one shows it.
+            ShowWindow(form.Handle, fullscreen ? SW_MAXIMIZE : SW_SHOWNORMAL);
             Activate(form.Handle);
             Console.WriteLine(Describe(form.Handle));
             Console.Out.Flush();
