@@ -104,6 +104,7 @@ const step = (text: string) => {
 const note = (text: string) => {
   process.stdout.write(`  ${text}\n`);
 };
+const LINE_END = /\r?\n/u;
 const sleep = (ms: number) =>
   new Promise((done) => {
     setTimeout(done, ms);
@@ -538,6 +539,27 @@ const appProcesses = (): AppProcess[] =>
     );
 const appPids = () => appProcesses().map((process) => process.pid);
 
+/** The version the installer registered, written once it has copied the
+ * files. Waiting on this instead of reading the exe's version: reading it
+ * maps the file, and the installer skips a file it can't write (silently,
+ * in a quiet install), so polling the exe could make the install fail. */
+const UNINSTALL_KEY =
+  "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Handoff";
+const DISPLAY_VERSION = /DisplayVersion\s+REG_SZ\s+(?<version>\S+)/u;
+const registeredVersion = (): string | undefined => {
+  try {
+    const out = execFileSync(
+      "reg",
+      ["query", UNINSTALL_KEY, "/v", "DisplayVersion"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
+    );
+    return DISPLAY_VERSION.exec(out)?.groups?.version;
+  } catch {
+    return undefined;
+  }
+};
+
+/** The version of the installed exe. Only while no install can be running. */
 const installedVersion = (): string | undefined => {
   if (!existsSync(installedExe)) {
     return undefined;
@@ -960,9 +982,9 @@ try {
   const installTimeout =
     AWAY_MS + 2 * AWAY_POLL_MS + 2 * BACKGROUND_TIMER_MS + UPDATE_TIMEOUT_MS;
   await waitFor("the install", installTimeout, () =>
-    installedVersion() === VERSION_Y ? true : undefined
+    registeredVersion() === VERSION_Y ? true : undefined
   );
-  note(`the installed app is ${VERSION_Y}`);
+  note(`the installer registered ${VERSION_Y}`);
   const relaunched = await waitFor(
     `${VERSION_Y} running`,
     START_TIMEOUT_MS,
@@ -975,7 +997,8 @@ try {
   await sleep(10_000);
   shot("c-relaunched-in-tray");
   note(`in front: ${describe(foreground())}`);
-  const watched = readFileSync(monitorLog, "utf8").split("\n");
+  // windesk writes Windows line ends.
+  const watched = readFileSync(monitorLog, "utf8").split(LINE_END);
   const afterStart = watched.slice(
     watched.findIndex((line) => line.endsWith("\tstarted")) + 1
   );
@@ -1006,8 +1029,16 @@ try {
   if (trayIcon.code !== 0 && trayIcon.code !== 4) {
     fail(`the relaunched app has no tray icon: ${trayIcon.out}`);
   }
-  if (!readLog().includes(`installing ${VERSION_Y} and restarting`)) {
-    fail("the updater log doesn't show the unattended install");
+  const installs = readLog()
+    .split("\n")
+    .filter((line) => line.endsWith(`installing ${VERSION_Y} and restarting`));
+  if (installs.length !== 1) {
+    fail(
+      `the unattended install ran ${installs.length} times (once expected):\n${readLog()}`
+    );
+  }
+  if (installedVersion() !== VERSION_Y) {
+    fail(`the installed exe is ${installedVersion()}, not ${VERSION_Y}`);
   }
   killTree(monitor.pid);
   passed(
@@ -1046,7 +1077,7 @@ try {
   shot("d-update-card");
   await clickInWindow(mainD.hwnd, RESTART_BUTTON);
   await waitFor("the install", UPDATE_TIMEOUT_MS, () =>
-    installedVersion() === VERSION_Y ? true : undefined
+    registeredVersion() === VERSION_Y ? true : undefined
   );
   const mainY = await waitFor(
     `${VERSION_Y} on screen`,
@@ -1064,6 +1095,9 @@ try {
       `after Restart to update, the new version isn't in front: ${describe(foreground())}`
     );
   }
+  if (installedVersion() !== VERSION_Y) {
+    fail(`the installed exe is ${installedVersion()}, not ${VERSION_Y}`);
+  }
   passed(`d. Restart to update installed ${VERSION_Y} and started it in front`);
 
   // ---- e. quitting installs it ------------------------------------------
@@ -1078,11 +1112,14 @@ try {
     appPids().length === 0 ? true : undefined
   );
   await waitFor("the install on quit", UPDATE_TIMEOUT_MS, () =>
-    installedVersion() === VERSION_Y ? true : undefined
+    registeredVersion() === VERSION_Y ? true : undefined
   );
   await sleep(10_000);
   if (appPids().length > 0) {
     fail("quitting started the app again");
+  }
+  if (installedVersion() !== VERSION_Y) {
+    fail(`the installed exe is ${installedVersion()}, not ${VERSION_Y}`);
   }
   shot("e-quit-installed");
   rmSync(updaterLog, { force: true });
