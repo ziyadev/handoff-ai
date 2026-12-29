@@ -17,10 +17,10 @@ export const HOST_SIGN_IN_COMMANDS: Readonly<Record<string, string>> = {
 };
 
 /** Where Google's CLIs install and sign in (also each one's Agents page). */
-export const GOOGLE_SIGN_IN_PLACE = "Settings > AI subscription > Google";
+export const GOOGLE_SIGN_IN_PLACE = "Settings > AI accounts";
 
 /** One line on how to sign the coding agents in on this computer. */
-export const HOST_SIGN_IN_HINT = `Sign in once in a terminal on this computer: \`claude\`, \`codex login\` or \`gh auth login\`. Google's CLIs sign in from ${GOOGLE_SIGN_IN_PLACE}.`;
+export const HOST_SIGN_IN_HINT = `Sign in once in ${GOOGLE_SIGN_IN_PLACE}, or in a terminal on this computer: \`claude\`, \`codex login\` or \`gh auth login\`.`;
 
 /**
  * Website pages the desktop app never shows (`/` already goes to sign-in or

@@ -31,6 +31,7 @@ export type SettingsPath =
   | "/settings/api-tokens"
   | "/settings/mcp-server"
   | "/settings/ai-subscription"
+  | "/settings/ai-accounts"
   | "/settings/usage"
   | "/settings/orchestrators"
   | "/settings/agent-roles"
@@ -55,6 +56,9 @@ export type AppPath =
 
 /** The page where coding agents, GitHub and MCP servers are connected. */
 export const CONNECTIONS_PATH = "/settings/connections";
+
+/** Desktop app: the AI accounts agents and Handoff think with (one list). */
+export const AI_ACCOUNTS_PATH = "/settings/ai-accounts";
 
 export type NavIcon = AppIcon | ComponentType<{ className?: string }>;
 
@@ -207,7 +211,8 @@ export const pageTitle: Record<AppPath, string> = {
   "/settings/api-tokens": "API tokens",
   "/settings/mcp-server": "MCP server",
   "/settings/connections": "Connections",
-  "/settings/ai-subscription": "AI subscription",
+  "/settings/ai-subscription": "AI accounts",
+  "/settings/ai-accounts": "AI accounts",
   "/settings/usage": "Usage",
   "/settings/orchestrators": "Team",
   "/settings/agent-roles": "Team",

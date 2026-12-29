@@ -42,7 +42,7 @@ export const ModelPicker = ({
         </label>
         <p className="text-fg-2 text-xs">
           {IS_DESKTOP
-            ? "Thinks with your AI subscription (Settings → AI subscription) on this computer."
+            ? "Thinks with the AI account chosen in Settings → AI accounts on this computer."
             : "Runs inside Handoff through OpenRouter and is billed to the workspace."}{" "}
           Workers use the model set on their role.
         </p>

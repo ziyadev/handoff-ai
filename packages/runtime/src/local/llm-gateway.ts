@@ -97,8 +97,14 @@ export const GATEWAY_PROVIDERS: readonly GatewayProvider[] = [
 
 /** Logins already on this computer, used when nothing is signed in here. */
 export interface HostCredentials {
+  /** Whether the computer has its own login (even one Handoff stopped using). */
+  hasLogin?: (providerId: string) => Promise<boolean>;
+  /** Whether Handoff was told to stop using the computer's login. */
+  isOff?: (providerId: string) => boolean;
   read: (providerId: string) => Promise<OAuthCredential | undefined>;
   save: (providerId: string, credential: OAuthCredential) => void;
+  /** Sign out (true) / Sign in (false) of the computer's login, for Handoff. */
+  setOff?: (providerId: string, off: boolean) => void;
 }
 
 export interface LlmGatewayOptions {
@@ -119,6 +125,11 @@ export interface LlmGatewayOptions {
 export interface LlmGateway {
   /** The response for a `/llm/...` request; undefined for any other path. */
   handle: (request: Request) => Promise<Response | undefined>;
+  /**
+   * The sign-in made in Handoff (not the computer's) as a token agents' CLIs
+   * can run on: Claude's (fresh) access token, Copilot's GitHub token.
+   */
+  handoffLogin: (providerId: string) => Promise<string | undefined>;
 }
 
 const PREFIX = "/llm/";
@@ -146,7 +157,7 @@ const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const SESSION_ID_LENGTH = 32;
 
 const NOT_SIGNED_IN =
-  "No AI subscription or API key is signed in. Sign in under Settings > AI subscription.";
+  "No AI subscription or API key is signed in. Sign in under Settings > AI accounts.";
 
 // ---- small helpers -------------------------------------------------------------
 
@@ -834,12 +845,17 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
         continue;
       }
       const auth = await authOf(provider.id);
+      const own = auth ? await stored.read(provider.id) : undefined;
       out.push({
         id: provider.id,
         label: provider.label,
         signedIn: Boolean(auth),
         kind: auth?.type ?? null,
         source: auth?.source ?? null,
+        // Signed in with the computer's own login (its CLI), not here.
+        fromComputer: Boolean(auth) && !own,
+        // Signed out of the computer's own login (Handoff stopped using it).
+        computerOff: opts.hostCredentials?.isOff?.(provider.id) === true,
         supportsOAuth: Boolean(piProvider.auth.oauth),
         supportsApiKey: Boolean(piProvider.auth.apiKey),
         loginPending: loginPending(provider.id),
@@ -981,6 +997,35 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     }
   };
 
+  const saveApiKey = async (
+    piProvider: { auth: { apiKey?: unknown }; name: string },
+    providerId: string,
+    apiKey: string
+  ): Promise<Response> => {
+    if (!piProvider.auth.apiKey) {
+      return errorJson(
+        HTTP_BAD_REQUEST,
+        `${piProvider.name} doesn't take an API key`
+      );
+    }
+    await credentials.modify(providerId, () =>
+      Promise.resolve({ type: "api_key" as const, key: apiKey })
+    );
+    return Response.json({ status: "done", provider: providerId });
+  };
+
+  /** Signed out of the computer's own login earlier: Sign in uses it again. */
+  const useComputerLoginAgain = async (
+    providerId: string
+  ): Promise<boolean> => {
+    const host = opts.hostCredentials;
+    if (!(host?.isOff?.(providerId) && (await host.hasLogin?.(providerId)))) {
+      return false;
+    }
+    host.setOff?.(providerId, false);
+    return Boolean(await credentials.read(providerId));
+  };
+
   const login = async (request: Request): Promise<Response> => {
     pruneLogins();
     const body = await readBody(request);
@@ -1003,22 +1048,16 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
       return cliAnswer;
     }
     if (apiKey) {
-      if (!piProvider.auth.apiKey) {
-        return errorJson(
-          HTTP_BAD_REQUEST,
-          `${piProvider.name} doesn't take an API key`
-        );
-      }
-      await credentials.modify(providerId, () =>
-        Promise.resolve({ type: "api_key" as const, key: apiKey })
-      );
-      return Response.json({ status: "done", provider: providerId });
+      return await saveApiKey(piProvider, providerId, apiKey);
     }
     if (!piProvider.auth.oauth) {
       return errorJson(
         HTTP_BAD_REQUEST,
         `${piProvider.name} has no subscription sign-in; use an API key`
       );
+    }
+    if (await useComputerLoginAgain(providerId)) {
+      return Response.json({ status: "done", provider: providerId });
     }
     return await startOAuth(providerId);
   };
@@ -1072,8 +1111,38 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
       await cliLogout(cli);
       return Response.json({ status: "done", provider: providerId });
     }
+    // Handoff's own sign-in or API key: only that goes.
+    if (await stored.read(providerId)) {
+      await models.logout(providerId);
+      return Response.json({ status: "done", provider: providerId });
+    }
+    // The computer's own login: Handoff stops using it (agents too); the
+    // person's terminal stays signed in.
+    const host = opts.hostCredentials;
+    if (host?.setOff && (await host.hasLogin?.(providerId))) {
+      host.setOff(providerId, true);
+      return Response.json({
+        status: "done",
+        provider: providerId,
+        computerOff: true,
+      });
+    }
     await models.logout(providerId);
     return Response.json({ status: "done", provider: providerId });
+  };
+
+  const handoffLogin = async (
+    providerId: string
+  ): Promise<string | undefined> => {
+    const own = await stored.read(providerId);
+    if (own?.type !== "oauth") {
+      return;
+    }
+    if (providerId === "github-copilot") {
+      return own.refresh || undefined;
+    }
+    const auth = await models.getAuth(providerId).catch(() => undefined);
+    return auth?.auth.apiKey || undefined;
   };
 
   /** A Google CLI: one real request exactly as an agent run makes it. */
@@ -1116,6 +1185,7 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
   };
 
   return {
+    handoffLogin,
     handle: async (request) => {
       const path = new URL(request.url).pathname;
       if (!path.startsWith(PREFIX)) {

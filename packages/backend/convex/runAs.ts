@@ -127,7 +127,7 @@ const GOOGLE_HARNESSES = new Set(["antigravity", "gemini-cli"]);
 /** The session's error line for a run whose login was rejected. */
 export const reconnectMessage = (harnessId: string): string =>
   GOOGLE_HARNESSES.has(harnessId)
-    ? "Google sign-in needed. Reconnect Google in Settings > AI subscription, then continue."
+    ? "Google sign-in needed. Reconnect Google in Settings > AI accounts, then continue."
     : `${harnessLabel(harnessId)} rejected the workspace's login. Reconnect it in Settings > Harnesses, then retry.`;
 
 /** Google's sign-in links in a run's output (shown nowhere: Reconnect instead). */
