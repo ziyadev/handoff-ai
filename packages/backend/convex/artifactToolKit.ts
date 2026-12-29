@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { appDefinitionSchema, patchOpSchema } from "./appModel";
+import { APP_TEMPLATE_IDS } from "./appTemplates";
 import type {
   ArtifactContent,
   ArtifactKind,
@@ -167,12 +168,25 @@ export const artifactToolSchemas = {
       .describe("An app's collection (default: its first)."),
   }),
   create_app: z.object({
-    app: appDefinitionSchema,
+    app: appDefinitionSchema
+      .optional()
+      .describe("The whole definition (omit when starting from a template)."),
+    template: z
+      .enum(APP_TEMPLATE_IDS)
+      .optional()
+      .describe(
+        "Start from a template (list_app_templates), then update_app to fit the business."
+      ),
+    name: z
+      .string()
+      .optional()
+      .describe('With template: the app\'s name, e.g. "Iron House Members".'),
     tell_me_on_new_entry: z
       .boolean()
       .optional()
       .describe("Wake you each time a person adds a record."),
   }),
+  list_app_templates: z.object({}),
   update_app: z.object({
     app_id: appId,
     patch: z
@@ -226,7 +240,9 @@ export const ARTIFACT_TOOL_DESCRIPTIONS = {
   query_artifact_rows:
     "An app's records (a form's entries) between two dates, with totals of its number, money and yes/no fields and each record's _id.",
   create_app:
-    "Build an app people use from Apps, full page: records they keep (members, orders, stock), forms, tables, lists, charts, stats, pages with navigation and state, buttons that ask you to do work with the records, and data from this computer or an integration. Default kind spec: it is drawn with Handoff's own components and colours, light and dark; pick its icon and accent. Use kind custom (your own HTML/CSS/JS, sandboxed) only when the person wants a look or interaction the components can't give.",
+    "Build an app people use from Apps, full page: records they keep (members, orders, stock), forms, tables, lists, charts, stats, pages with navigation and state, buttons that ask you to do work with the records, and data from this computer or an integration. Default kind spec: it is drawn with Handoff's own components and colours, light and dark; pick its icon and accent. Use kind custom (your own HTML/CSS/JS, sandboxed) only when the person wants a look or interaction the components can't give. For a common business app, start from a template (list_app_templates) and adapt it.",
+  list_app_templates:
+    "Starting apps for common businesses (gym members, shop orders and stock, leads, bookings): their pages and records. Start from one with create_app's template when it fits what people asked for.",
   update_app:
     "Change or redesign an app: patch its definition (layout, colours, components, pages, actions) or replace it whole, including turning it into a custom app. Its records stay. A new version people can step back through.",
   write_app_records:

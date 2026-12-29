@@ -9,6 +9,7 @@ import {
 import { createFileRoute } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useEffect, useState } from "react";
+import { CrashReportsSection } from "#/components/settings/crash-reports.tsx";
 import {
   SettingsNote,
   SettingsPage,
@@ -24,6 +25,7 @@ import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Progress } from "#/components/ui/progress.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { UpdateView } from "#/lib/desktop-updates.ts";
 import {
   checkForUpdates,
@@ -168,6 +170,7 @@ function UpdatesPage() {
           </SettingsNote>
         )}
       </SettingsSection>
+      {IS_DESKTOP ? <CrashReportsSection /> : null}
     </SettingsPage>
   );
 }

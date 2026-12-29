@@ -3,6 +3,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { env } from "./_generated/server";
 import { PERSON_APPROVED_MARK, withoutApprovalMark } from "./browserModel";
+import type { SigninCard } from "./browserSigninModel";
 import { notifyActivity } from "./inboxNotify";
 import { withPendingParts } from "./messageParts";
 import type { PresentedFile } from "./presentedFileModel";
@@ -223,7 +224,13 @@ export const insertActivity = async (
 export const postEvent = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
-  event: { actorId?: string; kind: EventKind; team?: TeamCard; text: string }
+  event: {
+    actorId?: string;
+    kind: EventKind;
+    signin?: SigninCard;
+    team?: TeamCard;
+    text: string;
+  }
 ) =>
   await insertActivity(ctx, thread, {
     type: "event",
@@ -232,6 +239,7 @@ export const postEvent = async (
     kind: event.kind,
     text: event.text,
     ...(event.team ? { team: event.team } : {}),
+    ...(event.signin ? { signin: event.signin } : {}),
   });
 
 // ---- Threads ----------------------------------------------------------------------
