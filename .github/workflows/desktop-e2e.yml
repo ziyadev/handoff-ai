@@ -114,6 +114,7 @@ jobs:
         script:
           - home-clarity
           - artifacts
+          - apps
           - todo-progress
           - when-routines
           - newcomers

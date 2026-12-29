@@ -126,7 +126,21 @@ export const fieldFormat = (
   };
 };
 
-/** A field's label for a column header, from its collection. */
+const COMPUTER_LABELS: Record<string, string> = {
+  battery_percent: "Battery",
+  cpu_percent: "CPU",
+  memory_percent: "Memory",
+  storage_percent: "Storage",
+  used_gb: "Used",
+  free_gb: "Free",
+  total_gb: "Total",
+  percent: "In use",
+  time: "Time",
+  core: "Core",
+  name: "Disk",
+};
+
+/** A field's label for a column header or a legend, from its collection. */
 export const fieldLabel = (
   app: SpecApp,
   sourceId: string,
@@ -138,7 +152,15 @@ export const fieldLabel = (
   if (key === "_updated") {
     return "Changed";
   }
-  return fieldOf(app, sourceId, key)?.label ?? key.replaceAll("_", " ");
+  const found = fieldOf(app, sourceId, key)?.label;
+  if (found) {
+    return found;
+  }
+  if (app.sources?.[sourceId]?.kind === "computer" && COMPUTER_LABELS[key]) {
+    return COMPUTER_LABELS[key];
+  }
+  const words = key.replaceAll("_", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
 export const showValue = (

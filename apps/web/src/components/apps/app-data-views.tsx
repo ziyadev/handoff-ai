@@ -461,6 +461,9 @@ export const ChartView = ({ c }: { c: Of<"chart"> }) => {
       {isComputer(runtime, c.source) ? <ComputerNote /> : null}
       <AppChart
         chart={c.chart}
+        labels={Object.fromEntries(
+          c.y.map((name) => [name, fieldLabel(runtime.app, c.source, name)])
+        )}
         rows={rows}
         today={runtime.today}
         x={c.x}

@@ -20,7 +20,7 @@ const SERIES = [
   "var(--chart-4)",
 ];
 const HEIGHTS = { sm: 160, md: 220, lg: 300 } as const;
-const PAD = { top: 12, right: 12, bottom: 26, left: 44 };
+const PAD = { top: 12, right: 16, bottom: 26, left: 56 };
 const DEFAULT_WIDTH = 640;
 const TICKS = 4;
 const BAR_GAP = 2;
@@ -31,6 +31,8 @@ export interface ChartProps {
   chart: ChartKind;
   format?: ValueFormat;
   height?: keyof typeof HEIGHTS;
+  /** How each y field is named in the legend and tooltip. */
+  labels?: Readonly<Record<string, string>>;
   rows: readonly Row[];
   title?: string;
   today: string;
@@ -59,7 +61,7 @@ export const niceMax = (max: number): number => {
     return 1;
   }
   const power = 10 ** Math.floor(Math.log10(max));
-  const step = [1, 2, 2.5, 5, 10].find((each) => each * power >= max) ?? 10;
+  const step = [1, 2, 4, 5, 8, 10].find((each) => each * power >= max) ?? 10;
   return step * power;
 };
 
@@ -210,6 +212,14 @@ const Axes = ({
   </g>
 );
 
+/** The first and last labels sit inside the plot, not cut at its edges. */
+const anchorAt = (index: number, count: number): "start" | "middle" | "end" => {
+  if (count > 1 && index === count - 1) {
+    return "end";
+  }
+  return index === 0 && count > 1 ? "start" : "middle";
+};
+
 const XLabels = ({
   centers,
   height,
@@ -227,7 +237,7 @@ const XLabels = ({
           <text
             fill="currentColor"
             key={`${label}-${centers[index]}`}
-            textAnchor="middle"
+            textAnchor={anchorAt(index, labels.length)}
             x={centers[index]}
             y={height - 8}
           >
@@ -373,7 +383,7 @@ const Cartesian = ({ props, width }: { props: ChartProps; width: number }) => {
           left={Math.min(Math.max(centers[hover] ?? 0, 70), width - 70)}
           lines={y.map((name, series) => ({
             color: SERIES[series] ?? "",
-            name,
+            name: props.labels?.[name] ?? name,
             value: show(numberOf(hovered[name])),
           }))}
           title={labels[hover] ?? ""}
@@ -493,7 +503,9 @@ export const AppChart = (props: ChartProps) => {
       data-chart={props.chart}
       ref={ref}
     >
-      {props.chart === "donut" ? null : <Legend names={props.y} />}
+      {props.chart === "donut" ? null : (
+        <Legend names={props.y.map((name) => props.labels?.[name] ?? name)} />
+      )}
       {body}
       <DataTable props={props} show={show} />
     </div>
