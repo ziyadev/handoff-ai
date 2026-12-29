@@ -204,7 +204,7 @@ export const orchestratorToolSchemas = {
             "file_move",
           ])
           .describe(
-            "The gated action a yes unlocks: open_pr = open_pull_request, mark_ready = mark_pr_ready, merge = merge_pull_request, mcp_write = one MCP write call, file_move = one move_file in a folder routine's run, delegate = delegating in Ask first mode. Workspace changes and update_role ask for their own approval."
+            "The gated action a yes unlocks: open_pr = open_pull_request, mark_ready = mark_pr_ready, merge = merge_pull_request, mcp_write = one MCP write call, file_move = one change to the person's files (move_file, write_file, edit_file or delete_file), delegate = delegating in Ask first mode. Workspace changes and update_role ask for their own approval."
           ),
         agent: z
           .string()

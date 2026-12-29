@@ -119,6 +119,7 @@ jobs:
           - apps
           - todo-progress
           - when-routines
+          - activity-undo
           - newcomers
           - personas
           # Real network changes, a fake battery sysfs and a faked clock:

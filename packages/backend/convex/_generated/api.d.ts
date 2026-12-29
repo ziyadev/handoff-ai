@@ -8,6 +8,9 @@
  * @module
  */
 
+import type * as actingTool from "../actingTool.js";
+import type * as activity from "../activity.js";
+import type * as activityModel from "../activityModel.js";
 import type * as agentActivity from "../agentActivity.js";
 import type * as agentFileModel from "../agentFileModel.js";
 import type * as agentFileTables from "../agentFileTables.js";
@@ -117,6 +120,7 @@ import type * as integrationTools from "../integrationTools.js";
 import type * as integrations from "../integrations.js";
 import type * as linkModel from "../linkModel.js";
 import type * as llmGateway from "../llmGateway.js";
+import type * as localFileTools from "../localFileTools.js";
 import type * as longThreadSeed from "../longThreadSeed.js";
 import type * as marks_compose from "../marks/compose.js";
 import type * as marks_contour from "../marks/contour.js";
@@ -304,6 +308,9 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  actingTool: typeof actingTool;
+  activity: typeof activity;
+  activityModel: typeof activityModel;
   agentActivity: typeof agentActivity;
   agentFileModel: typeof agentFileModel;
   agentFileTables: typeof agentFileTables;
@@ -413,6 +420,7 @@ declare const fullApi: ApiFromModules<{
   integrations: typeof integrations;
   linkModel: typeof linkModel;
   llmGateway: typeof llmGateway;
+  localFileTools: typeof localFileTools;
   longThreadSeed: typeof longThreadSeed;
   "marks/compose": typeof marks_compose;
   "marks/contour": typeof marks_contour;

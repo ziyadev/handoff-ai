@@ -28,6 +28,9 @@ crons.interval(
   {}
 );
 
+// Activity timeline rows older than 90 days (activity.ts).
+crons.interval("activity retention", { hours: 6 }, internal.activity.sweep, {});
+
 // Routines and scheduled thread starts whose job is overdue, plus routine
 // run retention (routines.ts sweep).
 crons.interval("schedule sweep", { minutes: 10 }, internal.routines.sweep, {});
