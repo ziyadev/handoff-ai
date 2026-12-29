@@ -179,6 +179,8 @@ const CDP_WAIT_MS = 60_000;
 const MCP_WAIT_MS = 30_000;
 const POLL_MS = 200;
 const PROBE_TIMEOUT_MS = 1500;
+/** How long a window that holds its port but missed the quick look has to answer. */
+const BUSY_PROBE_MS = 10_000;
 const CLOSE_WAIT_MS = 5000;
 /** How much of chrome.log a failed start logs. */
 const LOG_TAIL = 4000;
@@ -610,10 +612,13 @@ const FORWARD_SKIP = new Set([
 const BROWSER_ID = /\/devtools\/browser\/(?<id>[\w-]+)/u;
 
 /** The DevTools id of the browser on a loopback port (`/json/version`). */
-const browserIdAt = async (port: number): Promise<string | undefined> => {
+const browserIdAt = async (
+  port: number,
+  timeoutMs = PROBE_TIMEOUT_MS
+): Promise<string | undefined> => {
   try {
     const response = await fetch(`${cdpUrl(port)}/json/version`, {
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const version = (await response.json()) as {
       webSocketDebuggerUrl?: unknown;
@@ -625,6 +630,18 @@ const browserIdAt = async (port: number): Promise<string | undefined> => {
     return undefined;
   }
 };
+
+/**
+ * The id of the window on its saved port. A busy Chrome (a page loading, a
+ * slow machine) can miss the quick look; while something still holds the
+ * port, it is asked again with time to answer. Taking a slow window for a
+ * closed one would start a second Chrome on the same profile, which hands
+ * its window over and is lost, and restart the browser tools under every
+ * agent's call.
+ */
+const windowIdAt = async (port: number): Promise<string | undefined> =>
+  (await browserIdAt(port)) ??
+  ((await portFree(port)) ? undefined : await browserIdAt(port, BUSY_PROBE_MS));
 
 /** One JSON-RPC call to the MCP server in an agent's session. */
 /** An agent's request headers for the MCP server (no auth, no hop-by-hop). */
@@ -1039,7 +1056,7 @@ export class BrowserService {
     if (!this.cdpPort) {
       return false;
     }
-    const id = await browserIdAt(this.cdpPort);
+    const id = await windowIdAt(this.cdpPort);
     if (!id) {
       return false;
     }
