@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ModelMessage, ToolSet } from "ai";
-import { InvalidToolInputError, NoSuchToolError } from "ai";
+import { InvalidToolInputError, jsonSchema, NoSuchToolError } from "ai";
+import { z } from "zod";
 import {
   alternateTurns,
   cacheableInstructions,
@@ -14,16 +15,19 @@ import {
   ORCHESTRATOR_TEMPERATURE,
   openRouterModelSettings,
   orchestratorTemperature,
+  oversizedField,
   prepareHistory,
   refuseInvalidToolCall,
   rewriteToolError,
   sanitizeMessage,
   TOOL_INPUT_STRING_MAX,
   TURN_END_TEXT,
+  toolInputJsonSchema,
   turnUsage,
   withoutTurnEnd,
   withTurnState,
 } from "../convex/orchestratorHistory";
+import { TASK_MAX } from "../convex/threadModel";
 
 // Replayed orchestrator history (convex/orchestratorHistory.ts): degenerate
 // model output must not reach later prompts verbatim.
@@ -301,11 +305,133 @@ describe("refuseInvalidToolCall", () => {
   });
 });
 
+describe("oversizedField", () => {
+  const limitsOf = (schema: z.ZodType) => toolInputJsonSchema(schema);
+
+  test("a field without a declared max gets TOOL_INPUT_STRING_MAX", () => {
+    const schema = limitsOf(z.object({ text: z.string() }));
+    expect(oversizedField({ text: big(TOOL_INPUT_STRING_MAX) }, schema)).toBe(
+      null
+    );
+    expect(
+      oversizedField({ text: big(TOOL_INPUT_STRING_MAX + 1) }, schema)
+    ).toEqual({
+      path: "text",
+      chars: TOOL_INPUT_STRING_MAX + 1,
+      max: TOOL_INPUT_STRING_MAX,
+    });
+  });
+
+  test("a field's zod .max() is its limit, above or below the default", () => {
+    const schema = limitsOf(
+      z.object({ body: z.string().max(50_000), title: z.string().max(10) })
+    );
+    expect(oversizedField({ body: big(50_000), title: "ok" }, schema)).toBe(
+      null
+    );
+    expect(oversizedField({ body: big(50_001) }, schema)?.max).toBe(50_000);
+    expect(oversizedField({ title: big(11) }, schema)?.path).toBe("title");
+  });
+
+  test("limits inside arrays, records, optional fields and unions", () => {
+    const schema = limitsOf(
+      z.object({
+        files: z
+          .array(
+            z.discriminatedUnion("op", [
+              z.object({
+                op: z.literal("write"),
+                content: z.string().max(20_000),
+              }),
+              z.object({ op: z.literal("delete"), path: z.string() }),
+            ])
+          )
+          .optional(),
+        pages: z.record(z.string(), z.string().max(9000)).optional(),
+        nested: z.object({ deep: z.array(z.array(z.string().max(6000))) }),
+      })
+    );
+    const ok = {
+      files: [
+        { op: "write", content: big(20_000) },
+        { op: "delete", path: "a" },
+      ],
+      pages: { "index.html": big(9000) },
+      nested: { deep: [[big(6000)]] },
+    };
+    expect(oversizedField(ok, schema)).toBe(null);
+    expect(
+      oversizedField(
+        { ...ok, files: [{ op: "write", content: big(20_001) }] },
+        schema
+      )
+    ).toEqual({ path: "files.0.content", chars: 20_001, max: 20_000 });
+    expect(
+      oversizedField({ ...ok, pages: { "a.html": big(9001) } }, schema)?.path
+    ).toBe("pages.a.html");
+    expect(
+      oversizedField({ ...ok, nested: { deep: [["", big(6001)]] } }, schema)
+        ?.path
+    ).toBe("nested.deep.0.1");
+    // A field the schema doesn't know (or an opaque value) gets the default.
+    expect(
+      oversizedField(
+        { ...ok, extra: { note: big(TOOL_INPUT_STRING_MAX + 1) } },
+        schema
+      )?.max
+    ).toBe(TOOL_INPUT_STRING_MAX);
+  });
+
+  test("a string-or-anything union keeps the string's max", () => {
+    const schema = limitsOf(
+      z.object({ value: z.union([z.string().max(30_000), z.unknown()]) })
+    );
+    expect(oversizedField({ value: big(30_000) }, schema)).toBe(null);
+    expect(oversizedField({ value: { html: big(5000) } }, schema)?.max).toBe(
+      TOOL_INPUT_STRING_MAX
+    );
+  });
+
+  test("recursive schemas ($ref) and plain JSON Schema (MCP tools)", () => {
+    interface Node {
+      children: Node[];
+      text: string;
+    }
+    const node: z.ZodType<Node> = z.lazy(() =>
+      z.object({ text: z.string().max(5000), children: z.array(node) })
+    );
+    const schema = limitsOf(z.object({ root: node }));
+    const tree = (text: string): Node => ({
+      text: "a",
+      children: [{ text, children: [] }],
+    });
+    expect(oversizedField({ root: tree(big(5000)) }, schema)).toBe(null);
+    expect(oversizedField({ root: tree(big(5001)) }, schema)?.path).toBe(
+      "root.children.0.text"
+    );
+    const mcp = toolInputJsonSchema(
+      jsonSchema({
+        type: "object",
+        properties: { sql: { type: "string", maxLength: 12_000 } },
+      })
+    );
+    expect(oversizedField({ sql: big(12_000) }, mcp)).toBe(null);
+    expect(oversizedField({ sql: big(12_001) }, mcp)?.max).toBe(12_000);
+  });
+
+  test("no schema: every string gets the default", () => {
+    expect(oversizedField(big(TOOL_INPUT_STRING_MAX + 1))?.path).toBe("input");
+    expect(oversizedField({ a: [big(TOOL_INPUT_STRING_MAX + 1)] })?.path).toBe(
+      "a.0"
+    );
+  });
+});
+
 describe("guardToolInputs", () => {
   const ran: unknown[] = [];
   const tools = {
     post_message: {
-      inputSchema: {},
+      inputSchema: z.object({ text: z.string() }),
       execute(this: { tag?: string }, input: unknown) {
         ran.push([this.tag, input]);
         return { ok: true };
@@ -313,6 +439,13 @@ describe("guardToolInputs", () => {
       tag: "bound",
     },
     delegate: {
+      inputSchema: z.object({ task: z.string().max(TASK_MAX) }),
+      execute: (input: unknown) => {
+        ran.push(input);
+        return { ok: true };
+      },
+    },
+    unconvertible: {
       inputSchema: {},
       execute: (input: unknown) => {
         ran.push(input);
@@ -343,9 +476,23 @@ describe("guardToolInputs", () => {
     expect(ran).toEqual([["bound", { text: "hi" }]]);
   });
 
-  test("a worker brief may be long (TASK_MAX)", () => {
+  test("a worker brief may be as long as its schema says (TASK_MAX)", () => {
     ran.length = 0;
     run("delegate", { task: big(10_000) });
+    expect(ran).toHaveLength(1);
+    const refused = run("delegate", { task: big(TASK_MAX + 1) }) as {
+      error: string;
+    };
+    expect(refused.error).toContain("task is too long");
+  });
+
+  test("a schema that can't be read falls back to the default", () => {
+    ran.length = 0;
+    expect(run("unconvertible", { text: "short" })).toEqual({ ok: true });
+    const refused = run("unconvertible", {
+      text: big(TOOL_INPUT_STRING_MAX + 1),
+    }) as { ok: boolean };
+    expect(refused.ok).toBe(false);
     expect(ran).toHaveLength(1);
   });
 });
