@@ -2,6 +2,7 @@ import { ArrowRight01Icon, Task01Icon } from "@hugeicons/core-free-icons";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AppPage } from "#/components/app-page.tsx";
 import { AppIconTile } from "#/components/apps/app-icon.tsx";
+import { AppTemplateGallery } from "#/components/apps/app-template-gallery.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -14,7 +15,8 @@ import { formatAgoAt } from "#/lib/threads.ts";
 // Apps: what agents built for you to use again and again (a members list,
 // a sales log, a laptop dashboard). One click from the sidebar, because
 // using them is a daily habit. Each card shows the app's icon, name and
-// what it's for, and how much is in it.
+// what it's for, and how much is in it. Below them, "Start from a template"
+// makes a ready-made app in one click (components/apps/app-template-gallery).
 
 export const Route = createFileRoute("/_app/apps")({
   head: () => ({ meta: seo({ title: "Apps" }) }),
@@ -90,7 +92,7 @@ function AppsRoute() {
   } else if (apps.length === 0) {
     body = (
       <EmptyState
-        description='Ask Handoff for one, like "Make me a daily sales log" or "Help me track stock". You fill it in here each day, and your agents read it for you.'
+        description='Start from a template below, or ask Handoff for one, like "Make me a daily sales log". You fill it in here each day, and your agents read it for you.'
         icon={Task01Icon}
         title="No apps yet"
       >
@@ -107,7 +109,10 @@ function AppsRoute() {
       subtitle="Apps your agents built for you. Ask for a change or a new one any time."
       title="Apps"
     >
-      {body}
+      <div className="flex flex-col gap-8">
+        {body}
+        <AppTemplateGallery />
+      </div>
     </AppPage>
   );
 }

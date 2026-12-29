@@ -862,6 +862,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "handoff_search_tools",
   "suggest_owner",
   "query_artifact_rows",
+  "list_app_templates",
   "wait",
 ]);
 
