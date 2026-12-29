@@ -14,6 +14,7 @@ import { hueStyle } from "#/components/team/team-hue.ts";
 import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { AgentUsageLine } from "#/components/usage/agent-usage-line.tsx";
 import type { PeekTarget } from "#/lib/peek.ts";
 import { withPeek } from "#/lib/peek.ts";
 import type { AgentRoleView } from "#/lib/team-types.ts";
@@ -181,6 +182,7 @@ export const AgentCard = ({
             <Icon aria-hidden="true" className="size-3" icon={SparklesIcon} />
             {skillCount === 1 ? "1 skill" : `${skillCount} skills`}
           </span>
+          <AgentUsageLine harnessId={role.harnessId} roleId={role._id} />
           {canCreate ? (
             <span className="bg-card absolute right-0 bottom-0 flex items-center gap-0.5 pl-2 opacity-0 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100 max-sm:opacity-100">
               <Link

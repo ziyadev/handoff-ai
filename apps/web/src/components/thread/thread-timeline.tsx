@@ -2,6 +2,7 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { BROWSER_EVENT_PREFIX } from "@handoff/backend/convex/browserModel";
 import {
   ArrowTurnBackwardIcon,
+  BookmarkCheck01Icon,
   BrainIcon,
   BubbleChatSearchIcon,
   CheckListIcon,
@@ -44,6 +45,7 @@ import { useChatStyle } from "#/components/thread/chat-style.tsx";
 import { Disclosure } from "#/components/thread/disclosure.tsx";
 import type { BlockedRun } from "#/components/thread/harness-blocked-card.tsx";
 import { HarnessBlockedCard } from "#/components/thread/harness-blocked-card.tsx";
+import { MemoryLine } from "#/components/thread/memory-line.tsx";
 import { ThreadAttachmentsProvider } from "#/components/thread/message-attachments.tsx";
 import { useKeepPlace } from "#/components/thread/older-entries.tsx";
 import {
@@ -119,6 +121,7 @@ const eventIcon: Record<EventKind, AppIcon> = {
   "plan-finished": CheckmarkCircle02Icon,
   stopped: StopCircleIcon,
   "self-update": BrainIcon,
+  memory: BookmarkCheck01Icon,
   "team-created": UserGroupIcon,
   "browser-signin": ChromeIcon,
 };
@@ -218,6 +221,9 @@ const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
   }
   if (event.kind === "self-update") {
     return <SelfUpdateLine event={event} name={name} />;
+  }
+  if (event.kind === "memory") {
+    return <MemoryLine event={event} icon={icon} name={name} />;
   }
   const split = splitPreviousBrief(event.text);
   const { previous } = split;

@@ -3,6 +3,7 @@ import { api } from "@handoff/backend/convex/_generated/api";
 import {
   Building06Icon,
   CableIcon,
+  ChartBarLineIcon,
   Download04Icon,
   FilterHorizontalIcon,
   HandIcon,
@@ -71,6 +72,7 @@ const webNavGroups: SettingsNavGroup[] = [
         icon: SparklesIcon,
         to: "/settings/ai-subscription",
       },
+      { label: "Usage", icon: ChartBarLineIcon, to: "/settings/usage" },
       { label: "Members", icon: UserMultipleIcon, to: "/settings/members" },
       { label: "Permissions", icon: Shield01Icon, to: "/settings/permissions" },
       { label: "Ask me first", icon: HandIcon, to: "/settings/ask-first" },
@@ -113,6 +115,7 @@ const desktopNavGroups: SettingsNavGroup[] = [
         icon: SparklesIcon,
         to: "/settings/ai-subscription",
       },
+      { label: "Usage", icon: ChartBarLineIcon, to: "/settings/usage" },
     ],
   },
   {

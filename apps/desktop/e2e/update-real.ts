@@ -41,6 +41,7 @@ import type { ChildProcess } from "node:child_process";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   copyFileSync,
   createReadStream,
   existsSync,
@@ -48,6 +49,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -88,6 +90,14 @@ const TRAY_ICON_CENTER = 12;
 const HEIGHT_LINE = /Height: (?<height>\d+)/u;
 /** Measured on the 1280x820 main window at the app's zoom. */
 const RESTART_BUTTON = { x: 150, fromBottom: 82 };
+/** The pointer rests on the button this long before pressing. */
+const HOVER_MS = 500;
+/**
+ * From the click to "installing …" in the updater log: the web app waits
+ * up to 5 s for unsent changes first (RESTART_SEND_WAIT_MS, app-update.tsx).
+ */
+const RESTART_STARTS_MS = 15_000;
+const RESTART_CLICKS = 3;
 /** The sidebar's Team item, from the main window's top left. */
 const TEAM_ITEM = { x: 70, y: 225 };
 const HOME_ITEM_Y = 76;
@@ -388,6 +398,8 @@ const windowWidth = (id: number) => {
   const match = WIDTH_LINE.exec(x11("xwininfo", ["-id", String(id)]));
   return Number(match?.groups?.width ?? 0);
 };
+const windowPid = (id: number) =>
+  Number(x11("xdotool", ["getwindowpid", String(id)])) || 0;
 
 /** Handoff's windows on screen (a hidden GTK window has no X window). */
 const visibleHandoff = (): number[] =>
@@ -496,9 +508,16 @@ const stopApp = async () => {
   );
 };
 
+/**
+ * Puts X back the way an installer would: a new file renamed over the old
+ * one. Copying onto it fails (ETXTBSY) while the last run's AppImage
+ * runtime, which outlives the app's own process by a moment, still runs it.
+ */
 const resetToX = () => {
-  copyFileSync(appImageX, installed);
-  execFileSync("chmod", ["+x", installed]);
+  const next = `${installed}.next`;
+  copyFileSync(appImageX, next);
+  chmodSync(next, 0o755);
+  renameSync(next, installed);
   rmSync(updaterLog, { force: true });
 };
 
@@ -659,6 +678,43 @@ const restartButton = (id: number) => {
   const match = HEIGHT_LINE.exec(x11("xwininfo", ["-id", String(id)]));
   const height = Number(match?.groups?.height ?? 0);
   return { x: RESTART_BUTTON.x, y: height - RESTART_BUTTON.fromBottom };
+};
+
+/**
+ * Clicks "Restart to update" until the app starts installing: the
+ * pointer goes there first and rests, then a real press and release.
+ * Returns how many clicks it took. A click the page never got (on a
+ * loaded runner the button showed its hover, the composer kept the focus
+ * and nothing was logged) is tried again; one it got shows "Restarting…"
+ * and ignores the next.
+ */
+const clickRestartToUpdate = async (id: number, tries = 1): Promise<number> => {
+  const button = restartButton(id);
+  x11("xdotool", [
+    "mousemove",
+    "--window",
+    String(id),
+    String(button.x),
+    String(button.y),
+  ]);
+  await sleep(HOVER_MS);
+  x11("xdotool", ["click", "1"]);
+  const started = await waitFor(
+    "the install to start",
+    RESTART_STARTS_MS,
+    () => (readLog().includes(`installing ${VERSION_Y}`) ? true : undefined)
+  ).catch(() => false);
+  if (started) {
+    return tries;
+  }
+  shot(`d-click-${tries}-not-taken`);
+  if (tries >= RESTART_CLICKS) {
+    return fail(
+      `Restart to update: ${tries} clicks, and the install never started`
+    );
+  }
+  note(`click ${tries} on Restart to update not taken: clicking again`);
+  return await clickRestartToUpdate(id, tries + 1);
 };
 
 /** The tray icon (stalonetray, top right): right click, then Quit Handoff. */
@@ -880,25 +936,21 @@ try {
   x11("xdotool", ["windowactivate", "--sync", String(mainD)]);
   await sleep(12_000);
   shot("d-update-card");
-  const button = restartButton(mainD);
-  x11("xdotool", [
-    "mousemove",
-    "--window",
-    String(mainD),
-    String(button.x),
-    String(button.y),
-    "click",
-    "1",
-  ]);
+  const [pidD] = appPids();
+  const clicks = await clickRestartToUpdate(mainD);
   await waitFor("the install", UPDATE_TIMEOUT_MS, () =>
     sha256(installed) === hashY ? true : undefined
   );
+  // The relaunched process, not a window id: X hands a new client the
+  // slot (so the id range) the old process had, and the same startup can
+  // give the new main window the old one's id.
   const mainY = await waitFor(`${VERSION_Y} in front`, START_TIMEOUT_MS, () => {
+    const pids = appPids();
+    if (pids.includes(pidD) || !runningVersionLine(VERSION_Y)) {
+      return;
+    }
     const id = mainWindow();
-    return id !== undefined &&
-      id !== mainD &&
-      isViewable(id) &&
-      runningVersionLine(VERSION_Y)
+    return id !== undefined && isViewable(id) && pids.includes(windowPid(id))
       ? id
       : undefined;
   });
@@ -909,7 +961,7 @@ try {
     fail("after Restart to update, the new version's window isn't in front");
   }
   passed(
-    `d. Restart to update installed ${VERSION_Y} and relaunched it in front`
+    `d. Restart to update installed ${VERSION_Y} and relaunched it in front (clicks: ${clicks})`
   );
   await stopApp();
 

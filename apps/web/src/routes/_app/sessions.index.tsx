@@ -8,7 +8,8 @@ import {
 } from "@hugeicons/core-free-icons";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
+import { ActivityTimeline } from "#/components/activity/activity-timeline.tsx";
 import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import {
@@ -28,7 +29,7 @@ import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
 import { CHECK_CONNECTION_AND_RELOAD, IS_DESKTOP } from "#/lib/desktop.ts";
 import { prefetchOnClient } from "#/lib/route-data.ts";
-import { searchParams, textParam } from "#/lib/search-params.ts";
+import { choiceParam, searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import type { SessionState, SessionSummary } from "#/lib/sessions.ts";
 import {
@@ -38,19 +39,25 @@ import {
   useSessionAuthors,
   useWorkspaceSessions,
 } from "#/lib/sessions.ts";
+import { useNow } from "#/lib/signals.ts";
 import { participantIdMapper, workspaceSessionsQuery } from "#/lib/threads.ts";
 import { membersQuery } from "#/lib/workspace.ts";
 
 export const Route = createFileRoute("/_app/sessions/")({
   // `?session=<id>` opens the transcript sheet, so it deep-links and Back closes it.
-  validateSearch: searchParams({ session: textParam }),
+  // `?tab=changes` opens what agents changed (the timeline, with Undo).
+  validateSearch: searchParams({
+    session: textParam,
+    tab: choiceParam(["working", "history", "changes"] as const),
+  }),
   loader: ({ context }) =>
     prefetchOnClient(context.queryClient, workspaceSessionsQuery, membersQuery),
   head: () => ({ meta: seo({ title: "Activity" }) }),
   component: SessionsPage,
 });
 
-type Tab = "working" | "history";
+type SessionTab = "working" | "history";
+type Tab = SessionTab | "changes";
 
 /**
  * Working now: a turn is running or starting, or a person is driving it.
@@ -65,7 +72,7 @@ const isWorkingNow = (session: SessionSummary) =>
 const TABS: {
   label: string;
   matches: (session: SessionSummary) => boolean;
-  value: Tab;
+  value: SessionTab;
 }[] = [
   { value: "working", label: "Working now", matches: isWorkingNow },
   {
@@ -75,7 +82,7 @@ const TABS: {
   },
 ];
 
-const emptyCopy: Record<Tab, { description: string; title: string }> = {
+const emptyCopy: Record<SessionTab, { description: string; title: string }> = {
   working: {
     title: "No agent is working right now",
     description:
@@ -87,8 +94,10 @@ const emptyCopy: Record<Tab, { description: string; title: string }> = {
   },
 };
 
+const CHANGES_TAB = "changes";
+
 const isTab = (value: string): value is Tab =>
-  TABS.some((tab) => tab.value === value);
+  value === CHANGES_TAB || TABS.some((tab) => tab.value === value);
 
 const buildStats = (sessions: SessionSummary[]): Stat[] => {
   const inState = (state: SessionState) =>
@@ -159,7 +168,8 @@ const useSelectedSheet = (selected: SessionSummary | undefined) => {
 };
 
 function SessionsPage() {
-  const { session: selectedId } = Route.useSearch();
+  const { session: selectedId, tab: tabParam } = Route.useSearch();
+  const now = useNow();
   const navigate = useNavigate({ from: Route.fullPath });
   const { sessions, isPending, isError } = useWorkspaceSessions();
   const nameOf = useCallback(
@@ -167,19 +177,33 @@ function SessionsPage() {
     [sessions]
   );
   const actions = useSessionActions(nameOf);
-  const [tab, setTab] = useState<Tab>("working");
+  const tab: Tab = tabParam ?? "working";
 
-  const onTab = useCallback((value: string) => {
-    if (isTab(value)) {
-      setTab(value);
-    }
-  }, []);
+  const onTab = useCallback(
+    (value: string) => {
+      if (isTab(value)) {
+        navigate({
+          search: (prev) => ({ ...prev, tab: value }),
+          resetScroll: false,
+        });
+      }
+    },
+    [navigate]
+  );
   const openSession = useCallback(
-    (id: string) => navigate({ search: { session: id }, resetScroll: false }),
+    (id: string) =>
+      navigate({
+        search: (prev) => ({ ...prev, session: id }),
+        resetScroll: false,
+      }),
     [navigate]
   );
   const closeSheet = useCallback(
-    () => navigate({ search: {}, resetScroll: false }),
+    () =>
+      navigate({
+        search: (prev) => ({ ...prev, session: undefined }),
+        resetScroll: false,
+      }),
     [navigate]
   );
 
@@ -204,9 +228,9 @@ function SessionsPage() {
   } else if (visible.length === 0) {
     list = (
       <EmptyState
-        description={emptyCopy[tab].description}
+        description={emptyCopy[active.value].description}
         icon={ComputerTerminal01Icon}
-        title={emptyCopy[tab].title}
+        title={emptyCopy[active.value].title}
       />
     );
   } else {
@@ -234,9 +258,11 @@ function SessionsPage() {
     );
   }
 
+  const content = tab === CHANGES_TAB ? <ActivityTimeline now={now} /> : list;
+
   return (
     <AppPage
-      subtitle="What each agent is doing, and what it did, across tasks."
+      subtitle="What each agent is doing, what it did, and what it changed for you."
       title="Activity"
     >
       {/* The desktop app's tabs carry the counts; no summary cards. */}
@@ -257,9 +283,10 @@ function SessionsPage() {
             </span>
           </ToggleGroupItem>
         ))}
+        <ToggleGroupItem value={CHANGES_TAB}>Changes</ToggleGroupItem>
       </ToggleGroup>
 
-      {list}
+      {content}
 
       <SessionSheet
         onClose={closeSheet}

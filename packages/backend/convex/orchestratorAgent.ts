@@ -11,6 +11,7 @@ import { withAttachments } from "./attachments";
 import { isDesktop } from "./harnessFallback";
 import type { ModelEndpoint } from "./llmGateway";
 import { isGatewayMode, modelEndpoint } from "./llmGateway";
+import { buildLocalFileTools } from "./localFileTools";
 import { CHAT_MESSAGE_MAX, checkChatMessage } from "./orchestratorChat";
 import { buildChatSwitchTools } from "./orchestratorChatSwitch";
 import { buildCiTools } from "./orchestratorCiTools";
@@ -95,6 +96,7 @@ import {
   REPORT_SUMMARY_MAX,
 } from "./threadModel";
 import { permissionGate } from "./threadPermissions";
+import { recordTurnUsage } from "./usageTurn";
 
 // One orchestrator turn (docs/threads-runtime-design.md, "Runtime choice"):
 // load the thread's context, add the pending events as a user message to the
@@ -849,8 +851,10 @@ const buildTurnTools = async (
       : withoutPrTools(buildOrchestratorTools(ctx, scope))),
     ...buildMergeTools(ctx, bridge, repoKinds),
     ...buildFolderTools(ctx, bridge),
-    // Folder routines: move_file; event routines the lead sets up itself.
+    // move_file (folder routines and the person's added folders), then
+    // write/edit/delete_file: each change lands on Activity with its Undo.
     ...buildRoutineFileTools(ctx, bridge),
+    ...buildLocalFileTools(ctx, bridge),
     ...buildRoutineAgentTools(ctx, bridge),
     // Local folders only: no CI, no PR reviews, no GitHub branch update.
     ...(github ? buildCiTools(ctx, bridge) : {}),
@@ -1243,6 +1247,8 @@ const runTurn = async (
     contextHandler: createHistoryContextHandler(history, () => state),
   });
   let costUsd = 0;
+  // Why the turn failed (its limit headers go to the usage meter).
+  let turnError: unknown;
   // Every finished step, also of a turn that fails later (cost + usage).
   const doneSteps: StepResult<ToolSet>[] = [];
   let finished = false;
@@ -1367,6 +1373,7 @@ const runTurn = async (
       `orchestrator turn${label}: ${steps.length} steps, tools [${scope.turn.toolCalls.join(", ")}], ${scope.turn.waited ? `waiting: ${scope.turn.waitReason ?? ""}` : "no wait"}, $${costUsd.toFixed(4)}, ${formatTurnUsage(turnUsage(steps))}, history ${history.historyMessages} msgs / ${history.historyChars} chars (trimmed ${history.trimmedChars})`
     );
   } catch (error) {
+    turnError = error;
     // A person pressed Stop: not a failure. Keep what was written.
     finished = clock.stopped();
     outcome = finished
@@ -1385,6 +1392,15 @@ const runTurn = async (
       steps: doneSteps,
       history,
       failed: !finished,
+    });
+    await recordTurnUsage(ctx, {
+      costUsd,
+      gateway: endpoint.mode === "gateway",
+      orchestratorId: setup.orchestratorId,
+      organizationId: setup.organizationId,
+      slug,
+      steps: doneSteps,
+      ...(turnError === undefined ? {} : { error: turnError }),
     });
     await live.stop();
     await ctx.runMutation(internal.threadOps.setLive, { threadId, agentKey });

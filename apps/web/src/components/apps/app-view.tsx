@@ -15,6 +15,7 @@ import type {
   Scalar,
   SpecApp,
 } from "@handoff/backend/convex/appModel";
+import { isLiveIntegration } from "@handoff/backend/convex/appModel";
 import type { CellValue } from "@handoff/backend/convex/artifactModel";
 import { Alert02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
@@ -35,12 +36,13 @@ import {
 import { Icon } from "#/components/ui/icon.tsx";
 import type { AppEmpty } from "#/lib/app-empty.ts";
 import { appEmptyState, askAgentPrompt } from "#/lib/app-empty.ts";
-import type { AppId } from "#/lib/apps.ts";
+import type { AppId, IntegrationSourceState } from "#/lib/apps.ts";
 import {
   accentStyle,
   actionSpecs,
   useAppRecords,
   useComputerReadings,
+  useIntegrationSources,
 } from "#/lib/apps.ts";
 import { todayIso } from "#/lib/artifacts.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
@@ -69,8 +71,14 @@ import {
 import { ChartView, FormView, ListView, TableView } from "./app-data-views.tsx";
 import { AppEmptyState } from "./app-empty-state.tsx";
 import { AppIconTile, glyphOf } from "./app-icon.tsx";
+import { IntegrationBanner, IntegrationGate } from "./app-integration.tsx";
 import type { AppHandlers, AppRuntime, RunContext } from "./app-runtime.tsx";
-import { evalContext, RuntimeProvider, selectedIds } from "./app-runtime.tsx";
+import {
+  blockedSourceOf,
+  evalContext,
+  RuntimeProvider,
+  selectedIds,
+} from "./app-runtime.tsx";
 import { AskAgentDialog } from "./ask-agent-dialog.tsx";
 import { CustomAppFrame } from "./custom-app-frame.tsx";
 
@@ -126,6 +134,20 @@ export const AppProblem = ({ message }: { message: string }) => (
   </div>
 );
 
+/**
+ * Components that show a source's values and have no Connect state of their
+ * own: one bound to a source that can't be read now shows the gate instead
+ * (stat, table, list and chart say it inside themselves).
+ */
+const GATED_HERE: ReadonlySet<string> = new Set([
+  "progress",
+  "key_value",
+  "badge",
+  "text",
+  "markdown",
+  "alert",
+]);
+
 const Node = ({ id, runtime }: { id: string; runtime: AppRuntime }) => {
   const component = runtime.app.components[id];
   if (!component) {
@@ -147,6 +169,16 @@ const Node = ({ id, runtime }: { id: string; runtime: AppRuntime }) => {
   const Block = BLOCKS[component.type] as ComponentType<{
     c: typeof component;
   }>;
+  const blocked = GATED_HERE.has(component.type)
+    ? blockedSourceOf(runtime, component)
+    : null;
+  if (blocked) {
+    return (
+      <div className="contents" data-component={id}>
+        <IntegrationGate state={blocked} />
+      </div>
+    );
+  }
   return (
     <div className="contents" data-component={id}>
       <Block c={component} />
@@ -334,6 +366,8 @@ const PageButton = ({
   );
 };
 
+const NO_INTEGRATIONS: Record<string, IntegrationSourceState> = {};
+
 export interface SpecAppViewProps {
   app: SpecApp;
   computerMessage?: string | null;
@@ -343,6 +377,8 @@ export interface SpecAppViewProps {
   /** The page shown first (tests). */
   initialPage?: string;
   inputs: AppInputs;
+  /** Live integration sources as read now (lib/apps.ts useIntegrationSources). */
+  integrations?: Record<string, IntegrationSourceState>;
   /** "Ask an agent to fill it" on the empty state; absent: not offered. */
   onAskAgent?: () => void;
   /** Show the app's name and icon on top (off where the page has its own header). */
@@ -412,6 +448,7 @@ export const SpecAppView = ({
   handlers,
   initialPage,
   inputs,
+  integrations = NO_INTEGRATIONS,
   onAskAgent,
   showHeader = true,
   today = todayIso(),
@@ -434,6 +471,12 @@ export const SpecAppView = ({
   const sources = useMemo(
     () => evaluateSources(app, inputs, state, today),
     [app, inputs, state, today]
+  );
+  const retrySource = useCallback(
+    (sourceId: string) => {
+      handlers.refresh(sourceId).catch(() => undefined);
+    },
+    [handlers]
   );
   const runtimeRef = useRef<AppRuntime | null>(null);
   const askConfirm = useCallback(
@@ -475,6 +518,7 @@ export const SpecAppView = ({
     computerMessage,
     handlers,
     inputs,
+    integrations,
     render,
     run,
     setState,
@@ -536,6 +580,7 @@ export const SpecAppView = ({
             </div>
           </header>
         ) : null}
+        <IntegrationBanner onRetry={retrySource} states={integrations} />
         {empty ? (
           <EmptyNotice
             app={app}
@@ -589,9 +634,14 @@ export const SpecAppView = ({
 
 const useAppHandlers = (
   appId: AppId,
-  refreshComputer: () => Promise<void>,
+  refreshers: {
+    computer: () => Promise<void>;
+    integration: (sourceId: string) => Promise<void>;
+  },
   app: AppDefinition
 ): AppHandlers => {
+  const { computer: refreshComputer, integration: refreshIntegration } =
+    refreshers;
   const addRow = useMutation(api.artifacts.addRow);
   const updateRow = useMutation(api.artifacts.updateRow);
   const deleteRecords = useMutation(api.apps.deleteRecords);
@@ -620,6 +670,8 @@ const useAppHandlers = (
         const source = app.sources?.[sourceId];
         if (source?.kind === "computer") {
           await refreshComputer();
+        } else if (isLiveIntegration(source)) {
+          await refreshIntegration(sourceId);
         } else if (source?.kind === "integration") {
           const result = await runAction({
             artifactId: appId,
@@ -638,6 +690,7 @@ const useAppHandlers = (
       appId,
       deleteRecords,
       refreshComputer,
+      refreshIntegration,
       runAction,
       updateRow,
     ]
@@ -675,10 +728,25 @@ export const AppView = ({
   const collections = useMemo(() => collectionsRead(app), [app]);
   const { records, isPending } = useAppRecords(appId, collections);
   const computer = useComputerReadings(appId, computerRefreshSeconds(app));
-  const handlers = useAppHandlers(appId, computer.refresh, app);
+  const live = useIntegrationSources(appId, app);
+  const refreshers = useMemo(
+    () => ({ computer: computer.refresh, integration: live.refresh }),
+    [computer.refresh, live.refresh]
+  );
+  const handlers = useAppHandlers(appId, refreshers, app);
   const inputs = useMemo<AppInputs>(
-    () => ({ collections: records, computer: computer.snapshots }),
-    [computer.snapshots, records]
+    () => ({
+      collections: records,
+      computer: computer.snapshots,
+      integrations: live.rows,
+    }),
+    [computer.snapshots, live.rows, records]
+  );
+  const retry = useCallback(
+    (sourceId: string) => {
+      live.refresh(sourceId).catch(() => undefined);
+    },
+    [live.refresh]
   );
   const empty = useMemo(
     () =>
@@ -735,6 +803,7 @@ export const AppView = ({
             </div>
           </header>
         ) : null}
+        <IntegrationBanner onRetry={retry} states={live.states} />
         {empty ? (
           <EmptyNotice
             app={app}
@@ -747,6 +816,7 @@ export const AppView = ({
           app={app}
           handlers={handlers}
           inputs={inputs}
+          integrations={live.states}
           today={today}
         />
         {dialog}
@@ -764,6 +834,7 @@ export const AppView = ({
         empty={empty}
         handlers={handlers}
         inputs={inputs}
+        integrations={live.states}
         onAskAgent={onAskAgent}
         showHeader={showHeader}
         today={today}

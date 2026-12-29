@@ -482,6 +482,36 @@ const managerTaskScript = (request: ChatRequest): ToolCall => {
   return toolCall("wait", { on: "person", reason: "your next ask" });
 };
 
+/** What agents remember (agent-memory.ts): run 1 saves, run 2 recalls. */
+export const MEMORY_REMEMBER_ASK = "Remember this: the gym closes at 10pm";
+export const MEMORY_FACT = "The gym closes at 10pm";
+export const MEMORY_SAVED_REPLY = "Got it, I'll remember that.";
+export const MEMORY_RECALL_ASK = "When does the gym close?";
+const MEMORY_LINE = /- (?<fact>The gym closes at \d{1,2}(?:am|pm))/u;
+export const memoryRecallReply = (fact: string) => `I remember: ${fact}`;
+
+/** A chat persona's memory turns; null for anything else. */
+const memoryScript = (request: ChatRequest): Step | null => {
+  const said = lastUserText(request.messages);
+  const turn = turnTools(request.messages);
+  if (said.includes(MEMORY_REMEMBER_ASK)) {
+    return turn.includes("remember")
+      ? { text: MEMORY_SAVED_REPLY }
+      : toolCall("remember", { text: MEMORY_FACT });
+  }
+  if (said.includes(MEMORY_RECALL_ASK)) {
+    // The edited fact only exists in the prompt's memory block.
+    const prompt = request.messages.map(messageText).join("\n");
+    const fact = MEMORY_LINE.exec(prompt)?.groups?.fact;
+    return { text: fact ? memoryRecallReply(fact) : "I don't remember." };
+  }
+  return null;
+};
+
+/** Whoever a chat talks to (not Handoff): memory turns, else hello. */
+const personaScript = (request: ChatRequest, speaker: string): Step =>
+  memoryScript(request) ?? { text: chatHiFrom(speaker) };
+
 /**
  * The Home chat: answer "hi" in text; start the folder task with
  * create_task; hand the chat over on "talk to the <role>"; answer as
@@ -495,7 +525,7 @@ const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
     return managerChatScript(request);
   }
   if (speaker !== "Handoff") {
-    return { text: chatHiFrom(speaker) };
+    return personaScript(request, speaker);
   }
   if (asked.includes(SHOP_ASK)) {
     return shopScript(request);
