@@ -25,6 +25,9 @@ import { registerCloudflareShim } from "./plugin.ts";
 import type { ToolsStatus } from "./tools.ts";
 import { ensureClis, prepareTools } from "./tools.ts";
 
+/** The desktop host hears about failed runs (crash reports). */
+export { onRunFailure } from "../run-failure-listener.ts";
+
 export interface RuntimeOptions {
   /**
    * The Handoff browser (browser.ts): `mcpCli` is the bundled

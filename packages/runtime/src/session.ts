@@ -147,6 +147,7 @@ import {
   isSignInPrompt,
   plainLines,
 } from "./run-failure.ts";
+import { noteRunFailure } from "./run-failure-listener.ts";
 import type {
   InFlightTurn,
   RemoteControlEndReason,
@@ -3727,6 +3728,9 @@ export class RunSession {
         : {}),
       ...body,
     });
+    if (body.event === "failed") {
+      noteRunFailure(state.harnessId, body.errorCode);
+    }
     this.outbox.enqueue(payload, {
       terminal: isTerminalRunEvent(body.event),
       turn: state.turns,

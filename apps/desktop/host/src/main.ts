@@ -37,6 +37,15 @@ import {
 } from "./convex-admin.ts";
 import type { ConvexBackend } from "./convex-backend.ts";
 import { startConvexBackend } from "./convex-backend.ts";
+import type { CrashReporter } from "./crash-reports.ts";
+import {
+  appVersion,
+  builtInDsn,
+  CRASH_REPORTS_GLOBAL,
+  crashTestRoutes,
+  createCrashReporter,
+  hostCrashInput,
+} from "./crash-reports.ts";
 import { githubSetupRoutes } from "./github-setup.ts";
 import { installCrashGuards, watchHealth } from "./health.ts";
 import type { DesktopSignIn } from "./local-account.ts";
@@ -69,6 +78,7 @@ let runtime: LocalRuntime | undefined;
 let shuttingDown = false;
 let stopNotifications: (() => void) | undefined;
 let stopRoutines: (() => void) | undefined;
+let stopCrashPending: (() => void) | undefined;
 
 /** In-process servers (runtime, web) log through console: keep it in host.log. */
 const routeConsoleToLog = (): void => {
@@ -94,6 +104,7 @@ const shutdown = (code: number, reason: string): Promise<never> => {
     shuttingDown = true;
     stopNotifications?.();
     stopRoutines?.();
+    stopCrashPending?.();
     log("host", `shutting down (${reason})`);
     // Side by side: the backend is the one process that would outlive us.
     const results = await Promise.allSettled([
@@ -209,6 +220,26 @@ const hostRoutes =
     return found;
   };
 
+/**
+ * The opt-in crash reports (crash-reports.ts), also handed to the web
+ * server in this process (routes/api/desktop/crash-reports.ts).
+ */
+const startCrashReports = (
+  dataDir: string,
+  resourcesDir: string
+): CrashReporter => {
+  const reporter = createCrashReporter({
+    appVersion: appVersion(),
+    appRoots: [resourcesDir],
+    dataDir,
+    dsn: builtInDsn(),
+    log: (message) => log("host", message),
+    webOrigin: WEB_URL,
+  });
+  (globalThis as Record<symbol, unknown>)[CRASH_REPORTS_GLOBAL] = reporter;
+  return reporter;
+};
+
 const start = async (): Promise<void> => {
   const paths = resolvePaths();
   // Routine checks find their runner here (watcher-sandbox.ts).
@@ -216,7 +247,10 @@ const start = async (): Promise<void> => {
   mkdirSync(paths.dataDir, { recursive: true });
   const logFile = openLog(paths.dataDir);
   routeConsoleToLog();
-  installCrashGuards();
+  const crashReports = startCrashReports(paths.dataDir, paths.resourcesDir);
+  installCrashGuards((kind, value) =>
+    crashReports.capture(hostCrashInput(kind, value))
+  );
   installSignalHandlers();
   log(
     "host",
@@ -306,8 +340,11 @@ const start = async (): Promise<void> => {
     dataDir: paths.dataDir,
     serviceSecret: secrets.SERVICE_SECRET,
     resourcesDir: paths.resourcesDir,
+    onRunFailure: (note) =>
+      crashReports.capture({ source: "agent-run", ...note }),
     extraRoutes: hostRoutes(
       githubSetupRoutes(backend.adminKey),
+      crashTestRoutes(),
       // Folder routines' file moves (move_file and Undo).
       routineFileRoutes(secrets.SERVICE_SECRET)
     ),
@@ -351,6 +388,8 @@ const start = async (): Promise<void> => {
   stopNotifications = watchNotifications(backend.adminKey);
   // Folder routines: watch their folders, start a run per new file.
   stopRoutines = watchRoutines(backend.adminKey, paths.dataDir);
+  // Panics the shell left (src-tauri/src/crash.rs): sent if on, else deleted.
+  stopCrashPending = crashReports.watchPending();
 };
 
 start().catch((error: unknown) => {

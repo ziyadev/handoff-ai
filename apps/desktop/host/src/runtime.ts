@@ -33,6 +33,8 @@ export const startLocalRuntime = async (opts: {
     state: { paused: boolean; stopped: boolean; using?: string },
     overlayUrl: string | undefined
   ) => void;
+  /** A run failed: its class and harness only (crash reports). */
+  onRunFailure?: (note: { errorClass: string; harness: string }) => void;
   /** `<resources>`: the bundled browser tools live under it. */
   resourcesDir?: string;
   serviceSecret: string;
@@ -44,7 +46,8 @@ export const startLocalRuntime = async (opts: {
     );
     return;
   }
-  const { startRuntime } = await import("@handoff/runtime/local");
+  const { onRunFailure, startRuntime } = await import("@handoff/runtime/local");
+  onRunFailure(opts.onRunFailure);
   // The Handoff browser's MCP server, shipped in the bundle
   // (build-resources.ts copyBrowserTools); from source, node_modules.
   const mcpCli = opts.resourcesDir
