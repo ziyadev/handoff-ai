@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -22,4 +22,4 @@ jobs:
       - name: signin test x4
         working-directory: packages/runtime
         run: |
-          for i in 1 2 3 4; do echo "=== run $i"; bun test test/browser-signin.test.ts 2>&1 | grep -v "^\s*$" | tail -150; done
+          for i in $(seq 1 10); do echo "=== run $i"; bun test test/browser-signin.test.ts 2>&1 | grep -v "^\s*$" | tail -150; done
