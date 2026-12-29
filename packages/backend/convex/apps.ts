@@ -213,7 +213,8 @@ const syncText = (
   sourceId: string
 ): string | null => {
   const source = app.sources?.[sourceId];
-  if (source?.kind !== "integration") {
+  // Live sources are read by Handoff itself (appIntegrations.ts).
+  if (!(source?.kind === "integration" && source.collection)) {
     return null;
   }
   return [

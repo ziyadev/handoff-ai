@@ -3,6 +3,7 @@ import { SentIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { ChangeEvent, CSSProperties, FormEvent, ReactNode } from "react";
 import { useCallback, useState } from "react";
+import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { Markdown } from "#/components/markdown.tsx";
 import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -26,7 +27,14 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
 import { toneVar } from "#/lib/apps.ts";
 import { glyphOf } from "./app-icon.tsx";
-import { showValue, useRuntime, useValue } from "./app-runtime.tsx";
+import { titleOf } from "./app-integration.tsx";
+import {
+  blockedSourceOf,
+  showValue,
+  useRuntime,
+  useValue,
+  valueFormat,
+} from "./app-runtime.tsx";
 
 // The layout, text and input components of spec apps (appModel component
 // types), drawn with Handoff's own components and tokens (DESIGN.md). Data
@@ -185,9 +193,21 @@ export const StatBlock = ({ c }: { c: Of<"stat"> }) => {
   const runtime = useRuntime();
   const raw = useValue(c.value);
   const hint = useValue(c.hint);
+  // Reading a source that isn't connected: say so, never a made-up 0.
+  const blocked = blockedSourceOf(runtime, c.value);
+  const shape = valueFormat(runtime.app, c.value, {
+    ...(c.format ? { format: c.format } : {}),
+    ...(c.currency ? { currency: c.currency } : {}),
+  });
+  const shown = showValue(runtime, raw, {
+    format: shape.format ?? "number",
+    ...(shape.currency ? { currency: shape.currency } : {}),
+    ...(c.unit ? { unit: c.unit } : {}),
+  });
   return (
     <div
       className="bg-card flex min-w-0 flex-col gap-2 rounded-xl border p-4"
+      data-integration-gate={blocked ? blocked.status : undefined}
       data-stat={c.label}
       style={toneStyle(c.tone ?? "accent")}
     >
@@ -199,13 +219,19 @@ export const StatBlock = ({ c }: { c: Of<"stat"> }) => {
         ) : null}
         <span className="text-fg-2 truncate text-sm">{c.label}</span>
       </div>
-      <span className="text-2xl font-semibold tracking-tight tabular-nums">
-        {showValue(runtime, raw, {
-          ...(c.format ? { format: c.format } : { format: "number" }),
-          ...(c.unit ? { unit: c.unit } : {}),
-        })}
-      </span>
-      {hint === null ? null : (
+      {blocked ? (
+        <span className="text-fg-3 flex items-center gap-1.5 text-sm">
+          {blocked.integration ? (
+            <IntegrationIcon name={blocked.integration} size={14} />
+          ) : null}
+          {titleOf(blocked)}
+        </span>
+      ) : (
+        <span className="text-2xl font-semibold tracking-tight tabular-nums">
+          {shown}
+        </span>
+      )}
+      {hint === null || blocked ? null : (
         <span className="text-fg-3 text-xs">{String(hint)}</span>
       )}
     </div>

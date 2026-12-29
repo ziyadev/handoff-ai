@@ -117,6 +117,8 @@ jobs:
           - home-clarity
           - artifacts
           - apps
+          # Live integration data in an app, against a fake OAuth + MCP server.
+          - apps-integrations
           - todo-progress
           - when-routines
           - newcomers

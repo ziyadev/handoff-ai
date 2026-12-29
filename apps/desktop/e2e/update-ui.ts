@@ -304,7 +304,13 @@ const checkSafeRestart = async (
     .getByRole("button", { name: "Restart to update" })
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   const dialog = page.getByRole("alertdialog");
-  // The agent may still be starting: press until the question comes.
+  // Press only once the agent is working (the sidebar's live dot): on a
+  // slow runner its worker can still be starting here, and Restart to
+  // update with nobody working rightly restarts at once.
+  await page
+    .locator('[data-sidebar="sidebar"] .bg-st-progress')
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
   await pressUntilAsked(page, Date.now() + STEP_TIMEOUT_MS);
   await dialog.getByText(WORKING).waitFor();
   await page.waitForTimeout(SETTLE_MS);
@@ -406,6 +412,8 @@ export const runUpdateUiChecks = async (check: UpdateUiCheck) => {
     await page.waitForTimeout(SETTLE_MS);
     await page.screenshot({ path: join(shotsDir, `${name}.png`) });
   };
+  // A busy runner can take longer than 30 s for a page load.
+  page.setDefaultNavigationTimeout(STEP_TIMEOUT_MS);
   await page.addInitScript(FAKE_SHELL);
   await page.addInitScript((reply) => {
     (window as unknown as { __updateReply: unknown }).__updateReply = reply;

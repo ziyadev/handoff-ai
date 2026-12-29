@@ -114,8 +114,10 @@ const integrationEmpty = (
   inputs: AppEmptyInputs
 ): AppEmpty | null => {
   for (const [sourceId, source] of Object.entries(app.sources ?? {})) {
+    // Synced sources only: a live one says "Connect" itself when it can't read.
     if (
       source.kind === "integration" &&
+      source.collection &&
       isEmpty(inputs.records, source.collection)
     ) {
       return { kind: "integration", integration: source.integration, sourceId };
@@ -130,7 +132,9 @@ const recordsEmpty = (
 ): AppEmpty | null => {
   const synced = new Set(
     Object.values(app.sources ?? {}).flatMap((source) =>
-      source.kind === "integration" ? [source.collection] : []
+      source.kind === "integration" && source.collection
+        ? [source.collection]
+        : []
     )
   );
   const own = Object.entries(app.collections ?? {}).filter(

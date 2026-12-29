@@ -7,6 +7,7 @@ import { displayPrefix, generateToken, hashToken } from "./apiTokenModel";
 import { workerMcpUrl } from "./apiTokens";
 import { WORKER_READ_TOOL_NAMES } from "./handoffTools/index";
 import { WORKER_TOOL_NAMES } from "./handoffTools/worker";
+import { serverUrlOf } from "./integrationEndpoints";
 import { getIntegrationProvider } from "./integrationProviders";
 import { accessTokenFor, isAuthExpiredError } from "./integrationTokens";
 
@@ -279,7 +280,7 @@ export const buildWorkerMcp = async (
           name: label,
           server: {
             name: provider.id,
-            url: provider.serverUrl,
+            url: serverUrlOf(provider),
             headers: { Authorization: `Bearer ${token}` },
             ...(access.allowedTools
               ? { allowedTools: access.allowedTools }
