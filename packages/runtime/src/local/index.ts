@@ -26,6 +26,7 @@ import { sweepTrash } from "./platform/process-tree.ts";
 import { registerCloudflareShim } from "./plugin.ts";
 import type { ToolsStatus } from "./tools.ts";
 import { ensureClis, prepareTools } from "./tools.ts";
+import { windowsToolsInstaller } from "./windows-tools.ts";
 
 /** The desktop host hears about failed runs (crash reports). */
 export { onRunFailure } from "../run-failure-listener.ts";
@@ -137,6 +138,17 @@ export const startRuntime = async (
         log(`tools: ${String(error)}`);
         return { failure: `Installing it failed (${String(error)}).` };
       });
+  // Windows: Handoff's own sh, bash and git, downloaded now in the
+  // background on first start (runs that need them wait; windows-tools.ts).
+  const windowsTools = tools.windowsTools
+    ? {
+        dirs: tools.windowsTools,
+        ensure: options.skipToolInstall
+          ? () => Promise.resolve(undefined)
+          : windowsToolsInstaller(dataDir, log),
+      }
+    : undefined;
+  windowsTools?.ensure().catch(() => undefined);
 
   const [
     classes,
@@ -166,6 +178,7 @@ export const startRuntime = async (
     pathBefore: tools.pathBefore,
     pathAfter: tools.pathAfter,
     ready: toolsReady,
+    ...(windowsTools ? { windowsTools } : {}),
   };
   const nsOptions = { dataDir, log };
   const namespaces = {

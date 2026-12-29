@@ -28,11 +28,11 @@ subscription, so there's no API key to buy and no cloud account to set up.
 Download the installer for your computer from the links above, open it and
 click through.
 
-|         | File                   | Notes                                                                                                                          |
-| ------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| macOS   | `.dmg`                 | macOS 11+. Unsigned for now: right-click the app, then **Open**, the first time.                                               |
-| Windows | `-setup.exe` or `.msi` | Windows 10+. SmartScreen: **More info**, then **Run anyway**. Agents need [Git for Windows](https://git-scm.com/download/win). |
-| Linux   | `.AppImage` or `.deb`  | x64. Needs `git`.                                                                                                              |
+|         | File                   | Notes                                                                                                                                                 |
+| ------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS   | `.dmg`                 | macOS 11+. Unsigned for now: right-click the app, then **Open**, the first time.                                                                      |
+| Windows | `-setup.exe` or `.msi` | Windows 10+. SmartScreen: **More info**, then **Run anyway**. Nothing else to install: Handoff sets up its agents' command-line tools on first start. |
+| Linux   | `.AppImage` or `.deb`  | x64. Needs `git`.                                                                                                                                     |
 
 The first launch takes about a minute while the local database sets itself up.
 After that it opens in a few seconds.
