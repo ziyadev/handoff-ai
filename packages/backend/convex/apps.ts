@@ -11,6 +11,8 @@ import {
 } from "./_generated/server";
 import { appOfContent, isAppKind, storedApp } from "./appContent";
 import type { ComputerSnapshot } from "./appData";
+import type { FileEdit } from "./appFiles";
+import { applyFileEdits, fileEditSchema } from "./appFiles";
 import type { AppActionSpec, AppDefinition, PatchOp } from "./appModel";
 import {
   applyPatch,
@@ -400,6 +402,8 @@ export const updateAppForAgent = internalMutation({
     patch: v.optional(v.string()),
     /** ... a whole definition (JSON). */
     definition: v.optional(v.string()),
+    /** A custom app's file edits (JSON), after any patch. */
+    files: v.optional(v.string()),
     note: v.optional(v.string()),
     onRowAdded: v.optional(
       v.union(v.literal("nothing"), v.literal("tell_agent"))
@@ -419,18 +423,41 @@ export const updateAppForAgent = internalMutation({
         `It's a ${artifact.kind}, not an app: use update_artifact.`
       );
     }
-    const { definition, patch } = args;
+    const { definition, files, patch } = args;
+    if (definition && (patch || files)) {
+      return refuse("Pass a whole app, or patch and file edits, not both.");
+    }
+    if (!(definition || patch || files)) {
+      return refuse("Pass a patch (operations), file edits or the whole app.");
+    }
     let next: unknown;
     if (definition) {
       next = validInput(() => asInputError(() => JSON.parse(definition)));
-    } else if (patch) {
+    } else {
+      next = await definitionOf(ctx, artifact);
+    }
+    if (patch) {
       const ops = validInput(() =>
         asInputError(() => patchOpSchema.array().parse(JSON.parse(patch)))
       ) as PatchOp[];
-      const current = await definitionOf(ctx, artifact);
+      const current = next as AppDefinition;
       next = validInput(() => asInputError(() => applyPatch(current, ops)));
-    } else {
-      return refuse("Pass a patch (operations) or the whole app.");
+    }
+    if (files) {
+      const edits = validInput(() =>
+        asInputError(() => fileEditSchema.array().parse(JSON.parse(files)))
+      ) as FileEdit[];
+      const current = next as AppDefinition;
+      next = validInput(() =>
+        asInputError(() => {
+          if (current.kind !== "custom") {
+            throw new Error(
+              "File edits are for a custom app; patch a spec app instead."
+            );
+          }
+          return applyFileEdits(current, edits);
+        })
+      );
     }
     const stored = validInput(() => storedApp(next));
     const result = await updateAsAgent(ctx, {

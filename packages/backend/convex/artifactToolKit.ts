@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FILE_EDITS_MAX, fileEditSchema } from "./appFiles";
 import { appDefinitionSchema, patchOpSchema } from "./appModel";
 import type {
   ArtifactContent,
@@ -187,6 +188,13 @@ export const artifactToolSchemas = {
       .describe(
         "Or a whole new definition, same shape as create_app's app (e.g. kind custom)."
       ),
+    files: z
+      .array(fileEditSchema)
+      .max(FILE_EDITS_MAX)
+      .optional()
+      .describe(
+        "A custom app's files, one at a time without resending the rest: write (add or replace a file), edit (replace exact text found once), delete, rename. A one-page app becomes files with its page as index.html."
+      ),
     change: z.string().optional().describe("What changed, in a few words."),
     tell_me_on_new_entry: z.boolean().optional(),
   }),
@@ -226,9 +234,9 @@ export const ARTIFACT_TOOL_DESCRIPTIONS = {
   query_artifact_rows:
     "An app's records (a form's entries) between two dates, with totals of its number, money and yes/no fields and each record's _id.",
   create_app:
-    "Build an app people use from Apps, full page: records they keep (members, orders, stock), forms, tables, lists, charts, stats, pages with navigation and state, buttons that ask you to do work with the records, and data from this computer or an integration. Default kind spec: it is drawn with Handoff's own components and colours, light and dark; pick its icon and accent. Use kind custom (your own HTML/CSS/JS, sandboxed) only when the person wants a look or interaction the components can't give.",
+    "Build an app people use from Apps, full page: records they keep (members, orders, stock), forms, tables, lists, charts, stats, pages with navigation and state, buttons that ask you to do work with the records, and data from this computer or an integration. Default kind spec: it is drawn with Handoff's own components and colours, light and dark; pick its icon and accent. Use kind custom (your own HTML/CSS/JS, sandboxed; one page as html, or several pages, CSS, JS modules and images as files) only when the person wants a look or interaction the components can't give.",
   update_app:
-    "Change or redesign an app: patch its definition (layout, colours, components, pages, actions) or replace it whole, including turning it into a custom app. Its records stay. A new version people can step back through.",
+    "Change or redesign an app: patch its definition (layout, colours, components, pages, actions), edit a custom app's files one at a time, or replace it whole, including turning it into a custom app. Its records stay. A new version people can step back through.",
   write_app_records:
     "Add, change or remove an app's records, e.g. results of an ask (drafted messages) or rows synced from an integration.",
   show_ui:

@@ -15,6 +15,7 @@ import {
   isAppKind,
   storedApp,
 } from "./appContent";
+import { fileListText } from "./appFiles";
 import { collectionOf, DEFAULT_COLLECTION } from "./appModel";
 import type {
   AppCard,
@@ -464,8 +465,15 @@ const appReadText = async (
       ].join("\n");
     })
   );
+  const files =
+    app.kind === "custom"
+      ? [
+          `Files: ${fileListText(app)}. update_app's files edits one file at a time.`,
+        ]
+      : [];
   return [
     `${head} A ${app.kind} app. update_app patches this definition (JSON pointers) or replaces it.`,
+    ...files,
     "Definition:",
     JSON.stringify(app),
     ...collections,

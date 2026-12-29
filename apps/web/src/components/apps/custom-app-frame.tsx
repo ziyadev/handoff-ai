@@ -1,19 +1,29 @@
 import type { AppInputs, Row } from "@handoff/backend/convex/appData";
 import { evaluateSources, recordRow } from "@handoff/backend/convex/appData";
+import type { ResolvedPath } from "@handoff/backend/convex/appFiles";
+import {
+  appFilesOf,
+  isPagePath,
+  resolveAppPath,
+} from "@handoff/backend/convex/appFiles";
 import type { CustomApp } from "@handoff/backend/convex/appModel";
 import type { CellValue } from "@handoff/backend/convex/artifactModel";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { ThemeVars } from "#/lib/custom-app.ts";
 import { customAppSrcDoc, themeVarsOf } from "#/lib/custom-app.ts";
+import { customAppPageDoc } from "#/lib/custom-app-files.ts";
 import type { AppHandlers } from "./app-runtime.tsx";
 
 // A custom app (lib/custom-app.ts) in its sandboxed frame, and the parent
 // side of its bridge: every request is checked against the app's own
 // definition (its collections, sources and named agent actions) and
-// answered with the same data and handlers a spec app uses.
+// answered with the same data and handlers a spec app uses. A multi-file
+// app (appFiles.ts) shows one page at a time: a link to another page asks
+// to navigate, and that page is drawn as the frame's new document.
 
 const RECORD_IDS_MAX = 1000;
+const TRAIL_MAX = 50;
 
 interface BridgeRequest {
   handoff: 1;
@@ -58,8 +68,12 @@ const idList = (raw: unknown): string[] =>
 
 export interface BridgeDeps {
   app: CustomApp;
+  /** Steps back a page (multi-file apps); false when there's none. */
+  back?: () => boolean;
   handlers: AppHandlers;
   inputs: AppInputs;
+  /** Opens another page (multi-file apps): its path. Throws if there's none. */
+  navigate?: (href: string) => string;
   today: string;
 }
 
@@ -141,6 +155,14 @@ export const answerBridge = async (
       }
       throw new Error(`This app has no agent action "${action}".`);
     }
+    case "navigate": {
+      if (!deps.navigate) {
+        throw new Error("This app has one page.");
+      }
+      return deps.navigate(text(params.href));
+    }
+    case "back":
+      return deps.back?.() ?? false;
     default:
       throw new Error(`Unknown request "${method}".`);
   }
@@ -148,6 +170,29 @@ export const answerBridge = async (
 
 const modeOf = (): string =>
   document.documentElement.classList.contains("dark") ? "dark" : "light";
+
+/** The page a multi-file app should show: `at`, or its entry when that's gone. */
+export const pageToShow = (
+  files: Record<string, string>,
+  entry: string,
+  at: ResolvedPath | null
+): ResolvedPath =>
+  at && files[at.path] !== undefined
+    ? at
+    : { path: entry, search: "", hash: "" };
+
+/** Where a link from `from` goes in the app, or why it can't. */
+export const pageOfLink = (
+  files: Record<string, string>,
+  from: string,
+  href: string
+): ResolvedPath => {
+  const next = resolveAppPath(from, href);
+  if (!(next && files[next.path] !== undefined && isPagePath(next.path))) {
+    throw new Error(`This app has no page "${href}".`);
+  }
+  return next;
+};
 
 /** The custom app, full size, talking to Handoff through its bridge. */
 export const CustomAppFrame = ({
@@ -161,8 +206,43 @@ export const CustomAppFrame = ({
   const [start, setStart] = useState<{ mode: string; vars: ThemeVars } | null>(
     null
   );
+  const site = useMemo(() => (app.files ? appFilesOf(app) : null), [app]);
+  const [at, setAt] = useState<ResolvedPath | null>(null);
+  const trail = useRef<ResolvedPath[]>([]);
+  const current = site ? pageToShow(site.files, site.entry, at) : null;
+
+  const show = useCallback((next: ResolvedPath) => {
+    if (root.current) {
+      setStart({ mode: modeOf(), vars: themeVarsOf(root.current) });
+    }
+    setAt(next);
+  }, []);
+  const navigate = (href: string): string => {
+    if (!(site && current)) {
+      throw new Error("This app has one page.");
+    }
+    const next = pageOfLink(site.files, current.path, href);
+    trail.current = [...trail.current, current].slice(-TRAIL_MAX);
+    show(next);
+    return next.path;
+  };
+  const back = (): boolean => {
+    const previous = trail.current.at(-1);
+    if (!previous) {
+      return false;
+    }
+    trail.current = trail.current.slice(0, -1);
+    show(previous);
+    return true;
+  };
   const deps = useRef<BridgeDeps>({ app, handlers, inputs, today });
-  deps.current = { app, handlers, inputs, today };
+  deps.current = {
+    app,
+    handlers,
+    inputs,
+    today,
+    ...(site ? { navigate, back } : {}),
+  };
 
   // The theme as it is when the app opens; later changes are posted in.
   useEffect(() => {
@@ -236,16 +316,30 @@ export const CustomAppFrame = ({
     }
   }, [version]);
 
-  const srcDoc = useMemo(
-    () => (start ? customAppSrcDoc(app.html, start.vars, start.mode) : null),
-    [app.html, start]
-  );
+  const path = current?.path;
+  const search = current?.search ?? "";
+  const hash = current?.hash ?? "";
+  const srcDoc = useMemo(() => {
+    if (!start) {
+      return null;
+    }
+    if (site && path) {
+      return customAppPageDoc(
+        site.files,
+        { path, search, hash },
+        start.vars,
+        start.mode
+      );
+    }
+    return customAppSrcDoc(app.html ?? "", start.vars, start.mode);
+  }, [app.html, site, path, search, hash, start]);
   return (
     <div className="flex min-h-[70vh] flex-1 flex-col" ref={root}>
       {srcDoc ? (
         <iframe
           className="bg-background min-h-[70vh] w-full flex-1 rounded-xl border"
           data-custom-app
+          data-custom-app-page={path}
           ref={frame}
           sandbox="allow-scripts"
           srcDoc={srcDoc}

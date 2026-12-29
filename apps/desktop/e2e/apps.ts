@@ -21,6 +21,11 @@
  * 6. "A front desk check-in kiosk": a custom app (the agent's own HTML) in
  *    its sandboxed frame, sharing the gym's members (a linked collection):
  *    checking a member in updates the same record the gym app shows.
+ * 7. "A studio site": a multi-file custom app, three pages (one in a
+ *    folder) with a shared stylesheet (and its @import), shared JS modules
+ *    that import each other, and an SVG logo. Its links navigate between
+ *    pages inside the sandbox, which still has no network. Then update_app
+ *    edits two files (no resend of the rest) and the change shows.
  *
  * Screenshots (E2E_OUT): apps-<name>-<light|dark>.png.
  *
@@ -39,7 +44,10 @@ import {
   kioskApp,
   laptopApp,
   ordersApp,
+  sampleClasses,
   sampleMembers,
+  studioApp,
+  studioEdits,
 } from "../../../packages/backend/tests/fixtures/apps.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import { makeFakeComputer } from "./lib/fake-computer.ts";
@@ -67,6 +75,8 @@ const REDESIGN_ASK = "redesign the gym app";
 const LAPTOP_ASK = "make a laptop analytics dashboard";
 const ORDERS_ASK = "make me a cake orders app";
 const KIOSK_ASK = "make a front desk check-in kiosk";
+const STUDIO_ASK = "make a website-style app for my studio";
+const STUDIO_EDIT_ASK = "rename the studio app";
 const APP_ACTION = "a person used the app";
 const GYM_REPLY = "Your gym app is ready in Apps.";
 const MEMBERS_REPLY = "Added your 5 members.";
@@ -75,6 +85,8 @@ const REDESIGN_REPLY = "Redesigned: teal, a sidebar and member cards.";
 const LAPTOP_REPLY = "Your laptop dashboard is ready.";
 const ORDERS_REPLY = "Your orders app is ready.";
 const KIOSK_REPLY = "The check-in kiosk is ready.";
+const STUDIO_REPLY = "Your studio app is ready: three pages.";
+const STUDIO_EDIT_REPLY = "Renamed it Pulse Studio Nine, in pink.";
 const ID_IN_RESULT = /"artifactId":"(?<id>[^"]+)"/u;
 const CHAT_URL = /\/chat\//u;
 
@@ -212,6 +224,31 @@ const chatScript = (request: ChatRequest): Step => {
       "create_app",
       toolCall("create_app", { app: kioskApp(gymId()) }),
       KIOSK_REPLY
+    );
+  }
+  if (ask.includes(STUDIO_ASK)) {
+    if (!turn.includes("create_app")) {
+      return toolCall("create_app", { app: studioApp });
+    }
+    if (!turn.includes("write_app_records")) {
+      return toolCall("write_app_records", {
+        app_id: appIdOf(request.messages, studioApp.name),
+        collection: "classes",
+        add: sampleClasses,
+      });
+    }
+    return { text: STUDIO_REPLY };
+  }
+  if (ask.includes(STUDIO_EDIT_ASK)) {
+    return once(
+      turn,
+      "update_app",
+      toolCall("update_app", {
+        app_id: appIdOf(request.messages, studioApp.name),
+        files: studioEdits,
+        change: "Renamed, pink accent",
+      }),
+      STUDIO_EDIT_REPLY
     );
   }
   return { text: "Okay." };
@@ -585,6 +622,120 @@ const kiosk = async (page: Page) => {
   });
 };
 
+const studioFrame = (page: Page): FrameLocator =>
+  page.frameLocator("[data-custom-app]");
+
+const onPage = async (page: Page, path: string) => {
+  await page
+    .locator(`[data-custom-app-page="${path}"]`)
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+};
+
+const accentOf = async (page: Page): Promise<string> =>
+  await studioFrame(page)
+    .locator('.studio-nav a[aria-current="page"]')
+    .evaluate((link) => getComputedStyle(link).backgroundColor);
+
+const STUDIO_VIOLET = "rgb(124, 58, 237)";
+const STUDIO_PINK = "rgb(219, 39, 119)";
+
+const studio = async (page: Page) => {
+  step("Studio: a multi-file custom app (pages, shared CSS and JS, an image)");
+  await say(page, `Please ${STUDIO_ASK}.`, STUDIO_REPLY);
+  const app = await appRow(studioApp.name);
+  if ((app.app as { kind?: string }).kind !== "custom") {
+    throw new Error("the studio isn't a custom app");
+  }
+  await openApp(page, studioApp.name);
+  await onPage(page, "index.html");
+  const frame = studioFrame(page);
+  await frame
+    .getByText("3 classes, 18 spots open")
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  await frame.getByText("Pulse Studio", { exact: true }).waitFor();
+  if ((await accentOf(page)) !== STUDIO_VIOLET) {
+    throw new Error(
+      `the shared stylesheet didn't load: ${await accentOf(page)}`
+    );
+  }
+  const logoWidth = await frame
+    .locator(".studio-brand img")
+    .evaluate((img) => (img as HTMLImageElement).naturalWidth);
+  if (logoWidth === 0) {
+    throw new Error("the logo (handoff.asset) didn't load");
+  }
+  const network = await frame.locator("body").evaluate(() =>
+    fetch("https://example.com/").then(
+      () => "reached",
+      () => "blocked"
+    )
+  );
+  if (network !== "blocked") {
+    throw new Error("the multi-file app reached the network");
+  }
+  note(
+    "home: modules imported each other, records read, @import CSS, logo; no network"
+  );
+
+  await frame
+    .getByRole("navigation", { name: "Studio pages" })
+    .getByRole("link", { name: "Classes" })
+    .click();
+  await onPage(page, "classes.html");
+  await frame
+    .getByRole("cell", { name: "Power HIIT" })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  if ((await accentOf(page)) !== STUDIO_VIOLET) {
+    throw new Error("the classes page lost the shared stylesheet");
+  }
+  await shot(page, "multi-classes");
+  await frame.getByRole("link", { name: "Meet the team" }).click();
+  await onPage(page, "pages/about.html");
+  await frame
+    .getByRole("heading", { name: "About the studio" })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  const aboutLogo = await frame
+    .getByAltText("Pulse Studio logo")
+    .evaluate((img) => (img as HTMLImageElement).naturalWidth);
+  if (aboutLogo === 0) {
+    throw new Error("../img/logo.svg didn't resolve from pages/about.html");
+  }
+  await frame.getByRole("link", { name: "Back to today" }).click();
+  await onPage(page, "index.html");
+  await frame
+    .getByText("3 classes, 18 spots open")
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  note("navigated home → classes → pages/about.html#team → home");
+
+  step("Studio: update_app edits two files; the change shows");
+  await say(page, `Please ${STUDIO_EDIT_ASK}: Nine, pink.`, STUDIO_EDIT_REPLY);
+  const edited = await appRow(studioApp.name);
+  if (edited.latestVersion !== 2) {
+    throw new Error(`expected version 2, got ${String(edited.latestVersion)}`);
+  }
+  await openApp(page, studioApp.name);
+  await onPage(page, "index.html");
+  await frame
+    .getByText("Pulse Studio Nine", { exact: true })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  if ((await accentOf(page)) !== STUDIO_PINK) {
+    throw new Error(`the edited tokens didn't apply: ${await accentOf(page)}`);
+  }
+  await frame
+    .getByRole("navigation", { name: "Studio pages" })
+    .getByRole("link", { name: "Classes" })
+    .click();
+  await onPage(page, "classes.html");
+  await frame
+    .getByRole("cell", { name: "Power HIIT" })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  await frame.getByText("Pulse Studio Nine", { exact: true }).waitFor();
+  note(
+    "v2: the brand (js/nav.js) and accent (css/tokens.css) changed everywhere"
+  );
+  await shot(page, "multi-edited");
+};
+
 // ---- run --------------------------------------------------------------------------------
 let exitCode = 1;
 const chrome = await chromium.launch();
@@ -621,6 +772,7 @@ try {
   await laptop(page);
   await orders(page);
   await kiosk(page);
+  await studio(page);
   exitCode = 0;
   step(`PASS (screenshots in ${OUT})`);
 } catch (error) {
