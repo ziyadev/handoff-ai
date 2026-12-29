@@ -1,4 +1,4 @@
-import type { BrowserTurn } from "./browser-spec.ts";
+import type { BrowserAccess, BrowserTurn } from "./browser-spec.ts";
 import type { LoginSession } from "./login-session.ts";
 import type { RepoPrep } from "./repo-prep.ts";
 import type { TaskRunner } from "./runner.ts";
@@ -12,9 +12,8 @@ import type { UserVault } from "./vault.ts";
  */
 /** The local runtime's browser (local/browser.ts BrowserService). */
 export interface BrowserBinding {
-  /** The bearer token in `turn`'s server (redacted from transcripts). */
-  readonly secret: string;
-  turn: (plan: boolean) => BrowserTurn;
+  /** The turn's server; its `token` is redacted from transcripts. */
+  turn: (access: BrowserAccess) => BrowserTurn;
 }
 
 export interface Env {

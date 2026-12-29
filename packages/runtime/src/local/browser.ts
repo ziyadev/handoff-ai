@@ -24,7 +24,7 @@
  */
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -41,13 +41,39 @@ import { createRequire } from "node:module";
 import { createConnection, createServer } from "node:net";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import type { BrowserTurn } from "../browser-spec.ts";
+import type { BrowserToolCall, ListedTab } from "../browser-guard.ts";
 import {
+  gateToolCall,
+  pageUrlOf,
+  refNames,
+  responseText,
+  snapshotFilesOf,
+  tabsOf,
+  toolCallsOf,
+  toolError,
+  typedInto,
+} from "../browser-guard.ts";
+import type { BrowserAccess, BrowserTurn } from "../browser-spec.ts";
+import {
+  BROWSER_ACCESS,
   BROWSER_MCP_PATH,
   BROWSER_TOKEN_LABEL,
   browserTurn,
+  siteOf,
 } from "../browser-spec.ts";
 import { errorResponse, isAuthorized, readJson } from "../http.ts";
+import {
+  activityWords,
+  agentBannerScript,
+  HIDE_BANNER_SCRIPT,
+  START_PATH,
+  startPageHtml,
+  TRY_BUTTON,
+  TRY_FIELD,
+  TRY_PATH,
+  TRY_TEXT,
+  tryPageHtml,
+} from "./browser-start-page.ts";
 
 export interface DetectedBrowser {
   /** "Google Chrome", "Microsoft Edge", "Chromium" ... */
@@ -123,12 +149,35 @@ const MAX_URL_LENGTH = 2048;
 /** How long a look for the user's own browser stays good. */
 const OWN_BROWSER_TTL_MS = 10_000;
 const PORT_PROBE_MS = 300;
+/** A Chrome that exits 0 and opens no port in this long handed off its window. */
+const HANDED_OFF_MS = 5000;
+/** How long a new window waits for the last one to finish closing. */
+const CLOSING_WAIT_MS = 20_000;
 
-/** Bearer token agents send to `/browser/mcp`. */
-export const browserToken = (serviceSecret: string): string =>
+/**
+ * Bearer token agents send to `/browser/mcp`, one per access level (the
+ * proxy reads the turn's access from it). `act` keeps the original label.
+ */
+export const browserToken = (
+  serviceSecret: string,
+  access: BrowserAccess = "act"
+): string =>
   createHmac("sha256", serviceSecret)
-    .update(BROWSER_TOKEN_LABEL)
+    .update(
+      access === "act"
+        ? BROWSER_TOKEN_LABEL
+        : `${BROWSER_TOKEN_LABEL}:${access}`
+    )
     .digest("base64url");
+
+/** An agent counts as working this long after its last tool call. */
+const WORKING_MS = 15_000;
+/** Snapshot names kept for the Ask me first check (refs, newest win). */
+const MAX_REF_NAMES = 5000;
+/** Agent MCP sessions remembered (each got its own tab once). */
+const MAX_SESSIONS = 500;
+/** The loopback names a start page may be asked for (no DNS rebinding). */
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 const BEARER = /^Bearer\s+/iu;
 
@@ -349,9 +398,11 @@ export const chromeArgs = (input: {
 ];
 
 /**
- * The port in a `DevToolsActivePort` file (Chrome writes it into the profile
- * once the debugging port listens: the port, then the browser's ws path),
- * or undefined. Tolerates Windows line endings.
+ * The port in a `DevToolsActivePort` file, or undefined. Chrome writes it
+ * into its profile (the port, then the browser's ws path) only for an
+ * ephemeral port: "Allow remote debugging" at chrome://inspect, or
+ * `--remote-debugging-port=0`; never for the Handoff window's fixed port.
+ * Tolerates Windows line endings.
  */
 export const devToolsActivePort = (content: string): number | undefined => {
   const [first] = content.split(LINE_BREAK);
@@ -494,22 +545,168 @@ const FORWARD_SKIP = new Set([
   "keep-alive",
 ]);
 
+const BROWSER_ID = /\/devtools\/browser\/(?<id>[\w-]+)/u;
+
+/** The DevTools id of the browser on a loopback port (`/json/version`). */
+const browserIdAt = async (port: number): Promise<string | undefined> => {
+  try {
+    const response = await fetch(`${cdpUrl(port)}/json/version`, {
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+    const version = (await response.json()) as {
+      webSocketDebuggerUrl?: unknown;
+    };
+    return typeof version.webSocketDebuggerUrl === "string"
+      ? BROWSER_ID.exec(version.webSocketDebuggerUrl)?.groups?.id
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** One JSON-RPC call to the MCP server in an agent's session. */
+/** An agent's request headers for the MCP server (no auth, no hop-by-hop). */
+const forwardHeaders = (incoming: Headers): Headers => {
+  const headers = new Headers();
+  for (const [name, value] of incoming) {
+    if (!FORWARD_SKIP.has(name.toLowerCase())) {
+      headers.set(name, value);
+    }
+  }
+  return headers;
+};
+
+const mcpCall = async (
+  port: number,
+  sessionId: string | undefined,
+  body: Record<string, unknown>
+): Promise<{ sessionId: string | undefined; text: string }> => {
+  const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...(sessionId ? { "mcp-session-id": sessionId } : {}),
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", ...body }),
+  });
+  return {
+    sessionId: response.headers.get("mcp-session-id") ?? sessionId,
+    text: await response.text(),
+  };
+};
+
+/** The tab an MCP session acts on (`browser_tabs` list). */
+const currentTab = async (
+  port: number,
+  sessionId: string
+): Promise<ListedTab | undefined> => {
+  const listed = await mcpCall(port, sessionId, {
+    id: "handoff-tabs",
+    method: "tools/call",
+    params: { name: "browser_tabs", arguments: { action: "list" } },
+  });
+  return tabsOf(responseText(listed.text)).find((tab) => tab.current);
+};
+
+/**
+ * Brings a session's tab to the front. Chrome doesn't paint a background
+ * tab, so its screenshot would time out when another agent's tab (or the
+ * start page) is in front. Only screenshots do this: the person may be
+ * typing in another tab.
+ */
+const frontTab = async (port: number, sessionId: string): Promise<void> => {
+  const current = await currentTab(port, sessionId);
+  if (current) {
+    await mcpCall(port, sessionId, {
+      id: "handoff-front",
+      method: "tools/call",
+      params: {
+        name: "browser_tabs",
+        arguments: { action: "select", index: current.index },
+      },
+    });
+  }
+};
+
+/**
+ * Runs `expression` in the tab at `url` (Chrome's page endpoint; another
+ * DevTools client beside Playwright's is fine): the agent banner.
+ */
+const evaluateOn = async (
+  port: number,
+  url: string,
+  expression: string
+): Promise<void> => {
+  const targets = (await fetch(`${cdpUrl(port)}/json/list`, {
+    signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+  }).then((response) => response.json())) as {
+    type?: string;
+    url?: string;
+    webSocketDebuggerUrl?: string;
+  }[];
+  const target = targets.find(
+    (item) => item.type === "page" && item.url === url
+  );
+  const socketUrl = target?.webSocketDebuggerUrl;
+  if (!socketUrl) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    const socket = new WebSocket(socketUrl);
+    const done = () => {
+      clearTimeout(timer);
+      socket.close();
+      resolve();
+    };
+    const timer = setTimeout(done, PROBE_TIMEOUT_MS);
+    socket.addEventListener("open", () => {
+      socket.send(
+        JSON.stringify({
+          id: 1,
+          method: "Runtime.evaluate",
+          params: { expression },
+        })
+      );
+    });
+    socket.addEventListener("message", done);
+    socket.addEventListener("error", done);
+  });
+};
+
 export class BrowserService {
   readonly profileDir: string;
   private readonly dir: string;
   private readonly outputDir: string;
   private readonly toolsDir: string;
-  private readonly token: string;
+  private readonly tokens: ReadonlyMap<string, BrowserAccess>;
   private readonly log: (message: string) => void;
+  /** Guards "Try it" on the start page (a fresh value per runtime). */
+  private readonly startNonce = randomBytes(16).toString("hex");
+  /** Accessible names by snapshot ref (`e12` → "Post"). */
+  private readonly names = new Map<string, string>();
+  /** Agent MCP sessions that have their own tab; the field each last typed in. */
+  /** Settles once the window this service last started has exited (capped). */
+  private closing: Promise<unknown> = Promise.resolve();
+  private readonly sessions = new Map<
+    string,
+    { lastTyped?: string; page?: string }
+  >();
+  /** Pages agents were on, and when (an idle one is reused, not stacked). */
+  private readonly agentPages = new Map<string, number>();
+  /** The last agent action, for the start page and the tab banner. */
+  private activity: { at: number; words: string } | undefined;
   private own: { at: number; found: OwnBrowser | undefined } | null = null;
   private cdpPort: number | undefined;
+  /** The DevTools id of the window Handoff started (state.json). */
+  private browserId: string | undefined;
   private mcp: { child: ChildProcess; endpoint: string; port: number } | null =
     null;
   private mcpStarting: Promise<number> | null = null;
   private launching: Promise<void> | null = null;
   private installing: Promise<void> | null = null;
   private lastError: string | undefined;
-  private runtimeUrl = "";
+  private runtimeUrl: string | undefined;
   private readonly options: BrowserServiceOptions;
 
   constructor(options: BrowserServiceOptions) {
@@ -520,7 +717,12 @@ export class BrowserService {
     // (files.ts serves that folder).
     this.outputDir = join(options.dataDir, "presented", "browser");
     this.toolsDir = join(options.dataDir, "tools", "ms-playwright");
-    this.token = browserToken(options.serviceSecret);
+    this.tokens = new Map(
+      BROWSER_ACCESS.map((access) => [
+        browserToken(options.serviceSecret, access),
+        access,
+      ])
+    );
     this.log = options.log ?? (() => undefined);
     mkdirSync(this.profileDir, { recursive: true });
     // Retired: "Agents use" (handoff / my-chrome / claude-chrome). Handoff
@@ -531,6 +733,8 @@ export class BrowserService {
       typeof state.cdpPort === "number" && state.cdpPort > 0
         ? state.cdpPort
         : undefined;
+    this.browserId =
+      typeof state.browserId === "string" ? state.browserId : undefined;
   }
 
   /** The runtime's own URL (`http://127.0.0.1:14337`), once it listens. */
@@ -539,17 +743,17 @@ export class BrowserService {
   }
 
   /** What one turn gets (every agent's runs on this computer). */
-  turn(plan: boolean): BrowserTurn {
+  turn(access: BrowserAccess): BrowserTurn {
     return browserTurn({
-      plan,
-      token: this.token,
-      url: `${this.runtimeUrl}${BROWSER_MCP_PATH}`,
+      access,
+      token: browserToken(this.options.serviceSecret, access),
+      url: `${this.runtimeUrl ?? ""}${BROWSER_MCP_PATH}`,
     });
   }
 
-  /** The bearer secret (redacted from transcripts like any MCP header). */
-  get secret(): string {
-    return this.token;
+  /** The page "Open browser" shows: what this window is for. */
+  private startUrl(): string | undefined {
+    return this.runtimeUrl ? `${this.runtimeUrl}${START_PATH}` : undefined;
   }
 
   private readJsonFile(name: string): Record<string, unknown> {
@@ -602,16 +806,40 @@ export class BrowserService {
       }
     }
     this.cdpPort = port || (await freePort());
-    this.writeJsonFile("state.json", { cdpPort: this.cdpPort });
+    this.saveState();
     return this.cdpPort;
   }
 
-  /** The Handoff window is open (its CDP endpoint answers). */
+  /**
+   * The Handoff window is open: the saved port answers, and it is the same
+   * browser Handoff started (its DevTools id, saved in state.json, matches),
+   * never another program that took the port since. That window survives a
+   * runtime restart and is reused, not started twice.
+   */
   async running(): Promise<boolean> {
     if (!this.cdpPort) {
       return false;
     }
-    return await probe(`${cdpUrl(this.cdpPort)}/json/version`);
+    const id = await browserIdAt(this.cdpPort);
+    if (!id) {
+      return false;
+    }
+    if (this.browserId && id !== this.browserId) {
+      return false;
+    }
+    if (!this.browserId) {
+      // Saved before ids were kept: the window Handoff opened then.
+      this.browserId = id;
+      this.saveState();
+    }
+    return true;
+  }
+
+  private saveState(): void {
+    this.writeJsonFile("state.json", {
+      ...(this.cdpPort ? { cdpPort: this.cdpPort } : {}),
+      ...(this.browserId ? { browserId: this.browserId } : {}),
+    });
   }
 
   /** The user's own browser when it allows remote debugging (cached briefly). */
@@ -665,11 +893,16 @@ export class BrowserService {
         "No Chrome or Edge on this computer, and Chromium couldn't be downloaded. Check the connection and try again.";
       throw new Error(this.lastError);
     }
+    // A window just closed may still be shutting down, holding the profile:
+    // a Chrome started now would hand its window to that one and be lost.
+    await this.closing;
     const port = await this.port();
+    // A new window gets a new id.
+    this.browserId = undefined;
     if (!(await portFree(port))) {
       // Something else took the port since: pick another one.
       this.cdpPort = undefined;
-      this.writeJsonFile("state.json", {});
+      this.saveState();
     }
     const cdpPort = await this.port();
     const args = chromeArgs({
@@ -677,11 +910,9 @@ export class BrowserService {
       port: cdpPort,
       profileDir: this.profileDir,
       root: process.getuid?.() === 0,
-      url,
+      url: url ?? this.startUrl(),
     });
     this.log(`browser: starting ${browser.name} (CDP ${cdpPort})`);
-    const activePortFile = join(this.profileDir, "DevToolsActivePort");
-    rmSync(activePortFile, { force: true });
     const chromeLog = join(this.options.dataDir, "logs", "chrome.log");
     let logFd: number | undefined;
     try {
@@ -691,6 +922,7 @@ export class BrowserService {
       logFd = undefined;
     }
     let exit: string | undefined;
+    let exitedOk = false;
     try {
       const child = spawn(browser.path, args, {
         detached: true,
@@ -701,21 +933,38 @@ export class BrowserService {
       child.once("error", (error) => {
         this.lastError = `Couldn't start ${browser.name}: ${error.message}`;
       });
-      child.once("exit", (code, signal) => {
-        exit = `exited ${code ?? signal}`;
+      const exited = new Promise<void>((resolve) => {
+        child.once("exit", (code, signal) => {
+          exit = `exited ${code ?? signal}`;
+          exitedOk = code === 0;
+          resolve();
+        });
       });
+      this.closing = Promise.race([exited, sleep(CLOSING_WAIT_MS)]);
       child.unref();
     } finally {
       if (logFd !== undefined) {
         closeSync(logFd);
       }
     }
-    const deadline = Date.now() + CDP_WAIT_MS;
+    const started = Date.now();
+    const deadline = started + CDP_WAIT_MS;
     while (Date.now() < deadline) {
       // biome-ignore lint/performance/noAwaitInLoops: polling
-      if (await this.running()) {
+      const id = await browserIdAt(cdpPort);
+      if (id) {
+        this.browserId = id;
+        this.saveState();
         this.lastError = undefined;
         return;
+      }
+      if (exitedOk && Date.now() - started > HANDED_OFF_MS) {
+        // Chrome passed the window to one already open on this profile
+        // without remote debugging (left over from a crash): agents can't
+        // reach that one.
+        this.lastError =
+          "The Handoff browser is already open but agents can't reach it. Close every Handoff browser window, then open it again.";
+        throw new Error(this.lastError);
       }
       await sleep(POLL_MS);
     }
@@ -728,17 +977,18 @@ export class BrowserService {
       this.lastError ??
       `${browser.name} didn't open its debugging port.${reason ? ` ${browser.name} says: ${reason.trim()}` : ""}`;
     this.log(
-      `browser: ${browser.name} at ${browser.path} ${exit ?? "still running"}; DevToolsActivePort: ${readText(activePortFile) || "none"}; ${chromeLog}: ${readText(chromeLog).slice(-LOG_TAIL)}`
+      `browser: ${browser.name} at ${browser.path} ${exit ?? "still running"}; ${chromeLog}: ${readText(chromeLog).slice(-LOG_TAIL)}`
     );
     throw new Error(this.lastError);
   }
 
-  /** "Open Handoff browser": the window, on `url` when given. */
+  /** "Open browser": the window, on `url` or else the start page. */
   async open(url?: string): Promise<void> {
-    if (this.cdpPort && (await this.running())) {
-      const target = url ?? "about:blank";
+    if ((await this.running()) && this.cdpPort) {
+      const target = url ?? this.startUrl() ?? "about:blank";
+      // Chrome unescapes the whole query as the URL: `&` and `#` survive.
       const response = await fetch(
-        `${cdpUrl(this.cdpPort)}/json/new?${encodeURI(target)}`,
+        `${cdpUrl(this.cdpPort)}/json/new?${encodeURIComponent(target)}`,
         { method: "PUT", signal: AbortSignal.timeout(CDP_WAIT_MS) }
       );
       const tab = (await response.json().catch(() => ({}))) as {
@@ -941,56 +1191,343 @@ export class BrowserService {
     });
   }
 
-  private authorizedAgent(request: Request): boolean {
+  /** The access a request's bearer token grants, or undefined. */
+  private accessOf(request: Request): BrowserAccess | undefined {
     const header = request.headers.get("authorization") ?? "";
     const given = Buffer.from(header.replace(BEARER, ""));
-    const expected = Buffer.from(this.token);
-    return given.length === expected.length && timingSafeEqual(given, expected);
+    for (const [token, access] of this.tokens) {
+      const expected = Buffer.from(token);
+      if (
+        given.length === expected.length &&
+        timingSafeEqual(given, expected)
+      ) {
+        return access;
+      }
+    }
+    return undefined;
+  }
+
+  /** Remembers the element names of every snapshot an agent got. */
+  private learnNames(text: string): void {
+    const sources = [
+      text,
+      ...snapshotFilesOf(text)
+        .filter((path) => path.startsWith(this.outputDir))
+        .map((path) => readText(path)),
+    ];
+    for (const source of sources) {
+      for (const [ref, name] of refNames(source)) {
+        this.names.delete(ref);
+        this.names.set(ref, name);
+      }
+    }
+    for (const ref of this.names.keys()) {
+      if (this.names.size <= MAX_REF_NAMES) {
+        break;
+      }
+      this.names.delete(ref);
+    }
+  }
+
+  /**
+   * Before an agent session's first action: its own tab. Playwright starts
+   * every session on the newest tab, which may be the start page or a site
+   * the person is using, so a fresh tab is opened unless the current one is
+   * blank or a page an agent left (no agent on it for a while), so each
+   * turn doesn't stack one more tab.
+   */
+  private async ownTab(port: number, sessionId: string): Promise<void> {
+    if (this.sessions.has(sessionId)) {
+      return;
+    }
+    this.sessions.set(sessionId, {});
+    for (const id of this.sessions.keys()) {
+      if (this.sessions.size <= MAX_SESSIONS) {
+        break;
+      }
+      this.sessions.delete(id);
+    }
+    const current = await currentTab(port, sessionId);
+    const lastAgentAt = current ? this.agentPages.get(current.url) : undefined;
+    const reusable =
+      current?.url === "about:blank" ||
+      (lastAgentAt !== undefined && Date.now() - lastAgentAt > WORKING_MS);
+    if (current && !reusable) {
+      await mcpCall(port, sessionId, {
+        id: "handoff-new-tab",
+        method: "tools/call",
+        params: { name: "browser_tabs", arguments: { action: "new" } },
+      });
+    }
+  }
+
+  /**
+   * Before a screenshot: the agent's tab in front (Chrome doesn't paint a
+   * background tab) and without the banner (it isn't the site's).
+   */
+  private async readyForScreenshot(
+    port: number,
+    sessionId: string
+  ): Promise<void> {
+    await frontTab(port, sessionId);
+    const page = this.sessions.get(sessionId)?.page;
+    if (page && this.cdpPort) {
+      await evaluateOn(this.cdpPort, page, HIDE_BANNER_SCRIPT).catch(
+        () => undefined
+      );
+    }
+  }
+
+  /** Notes what an agent just did; shows the banner on its tab. */
+  private noteActivity(call: BrowserToolCall, text: string): void {
+    const page = pageUrlOf(text);
+    const detail =
+      call.name === "browser_navigate"
+        ? siteOf(
+            typeof call.args.url === "string" ? call.args.url : (page ?? "")
+          )
+        : this.names.get(String(call.args.target ?? "")) ||
+          (typeof call.args.element === "string" ? call.args.element : "");
+    const words = activityWords(call.name, detail || undefined);
+    this.activity = { at: Date.now(), words };
+    if (page) {
+      this.agentPages.delete(page);
+      this.agentPages.set(page, Date.now());
+      for (const url of this.agentPages.keys()) {
+        if (this.agentPages.size <= MAX_SESSIONS) {
+          break;
+        }
+        this.agentPages.delete(url);
+      }
+    }
+    const ownPage =
+      this.runtimeUrl !== undefined && page?.startsWith(this.runtimeUrl);
+    if (page && this.cdpPort && !ownPage) {
+      evaluateOn(this.cdpPort, page, agentBannerScript(words)).catch(
+        () => undefined
+      );
+    }
+  }
+
+  /** The refusal for a tool call the turn may not make, if any. */
+  private refuse(
+    call: BrowserToolCall,
+    access: BrowserAccess,
+    sessionId: string | undefined
+  ): Response | undefined {
+    const refusal = gateToolCall(call, {
+      access,
+      names: this.names,
+      lastTyped: sessionId
+        ? this.sessions.get(sessionId)?.lastTyped
+        : undefined,
+    });
+    if (!refusal) {
+      return undefined;
+    }
+    this.log(`browser: refused ${call.name} (${access}): ${refusal}`);
+    return new Response(toolError(call.id, refusal), {
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  /**
+   * A tool result is one message: read it to learn the page's element
+   * names, what the agent did and where.
+   */
+  private async afterCall(
+    call: BrowserToolCall,
+    sessionId: string | undefined,
+    upstream: Response,
+    headers: Headers
+  ): Promise<Response> {
+    const raw = await upstream.text();
+    const text = responseText(raw);
+    this.learnNames(text);
+    const typed = typedInto(call, this.names);
+    const page = pageUrlOf(text);
+    if (sessionId && (typed || page)) {
+      const known = this.sessions.get(sessionId) ?? {};
+      this.sessions.set(sessionId, {
+        ...known,
+        ...(typed ? { lastTyped: typed } : {}),
+        ...(page ? { page } : {}),
+      });
+    }
+    this.noteActivity(call, text);
+    return new Response(raw, { status: upstream.status, headers });
   }
 
   /** `/browser/mcp`: forwards an agent's MCP request to the server. */
   private async proxy(request: Request): Promise<Response> {
-    if (!this.authorizedAgent(request)) {
+    const access = this.accessOf(request);
+    if (!access) {
       return errorResponse(401, "unauthorized", "Missing or invalid token.");
     }
     const body =
       request.method === "GET" || request.method === "HEAD"
         ? undefined
         : await request.arrayBuffer();
+    const calls = body
+      ? (toolCallsOf(new TextDecoder().decode(body)) ?? [])
+      : [];
+    if (calls.length > 1) {
+      return errorResponse(400, "bad_request", "One tool call at a time.");
+    }
+    const [call] = calls;
+    const sessionId = request.headers.get("mcp-session-id") ?? undefined;
+    const refused = call ? this.refuse(call, access, sessionId) : undefined;
+    if (refused) {
+      return refused;
+    }
     try {
-      if (
-        body &&
-        new TextDecoder().decode(body).includes('"tools/call"') &&
-        !(await this.ownBrowser())
-      ) {
+      if (call && !(await this.ownBrowser())) {
         // The first tool call opens the window (visible: the user sees it).
         await this.ensureWindow();
       }
       const port = await this.ensureMcp();
-      const headers = new Headers();
-      for (const [name, value] of request.headers) {
-        if (!FORWARD_SKIP.has(name.toLowerCase())) {
-          headers.set(name, value);
+      if (call && sessionId) {
+        await this.ownTab(port, sessionId);
+        if (call.name === "browser_take_screenshot") {
+          await this.readyForScreenshot(port, sessionId);
         }
       }
       const upstream = await fetch(`http://127.0.0.1:${port}/mcp`, {
         method: request.method,
-        headers,
+        headers: forwardHeaders(request.headers),
         ...(body ? { body } : {}),
         signal: request.signal,
       });
       const out = new Headers(upstream.headers);
       out.delete("content-length");
       out.delete("content-encoding");
-      return new Response(upstream.body, {
-        status: upstream.status,
-        headers: out,
-      });
+      return call
+        ? await this.afterCall(call, sessionId, upstream, out)
+        : new Response(upstream.body, {
+            status: upstream.status,
+            headers: out,
+          });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.log(`browser: ${message}`);
       return errorResponse(503, "busy", message);
     }
+  }
+
+  /** What the start page shows: connected, and what an agent is doing. */
+  private async startState(): Promise<Record<string, unknown>> {
+    const connected = (await this.running()) && existsSync(this.mcpCli());
+    const { activity } = this;
+    return {
+      connected,
+      agent: activity
+        ? {
+            working: Date.now() - activity.at < WORKING_MS,
+            words: activity.words,
+            at: activity.at,
+          }
+        : null,
+    };
+  }
+
+  /**
+   * "Try it" on the start page: opens the try page in a new tab, types and
+   * clicks, through the same MCP server and proxy checks agents use.
+   */
+  async tryIt(): Promise<void> {
+    const port = await this.ensureMcp();
+    const init = await mcpCall(port, undefined, {
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "handoff-try-it", version: "1" },
+      },
+    });
+    const { sessionId } = init;
+    if (!sessionId) {
+      throw new Error("The browser tools didn't answer.");
+    }
+    await mcpCall(port, sessionId, {
+      method: "notifications/initialized",
+    });
+    await this.ownTab(port, sessionId);
+    const act = async (name: string, args: Record<string, unknown>) => {
+      const call = { id: name, name, args };
+      const result = await mcpCall(port, sessionId, {
+        id: name,
+        method: "tools/call",
+        params: { name, arguments: args },
+      });
+      const text = responseText(result.text);
+      if (text.startsWith("### Error")) {
+        throw new Error(text.slice("### Error".length).trim());
+      }
+      this.learnNames(text);
+      this.noteActivity(call, text);
+      return text;
+    };
+    await act("browser_navigate", {
+      url: `${this.runtimeUrl ?? ""}${TRY_PATH}`,
+    });
+    const refOf = (label: string): string | undefined =>
+      [...this.names].findLast(([, name]) => name === label)?.[0];
+    await act("browser_snapshot", {});
+    await act("browser_type", {
+      element: TRY_FIELD,
+      target: refOf(TRY_FIELD),
+      text: TRY_TEXT,
+      slowly: true,
+    });
+    await act("browser_click", {
+      element: TRY_BUTTON,
+      target: refOf(TRY_BUTTON),
+    });
+  }
+
+  /** The start page routes (GET pages, a state poll, "Try it"). */
+  private async startRoute(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    // Only the window itself, never a rebound DNS name or another site.
+    if (!LOOPBACK_HOSTS.has(url.hostname)) {
+      return errorResponse(403, "forbidden", "Open this from Handoff.");
+    }
+    const html = (content: string) =>
+      new Response(content, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "content-security-policy":
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'",
+        },
+      });
+    if (request.method === "GET" && url.pathname === START_PATH) {
+      return html(startPageHtml({ nonce: this.startNonce }));
+    }
+    if (request.method === "GET" && url.pathname === TRY_PATH) {
+      return html(tryPageHtml());
+    }
+    if (request.method === "GET" && url.pathname === `${START_PATH}/state`) {
+      return Response.json(await this.startState(), {
+        headers: { "cache-control": "no-store" },
+      });
+    }
+    if (request.method === "POST" && url.pathname === TRY_PATH) {
+      if (request.headers.get("x-handoff-start") !== this.startNonce) {
+        return errorResponse(403, "forbidden", "Open this from Handoff.");
+      }
+      try {
+        await this.tryIt();
+        return Response.json({ ok: true });
+      } catch (error) {
+        return Response.json({
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return errorResponse(404, "not_found", "No such page.");
   }
 
   /** The browser routes, or undefined for any other path. */
@@ -1001,6 +1538,9 @@ export class BrowserService {
     }
     if (!pathname.startsWith("/browser/")) {
       return undefined;
+    }
+    if (pathname === START_PATH || pathname.startsWith(`${START_PATH}/`)) {
+      return await this.startRoute(request);
     }
     if (request.method !== "POST") {
       return errorResponse(405, "bad_request", "Use POST.");

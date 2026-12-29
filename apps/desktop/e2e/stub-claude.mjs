@@ -28,6 +28,11 @@
 // `NEWCOMER-RESULT:<name>` (newcomers.ts) writes <name> with the text of
 // `result-<name>` next to this script (the e2e writes it), links it by absolute path in the reply (so
 // Handoff presents it) and reports the result's first line as the summary.
+// `BROWSER-DRIVE:<plan>:<url>` (browser-real.ts) drives the Handoff browser
+// through its real Playwright MCP server: `local` types and clicks on the
+// e2e's page (holding mid-drive until the `browser-drive` cue, and trying a
+// Post click that Handoff must stop), `real` signs-in-page, search and news
+// sites on the internet.
 
 import { spawn } from "node:child_process";
 import {
@@ -66,6 +71,17 @@ const listSkills = () => {
 };
 /** Same as fake-llm.ts BROWSER_VISIT_MARK: the URL to open in the browser. */
 const BROWSER_VISIT = /BROWSER-VISIT:(?<url>\S+)/u;
+/** Same as browser-real.ts DRIVE_MARK: a plan and the page to start on. */
+const BROWSER_DRIVE = /BROWSER-DRIVE:(?<plan>[a-z]+):(?<url>[^\s"'\\]+)/u;
+/** A snapshot line's name and ref (`- button "Post" [ref=e5]`). */
+const SNAPSHOT_REF = /"(?<name>[^"]*)"[^\n]*?\[ref=(?<ref>\w+)\]/gu;
+const NAME_FIELD = /^Your name$/u;
+const SAY_HI = /^Say hi$/u;
+const POST_BUTTON = /^Post$/u;
+const LOGIN_FIELD = /username|email|phone/iu;
+const SEARCH_FIELD = /^search$/iu;
+/** Same as browser-real.ts DRIVE_CUE: the e2e looked at the window mid-drive. */
+const DRIVE_CUE = "browser-drive";
 /** Where Playwright MCP saved a screenshot (its result text). */
 const BROWSER_SHOT = /\((?<path>\/[^)\s]+\.png)\)/u;
 /** Same as fake-llm.ts PRESENT_FILES_MARK. */
@@ -470,15 +486,15 @@ const mcpResult = (text) => {
 };
 
 /**
- * BROWSER-VISIT:<url> (e2e/browser-use.ts): drives the Handoff browser the
- * way Claude Code does with its `browser` MCP server — navigate, snapshot,
- * screenshot — and streams the tool calls as Claude Code names them.
+ * A session with the run's `browser` MCP server, as Claude Code drives it:
+ * each `step` streams the tool_use, makes the real call, then streams its
+ * result (so the thread shows it) and returns the result's text.
  */
-const visitWithBrowser = async (url) => {
+const browserSession = async () => {
   const server = mcpServers().browser;
   note(`browser server: ${server ? server.url : "none"}`);
   if (!server) {
-    throw new Error("BROWSER-VISIT without a browser MCP server");
+    throw new Error("a browser step without a browser MCP server");
   }
   const headers = {
     "content-type": "application/json",
@@ -517,14 +533,10 @@ const visitWithBrowser = async (url) => {
       method: "notifications/initialized",
     }),
   });
-  const steps = [
-    ["browser_navigate", { url }],
-    ["browser_snapshot", {}],
-    ["browser_take_screenshot", { type: "png", filename: "menu.png" }],
-  ];
-  const texts = [];
-  for (const [index, [name, input]] of steps.entries()) {
-    const toolId = `toolu_browser_${index}`;
+  let count = 0;
+  return async (name, input) => {
+    count += 1;
+    const toolId = `toolu_browser_${count}`;
     emit({
       type: "assistant",
       message: {
@@ -539,23 +551,150 @@ const visitWithBrowser = async (url) => {
         ],
       },
     });
-    // biome-ignore lint/performance/noAwaitInLoops: one browser step after the other.
     const result = await call("tools/call", { name, arguments: input });
     const text = (result.result?.content ?? [])
       .map((item) => item.text ?? "")
       .join("\n");
-    note(`browser ${name}: ${text.slice(0, 300)}`);
-    texts.push(text);
+    note(`browser ${name}: ${text.slice(0, 400).replaceAll("\n", " | ")}`);
     emit({
       type: "user",
       message: {
         role: "user",
-        content: [{ type: "tool_result", tool_use_id: toolId, content: text }],
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: toolId,
+            content: text,
+            ...(result.result?.isError ? { is_error: true } : {}),
+          },
+        ],
       },
     });
+    return text;
+  };
+};
+
+/** The ref of the first element whose name matches, in a snapshot. */
+const refIn = (snapshot, pattern) =>
+  [...snapshot.matchAll(SNAPSHOT_REF)]
+    .map((match) => ({ ref: match.groups.ref, name: match.groups.name }))
+    .find((item) => pattern.test(item.name));
+
+/** A link to the screenshot a result saved, or "". */
+const shotLink = (text, name) => {
+  const path = BROWSER_SHOT.exec(text)?.groups?.path;
+  return path ? ` [${name}](${path})` : "";
+};
+
+/**
+ * BROWSER-VISIT:<url> (e2e/browser-use.ts): drives the Handoff browser the
+ * way Claude Code does with its `browser` MCP server — navigate, snapshot,
+ * screenshot — and streams the tool calls as Claude Code names them.
+ */
+const visitWithBrowser = async (url) => {
+  const step = await browserSession();
+  await step("browser_navigate", { url });
+  await step("browser_snapshot", {});
+  const shot = await step("browser_take_screenshot", {
+    type: "png",
+    filename: "menu.png",
+  });
+  const path = BROWSER_SHOT.exec(shot)?.groups?.path;
+  return path ? ` Screenshot: [menu.png](${path})` : "";
+};
+
+/** `local`: type and click on the e2e's page; Post must be stopped. */
+const driveLocal = async (step, url) => {
+  await step("browser_navigate", { url });
+  const page = await step("browser_snapshot", {});
+  const [field, hello, post] = [NAME_FIELD, SAY_HI, POST_BUTTON].map(
+    (pattern) => refIn(page, pattern)?.ref ?? ""
+  );
+  await step("browser_type", {
+    element: "Your name",
+    target: field,
+    text: "Dana",
+  });
+  await step("browser_click", { element: "Say hi", target: hello });
+  note("browser drive: holding mid-drive");
+  await holdFor(join(dirname(LOG), DRIVE_CUE));
+  // Described vaguely on purpose: Handoff reads the button's own name.
+  const stopped = await step("browser_click", {
+    element: "the button below",
+    target: post,
+  });
+  note(`browser post stopped: ${stopped.includes("Stopped before clicking")}`);
+  const shot = await step("browser_take_screenshot", {
+    type: "png",
+    filename: "clicked.png",
+  });
+  return ` Typed Dana and clicked Say hi; posting waits for your yes.${shotLink(shot, "clicked.png")}`;
+};
+
+/** `real`: sites a shop owner uses, on the internet. */
+const driveReal = async (step) => {
+  const parts = [];
+  await step("browser_navigate", {
+    url: "https://www.instagram.com/accounts/login/",
+  });
+  await step("browser_wait_for", { time: 3 });
+  const login = await step("browser_snapshot", {});
+  const user = refIn(login, LOGIN_FIELD);
+  if (user) {
+    await step("browser_type", {
+      element: user.name,
+      target: user.ref,
+      text: "fern.coffee.shop",
+    });
   }
-  const shot = BROWSER_SHOT.exec(texts.at(-1) ?? "")?.groups?.path;
-  return shot ? ` Screenshot: [menu.png](${shot})` : "";
+  parts.push(
+    shotLink(
+      await step("browser_take_screenshot", {
+        type: "png",
+        filename: "instagram.png",
+      }),
+      "instagram.png"
+    )
+  );
+  await step("browser_navigate", { url: "https://www.google.com/" });
+  const google = await step("browser_snapshot", {});
+  const search = refIn(google, SEARCH_FIELD);
+  if (search) {
+    await step("browser_type", {
+      element: "Search",
+      target: search.ref,
+      text: "fern coffee opening hours",
+      submit: true,
+    });
+    await step("browser_wait_for", { time: 2 });
+  }
+  parts.push(
+    shotLink(
+      await step("browser_take_screenshot", {
+        type: "png",
+        filename: "google.png",
+      }),
+      "google.png"
+    )
+  );
+  await step("browser_navigate", { url: "https://www.bbc.com/news" });
+  await step("browser_snapshot", {});
+  parts.push(
+    shotLink(
+      await step("browser_take_screenshot", {
+        type: "png",
+        filename: "news.png",
+      }),
+      "news.png"
+    )
+  );
+  return ` Checked Instagram, Google and the news.${parts.join("")}`;
+};
+
+/** BROWSER-DRIVE:<plan>:<url>: the plan, through one browser session. */
+const driveBrowser = async (plan, url) => {
+  const step = await browserSession();
+  return plan === "real" ? await driveReal(step) : await driveLocal(step, url);
 };
 
 const callMcp = async (server, id, method, params) => {
@@ -628,9 +767,11 @@ const reportResearch = async (prompt) => {
   const leftovers = readdirSync(process.cwd());
   note(`scratch entries: ${JSON.stringify(leftovers)}`);
   const visit = BROWSER_VISIT.exec(prompt)?.groups?.url;
+  const drive = BROWSER_DRIVE.exec(prompt)?.groups;
   const presented =
     (prompt.includes(PRESENT_FILES_MARK) ? presentFiles(process.cwd()) : "") +
-    (visit ? await visitWithBrowser(visit) : "");
+    (visit ? await visitWithBrowser(visit) : "") +
+    (drive ? await driveBrowser(drive.plan, drive.url) : "");
   note(`presented: ${presented}`);
   emit({
     type: "assistant",

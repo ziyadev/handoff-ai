@@ -97,7 +97,12 @@ const checkConnections = async (
   await section
     .getByRole("button", { name: "Open browser" })
     .waitFor({ timeout: 60_000 });
-  await section.getByText("Google Chrome").first().waitFor({ timeout: 30_000 });
+  await section
+    .getByText("Not open: opens by itself when an agent needs it", {
+      exact: false,
+    })
+    .first()
+    .waitFor({ timeout: 30_000 });
   // Nothing to pick: Handoff chooses the browser.
   if ((await section.getByRole("radio").count()) > 0) {
     throw new Error("Settings still asks which browser agents use");
@@ -235,7 +240,7 @@ export const runBrowserChecks = async (check: BrowserCheck) => {
     await page.goto(`${check.web}/settings/connections#browser`);
     await page
       .locator("#browser")
-      .getByText("Open", { exact: true })
+      .getByText("Ready: agents can use this browser", { exact: false })
       .first()
       .waitFor({ timeout: 30_000 });
     await page
