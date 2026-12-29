@@ -12,6 +12,7 @@ import { useTimeline } from "#/components/thread/use-timeline.ts";
 import {
   browserStorage,
   createMessageOutbox,
+  keyLock,
   newClientId,
   savedOutboxKey,
   savedQueue,
@@ -180,8 +181,10 @@ const useThreadWrites = (
       return;
     }
     const storage = browserStorage();
+    const key = savedOutboxKey("thread", threadId);
     return createMessageOutbox({
-      saved: storage && savedQueue(storage, savedOutboxKey("thread", threadId)),
+      lock: storage && keyLock(key),
+      saved: storage && savedQueue(storage, key),
       send: (messages: { body: string; clientId: string }[]) =>
         sendMessages({ threadId, messages }),
     });

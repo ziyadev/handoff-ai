@@ -15,6 +15,15 @@ import { ConvexError } from "convex/values";
 // mid-queue loses nothing, the next launch sends what's left
 // (`restoreSavedOutboxes`), and the `clientId` keeps a message that did get
 // through before the close from being stored twice.
+//
+// Several windows share that disk. A key has one owner at a time: whoever
+// holds its Web Lock (`navigator.locks`, named after the key) is the only one
+// writing the key or sending its messages. An outbox takes the lock while it
+// has messages to send, and only then saves and sends them; another window
+// typing in the same chat waits its turn (its messages wait in memory, in
+// the count the reload/restart warning uses). The launch-time sender skips a
+// key a live window holds: those messages are that window's, still on their
+// way. Without Web Locks (old webviews) it works as before, unguarded.
 
 /** What the backend gets: the message plus its `clientId`. */
 export interface OutboxMessage {
@@ -27,6 +36,8 @@ export type OutboxResult<Value> =
 
 interface Entry<Message, Value> {
   message: Message;
+  /** On disk already (pushed while this outbox held the key's lock). */
+  saved: boolean;
   settle: (result: OutboxResult<Value>) => void;
 }
 
@@ -155,6 +166,33 @@ export const savedOutboxes = (
   });
 };
 
+/** The part of `navigator.locks` (Web Locks) the saved queues use. */
+export interface OutboxLocks {
+  request: <Result>(
+    name: string,
+    options: { ifAvailable?: boolean },
+    run: (lock: unknown) => Promise<Result>
+  ) => Promise<Result>;
+}
+
+/** Runs `run` as the one owner of a saved queue's key. */
+export type KeyLock = (run: () => Promise<void>) => Promise<void>;
+
+/** The browser's Web Locks, when there are any. */
+export const browserLocks = (): OutboxLocks | undefined => {
+  try {
+    return typeof navigator === "undefined" ? undefined : navigator.locks;
+  } catch {
+    // No Web Locks: the queues work unguarded.
+  }
+};
+
+/** Waits for the key's lock, then runs `run` holding it (none without Web Locks). */
+export const keyLock = (
+  key: string,
+  locks: OutboxLocks | undefined = browserLocks()
+): KeyLock | undefined => locks && ((run) => locks.request(key, {}, run));
+
 /** The browser's localStorage, when there is one. */
 export const browserStorage = (): OutboxStorage | undefined => {
   try {
@@ -168,11 +206,17 @@ export const browserStorage = (): OutboxStorage | undefined => {
 const isRefusal = (error: unknown): boolean => error instanceof ConvexError;
 
 export const createMessageOutbox = <Message extends OutboxMessage, Value>({
+  lock,
   maxAttempts = MAX_ATTEMPTS,
   saved,
   send,
   sleep = defaultSleep,
 }: {
+  /**
+   * The saved key's lock (`keyLock`): held while saving and sending. Leave
+   * it out when the caller holds the lock already, or there's none.
+   */
+  lock?: KeyLock;
   maxAttempts?: number;
   /** Keeps the queue on disk until each message is settled. */
   saved?: SavedQueue<Message>;
@@ -182,6 +226,8 @@ export const createMessageOutbox = <Message extends OutboxMessage, Value>({
 }) => {
   const queue: Entry<Message, Value>[] = [];
   let pumping = false;
+  /** Holding the key's lock (always, without one): free to write the key. */
+  let owner = lock === undefined;
   /** After a refused call, its messages go one by one to find the refused one. */
   let alone = 0;
 
@@ -204,6 +250,16 @@ export const createMessageOutbox = <Message extends OutboxMessage, Value>({
       return await send(messages);
     } finally {
       inCall -= messages.length;
+    }
+  };
+
+  /** Puts what's queued and not saved yet on disk (only as the key's owner). */
+  const saveQueued = () => {
+    for (const entry of queue) {
+      if (!entry.saved) {
+        entry.saved = true;
+        saved?.add(entry.message);
+      }
     }
   };
 
@@ -233,18 +289,56 @@ export const createMessageOutbox = <Message extends OutboxMessage, Value>({
     }
   };
 
+  const drain = async () => {
+    while (queue.length > 0) {
+      saveQueued();
+      // biome-ignore lint/performance/noAwaitInLoops: in order, one call at a time.
+      await sendFront();
+    }
+  };
+
+  const drainAsOwner = async () => {
+    owner = true;
+    try {
+      await drain();
+    } finally {
+      owner = lock === undefined;
+    }
+  };
+
+  const drainWithLock = async () => {
+    if (!lock) {
+      await drainAsOwner();
+      return;
+    }
+    let granted = false;
+    try {
+      await lock(() => {
+        granted = true;
+        return drainAsOwner();
+      });
+    } catch {
+      // The lock itself failed (never granted): send unguarded rather than
+      // keep the messages forever.
+      if (!granted) {
+        await drainAsOwner();
+      }
+    }
+  };
+
   const pump = async () => {
     if (pumping) {
       return;
     }
     pumping = true;
     try {
-      while (queue.length > 0) {
-        // biome-ignore lint/performance/noAwaitInLoops: in order, one call at a time.
-        await sendFront();
-      }
+      await drainWithLock();
     } finally {
       pumping = false;
+    }
+    // Pushed after the last send, before the lock went: send it too.
+    if (queue.length > 0) {
+      await pump();
     }
   };
 
@@ -252,9 +346,12 @@ export const createMessageOutbox = <Message extends OutboxMessage, Value>({
     /** Resolves once the message is stored (ok) or given back (not ok). */
     push: (message: Message): Promise<OutboxResult<Value>> =>
       new Promise((settle) => {
-        queue.push({ message, settle });
+        // Saved now when this outbox owns the key; else once it does.
+        queue.push({ message, saved: owner, settle });
         queued += 1;
-        saved?.add(message);
+        if (owner) {
+          saved?.add(message);
+        }
         pump().catch(() => undefined);
       }),
   };
@@ -273,31 +370,61 @@ export const restoreSavedOutboxes = async (
     target: string,
     messages: OutboxMessage[]
   ) => Promise<unknown>,
-  options: { maxAttempts?: number; sleep?: (ms: number) => Promise<void> } = {}
+  {
+    locks = browserLocks(),
+    ...options
+  }: {
+    /** Web Locks: a key another live window holds is skipped (it's sending it). */
+    locks?: OutboxLocks;
+    maxAttempts?: number;
+    sleep?: (ms: number) => Promise<void>;
+  } = {}
 ): Promise<void> => {
-  await Promise.all(
-    savedOutboxes(storage).map(async ({ kind, messages, target }) => {
-      const saved = savedQueue(storage, savedOutboxKey(kind, target));
-      const outbox = createMessageOutbox<OutboxMessage, null>({
-        ...options,
-        saved,
-        send: async (batch) => {
-          await send(kind, target, batch);
-          return batch.map(() => null);
-        },
-      });
-      const results = await Promise.all(
-        messages.map((message) => outbox.push(message))
-      );
-      // Still no connection after the retries: keep them for the next
-      // launch (nobody is there to hand them back to). A refused message is
-      // dropped: sending it again won't help.
-      for (const [index, result] of results.entries()) {
-        const message = messages[index];
-        if (message && !result.ok && !isRefusal(result.error)) {
-          saved.add(message);
-        }
+  const restore = async (kind: OutboxKind, target: string) => {
+    const key = savedOutboxKey(kind, target);
+    // Read as the key's owner: what's there now, not at launch.
+    const messages = readSaved(storage, key);
+    if (messages.length === 0) {
+      return;
+    }
+    const saved = savedQueue(storage, key);
+    const outbox = createMessageOutbox<OutboxMessage, null>({
+      ...options,
+      saved,
+      send: async (batch) => {
+        await send(kind, target, batch);
+        return batch.map(() => null);
+      },
+    });
+    const results = await Promise.all(
+      messages.map((message) => outbox.push(message))
+    );
+    // Still no connection after the retries: keep them for the next
+    // launch (nobody is there to hand them back to). A refused message is
+    // dropped: sending it again won't help.
+    for (const [index, result] of results.entries()) {
+      const message = messages[index];
+      if (message && !result.ok && !isRefusal(result.error)) {
+        saved.add(message);
       }
+    }
+  };
+  await Promise.all(
+    savedOutboxes(storage).map(async ({ kind, target }) => {
+      if (!locks) {
+        await restore(kind, target);
+        return;
+      }
+      // Held: a live window is sending these; they're its, not ours.
+      await locks.request(
+        savedOutboxKey(kind, target),
+        { ifAvailable: true },
+        async (lock) => {
+          if (lock !== null) {
+            await restore(kind, target);
+          }
+        }
+      );
     })
   );
 };

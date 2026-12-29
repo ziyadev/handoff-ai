@@ -56,6 +56,7 @@ import { chatQuery, chatsApi } from "#/lib/chats-api.ts";
 import {
   browserStorage,
   createMessageOutbox,
+  keyLock,
   newClientId,
   savedOutboxKey,
   savedQueue,
@@ -422,8 +423,10 @@ const ChatSurface = ({
       return;
     }
     const storage = browserStorage();
+    const key = savedOutboxKey("chat", chatId);
     return createMessageOutbox({
-      saved: storage && savedQueue(storage, savedOutboxKey("chat", chatId)),
+      lock: storage && keyLock(key),
+      saved: storage && savedQueue(storage, key),
       send: async (messages: OutboxChatMessage[]) => {
         await sendMany({ chatId, messages });
         return messages.map(() => null);

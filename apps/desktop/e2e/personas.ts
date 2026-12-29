@@ -693,6 +693,95 @@ const twoWindows: JourneySpec = {
   },
 };
 
+const HELD_COUNT = 3;
+
+const windowsQueue: JourneySpec = {
+  id: "windows-queue",
+  persona:
+    "Types in one window while its connection hangs, opens a second window on the chat and types there too",
+  expectation:
+    "Every message is stored exactly once, in the order typed; the second window doesn't resend the first one's; nothing is left queued on disk.",
+  owner: "none",
+  run: async ({ context, page }) => {
+    // Window one's connection, with a switch: while `held`, the backend's
+    // answers wait (and then arrive, in order), so its messages stay queued.
+    const link: {
+      held: boolean;
+      release?: () => void;
+      waiting: (string | Buffer)[];
+    } = {
+      held: false,
+      waiting: [],
+    };
+    await page.routeWebSocket(ANY_SOCKET, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (link.held) {
+          link.waiting.push(message);
+        } else {
+          socket.send(message);
+        }
+      });
+      link.release = () => {
+        link.held = false;
+        for (const message of link.waiting.splice(0)) {
+          socket.send(message);
+        }
+      };
+    });
+    const url = await startChat(page, "queue 0");
+    check(await waitForText(page, "Got it"), "the chat answers");
+    const key = `handoff:outbox:chat:${chatIdOf(url)}`;
+    link.held = true;
+    for (let index = 1; index <= HELD_COUNT; index += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: typed one after the other.
+      await send(page, `queue ${index}`);
+      await page.waitForTimeout(300);
+    }
+    // Window two opens while those wait: its launch-time sender must leave
+    // them to window one. What it types waits for window one's turn.
+    const other = await context.newPage();
+    watchConsole(other, "window2");
+    await other.goto(url);
+    await composer(other).waitFor({ timeout: UI_TIMEOUT_MS });
+    await other.waitForTimeout(2000);
+    const last = `queue ${HELD_COUNT + 1}`;
+    await send(other, last);
+    await other.waitForTimeout(1000);
+    const saved = await other.evaluate(
+      (name) =>
+        (JSON.parse(localStorage.getItem(name) ?? "[]") as unknown[]).length,
+      key
+    );
+    observe(`queued on disk while window one waits: ${saved}`);
+    link.release?.();
+    check(
+      (await waitForText(page, last, UI_TIMEOUT_MS)) &&
+        (await waitForText(other, last, UI_TIMEOUT_MS)),
+      "both windows show the last message"
+    );
+    const expected = Array.from(
+      { length: HELD_COUNT + 2 },
+      (_, index) => `queue ${index}`
+    );
+    const stored = (await peopleBodies(chatIdOf(url))).filter((body) =>
+      body.startsWith("queue ")
+    );
+    check(
+      JSON.stringify(stored) === JSON.stringify(expected),
+      `every message is stored exactly once, in the order typed (${stored.join(", ")})`
+    );
+    const left = await other.evaluate(
+      (name) => localStorage.getItem(name),
+      key
+    );
+    check(left === null, "nothing is left queued on disk");
+    await shot(other, "window2");
+    await other.close();
+    await page.unrouteAll();
+  },
+};
+
 const offline: JourneySpec = {
   id: "offline",
   persona: "Uses the app while the internet (the model) is down",
@@ -1278,6 +1367,7 @@ const ALL: JourneySpec[] = [
   destructive,
   impossible,
   twoWindows,
+  windowsQueue,
   spam,
   reload,
   questions,
