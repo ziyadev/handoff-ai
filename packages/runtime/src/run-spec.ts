@@ -858,12 +858,6 @@ export const MAX_COMMAND = 1024;
 export const MAX_RUN_ERROR = 1000;
 export const MAX_ITEMS_PER_POST = 50;
 export const FLUSH_INTERVAL_MS = 1500;
-/**
- * A to-do list change goes out this soon (with whatever items are
- * buffered): progress shows within a second, and a burst of changes is one
- * callback carrying the latest list.
- */
-export const TODO_FLUSH_MS = 250;
 /** Every callback body stays under 64 KB; keep headroom for the envelope. */
 export const MAX_RUN_CALLBACK_BYTES = 56 * 1024;
 
@@ -1012,9 +1006,10 @@ export interface ItemBatcher {
   /** Sends whatever is buffered; resolves once every send so far is done. */
   flush: () => Promise<void>;
   /**
-   * Something besides items changed (the agent's to-do list): send within
-   * `nudgeMs`, with no items if none are buffered. Nudges in that window
-   * share one send.
+   * Something besides items changed (the agent's to-do list): send it now,
+   * with whatever items are buffered (none is fine). While a send is in
+   * flight, nudges wait for it and then share one send, so a burst of
+   * changes is one callback carrying the latest list.
    */
   nudge: () => void;
 }
@@ -1022,28 +1017,39 @@ export interface ItemBatcher {
 export interface BatcherOptions {
   intervalMs?: number;
   maxItems?: number;
-  /** How soon a nudge sends (default TODO_FLUSH_MS). */
-  nudgeMs?: number;
   /** Called with each chunk, one at a time, in order. */
   send: (items: SessionItem[]) => Promise<void>;
 }
 
 /**
  * Buffers items and sends them in order: as soon as `maxItems` are
- * buffered, or `intervalMs` after the first buffered item (`nudgeMs` after
- * a nudge).
+ * buffered, `intervalMs` after the first buffered item, or right away on a
+ * nudge (once the send in flight, if any, is done).
+ *
+ * A nudge never waits on a timer: a to-do change is what a person watches
+ * live, and the callback, the Convex HTTP action and the page's update
+ * already take a few hundred ms on a busy machine (todo-progress.ts allows
+ * 1500 ms in all).
  */
 export const createItemBatcher = ({
   send,
   maxItems = MAX_ITEMS_PER_POST,
   intervalMs = FLUSH_INTERVAL_MS,
-  nudgeMs = TODO_FLUSH_MS,
 }: BatcherOptions): ItemBatcher => {
   let buffer: SessionItem[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let dueAt = 0;
   let nudged = false;
+  /** Chunks handed to `send` and not settled yet. */
+  let inFlight = 0;
   let chain: Promise<void> = Promise.resolve();
+
+  /** A send is done: a nudge that came meanwhile goes out now. */
+  const settled = (): void => {
+    inFlight -= 1;
+    if (inFlight === 0 && nudged) {
+      drain();
+    }
+  };
 
   const drain = (): Promise<void> => {
     clearTimeout(timer);
@@ -1056,19 +1062,13 @@ export const createItemBatcher = ({
     }
     nudged = false;
     for (const chunk of chunks) {
-      chain = chain.then(() => send(chunk)).catch(() => undefined);
+      inFlight += 1;
+      chain = chain
+        .then(() => send(chunk))
+        .catch(() => undefined)
+        .finally(settled);
     }
     return chain;
-  };
-
-  const schedule = (ms: number) => {
-    const at = Date.now() + ms;
-    if (timer !== undefined && dueAt <= at) {
-      return;
-    }
-    clearTimeout(timer);
-    dueAt = at;
-    timer = setTimeout(drain, ms);
   };
 
   return {
@@ -1081,12 +1081,14 @@ export const createItemBatcher = ({
         drain();
         return;
       }
-      schedule(intervalMs);
+      timer ??= setTimeout(drain, intervalMs);
     },
     flush: drain,
     nudge: () => {
       nudged = true;
-      schedule(nudgeMs);
+      if (inFlight === 0) {
+        drain();
+      }
     },
   };
 };
