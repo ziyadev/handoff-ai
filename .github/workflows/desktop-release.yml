@@ -106,6 +106,9 @@ jobs:
 
       - name: Build resources (web, host.js, Convex backend + functions, bun sidecar)
         working-directory: apps/desktop
+        env:
+          # Opt-in crash reports (a Sentry DSN); unset, the app sends none.
+          HANDOFF_CRASH_REPORTS_DSN: ${{ secrets.HANDOFF_CRASH_REPORTS_DSN }}
         run: bun run build:resources --target ${{ matrix.target }}
 
       - name: Optional signing secrets
