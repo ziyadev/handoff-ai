@@ -390,6 +390,28 @@ jobs:
           E2E_OUT: ${{ runner.temp }}/handoff-desktop-apps
         run: bun apps/desktop/e2e/desktop-apps.ts
 
+      - name: Windows desktop diagnostics
+        if: failure() && runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          "OS: " + [Environment]::OSVersion.VersionString + " / " + (Get-CimInstance Win32_OperatingSystem).Caption
+          "Me: session " + (Get-Process -Id $PID).SessionId + ", user " + [Environment]::UserName + ", interactive " + [Environment]::UserInteractive
+          "Execution policy: " + (Get-ExecutionPolicy -List | Out-String)
+          "notepad command: " + ((Get-Command notepad -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }) -join ', ')
+          "Notepad packages: " + ((Get-AppxPackage -Name *Notepad* -ErrorAction SilentlyContinue | ForEach-Object { $_.PackageFullName }) -join ', ')
+          Start-Process -FilePath notepad
+          Start-Sleep -Seconds 8
+          "--- processes with windows or notepad"
+          Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -or $_.ProcessName -like '*notepad*' } | ForEach-Object { "{0} pid={1} session={2} hwnd={3} title='{4}' path={5}" -f $_.ProcessName, $_.Id, $_.SessionId, $_.MainWindowHandle, $_.MainWindowTitle, $_.Path }
+          "--- UIA top-level windows"
+          $root = [System.Windows.Automation.AutomationElement]::RootElement
+          foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+            $c = $w.Current
+            "pid={0} name='{1}' class='{2}' hwnd={3} offscreen={4} box={5}" -f $c.ProcessId, $c.Name, $c.ClassName, $c.NativeWindowHandle, $c.IsOffscreen, $c.BoundingRectangle
+          }
+
       - name: Upload screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4
