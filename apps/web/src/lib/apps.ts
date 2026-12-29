@@ -110,6 +110,12 @@ export const useAppRecords = (appId: AppId, collections: readonly string[]) => {
   };
 };
 
+/**
+ * Why there are no computer readings: `elsewhere`, this Handoff isn't on
+ * the computer the app reads (e.g. the web app); `failed`, reading broke.
+ */
+export type ComputerProblem = "elsewhere" | "failed";
+
 // ---- The computer ----------------------------------------------------------------------------
 
 /**
@@ -121,6 +127,7 @@ export const useComputerReadings = (appId: AppId, seconds: number | null) => {
   const read = useAction(api.apps.computerSnapshot);
   const [snapshots, setSnapshots] = useState<ComputerSnapshot[]>([]);
   const [message, setMessage] = useState<string | null>(null);
+  const [reason, setReason] = useState<ComputerProblem | null>(null);
   const busy = useRef<boolean>(false);
   const refresh = useCallback(async () => {
     if (busy.current) {
@@ -131,14 +138,17 @@ export const useComputerReadings = (appId: AppId, seconds: number | null) => {
       const result = await read({ artifactId: appId });
       if (result.ok) {
         setMessage(null);
+        setReason(null);
         setSnapshots((current) =>
           [...current, result.snapshot].slice(-HISTORY_MAX)
         );
       } else {
         setMessage(result.message);
+        setReason(result.reason ?? "failed");
       }
     } catch {
       setMessage("Couldn't read this computer. Try again in a moment.");
+      setReason("failed");
     } finally {
       busy.current = false;
     }
@@ -154,7 +164,7 @@ export const useComputerReadings = (appId: AppId, seconds: number | null) => {
     return () => window.clearInterval(timer);
   }, [refresh, seconds]);
   return useMemo(
-    () => ({ snapshots, message, refresh }),
-    [message, refresh, snapshots]
+    () => ({ snapshots, message, reason, refresh }),
+    [message, reason, refresh, snapshots]
   );
 };

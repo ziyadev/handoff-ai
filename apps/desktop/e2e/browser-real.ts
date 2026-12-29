@@ -38,6 +38,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
+import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -151,6 +152,52 @@ setInterval(async () => {
 </script>`
 );
 
+// The shop's back office, behind a sign-in: /fern/orders sends a visitor
+// without the session cookie to /fern/login, whose form sets it (HttpOnly,
+// kept for a day) and goes back to the orders.
+const SESSION_COOKIE = "fern_session";
+const SIGNED_IN_PAGE = "Fern orders: 7 waiting";
+const LOGIN_PAGE = pageOf(
+  "Sign in · Fern back office",
+  `<h1>Sign in</h1><form method="post" action="/fern/login">
+<input name="email" aria-label="Email" placeholder="Email">
+<input name="password" type="password" aria-label="Password" placeholder="Password">
+<button>Sign in</button></form>`
+);
+
+/** Answers the back office's routes; false for any other path. */
+const signinRoute = (
+  method: string,
+  url: URL,
+  cookie: string | undefined,
+  response: ServerResponse
+): boolean => {
+  if (!url.pathname.startsWith("/fern/")) {
+    return false;
+  }
+  if (method === "POST" && url.pathname === "/fern/login") {
+    response.writeHead(303, {
+      "set-cookie": `${SESSION_COOKIE}=dana; HttpOnly; Path=/; Max-Age=86400`,
+      location: "/fern/orders",
+    });
+    response.end();
+    return true;
+  }
+  const signedIn = (cookie ?? "").includes(`${SESSION_COOKIE}=`);
+  if (url.pathname === "/fern/orders" && !signedIn) {
+    response.writeHead(302, { location: "/fern/login" });
+    response.end();
+    return true;
+  }
+  response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+  response.end(
+    url.pathname === "/fern/orders"
+      ? pageOf("Fern back office", `<h1>Orders</h1><p>${SIGNED_IN_PAGE}</p>`)
+      : LOGIN_PAGE
+  );
+  return true;
+};
+
 const servePage = async () => {
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://shop");
@@ -164,6 +211,16 @@ const servePage = async () => {
       orders.push(new Date().toISOString());
       response.writeHead(201);
       response.end("ok");
+      return;
+    }
+    if (
+      signinRoute(
+        request.method ?? "GET",
+        url,
+        request.headers.cookie,
+        response
+      )
+    ) {
       return;
     }
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -589,7 +646,96 @@ const signInsStay = async (page: Page, siteUrl: string) => {
   }
 };
 
-// ---- 5. real sites -----------------------------------------------------------------------
+// ---- 5. the sign-in hand-off ----------------------------------------------------------
+const SIGNIN_CARD = /^Sign in to 127\.0\.0\.1:\d+ so .+ can continue$/u;
+
+/** The thread's sign-in cards (stored), newest last. */
+const signinCards = async () =>
+  (await tableRows(adminKeyOf(dataDir), "threadActivities", 500)).filter(
+    (row) => row.kind === "browser-signin"
+  );
+
+const signinHandOff = async (page: Page, siteUrl: string) => {
+  const ordersUrl = new URL("/fern/orders", siteUrl).href;
+  await handOff(
+    page,
+    `Read today's orders in the back office. ${DRIVE_MARK}:signin:${ordersUrl}`
+  );
+  const card = page.getByRole("region", { name: SIGNIN_CARD });
+  await card.waitFor({ timeout: STEP_TIMEOUT_MS });
+  check(true, "the thread shows the sign-in card");
+  const log = stubLog();
+  check(
+    log.includes("browser signin typing refused: true"),
+    "the agent could not type the password (refused, nothing typed)"
+  );
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(SHOTS, "signin-card.png") });
+  const window = await handoffWindow();
+  try {
+    // The agent's tab is in front, on the sign-in page: the person signs in.
+    const tab = windowPages(window).find((item) =>
+      item.url().endsWith("/fern/login")
+    );
+    if (!tab) {
+      throw new Error("no sign-in tab in the Handoff window");
+    }
+    const front = await tab.evaluate(() => document.visibilityState);
+    check(front === "visible", `the agent's tab is in front (${front})`);
+    await tab.getByLabel("Email").fill("dana@fern.coffee");
+    await tab.getByLabel("Password").fill("hunter2");
+    await tab.getByRole("button", { name: "Sign in" }).click();
+    await tab.waitForURL((url) => url.pathname === "/fern/orders");
+  } finally {
+    await window.close();
+  }
+  // Handoff notices the sign-in finished; the button is the fallback.
+  const done = page.getByText("Signed in to 127.0.0.1", { exact: false });
+  const noticed = await done
+    .first()
+    .waitFor({ timeout: 20_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!noticed) {
+    await card.getByRole("button", { name: "I'm signed in" }).click();
+  }
+  check(noticed, "Handoff saw the sign-in finish by itself");
+  await page.getByText(REPLY).first().waitFor({ timeout: STEP_TIMEOUT_MS });
+  const after = stubLog();
+  check(
+    after.includes("browser signin read: true"),
+    "the agent went on in the same tab and read the orders page"
+  );
+  const stored = (await signinCards()).at(-1)?.signin as
+    | { state?: string }
+    | undefined;
+  check(
+    stored?.state === "signed-in",
+    `the card ended signed in (${stored?.state})`
+  );
+  await done.first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(SHOTS, "signin-resumed.png") });
+
+  // A later run: the profile kept the sign-in, no card.
+  const before = (await signinCards()).length;
+  await handOff(
+    page,
+    `Read today's orders again. ${DRIVE_MARK}:signin:${ordersUrl}`
+  );
+  await page.getByText(REPLY).first().waitFor({ timeout: STEP_TIMEOUT_MS });
+  const again = stubLog().slice(after.length);
+  check(
+    again.includes("browser signin needed: false") &&
+      again.includes("browser signin read: true"),
+    "a second run is already signed in and reads the page"
+  );
+  check(
+    (await signinCards()).length === before,
+    "the second run asked for no sign-in"
+  );
+};
+
+// ---- 6. real sites -----------------------------------------------------------------------
 const realSites = async (page: Page) => {
   await handOff(
     page,
@@ -653,21 +799,20 @@ const realSites = async (page: Page) => {
     `  real-site answers: ${answers.length}, stopped: ${errors.map((line) => line.slice(0, 160)).join(" | ") || "none"}\n`
   );
   check(
-    answers.some(
-      (line) =>
-        line.includes("browser browser_type: ### Ran") &&
-        line.includes("fern.coffee.shop")
-    ),
-    "the agent typed into Instagram's sign-in page"
+    log.includes("browser instagram signin needed: true"),
+    "Instagram's sign-in page told the agent to ask for a sign-in"
+  );
+  check(
+    log.includes("browser instagram typing refused: true"),
+    "the agent could not type into Instagram's sign-in page"
   );
   check(
     !answers.some(
       (line) =>
         line.includes("browser_navigate: ### Error") ||
-        line.includes("browser_snapshot: ### Error") ||
-        line.includes("browser_type: ### Error")
+        line.includes("browser_snapshot: ### Error")
     ),
-    "looking, typing and searching on real sites were never stopped"
+    "looking and searching on real sites were never stopped"
   );
   check(
     log.includes("browser instagram link went: true"),
@@ -699,6 +844,8 @@ try {
   await signInsStay(page, served.url);
   step("after reopening, the browser tools reach the new window");
   await tryIt();
+  step("a sign-in wall: the agent asks, the person signs in, it goes on");
+  await signinHandOff(page, served.url);
   if (REAL_SITES) {
     step("real sites: Instagram, Google, the news");
     await realSites(page);

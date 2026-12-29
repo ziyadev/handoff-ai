@@ -1,4 +1,6 @@
 import { v } from "convex/values";
+import type { SigninEvent } from "./browserSigninModel";
+import { parseSigninEvent, signinEventValidator } from "./browserSigninModel";
 import type { PresentedFile } from "./presentedFileModel";
 import { parsePresentedFiles, presentedFilesField } from "./presentedFileModel";
 import type { SessionTodo } from "./sessionTodoModel";
@@ -217,6 +219,8 @@ export const runEventArgs = {
   seq: v.optional(v.number()),
   /** Turn number within the run the event belongs to. */
   turn: v.optional(v.number()),
+  /** `items` only: a browser sign-in request (browserSigninModel.ts). */
+  signin: v.optional(signinEventValidator),
 };
 
 export interface RunEvent {
@@ -234,6 +238,8 @@ export interface RunEvent {
   /** Per-run callback sequence number (orders and dedupes events). */
   seq?: number;
   sessionId: string;
+  /** `items` only: where a browser sign-in request is (its card). */
+  signin?: SigninEvent;
   snapshotSavedAt?: number;
   /**
    * `items` only: the agent's whole to-do list, when it changed. Applied on
@@ -448,6 +454,14 @@ const parseTodosField = (
   return todos ? { todos } : {};
 };
 
+const parseSigninField = (
+  event: RunEventName,
+  value: Record<string, unknown>
+): Pick<RunEvent, "signin"> => {
+  const signin = event === "items" ? parseSigninEvent(value.signin) : undefined;
+  return signin ? { signin } : {};
+};
+
 /** Validates a run callback body; null if malformed. */
 export const parseRunEvent = (value: unknown): RunEvent | null => {
   if (!isRecord(value)) {
@@ -513,5 +527,6 @@ export const parseRunEvent = (value: unknown): RunEvent | null => {
   Object.assign(parsed, parseFailureCode(event, value));
   Object.assign(parsed, parseSequence(value));
   Object.assign(parsed, parseTodosField(event, value));
+  Object.assign(parsed, parseSigninField(event, value));
   return parsed;
 };

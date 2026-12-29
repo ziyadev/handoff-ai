@@ -549,6 +549,7 @@ export const toActivity = (
         actorId: optionalId(map, row.actorId),
         kind: row.kind,
         plan: row.plan,
+        signin: row.signin,
         team: row.team,
         text: row.text,
       };
