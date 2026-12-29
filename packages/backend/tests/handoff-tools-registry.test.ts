@@ -32,6 +32,7 @@ const DOC = fileURLToPath(
 /** Modules that hold workspace administration (their public writes need a tool or a reason). */
 const ADMIN_MODULES = [
   "agentFiles",
+  "agentMemories",
   "askFirstLists",
   "agentRoles",
   "orchestrators",

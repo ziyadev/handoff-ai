@@ -9,6 +9,8 @@ import {
   fileToolSchemas,
   findSkillsText,
   installSkill,
+  MEMORY_TOOL_DESCRIPTIONS,
+  memoryToolSchemas,
   TEAM_NOTE,
 } from "./agentFileToolKit";
 import type { ToolScope } from "./orchestratorTools";
@@ -52,7 +54,50 @@ export const buildFileTools = (ctx: ActionCtx, scope: ToolScope): ToolSet => {
       return `Refused: ${toolErrorMessage(error)}`;
     }
   };
+  /** A memory change: its own "Remembered: …" line, not the turn's file line. */
+  const memory = async (
+    name: string,
+    run: () => Promise<{
+      activityId: Id<"threadActivities"> | null;
+      note: string;
+    }>
+  ): Promise<string> => {
+    scope.turn.toolCalls.push(name);
+    try {
+      const result = await run();
+      if (result.activityId) {
+        scope.turn.actions.push(result.note);
+      }
+      return result.note;
+    } catch (error) {
+      return `Refused: ${toolErrorMessage(error)}`;
+    }
+  };
   return {
+    remember: aiTool({
+      description: MEMORY_TOOL_DESCRIPTIONS.remember,
+      inputSchema: memoryToolSchemas.remember,
+      execute: async (input) =>
+        await memory("remember", () =>
+          ctx.runMutation(internal.agentMemories.rememberForAgent, {
+            actor,
+            text: input.text,
+            ...(input.shared === undefined ? {} : { shared: input.shared }),
+            ...(input.replaces ? { replaces: input.replaces } : {}),
+          })
+        ),
+    }),
+    forget: aiTool({
+      description: MEMORY_TOOL_DESCRIPTIONS.forget,
+      inputSchema: memoryToolSchemas.forget,
+      execute: async (input) =>
+        await memory("forget", () =>
+          ctx.runMutation(internal.agentMemories.forgetForAgent, {
+            actor,
+            memory: input.memory,
+          })
+        ),
+    }),
     read_agent_file: aiTool({
       description: FILE_TOOL_DESCRIPTIONS.read_agent_file + TEAM_NOTE,
       inputSchema: schemas.read_agent_file,
