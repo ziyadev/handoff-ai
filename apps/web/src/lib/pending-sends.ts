@@ -9,9 +9,14 @@ import { queuedMessageCount } from "#/lib/message-outbox.ts";
 
 type Client = Pick<ConvexReactClient, "connectionState">;
 
+/** Messages still in an outbox (a parameter so tests don't share the page's outboxes). */
+type QueuedCount = () => number;
+
 /** Changes the backend hasn't confirmed yet (and messages still in an outbox). */
-export const pendingSendCount = (client: Client): number =>
-  client.connectionState().inflightMutations + queuedMessageCount();
+export const pendingSendCount = (
+  client: Client,
+  queued: QueuedCount = queuedMessageCount
+): number => client.connectionState().inflightMutations + queued();
 
 /** What to ask before dropping them (`action`: "reload", "restart"). */
 export const pendingSendsWarning = (
@@ -41,9 +46,10 @@ export const confirmDropping = (message: string): boolean =>
 export const reloadUnlessSending = (
   client: Client,
   reload: () => void = () => window.location.reload(),
-  confirm: (message: string) => boolean = confirmDropping
+  confirm: (message: string) => boolean = confirmDropping,
+  queued: QueuedCount = queuedMessageCount
 ): boolean => {
-  const count = pendingSendCount(client);
+  const count = pendingSendCount(client, queued);
   if (count > 0 && !confirm(pendingSendsWarning(count))) {
     return false;
   }
@@ -62,10 +68,11 @@ export const waitForSends = async (
   client: Client,
   timeoutMs: number,
   sleep: (ms: number) => Promise<void> = (ms) =>
-    new Promise((resolve) => setTimeout(resolve, ms))
+    new Promise((resolve) => setTimeout(resolve, ms)),
+  queued: QueuedCount = queuedMessageCount
 ): Promise<boolean> => {
   let waited = 0;
-  while (pendingSendCount(client) > 0) {
+  while (pendingSendCount(client, queued) > 0) {
     if (waited >= timeoutMs) {
       return false;
     }

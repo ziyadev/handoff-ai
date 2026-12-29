@@ -740,6 +740,7 @@ export const ThreadPage = ({
     runsFor: workerRuns,
     selectedId: sessionAgent?.id,
     threadId: state.threadId,
+    handoffs: { threadId: state.threadId, threadKey: state.thread?.key },
   };
 
   const aside = panel.collapsed ? (
