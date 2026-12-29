@@ -903,6 +903,8 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "suggest_owner",
   "query_artifact_rows",
   "list_app_templates",
+  "list_databases",
+  "query_database",
   "wait",
 ]);
 

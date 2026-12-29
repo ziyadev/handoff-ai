@@ -126,7 +126,8 @@ export const IntegrationBanner = ({
   const seen = new Set<string>();
   const rows: { sourceId: string; state: Blocked }[] = [];
   for (const [sourceId, state] of Object.entries(states)) {
-    if (!isBlocked(state)) {
+    // Databases say it on their own card (app-database.tsx).
+    if (!isBlocked(state) || "database" in state) {
       continue;
     }
     const key = `${state.integration}:${state.status}`;

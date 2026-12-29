@@ -4,6 +4,7 @@ import type {
   ComputerView,
   Condition,
   ConditionOp,
+  DatabaseSource,
   Expression,
   IntegrationField,
   IntegrationSource,
@@ -12,6 +13,7 @@ import type {
   ValueFormat,
 } from "./appModel";
 import {
+  DATABASE_REFRESH_DEFAULT,
   HISTORY_MAX,
   INTEGRATION_REFRESH_DEFAULT,
   SOURCE_ROWS_MAX,
@@ -310,7 +312,7 @@ export interface AppInputs {
   collections: Record<string, readonly StoredRecord[]>;
   /** The computer's readings this session, newest last. */
   computer: readonly ComputerSnapshot[];
-  /** Each live integration source's rows as last read, by source id. */
+  /** Each live source's rows as last read (integrations, databases), by source id. */
   integrations?: Record<string, readonly Row[]>;
 }
 
@@ -360,7 +362,10 @@ const baseRows = (
   if (source.kind === "computer") {
     return computerRows(source.view, inputs.computer);
   }
-  if (source.kind === "integration" && source.operation !== undefined) {
+  const live =
+    (source.kind === "integration" && source.operation !== undefined) ||
+    source.kind === "database";
+  if (live) {
     return (inputs.integrations?.[sourceId] ?? []).map((row) => ({ ...row }));
   }
   return source.collection
@@ -379,7 +384,9 @@ export const sourceRows = (
   const where = "where" in source ? source.where : undefined;
   const kept = derived.filter((row) => matches(row, where, ctx));
   const limit =
-    source.kind === "records" || source.kind === "integration"
+    source.kind === "records" ||
+    source.kind === "integration" ||
+    source.kind === "database"
       ? source.limit
       : undefined;
   return sortedRows(kept, source).slice(0, limit ?? SOURCE_ROWS_MAX);
@@ -618,6 +625,77 @@ export const integrationRefreshSeconds = (
         : []
     )
   );
+
+// ---- Database sources ----------------------------------------------------------------------
+
+/** How often each database source reads again (seconds), by id; `override`: the person's own choice. */
+export const databaseRefreshSeconds = (
+  app: AppDefinition,
+  override?: number | null
+): Record<string, number> =>
+  Object.fromEntries(
+    Object.entries(app.sources ?? {}).flatMap(([name, source]) =>
+      source.kind === "database"
+        ? [
+            [
+              name,
+              override ?? source.refresh_seconds ?? DATABASE_REFRESH_DEFAULT,
+            ],
+          ]
+        : []
+    )
+  );
+
+/** A database source's values for this read: fixed, from state or a day. */
+export const databaseParams = (
+  source: DatabaseSource,
+  ctx: Pick<EvalContext, "state" | "today">
+): Record<string, Scalar> => {
+  const out: Record<string, Scalar> = {};
+  for (const [name, raw] of Object.entries(source.params ?? {})) {
+    out[name] = resolveValue(raw as Value, { ...ctx, sources: {} });
+  }
+  return out;
+};
+
+/**
+ * A database read's rows in the source's declared columns, typed. A column
+ * the query no longer answers means the other app's schema changed: an
+ * error the app shows, not an empty chart.
+ */
+export const databaseRows = (
+  source: Pick<DatabaseSource, "fields" | "limit">,
+  result: { columns: string[]; rows: Record<string, unknown>[] }
+): { error: string; ok: false } | { ok: true; rows: Row[]; total: number } => {
+  const byLower = new Map(
+    result.columns.map((column) => [column.toLowerCase(), column])
+  );
+  const columnOf = (field: IntegrationField): string | undefined => {
+    const wanted = field.path ?? field.key;
+    return result.columns.includes(wanted)
+      ? wanted
+      : byLower.get(wanted.toLowerCase());
+  };
+  if (result.columns.length > 0) {
+    const missing = source.fields.filter((field) => !columnOf(field));
+    if (missing.length > 0) {
+      return {
+        ok: false,
+        error: `The query no longer gives ${missing.map((field) => `"${field.path ?? field.key}"`).join(", ")} (it gives ${result.columns.join(", ")}). The database's tables may have changed.`,
+      };
+    }
+  }
+  const cap = Math.min(source.limit ?? SOURCE_ROWS_MAX, SOURCE_ROWS_MAX);
+  const rows = result.rows.slice(0, cap).map((item) => {
+    const row: Row = {};
+    for (const field of source.fields) {
+      const column = columnOf(field) ?? field.key;
+      row[field.key] = typedCell(item[column], field);
+    }
+    return row;
+  });
+  return { ok: true, rows, total: result.rows.length };
+};
 
 // ---- Showing values -----------------------------------------------------------------------
 

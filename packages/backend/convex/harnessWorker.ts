@@ -1105,6 +1105,31 @@ export const computerMetricsRequest = async (): Promise<unknown> =>
     COMPUTER_METRICS_TIMEOUT_MS
   );
 
+/** A database read waits for its own timeout (at most 30 s) plus connecting. */
+const DATABASE_TIMEOUT_MS = 50_000;
+
+/**
+ * The desktop runtime's `/databases/*` (packages/runtime
+ * src/local/databases/routes.ts): connect, forget, query, schema, discover
+ * for apps' database sources (databases.ts). A database problem comes back
+ * as `{ ok: false, code, message }`, not a throw.
+ */
+export const databaseRequest = async (
+  path: "connect" | "discover" | "forget" | "query" | "schema",
+  body?: Record<string, unknown>
+): Promise<Record<string, unknown>> => {
+  const json = await callWorker(
+    body ? "POST" : "GET",
+    `/databases/${path}`,
+    body,
+    DATABASE_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  return json;
+};
+
 /** A file move on the computer can wait on a slow disk, never long. */
 const MOVE_FILE_TIMEOUT_MS = 30_000;
 
