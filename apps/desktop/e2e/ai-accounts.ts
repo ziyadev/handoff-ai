@@ -245,8 +245,12 @@ const expiryChecks = async (page: Page, data: string) => {
     { exact: false }
   );
   await panel.waitFor({ timeout: STEP_TIMEOUT_MS });
+  // Offline here: the page that opened can't load, so read the link.
   const opened = await popup.catch(() => undefined);
-  const signInUrl = opened?.url() ?? "";
+  const signInUrl =
+    (await row(page, "anthropic")
+      .getByRole("link", { name: "Open sign-in page" })
+      .getAttribute("href")) ?? "";
   expect(
     signInUrl.includes("claude.ai") || signInUrl.includes("anthropic.com"),
     `the browser opens Claude's sign-in page (${signInUrl.split("?")[0]})`
