@@ -213,6 +213,96 @@ const ThinkingRow = ({
   );
 };
 
+/**
+ * How long the backend must say "not working" before the thinking row goes:
+ * long enough that a message just sent (its turn not started on the
+ * server yet) never blinks.
+ */
+const IDLE_SETTLE_MS = 3000;
+
+/**
+ * True once `working` has been false for IDLE_SETTLE_MS: no turn runs, is
+ * held or will retry (chats.get `working`), so nothing should show as
+ * thinking, also after a reload or coming back to the chat.
+ */
+const useSettledIdle = (working: boolean | undefined): boolean => {
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    if (working !== false) {
+      setIdle(false);
+      return;
+    }
+    const timer = setTimeout(() => setIdle(true), IDLE_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [working]);
+  return idle && working === false;
+};
+
+/** A turn gave up with the person's message unanswered: run it again. */
+const TryAgainRow = ({ onRetry }: { onRetry: () => void }) => (
+  <div className="flex h-8 items-center gap-2.5" data-slot="chat-try-again">
+    <span className="grid w-6 shrink-0 place-items-center">
+      <LeadLogo size={24} state="idle" />
+    </span>
+    <span className="text-fg-3 text-sm">Handoff didn't finish answering.</span>
+    <Button onClick={onRetry} size="sm" variant="secondary">
+      Try again
+    </Button>
+  </div>
+);
+
+/** The viewer wrote last and nobody is answering or asked yet. */
+const unanswered = (
+  activities: readonly Activity[],
+  viewerId: string,
+  live: Parameters<typeof liveAgents>[0],
+  askedCount: number
+): boolean =>
+  isMessageBy(activities.at(-1), viewerId) &&
+  liveAgents(live).length === 0 &&
+  askedCount === 0;
+
+/**
+ * One slot under the messages: thinking until whoever answers is live,
+ * then their typing rows (the same height, so the messages stay put); Try
+ * again when a turn gave up and nothing runs.
+ */
+const TypingSlot = ({
+  after,
+  agents,
+  asked,
+  canRetry,
+  idle,
+  onRetry,
+  only,
+  ready,
+  shown,
+  waiting,
+}: {
+  after: Parameters<typeof ThinkingRow>[0];
+  agents: Parameters<typeof TypingRows>[0]["agents"];
+  asked: ReadonlyMap<string, number>;
+  canRetry: boolean;
+  /** The backend says no turn runs or is coming (useSettledIdle). */
+  idle: boolean;
+  onRetry?: () => void;
+  only: Parameters<typeof TypingRows>[0]["only"];
+  ready: boolean;
+  shown: boolean;
+  /** The first message is up, or the viewer wrote last and nobody answers. */
+  waiting: boolean;
+}) => {
+  if (idle) {
+    return canRetry && onRetry ? <TryAgainRow onRetry={onRetry} /> : null;
+  }
+  if (waiting && (after.isFirst || ready)) {
+    return <ThinkingRow {...after} />;
+  }
+  return shown && ready ? (
+    <TypingRows agents={agents} asked={asked} only={only} />
+  ) : null;
+};
+
 /** The agents in `keys` (all of them when there is no limit). */
 const onlyThese = <T extends { id: string }>(
   agents: readonly T[],
@@ -234,6 +324,8 @@ interface ChatConversationProps {
   answerer?: Talkable;
   /** The agent key of whoever answers next (chats.get answering). */
   answeringKey?: string;
+  /** A turn gave up with the last message unanswered (chats.get canRetry). */
+  canRetry?: boolean;
   column: string;
   /** The first message, shown until the new chat's timeline has it. */
   firstText?: string;
@@ -242,17 +334,24 @@ interface ChatConversationProps {
   /** Over the messages; fades in a backdrop once they scroll under it. */
   header?: ReactNode;
   missing: boolean;
+  /** Try again (chats.retry). */
+  onRetry?: () => void;
   /** The agent key a message without an @mention reaches (chats.get replyKey). */
   replyKey?: string | null;
   state: ThreadState;
   /** Tasks this chat started: cards in the flow. */
   tasks: readonly ChatTask[];
+  /** Handoff is on a turn or about to start one (chats.get working). */
+  working?: boolean;
 }
 
 /** The messages of one chat, as a chat: auto-scroll, jump to latest. */
 export const ChatConversation = ({
   answerer,
   answeringKey,
+  canRetry,
+  onRetry,
+  working,
   column,
   header,
   tasks,
@@ -387,33 +486,26 @@ export const ChatConversation = ({
         type: "message",
       }
     : undefined;
-  const waiting =
-    firstShown ||
-    (ready &&
-      isMessageBy(activities.at(-1), viewerId) &&
-      liveAgents(live).length === 0 &&
-      asked.size === 0);
-
-  // One slot under the messages: thinking until whoever answers is live,
-  // then their typing rows (the same height, so the messages stay put).
-  let typingSlot: ReactNode = null;
-  if (waiting) {
-    typingSlot = (
-      <ThinkingRow
-        answerer={answerer}
-        answering={answeringKey ? state.byId.get(answeringKey) : undefined}
-        isFirst={firstShown}
-      />
-    );
-  } else if (threadId && ready) {
-    typingSlot = (
-      <TypingRows
-        agents={onlyThese(live, typingKeys)}
-        asked={asked}
-        only={typingKeys}
-      />
-    );
-  }
+  // The backend says no turn runs or is coming: nothing shows thinking.
+  const idle = useSettledIdle(working);
+  const typingSlot = (
+    <TypingSlot
+      after={{
+        answerer,
+        answering: answeringKey ? state.byId.get(answeringKey) : undefined,
+        isFirst: firstShown,
+      }}
+      agents={onlyThese(live, typingKeys)}
+      asked={asked}
+      canRetry={canRetry === true}
+      idle={idle}
+      only={typingKeys}
+      onRetry={onRetry}
+      ready={ready}
+      shown={threadId !== undefined}
+      waiting={firstShown || unanswered(activities, viewerId, live, asked.size)}
+    />
+  );
 
   if (missing) {
     return (

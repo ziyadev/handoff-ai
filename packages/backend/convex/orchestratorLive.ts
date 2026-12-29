@@ -277,8 +277,13 @@ export const createSerial = () => {
 /** No model step for this long: the live line says so. */
 export const LIVE_IDLE_MS = 60_000;
 export const LIVE_IDLE_LABEL = "Waiting on the model…";
-/** Hard cap on one model call (a step: one request and its tool calls). */
-export const MODEL_STEP_TIMEOUT_MS = 150_000;
+/**
+ * The model's liveness: a turn whose model request sends nothing (no token,
+ * no thinking, no tool-call delta) for this long ends as `stalled`, however
+ * long it ran before. A model that keeps streaming (long thinking) is never
+ * cut off by it.
+ */
+export const MODEL_SILENCE_MS = 90_000;
 /**
  * Hard cap on one whole turn. It stays under the watchdog
  * (threadModel STALE_TURN_MS, 6 min) so a live turn finishes before the
@@ -286,7 +291,8 @@ export const MODEL_STEP_TIMEOUT_MS = 150_000;
  */
 export const TURN_BUDGET_MS = 3.5 * 60 * 1000;
 
-export type TurnTimeout = "step" | "turn";
+/** `silent`: the model sent nothing for MODEL_SILENCE_MS; `turn`: TURN_BUDGET_MS. */
+export type TurnTimeout = "silent" | "turn";
 
 // ---- Waits ------------------------------------------------------------------------------
 
@@ -317,6 +323,7 @@ export const WAIT_MINUTES_MAX = 1440;
  * - the model answered with nothing: `empty_reply` (no text, no tool call),
  *   `output_limit` (its output cap ran out before it wrote anything);
  * - `model_timeout`: the turn clock aborted while a model request was in flight;
+ * - `stalled`: the model stopped sending anything mid-turn (MODEL_SILENCE_MS);
  * - `backend`: a Convex call failed, or the clock aborted while a tool ran;
  * - `internal`: anything else; `no_action`: the model wrote a reply nobody
  *   could be given (a worker or CI event, no tool call);
@@ -338,6 +345,7 @@ export type TurnFailureKind =
   | "refused"
   | "rejected"
   | "server"
+  | "stalled"
   | "timeout"
   | "unknown"
   | "usage_limit";
@@ -362,6 +370,7 @@ export const TURN_FAILURE_TEXT: Record<TurnFailureKind, string> = {
   refused: "The model declined to answer this request",
   rejected: "The model provider rejected the request",
   server: PROVIDER_ERROR,
+  stalled: `The model stopped responding (nothing for ${MODEL_SILENCE_MS / 1000} seconds), so the turn was ended`,
   timeout: PROVIDER_ERROR,
   unknown: PROVIDER_ERROR,
   usage_limit: "The model account reached its usage limit",
@@ -376,6 +385,8 @@ export const BLOCKED_FAILURES: ReadonlySet<string> = new Set([
   "output_limit",
   "refused",
   "rejected",
+  // A stalled model: a person decides to try again (no silent backoff).
+  "stalled",
   "usage_limit",
 ]);
 
@@ -475,15 +486,16 @@ export const watchForStop = (options: {
 };
 
 /**
- * A turn's clocks: aborts `signal` when one model step runs past
- * MODEL_STEP_TIMEOUT_MS or the turn past TURN_BUDGET_MS (`timedOut` says
- * which), and calls `onIdle` once no step happened for LIVE_IDLE_MS. Call
- * `step()` on every model step and tool call, `dispose()` at the end.
+ * A turn's clocks: aborts `signal` when nothing happened for
+ * MODEL_SILENCE_MS (no step, tool call or streamed chunk) or the turn runs
+ * past TURN_BUDGET_MS (`timedOut` says which), and calls `onIdle` once no
+ * step happened for LIVE_IDLE_MS. Call `step()` on every model step and
+ * tool call, `alive()` on every streamed chunk, `dispose()` at the end.
  */
 export const createTurnClock = (options: {
   idleMs?: number;
   onIdle: () => void;
-  stepMs?: number;
+  silenceMs?: number;
   timers?: Timers;
   turnMs?: number;
 }) => {
@@ -501,24 +513,32 @@ export const createTurnClock = (options: {
     () => abort("turn"),
     options.turnMs ?? TURN_BUDGET_MS
   );
-  let stepTimer: unknown;
+  let silenceTimer: unknown;
   let idleTimer: unknown;
-  const step = () => {
-    timers.clear(stepTimer);
-    timers.clear(idleTimer);
+  const alive = () => {
+    timers.clear(silenceTimer);
     if (timedOut || stopped) {
       return;
     }
-    stepTimer = timers.set(
-      () => abort("step"),
-      options.stepMs ?? MODEL_STEP_TIMEOUT_MS
+    silenceTimer = timers.set(
+      () => abort("silent"),
+      options.silenceMs ?? MODEL_SILENCE_MS
     );
+  };
+  const step = () => {
+    timers.clear(idleTimer);
+    alive();
+    if (timedOut || stopped) {
+      return;
+    }
     idleTimer = timers.set(options.onIdle, options.idleMs ?? LIVE_IDLE_MS);
   };
   step();
   return {
     signal: controller.signal,
     step,
+    /** A streamed chunk arrived: the model is alive. */
+    alive,
     timedOut: () => timedOut,
     /** A person pressed Stop: aborts the model call (not a timeout). */
     stop: () => {
@@ -531,7 +551,7 @@ export const createTurnClock = (options: {
     stopped: () => stopped,
     dispose: () => {
       timers.clear(turnTimer);
-      timers.clear(stepTimer);
+      timers.clear(silenceTimer);
       timers.clear(idleTimer);
     },
   };

@@ -291,6 +291,59 @@ const replyStream = (model: string, reply: StandinReply): Response => {
 };
 
 /**
+ * A Sonnet 5.6 answer that starts (message start, a first thinking token)
+ * and then goes silent, as a stuck stream does, until the caller hangs up:
+ * `onAbort` runs then (the turn's Stop or its liveness clock cut it off).
+ */
+export const heldReply = (
+  model: string,
+  signal: AbortSignal,
+  onAbort: () => void
+): Response => {
+  const encoder = new TextEncoder();
+  const events: SseEvent[] = [
+    [
+      "message_start",
+      {
+        type: "message_start",
+        message: {
+          id: "msg_held",
+          type: "message",
+          role: "assistant",
+          model,
+          content: [],
+          stop_reason: null,
+          usage: { input_tokens: 100, output_tokens: 0 },
+        },
+      },
+    ],
+    ...sseBlock(0, { type: "thinking", thinking: "", signature: "" }, [
+      { type: "thinking_delta", thinking: "Let me think about this" },
+    ]).slice(0, 2),
+  ];
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const [event, data] of events) {
+        controller.enqueue(
+          encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+        );
+      }
+      signal.addEventListener("abort", () => {
+        onAbort();
+        try {
+          controller.close();
+        } catch {
+          // Already closed by the hang-up.
+        }
+      });
+    },
+  });
+  return new Response(body, {
+    headers: { "content-type": "text/event-stream" },
+  });
+};
+
+/**
  * The tool names of the request's newest tool results (the model's last
  * calls, answered), or an empty list when the newest message is the
  * person's (a new turn).

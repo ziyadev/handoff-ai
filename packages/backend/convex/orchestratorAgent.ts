@@ -413,7 +413,10 @@ export const turnFailureKind = (
   where: { fromModel: boolean; inTool: boolean; timedOut: TurnTimeout | null }
 ): TurnFailureKind => {
   if (where.timedOut) {
-    return where.inTool ? "backend" : "model_timeout";
+    if (where.inTool) {
+      return "backend";
+    }
+    return where.timedOut === "silent" ? "stalled" : "model_timeout";
   }
   if (where.fromModel || isModelError(error)) {
     return classifyModelError(error);
@@ -1096,8 +1099,8 @@ const watchTurnStop = (
     turnSeq: number | undefined;
   }
 ) => {
-  const { clock, threadId, turnSeq } = args;
-  if (turnSeq === undefined || args.specialistKey) {
+  const { clock, specialistKey, threadId, turnSeq } = args;
+  if (turnSeq === undefined) {
     return null;
   }
   return watchForStop({
@@ -1105,6 +1108,7 @@ const watchTurnStop = (
       ctx.runQuery(internal.orchestratorStop.stopRequested, {
         threadId,
         turnSeq,
+        ...(specialistKey ? { agentKey: specialistKey } : {}),
       }),
     onStop: () => clock.stop(),
   });
@@ -1437,6 +1441,7 @@ const runTurn = async (
             showStep("thinking", LIVE_THINKING_LABEL);
           },
           onChunk: ({ chunk }) => {
+            clock.alive();
             captureDraft(chunk);
           },
           onError: ({ error }) => {

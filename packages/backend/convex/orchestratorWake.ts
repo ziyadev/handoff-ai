@@ -245,6 +245,14 @@ const loadOwner = async (
 
 const ownerKey = (owner: TurnOwner) => owner.specialist?.key;
 
+/** The turn state of the lead, or of the specialist `agentKey`. */
+export const ownerTurnState = async (
+  ctx: QueryCtx | MutationCtx,
+  threadId: Id<"threads">,
+  agentKey: string | undefined
+): Promise<OrchestratorState | null> =>
+  (await loadOwner(ctx, threadId, agentKey))?.state ?? null;
+
 /**
  * The events that may start a turn: all of them, except on a thread parked
  * in Backlog, where only a person's message to the lead does (a parked
@@ -1512,7 +1520,7 @@ export const startParkedTurns = async (
 
 /** The thread's turn queues: the lead's, then each specialist's. */
 const turnOwners = async (
-  ctx: MutationCtx,
+  ctx: QueryCtx | MutationCtx,
   thread: Doc<"threads">
 ): Promise<TurnOwner[]> => {
   const agents = await threadAgents(ctx, thread._id);
@@ -1528,26 +1536,85 @@ const turnOwners = async (
   ];
 };
 
-/** What `stopLeadTurn` did. */
+/**
+ * Whether this queue is on a turn now or will start one by itself: a live
+ * turn nobody stopped, a held message, or a scheduled retry. A turn whose
+ * run died (past the watchdog, or from before a restart) is not: nothing
+ * shows it as thinking or working.
+ */
+export const isBusyState = (state: OrchestratorState, now: number): boolean => {
+  if (state.running && !isStaleState(state, now)) {
+    return state.stopSeq === undefined || state.stopSeq !== state.turnSeq;
+  }
+  return state.heldSince !== undefined || state.retryAt !== undefined;
+};
+
+/**
+ * Whether any orchestrator of the thread (the lead, or a specialist people
+ * talk to) is busy (isBusyState): what shows Handoff thinking and the
+ * composer's Stop.
+ */
+export const threadBusy = async (
+  ctx: QueryCtx | MutationCtx,
+  thread: Doc<"threads">
+): Promise<boolean> => {
+  const now = Date.now();
+  return (await turnOwners(ctx, thread)).some((owner) =>
+    isBusyState(owner.state, now)
+  );
+};
+
+/** A queue whose failed turn gave up (escalated) with its events still waiting. */
+const isGivenUp = (state: OrchestratorState): boolean =>
+  !state.running &&
+  state.pendingWakes > 0 &&
+  state.heldSince === undefined &&
+  state.retryAt === undefined;
+
+/**
+ * Whether a turn of the thread gave up with events still waiting (a
+ * stalled model, a refused request): the chat offers Try again.
+ */
+export const threadGaveUp = async (
+  ctx: QueryCtx | MutationCtx,
+  thread: Doc<"threads">
+): Promise<boolean> =>
+  (await turnOwners(ctx, thread)).some((owner) => isGivenUp(owner.state));
+
+/**
+ * Try again: every queue that gave up (isGivenUp) starts its turn on the
+ * events still waiting. Returns whether one started (or was held).
+ */
+export const retryGivenUpTurns = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">
+): Promise<boolean> => {
+  const now = Date.now();
+  let started = false;
+  for (const owner of await turnOwners(ctx, thread)) {
+    if (!isGivenUp(owner.state)) {
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: few orchestrators per thread.
+    const next = await startOrHold(ctx, owner, withoutRetry(owner.state), now);
+    started ||= next !== "idle";
+  }
+  return started;
+};
+
+/** What `stopThreadTurns` did. */
 export type StopTurnResult = "cancelled" | "idle" | "stopping";
 
 /**
- * A person pressed Stop (orchestratorStop.ts): a running lead turn is
- * flagged (`stopSeq`); the turn notices within a second, aborts its model
- * call and ends (orchestratorAgent.ts). A turn not started yet (a held
- * message, a queued wake, a retry backoff) is dropped with its events.
- * Workers the lead started keep running.
+ * Stops one queue's turn: a live one is flagged (`stopSeq`; it polls
+ * stopRequested and aborts its model request), a queued, held or
+ * retry-scheduled one is dropped now.
  */
-export const stopLeadTurn = async (
+const stopOwnerTurn = async (
   ctx: MutationCtx,
-  thread: Doc<"threads">
+  owner: TurnOwner
 ): Promise<StopTurnResult> => {
-  const owner: TurnOwner = {
-    thread,
-    specialist: null,
-    state: await leadTurnState(ctx, thread),
-  };
-  const { state } = owner;
+  const { state, thread } = owner;
   if (state.running && !isStaleState(state, Date.now())) {
     if (state.turnSeq !== undefined && state.stopSeq !== state.turnSeq) {
       await writeState(ctx, owner, { ...state, stopSeq: state.turnSeq });
@@ -1562,7 +1629,7 @@ export const stopLeadTurn = async (
   if (!queued) {
     return "idle";
   }
-  await dropPendingEvents(ctx, thread._id, undefined);
+  await dropPendingEvents(ctx, thread._id, ownerKey(owner));
   const {
     retryAt: _retryAt,
     retryAttempt: _retryAttempt,
@@ -1573,6 +1640,26 @@ export const stopLeadTurn = async (
   await writeState(ctx, owner, { ...rest, running: false, pendingWakes: 0 });
   await settle(ctx, owner);
   return "cancelled";
+};
+
+/**
+ * Stop (the composer's Stop button): every orchestrator of the thread stops
+ * its turn (stopOwnerTurn), the lead's and any specialist's. "stopping"
+ * when one was live (it writes its own "stopped" line as it ends).
+ */
+export const stopThreadTurns = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">
+): Promise<StopTurnResult> => {
+  const results: StopTurnResult[] = [];
+  for (const owner of await turnOwners(ctx, thread)) {
+    // biome-ignore lint/performance/noAwaitInLoops: few orchestrators per thread.
+    results.push(await stopOwnerTurn(ctx, owner));
+  }
+  if (results.includes("stopping")) {
+    return "stopping";
+  }
+  return results.includes("cancelled") ? "cancelled" : "idle";
 };
 
 /**

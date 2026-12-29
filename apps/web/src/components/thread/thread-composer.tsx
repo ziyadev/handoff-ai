@@ -17,7 +17,6 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
-import { submitMode } from "#/components/chat/composer/composer-logic.ts";
 import {
   ChatComposer,
   ComposerStrip,
@@ -268,10 +267,11 @@ interface ThreadComposerProps {
 }
 
 /**
- * The lead works on this task: the send button becomes Stop while nothing is
- * typed, and Esc in the composer stops it (orchestratorStop.stopTurn).
+ * The lead works on this task: Stop shows in the composer (next to Send once
+ * something is typed), and Esc in the composer stops it
+ * (orchestratorStop.stopTurn).
  */
-const useLeadStop = (threadId: Id<"threads"> | undefined, text: string) => {
+const useLeadStop = (threadId: Id<"threads"> | undefined) => {
   const { data: working = false } = useQuery(
     convexQuery(api.orchestratorStop.working, threadId ? { threadId } : "skip")
   );
@@ -284,8 +284,8 @@ const useLeadStop = (threadId: Id<"threads"> | undefined, text: string) => {
       toast.error(threadErrorMessage(error, "Couldn't stop Handoff."))
     );
   }, [stopTurn, threadId]);
-  const button = submitMode({ hasText: text.trim().length > 0, working });
-  return { onStop: button === "stop" ? stop : undefined, stop, working };
+  // Stop stays up the whole time Handoff works, also with text typed.
+  return { onStop: working ? stop : undefined, stop, working };
 };
 
 /** What the ring says once the lead's history reaches its budget. */
@@ -357,7 +357,7 @@ export const ThreadComposer = ({
   const files = useAttachments();
   const postWithFiles = useMutation(api.threads.sendMessage);
   const leadUsage = useLeadContextUsage(threadId);
-  const leadStop = useLeadStop(threadId, text);
+  const leadStop = useLeadStop(threadId);
   const usage = contextUsage ?? leadUsage;
   const [sendingFiles, setSendingFiles] = useState(false);
   const [mention, setMention] = useState<MentionQuery | null>(null);

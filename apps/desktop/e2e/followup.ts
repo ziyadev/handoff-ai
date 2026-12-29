@@ -6,6 +6,13 @@
  * it breaks a rule (packages/runtime/test/support/anthropic-standin.ts).
  * - a chat of three turns: the first message and two follow-ups in the same
  *   chat each get their reply, and no request is refused;
+ * - Stop: a message whose answer hangs, then away to Home and back: the
+ *   chat still shows Handoff thinking and the composer's Stop; Stop ends the
+ *   turn (the "stopped" line, the model request is cut off) and the
+ *   thinking row goes;
+ * - no endless thinking: a model that goes silent mid-answer ends the turn
+ *   on its own (MODEL_SILENCE_MS): the chat says the model stopped
+ *   responding and offers Try again, which gets the reply.
  *
  * Run: `bun apps/desktop/e2e/followup.ts` (after build:resources), with
  * E2E_OUT for the data and screenshots (`followup-*.png`, 2x).
@@ -19,6 +26,7 @@ import { chromium } from "playwright";
 import type { StandinReply } from "../../../packages/runtime/test/support/anthropic-standin.ts";
 import {
   answeredTools,
+  heldReply,
   lastUserText,
   startAnthropicStandin,
 } from "../../../packages/runtime/test/support/anthropic-standin.ts";
@@ -49,6 +57,31 @@ const TURNS = [
   },
 ] as const;
 
+const STOP_ASK = "Write me a very long story about lighthouses.";
+const STALL_ASK = "Summarize the landing page feedback.";
+const STALL_REPLY = "Here's the summary: people love it. (after Try again)";
+/** The orchestrator's liveness limit (orchestratorLive MODEL_SILENCE_MS) plus margin. */
+const STALL_TIMEOUT_MS = 90_000 + 120_000;
+const ASKS = [...TURNS.map((turn) => turn.ask), STOP_ASK, STALL_ASK];
+
+/** Model requests the stand-in held that were then cut off. */
+let cutOff = 0;
+let stallAttempts = 0;
+
+/** Of the asks in `text`, the one the person made last. */
+const newestAsk = (text: string): string | undefined => {
+  let best: string | undefined;
+  let at = -1;
+  for (const ask of ASKS) {
+    const index = text.lastIndexOf(ask);
+    if (index > at) {
+      at = index;
+      best = ask;
+    }
+  }
+  return best;
+};
+
 const step = (text: string) => process.stdout.write(`\n▶ ${text}\n`);
 
 const expect = (ok: boolean, what: string) => {
@@ -61,9 +94,13 @@ const expect = (ok: boolean, what: string) => {
 /**
  * How Claude answers a turn: it posts its reply with post_message, then
  * ends the turn with wait (on the person), as the lead's prompt asks. A
- * request without tools (the chat's title) gets a title.
+ * request without tools (the chat's title) gets a title. STOP_ASK's answer
+ * hangs until it is cut off; STALL_ASK's does the first time.
  */
-const answerFor = (body: Record<string, unknown>): StandinReply => {
+const answerFor = (
+  body: Record<string, unknown>,
+  signal: AbortSignal
+): StandinReply | Response => {
   if (!(Array.isArray(body.tools) && body.tools.length > 0)) {
     return { text: CHAT_TITLE };
   }
@@ -78,8 +115,22 @@ const answerFor = (body: Record<string, unknown>): StandinReply => {
   if (answered.length > 0) {
     return { text: "" };
   }
-  const text = lastUserText(body);
-  const turn = [...TURNS].reverse().find((entry) => text.includes(entry.ask));
+  const ask = newestAsk(lastUserText(body));
+  const hold = () =>
+    heldReply(String(body.model), signal, () => {
+      cutOff += 1;
+    });
+  if (ask === STOP_ASK) {
+    return hold();
+  }
+  if (ask === STALL_ASK) {
+    stallAttempts += 1;
+    if (stallAttempts === 1) {
+      return hold();
+    }
+    return { tools: [{ name: "post_message", input: { text: STALL_REPLY } }] };
+  }
+  const turn = TURNS.find((entry) => entry.ask === ask);
   return {
     tools: [{ name: "post_message", input: { text: turn?.reply ?? "Noted." } }],
   };
@@ -114,6 +165,12 @@ const onboard = async (page: Page, openUrl: string) => {
     timeout: UI_TIMEOUT_MS,
   });
 };
+
+/** What shows Handoff on it: the thinking row or its live typing row. */
+const working = (page: Page) =>
+  page
+    .locator('[data-slot="agent-typing"], [aria-label$=" is thinking"]')
+    .first();
 
 const send = async (page: Page, text: string) => {
   const box = page.getByLabel("Message Handoff");
@@ -186,7 +243,71 @@ try {
     standin.rejected.length === 0,
     `no request was refused (${standin.rejected.join(" | ")})`
   );
+  // The last turn wrapped up (its wait): nothing shows as working.
+  await page
+    .getByRole("button", { name: "Stop", exact: true })
+    .waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
   await page.screenshot({ path: join(SHOTS, "followup-fixed.png") });
+  const chatUrl = page.url();
+
+  step("Stop: still there after going away and back, and it stops the turn");
+  await send(page, STOP_ASK);
+  await page.getByText(STOP_ASK).first().waitFor({ timeout: UI_TIMEOUT_MS });
+  const stopButton = page.getByRole("button", { name: "Stop", exact: true });
+  await stopButton.waitFor({ timeout: UI_TIMEOUT_MS });
+  await page.goto(new URL("/dashboard", openUrl).toString());
+  await page.getByLabel("Message Handoff").waitFor({ timeout: UI_TIMEOUT_MS });
+  await page.goto(chatUrl);
+  await working(page).waitFor({ timeout: UI_TIMEOUT_MS });
+  await stopButton.waitFor({ timeout: UI_TIMEOUT_MS });
+  // Stop stays up with text typed too (next to Send).
+  await page.getByLabel("Message Handoff").fill("one more thing");
+  await stopButton.waitFor({ timeout: UI_TIMEOUT_MS });
+  await page.getByLabel("Message Handoff").fill("");
+  expect(true, "back in the chat: Handoff thinking, and Stop in the composer");
+  await stopButton.hover();
+  await page.screenshot({ path: join(SHOTS, "followup-stop.png") });
+  const cutBefore = cutOff;
+  await stopButton.click();
+  await page
+    .getByText("Stopped", { exact: true })
+    .first()
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  await stopButton.waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
+  await working(page).waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
+  const cutDeadline = Date.now() + UI_TIMEOUT_MS;
+  while (cutOff === cutBefore && Date.now() < cutDeadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: polls the stand-in.
+    await page.waitForTimeout(250);
+  }
+  expect(
+    cutOff > cutBefore,
+    "Stop ended the turn and cut off its model request"
+  );
+
+  step("a model that goes silent: the turn ends on its own, with Try again");
+  await send(page, STALL_ASK);
+  await page
+    .getByText("The model stopped responding")
+    .first()
+    .waitFor({ timeout: STALL_TIMEOUT_MS });
+  const tryAgain = page.getByRole("button", { name: "Try again" });
+  await tryAgain.waitFor({ timeout: UI_TIMEOUT_MS });
+  await working(page).waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
+  expect(cutOff > cutBefore + 1, "the silent model request was cut off");
+  expect(true, "the stalled turn ended with a message and Try again");
+  await page.screenshot({ path: join(SHOTS, "followup-stalled.png") });
+  await tryAgain.click();
+  await page
+    .getByText(STALL_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  expect(true, "Try again got the reply");
+  expect(
+    standin.rejected.length === 0,
+    `still no request refused (${standin.rejected.join(" | ")})`
+  );
+  await page.screenshot({ path: join(SHOTS, "followup-after-retry.png") });
   code = 0;
 } catch (error) {
   process.stdout.write(`\n✗ ${error instanceof Error ? error.stack : error}\n`);

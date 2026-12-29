@@ -383,6 +383,15 @@ const ChatSurface = ({
   const create = useMutation(chatsApi.create);
   const sendMany = useMutation(chatsApi.sendMany);
   const { data: chat } = useQuery(chatQuery(chatId));
+  const retryChat = useMutation(chatsApi.retry);
+  const retry = useCallback(() => {
+    if (!chatId) {
+      return;
+    }
+    retryChat({ chatId }).catch((error: unknown) =>
+      toast.error(threadErrorMessage(error, "Couldn't try again."))
+    );
+  }, [chatId, retryChat]);
   const talk = useTalkTo(chat, initialWith);
 
   /**
@@ -630,6 +639,7 @@ const ChatSurface = ({
           <ChatConversation
             answerer={talk.thinkingAs(firstText)}
             answeringKey={chat?.answering.agentKey ?? undefined}
+            canRetry={chat?.canRetry}
             column={COLUMN}
             firstText={firstText}
             followUp={followUpRef}
@@ -642,9 +652,11 @@ const ChatSurface = ({
               />
             }
             missing={missing}
+            onRetry={retry}
             replyKey={chat?.replyKey}
             state={state}
             tasks={chat?.tasks ?? NO_TASKS}
+            working={chat?.working}
           />
         ) : (
           <ChatHero

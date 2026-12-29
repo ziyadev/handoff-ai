@@ -523,11 +523,18 @@ describe("turn outcomes", () => {
   test("failures are attributed to where they arose", () => {
     const where = { fromModel: false, inTool: false, timedOut: null };
     expect(
-      turnFailureKind(new Error("orchestrator step timeout"), {
+      turnFailureKind(new Error("orchestrator turn timeout"), {
         ...where,
-        timedOut: "step",
+        timedOut: "turn",
       })
     ).toBe("model_timeout");
+    // The model went silent mid-turn: stalled, a person tries again.
+    expect(
+      turnFailureKind(new Error("orchestrator silent timeout"), {
+        ...where,
+        timedOut: "silent",
+      })
+    ).toBe("stalled");
     expect(
       turnFailureKind(new Error("orchestrator turn timeout"), {
         ...where,
