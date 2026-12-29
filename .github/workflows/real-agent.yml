@@ -1,0 +1,157 @@
+name: Real agent
+
+# The real model, end to end: the built desktop host (web app, Convex
+# backend, runtime and its LLM gateway) on Linux under Xvfb, signed in to a
+# Claude subscription with the CLAUDE_CODE_OAUTH_TOKEN repo secret (a token
+# from `claude setup-token`), the way Handoff's one sign-in imports a token
+# found in the environment. Persona scenarios (apps/desktop/e2e/
+# real-personas.ts) type complex requests into the Home chat as newcomers
+# would and check what came out in the data. Every step's screenshots (2x)
+# and a markdown report per persona are uploaded as artifacts.
+#
+# It costs real subscription usage, so it runs nightly, on demand (Run
+# workflow, optionally picking personas), and on pull requests labelled
+# `real-agent`; never on every push. One run at a time, personas one after
+# the other, with caps on minutes per step and per persona, a stall timer and
+# a turn cap (see the script's header). Without the secret (forks, or not
+# set) the job says so and stops cleanly.
+
+on:
+  workflow_dispatch:
+    inputs:
+      personas:
+        description: "Personas to run: all, or a comma-separated list of gym, shop, restaurant, ceo, clinic, developer"
+        type: string
+        default: all
+      step_minutes:
+        description: Minutes a single request may take before it counts as stuck
+        type: string
+        default: "20"
+  schedule:
+    - cron: "41 4 * * *"
+  pull_request:
+    types: [ opened, synchronize, reopened, labeled ]
+
+# One real run at a time across the repository (subscription limits); a
+# newer run waits for the one in progress instead of cancelling it.
+concurrency:
+  group: real-agent
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  personas:
+    name: Real-agent personas (Linux)
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'real-agent') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'real-agent'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Check for the Claude token
+        id: token
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "::notice title=Real agent skipped::The CLAUDE_CODE_OAUTH_TOKEN secret isn't available to this run (not set, or a pull request from a fork), so the real-agent personas were skipped."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::add-mask::$CLAUDE_CODE_OAUTH_TOKEN"
+          echo "present=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.present == 'true'
+
+      - uses: oven-sh/setup-bun@v2
+        if: steps.token.outputs.present == 'true'
+        with:
+          bun-version: 1.4.5
+
+      - uses: actions/setup-node@v4
+        if: steps.token.outputs.present == 'true'
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        if: steps.token.outputs.present == 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Cache downloaded binaries (convex-local-backend, bun)
+        if: steps.token.outputs.present == 'true'
+        uses: actions/cache@v4
+        with:
+          path: apps/desktop/.cache/*.zip
+          key: desktop-downloads-x86_64-unknown-linux-gnu-${{ hashFiles('apps/desktop/scripts/build-resources.ts') }}
+
+      - name: Build resources (web app, backend, runtime, host)
+        if: steps.token.outputs.present == 'true'
+        working-directory: apps/desktop
+        run: bun run build:resources --target x86_64-unknown-linux-gnu
+
+      - name: Install Playwright and Xvfb
+        if: steps.token.outputs.present == 'true'
+        working-directory: apps/desktop
+        run: |
+          bun add --no-save playwright@1
+          bunx playwright install --with-deps chromium
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus-x11
+
+      - name: Run the personas on the real model
+        if: steps.token.outputs.present == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          REAL_AGENT_REQUIRE: "1"
+          REAL_PERSONAS: ${{ inputs.personas || 'all' }}
+          REAL_STEP_MINUTES: ${{ inputs.step_minutes || '20' }}
+          REAL_PERSONA_MINUTES: "45"
+          REAL_STALL_MINUTES: "8"
+          REAL_MAX_TURNS: "40"
+        run: |
+          export E2E_OUT="$RUNNER_TEMP/real-agent" E2E_SHOTS="$RUNNER_TEMP/real-agent/shots"
+          git config --global user.name "Handoff E2E"
+          git config --global user.email e2e@example.com
+          mkdir -p "$E2E_OUT"
+          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bun apps/desktop/e2e/real-personas.ts
+
+      # Only what's uploaded below is touched: never the data folder, whose
+      # llm/auth.json holds the token.
+      - name: Scrub the token from logs and reports
+        if: always() && steps.token.outputs.present == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          E2E_OUT="$RUNNER_TEMP/real-agent"
+          [ -d "$E2E_OUT" ] || exit 0
+          find "$E2E_OUT" -maxdepth 2 -type f \( -name '*.log' -o -name '*.md' -o -name '*.json' \) -not -path "$E2E_OUT/data/*" -print0 |
+            xargs -0 -r grep -lF -- "$CLAUDE_CODE_OAUTH_TOKEN" |
+            while read -r file; do
+              sed -i "s|$CLAUDE_CODE_OAUTH_TOKEN|[redacted]|g" "$file"
+            done
+          find "$E2E_OUT/data/logs" -type f -print0 2>/dev/null |
+            xargs -0 -r sed -i "s|$CLAUDE_CODE_OAUTH_TOKEN|[redacted]|g"
+
+      - name: Upload screenshots
+        if: always() && steps.token.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-agent-screenshots
+          path: ${{ runner.temp }}/real-agent/shots/*.png
+          if-no-files-found: ignore
+
+      - name: Upload reports and logs
+        if: always() && steps.token.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-agent-reports
+          path: |
+            ${{ runner.temp }}/real-agent/reports/*.md
+            ${{ runner.temp }}/real-agent/summary.json
+            ${{ runner.temp }}/real-agent/*.log
+            ${{ runner.temp }}/real-agent/data/logs/**
+          if-no-files-found: ignore
