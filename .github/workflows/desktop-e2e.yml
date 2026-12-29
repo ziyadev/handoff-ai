@@ -121,6 +121,13 @@ jobs:
           # Live integration data in an app, against a fake OAuth + MCP server.
           - apps-integrations
           - todo-progress
+          # A Claude subscription through the real gateway and pi-ai to a
+          # stand-in API that enforces the extended-thinking rules:
+          # follow-ups, Stop, a silent model (followup); "make me an app"
+          # as a first message with tool calls, a follow-up with redacted
+          # thinking, an API error that ends the turn (make-app).
+          - followup
+          - make-app
           - when-routines
           # Handoff on your phone: pairing, chat, approvals and apps from an
           # emulated iPhone through the HTTPS gateway; unpaired/removed refused.
