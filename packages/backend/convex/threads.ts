@@ -3,6 +3,8 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
+import { recordActivity } from "./activity";
+import { NO_UNDO } from "./activityModel";
 import { threadLiveRows, workspaceLiveRows } from "./agentLive";
 import type { AskAnswer } from "./askFormModel";
 import { MAX_MESSAGE_ATTACHMENTS } from "./attachmentModel";
@@ -1445,6 +1447,24 @@ const answerApproval = async (
     resolvedBy: userKey(userId),
     resolvedAt: Date.now(),
   });
+  // The answer on the Activity timeline, under the agent that asked (the
+  // approval row itself stays the record; this points at it).
+  await recordActivity(
+    ctx,
+    {
+      organizationId,
+      threadId: thread._id,
+      agentKey: activity.authorId,
+    },
+    "approval",
+    {
+      kind: "approval",
+      summary: `${approve ? "You said yes" : "You said no"}: ${activity.question}`,
+      ...(activity.detail ? { detail: activity.detail } : {}),
+      approvalId: activity._id,
+      inverse: { kind: "none", reason: NO_UNDO.approval },
+    }
+  );
   await addHumanUser(ctx, thread, userId);
   if (approve) {
     // A yes drives the thread (a denial doesn't): runAs.ts requester.

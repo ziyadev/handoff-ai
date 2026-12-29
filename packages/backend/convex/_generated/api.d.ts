@@ -8,6 +8,9 @@
  * @module
  */
 
+import type * as actingTool from "../actingTool.js";
+import type * as activity from "../activity.js";
+import type * as activityModel from "../activityModel.js";
 import type * as agentActivity from "../agentActivity.js";
 import type * as agentFileModel from "../agentFileModel.js";
 import type * as agentFileTables from "../agentFileTables.js";
@@ -20,13 +23,19 @@ import type * as agentHandoffModel from "../agentHandoffModel.js";
 import type * as agentHandoffs from "../agentHandoffs.js";
 import type * as agentLive from "../agentLive.js";
 import type * as agentMarks from "../agentMarks.js";
+import type * as agentMemories from "../agentMemories.js";
+import type * as agentMemoryModel from "../agentMemoryModel.js";
+import type * as agentMemoryStore from "../agentMemoryStore.js";
 import type * as agentRoles from "../agentRoles.js";
 import type * as agentSays from "../agentSays.js";
+import type * as aiAccounts from "../aiAccounts.js";
 import type * as apiTokenModel from "../apiTokenModel.js";
 import type * as apiTokens from "../apiTokens.js";
 import type * as appContent from "../appContent.js";
 import type * as appData from "../appData.js";
 import type * as appGallery from "../appGallery.js";
+import type * as appIntegrationChecks from "../appIntegrationChecks.js";
+import type * as appIntegrations from "../appIntegrations.js";
 import type * as appModel from "../appModel.js";
 import type * as appTemplates from "../appTemplates.js";
 import type * as approvalAsk from "../approvalAsk.js";
@@ -117,6 +126,7 @@ import type * as inboxModel from "../inboxModel.js";
 import type * as inboxNotify from "../inboxNotify.js";
 import type * as integrationCleanup from "../integrationCleanup.js";
 import type * as integrationCrypto from "../integrationCrypto.js";
+import type * as integrationEndpoints from "../integrationEndpoints.js";
 import type * as integrationOAuth from "../integrationOAuth.js";
 import type * as integrationProviders from "../integrationProviders.js";
 import type * as integrationTokens from "../integrationTokens.js";
@@ -124,6 +134,7 @@ import type * as integrationTools from "../integrationTools.js";
 import type * as integrations from "../integrations.js";
 import type * as linkModel from "../linkModel.js";
 import type * as llmGateway from "../llmGateway.js";
+import type * as localFileTools from "../localFileTools.js";
 import type * as longThreadSeed from "../longThreadSeed.js";
 import type * as marks_compose from "../marks/compose.js";
 import type * as marks_contour from "../marks/contour.js";
@@ -314,6 +325,9 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  actingTool: typeof actingTool;
+  activity: typeof activity;
+  activityModel: typeof activityModel;
   agentActivity: typeof agentActivity;
   agentFileModel: typeof agentFileModel;
   agentFileTables: typeof agentFileTables;
@@ -326,13 +340,19 @@ declare const fullApi: ApiFromModules<{
   agentHandoffs: typeof agentHandoffs;
   agentLive: typeof agentLive;
   agentMarks: typeof agentMarks;
+  agentMemories: typeof agentMemories;
+  agentMemoryModel: typeof agentMemoryModel;
+  agentMemoryStore: typeof agentMemoryStore;
   agentRoles: typeof agentRoles;
   agentSays: typeof agentSays;
+  aiAccounts: typeof aiAccounts;
   apiTokenModel: typeof apiTokenModel;
   apiTokens: typeof apiTokens;
   appContent: typeof appContent;
   appData: typeof appData;
   appGallery: typeof appGallery;
+  appIntegrationChecks: typeof appIntegrationChecks;
+  appIntegrations: typeof appIntegrations;
   appModel: typeof appModel;
   appTemplates: typeof appTemplates;
   approvalAsk: typeof approvalAsk;
@@ -423,6 +443,7 @@ declare const fullApi: ApiFromModules<{
   inboxNotify: typeof inboxNotify;
   integrationCleanup: typeof integrationCleanup;
   integrationCrypto: typeof integrationCrypto;
+  integrationEndpoints: typeof integrationEndpoints;
   integrationOAuth: typeof integrationOAuth;
   integrationProviders: typeof integrationProviders;
   integrationTokens: typeof integrationTokens;
@@ -430,6 +451,7 @@ declare const fullApi: ApiFromModules<{
   integrations: typeof integrations;
   linkModel: typeof linkModel;
   llmGateway: typeof llmGateway;
+  localFileTools: typeof localFileTools;
   longThreadSeed: typeof longThreadSeed;
   "marks/compose": typeof marks_compose;
   "marks/contour": typeof marks_contour;

@@ -303,6 +303,7 @@ const LOUD_EVENTS = new Set([
   "plan-finished",
   "stopped",
   "self-update",
+  "memory",
   "team-created",
 ]);
 

@@ -11,7 +11,6 @@
  * shown in the routine's Activity with Undo.
  */
 import type { ToolSet } from "ai";
-import { tool as aiTool } from "ai";
 import { ConvexError, v } from "convex/values";
 import { z } from "zod";
 import { internal } from "./_generated/api";
@@ -23,14 +22,19 @@ import {
   internalQuery,
   query,
 } from "./_generated/server";
+import type { ActingOutcome } from "./actingTool";
+import { actingTool } from "./actingTool";
+import { fileSummary } from "./activityModel";
 import { askFirstField } from "./approvalAsk";
 import { workspaceAskFirst } from "./askFirstLists";
 import { isDesktop } from "./harnessFallback";
 import {
+  fileActionRequest,
   moveRoutineFileRequest,
   routinePlacesRequest,
   workerConfigured,
 } from "./harnessWorker";
+import { runFileChange } from "./localFileTools";
 import { matchApproval } from "./orchestratorContext";
 import type { McpBridgeOptions } from "./orchestratorMcp";
 import { toolErrorMessage } from "./orchestratorTools";
@@ -56,7 +60,7 @@ const ACTIVITY_SHOWN = 25;
 const MAX_APPROVALS = 20;
 
 export const MOVE_FILE_TOOL_DESCRIPTION =
-  "Move or rename a file on the person's computer, in this folder routine's run only. Both paths must be inside the routine's watched folder or its destination (it says which in the brief); missing folders are made. An existing file is never replaced: pick another name. You can't delete files here: ask the person instead. Say on each call which of the person's Ask me first lines the move falls under (ask_first), or \"none\".";
+  "Move or rename a file on the person's computer. In a folder routine's run both paths must be inside the routine's watched folder or its destination (it says which in the brief); anywhere else, inside a folder the person added to Handoff. Missing folders are made; the person can undo it from Activity. An existing file is never replaced: pick another name. Say on each call which of the person's Ask me first lines the move falls under (ask_first), or \"none\".";
 
 export const moveFileToolSchema = z.object({
   from: z.string().min(1).describe("The file's full path now."),
@@ -149,7 +153,14 @@ type ApprovalRow = Extract<Doc<"threadActivities">, { type: "approval" }>;
  * `file_move`; the refusal says how to ask.
  */
 export const moveGate = internalQuery({
-  args: { threadId: v.id("threads"), askFirst: v.optional(v.string()) },
+  args: {
+    threadId: v.id("threads"),
+    askFirst: v.optional(v.string()),
+    /** What the change is, for the refusal ("Moving this file"). */
+    what: v.optional(v.string()),
+    /** Asks a person whatever the call says (deleting a file). */
+    alwaysAsks: v.optional(v.boolean()),
+  },
   returns: v.union(
     v.object({
       ok: v.literal(true),
@@ -157,7 +168,7 @@ export const moveGate = internalQuery({
     }),
     v.object({ ok: v.literal(false), message: v.string() })
   ),
-  handler: async (ctx, { threadId, askFirst }) => {
+  handler: async (ctx, { threadId, askFirst, what, alwaysAsks }) => {
     const thread = await ctx.db.get("threads", threadId);
     if (!thread) {
       return { ok: false as const, message: "This run's thread is gone." };
@@ -167,14 +178,18 @@ export const moveGate = internalQuery({
       "file_write"
     );
     if (policy === "refuse") {
-      return { ok: false as const, message: planModeRefusal("moving files") };
+      return {
+        ok: false as const,
+        message: planModeRefusal("changing files"),
+      };
     }
     if (policy === "allow") {
       return { ok: true as const, approvalId: null };
     }
     const lines = await workspaceAskFirst(ctx, thread.organizationId);
     const asks =
-      policy === "approval" || askFirstCheck({ declared: askFirst, lines }).ask;
+      policy === "approval" ||
+      askFirstCheck({ declared: askFirst, lines, alwaysAsks }).ask;
     if (!asks) {
       return { ok: true as const, approvalId: null };
     }
@@ -198,12 +213,12 @@ export const moveGate = internalQuery({
       return {
         ok: false as const,
         message:
-          "Your ask for this move is still waiting for an answer. Call wait with on approval.",
+          "Your ask for this change is still waiting for an answer. Call wait with on approval.",
       };
     }
     return {
       ok: false as const,
-      message: `${askFirstRefusal("Moving this file", lines)} Use purpose {kind: "file_move"}; approvals for other things don't count.`,
+      message: `${askFirstRefusal(what ?? "Moving this file", lines)} Use purpose {kind: "file_move"}; approvals for other things don't count.`,
     };
   },
 });
@@ -237,74 +252,118 @@ export const recordFileAction = internalMutation({
   },
 });
 
+type MoveReply = Record<string, unknown>;
+
+const MOVE_NEXT =
+  "Say what you did in one short line, then set the thread done.";
+
+/** A folder routine's move: its own folders, its Activity, the timeline. */
+const runRoutineMove = async (
+  ctx: ActionCtx,
+  options: McpBridgeOptions,
+  run: { roots: string[]; routineId: Id<"routines"> },
+  input: z.infer<typeof moveFileToolSchema>
+): Promise<ActingOutcome<MoveReply>> => {
+  const gate = await ctx.runQuery(internal.routineFiles.moveGate, {
+    threadId: options.threadId,
+    ...(input.ask_first ? { askFirst: input.ask_first } : {}),
+  });
+  if (!gate.ok) {
+    return { changed: false, result: { ok: false, error: gate.message } };
+  }
+  const moved = await fileActionRequest({
+    op: "move",
+    path: input.from.trim(),
+    to: input.to.trim(),
+    roots: run.roots,
+  });
+  if (!(moved.ok && moved.to)) {
+    return {
+      changed: false,
+      result: {
+        ok: false,
+        error: moved.ok ? "The file didn't move." : moved.message,
+      },
+    };
+  }
+  if (gate.approvalId) {
+    await ctx.runMutation(internal.threadOps.consumeApproval, {
+      activityId: gate.approvalId,
+    });
+  }
+  const summary: string = await ctx.runMutation(
+    internal.routineFiles.recordFileAction,
+    {
+      routineId: run.routineId,
+      threadId: options.threadId,
+      from: moved.path,
+      to: moved.to,
+      roots: run.roots,
+    }
+  );
+  await ctx.runMutation(internal.threadOps.addEvent, {
+    threadId: options.threadId,
+    kind: "status",
+    text: summary,
+    actorKey: options.agentKey,
+  });
+  options.turn.actions.push(summary);
+  return {
+    changed: true,
+    result: { ok: true, moved: summary, path: moved.to, next: MOVE_NEXT },
+    activity: {
+      kind: "file",
+      summary: fileSummary("move", moved.path, moved.to),
+      detail: `${moved.path} → ${moved.to}`,
+      inverse: moved.undo
+        ? { kind: "file", undo: moved.undo, roots: run.roots }
+        : { kind: "none", reason: moved.noUndo ?? "It can't be undone." },
+    },
+  };
+};
+
 const runMoveFile = async (
   ctx: ActionCtx,
   options: McpBridgeOptions,
   input: z.infer<typeof moveFileToolSchema>
-): Promise<Record<string, unknown>> => {
+): Promise<ActingOutcome<MoveReply>> => {
   options.turn.toolCalls.push("move_file");
   options.report("Moving a file");
   try {
     const run = await ctx.runQuery(internal.routineFiles.runContext, {
       threadId: options.threadId,
     });
-    if (!run) {
-      return {
-        ok: false,
-        error:
-          "move_file works only in a run of a folder routine. Delegate file work to a worker instead.",
-      };
+    if (run) {
+      return await runRoutineMove(ctx, options, run, input);
     }
-    const gate = await ctx.runQuery(internal.routineFiles.moveGate, {
-      threadId: options.threadId,
-      ...(input.ask_first ? { askFirst: input.ask_first } : {}),
-    });
-    if (!gate.ok) {
-      return { ok: false, error: gate.message };
-    }
-    const moved = await moveRoutineFileRequest({
-      from: input.from.trim(),
-      to: input.to.trim(),
-      roots: run.roots,
-      routineId: run.routineId,
-    });
-    if (!moved.ok) {
-      return { ok: false, error: moved.message };
-    }
-    if (gate.approvalId) {
-      await ctx.runMutation(internal.threadOps.consumeApproval, {
-        activityId: gate.approvalId,
-      });
-    }
-    const summary: string = await ctx.runMutation(
-      internal.routineFiles.recordFileAction,
-      {
-        routineId: run.routineId,
-        threadId: options.threadId,
-        from: moved.from,
-        to: moved.to,
-        roots: run.roots,
-      }
+    // Any other thread: the folders the person added to Handoff.
+    const roots: string[] = await ctx.runQuery(
+      internal.localFileTools.fileRoots,
+      { threadId: options.threadId }
     );
-    await ctx.runMutation(internal.threadOps.addEvent, {
-      threadId: options.threadId,
-      kind: "status",
-      text: summary,
-      actorKey: options.agentKey,
-    });
-    options.turn.actions.push(summary);
-    return {
-      ok: true,
-      moved: summary,
-      path: moved.to,
-      next: "Say what you did in one short line, then set the thread done.",
-    };
+    return await runFileChange(
+      ctx,
+      options,
+      {
+        gateWhat: "Moving this file",
+        input: {
+          op: "move",
+          path: input.from.trim(),
+          to: input.to.trim(),
+          roots,
+        },
+      },
+      input.ask_first
+    );
   } catch (error) {
-    return { ok: false, error: toolErrorMessage(error) };
+    return {
+      changed: false,
+      result: { ok: false, error: toolErrorMessage(error) },
+    };
   }
 };
 
-/** The lead's move_file, desktop app only (the tool refuses outside a folder run). */
+/** The lead's move_file, desktop app only. */
 export const buildRoutineFileTools = (
   ctx: ActionCtx,
   options: McpBridgeOptions
@@ -313,11 +372,16 @@ export const buildRoutineFileTools = (
     return {};
   }
   return {
-    move_file: aiTool({
-      description: MOVE_FILE_TOOL_DESCRIPTION,
-      inputSchema: moveFileToolSchema,
-      execute: async (input) => await runMoveFile(ctx, options, input),
-    }),
+    move_file: actingTool(
+      ctx,
+      { threadId: options.threadId },
+      {
+        name: "move_file",
+        description: MOVE_FILE_TOOL_DESCRIPTION,
+        inputSchema: moveFileToolSchema,
+        run: async (input) => await runMoveFile(ctx, options, input),
+      }
+    ),
   };
 };
 

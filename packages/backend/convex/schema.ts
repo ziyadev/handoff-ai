@@ -1,11 +1,13 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { agentActionFields } from "./activityModel";
 import {
   agentFileChangeFields,
   agentFileFields,
   agentFileSnapshotFields,
 } from "./agentFileModel";
 import { agentHandoffFields } from "./agentHandoffModel";
+import { agentMemoryFields } from "./agentMemoryModel";
 import { apiTokenFields } from "./apiTokenModel";
 import {
   artifactFields,
@@ -254,6 +256,16 @@ export default defineSchema({
     ["threadId", "roleId"]
   ),
   // Handoff tool writes and denied calls (auditModel.ts, auditLog.ts).
+  // The Activity timeline: what agents did, each with its way back
+  // (activityModel.ts, activity.ts).
+  agentActions: defineTable(agentActionFields)
+    .index("by_organizationId_and_at", ["organizationId", "at"])
+    .index("by_organizationId_and_agentName_and_at", [
+      "organizationId",
+      "agentName",
+      "at",
+    ])
+    .index("by_at", ["at"]),
   auditLog: defineTable(auditLogFields)
     .index("by_organizationId_and_at", ["organizationId", "at"])
     .index("by_organizationId_and_target_ref", ["organizationId", "target.ref"])
@@ -1020,6 +1032,17 @@ export default defineSchema({
     "by_organizationId",
     ["organizationId"]
   ),
+  // What agents remember (agentMemoryModel.ts, agentMemories.ts): short
+  // facts and preferences, an agent role's own or its team's; changes go
+  // into agentFileChanges with Undo.
+  agentMemories: defineTable(agentMemoryFields)
+    .index("by_roleId_and_deletedAt", ["roleId", "deletedAt"])
+    .index("by_teamId_and_scope_and_deletedAt", [
+      "teamId",
+      "scope",
+      "deletedAt",
+    ])
+    .index("by_organizationId", ["organizationId"]),
   // GitHub App installations, setup state and workspace repositories (githubModel.ts).
   githubInstallations: defineTable(githubInstallationFields)
     .index("by_organizationId_and_installationId", [

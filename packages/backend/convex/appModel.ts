@@ -47,6 +47,10 @@ export const PATCH_OPS_MAX = 100;
 export const SOURCE_ROWS_MAX = 1000;
 /** Snapshots a computer source's history keeps (one per refresh). */
 export const HISTORY_MAX = 120;
+/** How often a live integration source reads again (seconds). */
+export const INTEGRATION_REFRESH_MIN = 15;
+export const INTEGRATION_REFRESH_MAX = 86_400;
+export const INTEGRATION_REFRESH_DEFAULT = 300;
 
 // ---- Vocabulary -------------------------------------------------------------------------
 
@@ -267,16 +271,18 @@ const condition = z.object({
 });
 export type Condition = z.infer<typeof condition>;
 
+const currencyCode = z
+  .string()
+  .regex(/^[A-Z]{3}$/u)
+  .describe("An ISO 4217 code, e.g. USD, EUR, SAR.");
+
 const field = z.object({
   key: id,
   label,
   type: z.enum(FIELD_TYPES),
   options: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   required: z.boolean().optional(),
-  currency: z
-    .string()
-    .regex(/^[A-Z]{3}$/u)
-    .optional(),
+  currency: currencyCode.optional(),
 });
 
 const collection = z.object({
@@ -329,18 +335,100 @@ const computerSource = z
     "This computer, read by the desktop app: now (battery, CPU, memory, storage), history (those over time), disks, cores."
   );
 
+/** A column of a live integration source: where its value is in each item. */
+const integrationField = z.object({
+  key: id,
+  path: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      "Dotted path to the value in each item, e.g. customer.email or labels.0.name (default: the key)."
+    ),
+  label: label.optional(),
+  type: z
+    .enum(["text", "number", "money", "date", "yesno"])
+    .optional()
+    .describe(
+      "date reads ISO times and unix seconds or ms; number and money read numeric text."
+    ),
+  currency: currencyCode.optional(),
+  scale: z
+    .number()
+    .positive()
+    .optional()
+    .describe("Multiply numbers by this, e.g. 0.01 for amounts in cents."),
+});
+export type IntegrationField = z.infer<typeof integrationField>;
+
+/** A param sent with a live integration call (plain JSON, no expressions). */
+const integrationParam = z.union([
+  scalar,
+  z.array(scalar).max(50),
+  z.record(z.string(), scalar),
+]);
+
 const integrationSource = z
   .object({
     kind: z.literal("integration"),
-    integration: id.describe("A connected integration, e.g. linear, github."),
-    collection: id.describe("The collection the synced rows land in."),
-    instructions: text.describe("What to fetch, for the agent that syncs it."),
+    integration: id.describe(
+      "A connected integration, e.g. linear, stripe, sentry (the <integration> of your mcp__<integration>__<tool> tools)."
+    ),
+    operation: z
+      .string()
+      .min(1)
+      .max(120)
+      .optional()
+      .describe(
+        "Live: the integration's read-only tool to call, e.g. list_customers (the <tool> of mcp__<integration>__<tool>). Handoff calls it with the person's own connection when the app opens and every refresh_seconds; an app never calls a tool that changes anything."
+      ),
+    params: z
+      .record(z.string(), integrationParam)
+      .optional()
+      .describe("Live: the tool's arguments."),
+    rows: z
+      .string()
+      .max(200)
+      .optional()
+      .describe(
+        'Live: dotted path to the list of items in the result, e.g. data or issues.nodes; "." for the result itself as one row (default: the result if it is a list, else its first list, else the result as one row).'
+      ),
+    fields: z
+      .array(integrationField)
+      .min(1)
+      .max(COLLECTION_FIELDS_MAX)
+      .optional()
+      .describe("Live: the columns each row has."),
+    refresh_seconds: z
+      .number()
+      .int()
+      .min(INTEGRATION_REFRESH_MIN)
+      .max(INTEGRATION_REFRESH_MAX)
+      .optional()
+      .describe(
+        `Live: how often it reads again while open (default ${INTEGRATION_REFRESH_DEFAULT}).`
+      ),
+    limit: z.number().int().min(1).max(SOURCE_ROWS_MAX).optional(),
+    collection: id
+      .optional()
+      .describe("Synced: the collection the agent writes the rows into."),
+    instructions: text
+      .optional()
+      .describe("Synced: what to fetch, for the agent that syncs it."),
     where: z.array(condition).max(10).optional(),
     sort: sort.optional(),
   })
   .describe(
-    "Rows an agent syncs from a connected integration into a collection (Refresh asks it to sync now)."
+    "Data from a connected integration. Live (operation + fields): Handoff reads it straight from the integration, read-only; people who haven't connected it see a Connect button. Synced (collection + instructions): you write the rows into a collection and Refresh asks you to sync again."
   );
+export type IntegrationSource = z.infer<typeof integrationSource>;
+
+/** A live integration binding (Handoff calls the integration itself). */
+export const isLiveIntegration = (
+  item: AppSource | undefined
+): item is IntegrationSource & { operation: string } =>
+  item?.kind === "integration" && typeof item.operation === "string";
 
 const staticSource = z
   .object({
@@ -480,6 +568,9 @@ const component = z.discriminatedUnion("type", [
     label,
     value,
     format: z.enum(FORMATS).optional(),
+    currency: currencyCode
+      .optional()
+      .describe("For money: the currency (default: the field's own)."),
     unit: z.string().max(12).optional(),
     icon: icon.optional(),
     tone: tone.optional(),
@@ -560,6 +651,9 @@ const component = z.discriminatedUnion("type", [
     y: z.array(z.string()).min(1).max(4).describe("Number fields plotted."),
     title: label.optional(),
     format: z.enum(FORMATS).optional(),
+    currency: currencyCode
+      .optional()
+      .describe("For money: the currency (default: the y field's own)."),
     unit: z.string().max(12).optional(),
     y_max: z.number().optional(),
     height: z.enum(["sm", "md", "lg"]).optional(),
@@ -807,6 +901,9 @@ const fieldsOfSource = (
     const keys = new Set(item.rows.flatMap((row) => Object.keys(row)));
     return keys.size > 0 ? keys : null;
   }
+  if (item.kind === "integration") {
+    return integrationFields(ctx, at, item);
+  }
   const fields = collectionFields(ctx, `${at}.collection`, item.collection);
   if (!fields) {
     return null;
@@ -823,6 +920,46 @@ const fieldsOfSource = (
       );
     }
     fields.add(key);
+  }
+  return fields;
+};
+
+/** A live binding's columns, or a synced one's collection fields. */
+const integrationFields = (
+  ctx: RefContext,
+  at: string,
+  item: IntegrationSource
+): Set<string> | null => {
+  const live = item.operation !== undefined;
+  const synced =
+    item.collection !== undefined || item.instructions !== undefined;
+  if (live === synced) {
+    ctx.errors.push(
+      `${at}: give operation and fields (live: Handoff reads the integration) or collection and instructions (synced: you write the rows), not ${live ? "both" : "neither"}`
+    );
+    return null;
+  }
+  let fields: Set<string> | null;
+  if (live) {
+    if (!item.fields) {
+      ctx.errors.push(`${at}.fields: say which columns each row has`);
+      return null;
+    }
+    fields = new Set(item.fields.map((each) => each.key));
+    if (fields.size !== item.fields.length) {
+      ctx.errors.push(`${at}.fields: a key is there twice`);
+    }
+  } else {
+    if (!(item.collection && item.instructions)) {
+      ctx.errors.push(
+        `${at}: a synced source needs both collection and instructions`
+      );
+      return null;
+    }
+    fields = collectionFields(ctx, `${at}.collection`, item.collection);
+  }
+  if (fields) {
+    checkConditions(ctx, `${at}.where`, item.where, fields);
   }
   return fields;
 };

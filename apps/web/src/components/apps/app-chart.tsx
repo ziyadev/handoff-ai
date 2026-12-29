@@ -29,6 +29,8 @@ const X_LABELS_MAX = 6;
 
 export interface ChartProps {
   chart: ChartKind;
+  /** For money: the ISO currency code. */
+  currency?: string;
   format?: ValueFormat;
   height?: keyof typeof HEIGHTS;
   /** How each y field is named in the legend and tooltip. */
@@ -262,8 +264,9 @@ const Cartesian = ({ props, width }: { props: ChartProps; width: number }) => {
       formatValue(raw, props.format ?? "number", {
         today: props.today,
         unit: props.unit,
+        currency: props.currency,
       }),
-    [props.format, props.today, props.unit]
+    [props.currency, props.format, props.today, props.unit]
   );
   const { rows, y } = props;
   const peak = Math.max(
@@ -413,6 +416,7 @@ const Donut = ({ props }: { props: ChartProps }) => {
     formatValue(raw, props.format ?? "number", {
       today: props.today,
       unit: props.unit,
+      currency: props.currency,
     });
   return (
     <div className="flex flex-wrap items-center gap-5">
@@ -480,8 +484,9 @@ export const AppChart = (props: ChartProps) => {
       formatValue(raw, props.format ?? "number", {
         today: props.today,
         unit: props.unit,
+        currency: props.currency,
       }),
-    [props.format, props.today, props.unit]
+    [props.currency, props.format, props.today, props.unit]
   );
   const empty = props.rows.length === 0;
   let body = <Cartesian props={props} width={width} />;

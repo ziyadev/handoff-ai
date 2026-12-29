@@ -384,15 +384,15 @@ export const BLOCKED_FAILURES: ReadonlySet<string> = new Set([
  * subscription, signed in under Settings, not on a deployment key.
  */
 export const GATEWAY_FAILURE_TEXT: Partial<Record<TurnFailureKind, string>> = {
-  auth: "The AI subscription's sign-in expired or was signed out (sign in again under Settings > AI subscription)",
+  auth: "The AI subscription's sign-in expired or was signed out (sign in again under Settings > AI accounts)",
   credits: "The AI subscription's usage limit is reached",
   model_unavailable:
     "The orchestrator's model isn't available on this AI subscription (pick another model for it)",
   not_configured:
-    "No AI subscription is signed in (sign in under Settings > AI subscription)",
+    "No AI subscription is signed in (sign in under Settings > AI accounts)",
   rate_limit: "The AI subscription is rate-limiting",
   rejected:
-    "The AI subscription refused Handoff's request (sign in again under Settings > AI subscription)",
+    "The AI subscription refused Handoff's request (sign in again under Settings > AI accounts)",
   usage_limit:
     "The AI subscription's usage limit is reached until it resets (reply here then)",
 };

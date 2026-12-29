@@ -32,6 +32,7 @@ const DOC = fileURLToPath(
 /** Modules that hold workspace administration (their public writes need a tool or a reason). */
 const ADMIN_MODULES = [
   "agentFiles",
+  "agentMemories",
   "askFirstLists",
   "agentRoles",
   "orchestrators",
@@ -61,6 +62,8 @@ const ADMIN_MODULES = [
 
 /** Modules with public writes that aren't workspace administration. */
 const NON_ADMIN_MODULES: Record<string, string> = {
+  activity:
+    "A person's Undo on the Activity timeline of what agents changed; never something an agent may trigger.",
   routineWhen:
     'Reads a person\'s "When…" sentence into a preview while they write a routine; saves nothing (agents use create_routine).',
   routineFiles:
@@ -71,6 +74,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
     "People's own entries in agent-made forms and edits to agent-made tables; agents use create_artifact and friends.",
   appGallery:
     "A person picking a starter app under Apps (Start from a template); agents use create_app with template.",
+  appIntegrations:
+    "An open app reading its live integration sources with the viewer's own connection (read-only tools only); agents call integrations directly.",
   apps: "A person using an agent-made app: removing records and pressing its agent buttons (people's clicks); agents use create_app and friends.",
   attachments:
     "Uploading files the member then sends with their own thread messages.",
@@ -88,6 +93,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   workspaceLogo: "Looks up the workspace's own logo on the web.",
   llmGateway:
     "Signing the desktop app's local runtime in to an AI subscription (browser OAuth, API keys); secrets never go through MCP.",
+  aiAccounts:
+    'A person\'s "Use for Handoff" choice in Settings > AI accounts on the desktop app: which signed-in AI account the orchestrators think with; a setting of this computer, not something agents do.',
   preferences: "The signed-in user's own UI preferences.",
   desktopNotify:
     "Claims the signed-in user's own queued desktop notifications (a browser tab).",

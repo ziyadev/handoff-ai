@@ -11,6 +11,7 @@ import { withAttachments } from "./attachments";
 import { isDesktop } from "./harnessFallback";
 import type { ModelEndpoint } from "./llmGateway";
 import { isGatewayMode, modelEndpoint } from "./llmGateway";
+import { buildLocalFileTools } from "./localFileTools";
 import { CHAT_MESSAGE_MAX, checkChatMessage } from "./orchestratorChat";
 import { buildChatSwitchTools } from "./orchestratorChatSwitch";
 import { buildCiTools } from "./orchestratorCiTools";
@@ -368,7 +369,7 @@ export const classifyModelError = (error: unknown): ModelErrorKind => {
 
 /** The auth note in the desktop app (models run on the user's subscription). */
 export const GATEWAY_AUTH_TEXT =
-  "Orchestrator couldn't reach its model: no AI subscription is signed in, or its sign-in expired. Sign in under Settings > AI subscription";
+  "Orchestrator couldn't reach its model: no AI subscription is signed in, or its sign-in expired. Sign in under Settings > AI accounts";
 
 /** The thread note for a failed model call. */
 export const modelErrorText = (error: unknown): string => {
@@ -970,8 +971,10 @@ const buildTurnTools = async (
       : withoutPrTools(buildOrchestratorTools(ctx, scope))),
     ...buildMergeTools(ctx, bridge, repoKinds),
     ...buildFolderTools(ctx, bridge),
-    // Folder routines: move_file; event routines the lead sets up itself.
+    // move_file (folder routines and the person's added folders), then
+    // write/edit/delete_file: each change lands on Activity with its Undo.
     ...buildRoutineFileTools(ctx, bridge),
+    ...buildLocalFileTools(ctx, bridge),
     ...buildRoutineAgentTools(ctx, bridge),
     // Local folders only: no CI, no PR reviews, no GitHub branch update.
     ...(github ? buildCiTools(ctx, bridge) : {}),

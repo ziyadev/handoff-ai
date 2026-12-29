@@ -18,6 +18,7 @@ import {
   internalQuery,
   query,
 } from "./_generated/server";
+import { serverUrlOf } from "./integrationEndpoints";
 import { getIntegrationProvider } from "./integrationProviders";
 import { viewConnection } from "./integrations";
 import {
@@ -135,7 +136,7 @@ const discoverTools = async (
   let listed: ServerTools;
   try {
     listed = await listServerTools(
-      provider.serverUrl,
+      serverUrlOf(provider),
       await accessTokenFor(ctx, connectionId)
     );
   } catch (error) {
@@ -151,7 +152,7 @@ const discoverTools = async (
     }
     try {
       listed = await listServerTools(
-        provider.serverUrl,
+        serverUrlOf(provider),
         await accessTokenFor(ctx, connectionId, { forceRefresh: true })
       );
     } catch (retryError) {

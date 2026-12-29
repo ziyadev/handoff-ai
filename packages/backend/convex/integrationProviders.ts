@@ -29,6 +29,7 @@ export const INTEGRATION_IDS = [
   "clickhouse",
   "sentry",
   "notion",
+  "stripe",
 ] as const;
 export type IntegrationProviderId = (typeof INTEGRATION_IDS)[number];
 
@@ -94,6 +95,12 @@ export const INTEGRATION_PROVIDERS: Readonly<
     id: "notion",
     name: "Notion",
     serverUrl: "https://mcp.notion.com/mcp",
+    client: DCR,
+  },
+  stripe: {
+    id: "stripe",
+    name: "Stripe",
+    serverUrl: "https://mcp.stripe.com",
     client: DCR,
   },
 };

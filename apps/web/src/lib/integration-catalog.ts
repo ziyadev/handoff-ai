@@ -169,6 +169,30 @@ export const integrationDefinitions: readonly IntegrationDefinition[] = [
     ],
   }),
   define({
+    id: "stripe",
+    brandColor: "#635BFF",
+    icon: "stripe",
+    name: "Stripe",
+    vendor: "Stripe",
+    vendorUrl: "https://stripe.com",
+    tagline: "Customers, payments and subscriptions from your account.",
+    description:
+      "Look up customers, payments and invoices, and show live revenue in your apps.",
+    overview:
+      "Stripe's hosted server gives agents your customers, payments, invoices, subscriptions and balance. Apps can read them live (read-only), so a revenue dashboard is always current, and agents can draft refunds or invoices for you to approve.",
+    categories: ["data", "crm-support"],
+    auth: "oauth",
+    serverUrl: "https://mcp.stripe.com",
+    docsUrl: "https://docs.stripe.com/mcp",
+    addedAt: "2026-12-29",
+    prompt: "How much did we take this month, and which payments failed?",
+    access: [
+      "Read customers, payments, invoices and subscriptions",
+      "Read your balance",
+      "Create customers, invoices and refunds",
+    ],
+  }),
+  define({
     id: "clickhouse",
     brandColor: "#FAFF69",
     icon: "clickhouse",

@@ -56,6 +56,7 @@ import type { Page } from "playwright";
 import { chromium } from "playwright";
 import { RUNTIME_URL } from "../host/src/config.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
+import { runAgentMemoryChecks } from "./agent-memory.ts";
 import { runApprovalChecks } from "./approvals-ui.ts";
 import { runAskFormChecks } from "./ask-forms.ts";
 import { runBrowserChecks } from "./browser-use.ts";
@@ -739,6 +740,15 @@ try {
       await newThread(text);
       return page.url();
     },
+    openUrl,
+    out: OUT,
+    role: ROLE,
+    step,
+    web: WEB,
+  });
+
+  await runAgentMemoryChecks({
+    browser,
     openUrl,
     out: OUT,
     role: ROLE,
