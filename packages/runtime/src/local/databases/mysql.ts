@@ -21,6 +21,8 @@ import { DatabaseError } from "./model.ts";
 import type { DbSession, RunOptions } from "./session.ts";
 import { errorCode, errorText, limited, NETWORK_CODES } from "./session.ts";
 
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+
 const CONNECT_TIMEOUT_MS = 8000;
 const LOCK_WAIT_S = 2;
 const TABLES_MAX = 200;
@@ -92,6 +94,12 @@ export const openMysql = async (
     bigNumberStrings: false,
     multipleStatements: false,
     ...(config.ssl ? { ssl: { rejectUnauthorized: false } } : {}),
+    // MySQL 8's default sign-in (caching_sha2_password) without TLS needs
+    // the server's public key. On this computer there's no network path
+    // to tamper with it; elsewhere, use TLS (ssl).
+    ...(LOCAL_HOSTS.has(config.host || "localhost")
+      ? { allowPublicKeyRetrieval: true }
+      : {}),
   };
 
   let connection: Connection;
