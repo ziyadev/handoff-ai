@@ -2,99 +2,70 @@ import { describe, expect, test } from "bun:test";
 import {
   ACCOUNT_HARNESS_IDS,
   AI_ACCOUNTS,
-  mergeAccountState,
+  accountState,
 } from "../src/lib/ai-accounts.ts";
 
-// Settings > AI accounts: one status per account, from the computer's own
-// login (agents) and Handoff's sign-in (the orchestrator).
-
-const signedIn = { signedIn: true, kind: "oauth" as const };
-const signedOut = { signedIn: false, kind: null };
+// Settings > AI accounts: one sign-in per account, one status, one button.
 
 describe("one status per AI account", () => {
-  test("both: signed in, with the account, ready for Handoff", () => {
-    const state = mergeAccountState(
-      "anthropic",
-      { account: "sam@example.com", broken: false },
-      { ...signedIn, fromComputer: true }
-    );
-    expect(state).toMatchObject({
+  test("signed in: agents and Handoff use it", () => {
+    expect(
+      accountState({ signedIn: true, kind: "oauth" }, "sam@example.com")
+    ).toEqual({
       status: "signed-in",
       label: "Signed in",
+      tone: "green",
+      action: "sign-out",
+      actionLabel: "Sign out",
+      handoffReady: true,
       account: "sam@example.com",
-      action: "sign-out",
-      handoffReady: true,
     });
-    expect(state.note).toBeUndefined();
   });
 
-  test("the computer's login only: agents use it, Sign in for Handoff", () => {
-    const state = mergeAccountState(
-      "github-copilot",
-      { account: "octocat", broken: false },
-      signedOut
-    );
-    expect(state).toMatchObject({
-      status: "agents-only",
-      action: "sign-in",
-      handoffReady: false,
-    });
-    expect(state.note).toContain("GitHub sign-in");
-  });
-
-  test("Handoff's sign-in only: Handoff thinks with it, one line for agents", () => {
-    const state = mergeAccountState("openai-codex", null, signedIn);
-    expect(state).toMatchObject({
-      status: "handoff-only",
-      action: "sign-out",
-      handoffReady: true,
-    });
-    expect(state.note).toContain("codex login");
-  });
-
-  test("neither: not signed in, Sign in", () => {
-    expect(mergeAccountState("anthropic", null, signedOut)).toMatchObject({
+  test("not signed in: Sign in", () => {
+    expect(accountState({ signedIn: false, kind: null })).toMatchObject({
       status: "signed-out",
-      label: "Not signed in",
       action: "sign-in",
+      actionLabel: "Sign in",
       handoffReady: false,
     });
   });
 
-  test("a login that stopped working asks to sign in again", () => {
-    expect(
-      mergeAccountState("anthropic", { broken: true }, signedOut)
-    ).toMatchObject({ status: "expired", action: "sign-in" });
-    expect(
-      mergeAccountState("google-antigravity", null, {
-        signedIn: false,
-        problem: "Sign in again",
-      })
-    ).toMatchObject({ status: "expired" });
+  test("expired, or a Google CLI agents can't use: Sign in again", () => {
+    for (const side of [
+      { signedIn: false, expired: true },
+      { signedIn: false, problem: "Sign in again here." },
+    ]) {
+      expect(accountState(side, "sam@example.com")).toMatchObject({
+        status: "expired",
+        label: "Needs sign-in",
+        action: "sign-in",
+        actionLabel: "Sign in again",
+        handoffReady: false,
+      });
+    }
   });
 
-  test("signed out of the computer's login here: not signed in, not expired", () => {
-    expect(
-      mergeAccountState(
-        "anthropic",
-        { account: "sam@example.com", broken: true },
-        { signedIn: false, computerOff: true }
-      )
-    ).toMatchObject({ status: "signed-out", action: "sign-in" });
+  test("while the local runtime hasn't answered: checking, nothing to press yet", () => {
+    expect(accountState(undefined)).toMatchObject({
+      status: "checking",
+      handoffReady: false,
+    });
   });
+});
 
-  test("the runtime not answering: the computer's login decides", () => {
-    expect(
-      mergeAccountState("anthropic", { broken: false }, undefined).status
-    ).toBe("signed-in");
-    expect(mergeAccountState("anthropic", null, undefined).status).toBe(
-      "signed-out"
+describe("the accounts", () => {
+  test("each account once, each with its agents' harness", () => {
+    const ids = AI_ACCOUNTS.map((account) => account.providerId);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect([...ACCOUNT_HARNESS_IDS].sort()).toEqual(
+      [
+        "antigravity",
+        "claude-code",
+        "codex",
+        "gemini-cli",
+        "github-copilot",
+      ].sort()
     );
-  });
-
-  test("each provider and harness is listed once", () => {
-    const providers = AI_ACCOUNTS.map((account) => account.providerId);
-    expect(new Set(providers).size).toBe(providers.length);
-    expect(ACCOUNT_HARNESS_IDS.size).toBe(AI_ACCOUNTS.length);
   });
 });

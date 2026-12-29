@@ -5,19 +5,22 @@
  * - Settings lists each AI account once, with one status: no "AI
  *   subscription" page (its old address lands here), and Apps & folders no
  *   longer lists AI accounts;
- * - Claude is signed in from the computer's own login, for agents and
- *   Handoff alike, and Handoff thinks with it;
+ * - Claude's login on the computer (Claude Code) is carried over once into
+ *   Handoff's one sign-in store, for agents and Handoff alike, and Handoff
+ *   thinks with it;
  * - "Use for Handoff" on Gemini CLI moves every orchestrator to it, and a
  *   Home chat's model request really goes to Gemini CLI's model;
- * - Sign out of Claude (the computer's login) stops agents and Handoff
- *   using it (its agent sheet says so too); Sign in uses it again at once,
- *   with no browser sign-in.
+ * - when the sign-in expires and can't be renewed, the row (and the agent
+ *   sheet) say "Sign in again" in that one place, which starts Claude's
+ *   own sign-in in the browser (pi-ai OAuth);
+ * - Sign out of Claude stops agents and Handoff using it, and the Claude
+ *   Code login still on the computer is not picked up again.
  *
  * Run: `bun apps/desktop/e2e/ai-accounts.ts` (after build:resources), with
  * E2E_OUT for the data and screenshots (`accounts-*.png`, dark, 2x; also
  * in E2E_SHOTS when set).
  */
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import type { Locator, Page } from "playwright";
@@ -52,6 +55,11 @@ const CHAT_ASK = "Say hello in one line.";
 const CHAT_REPLY = "Hello from the account you chose.";
 const CLAUDE_CODE = /Claude/u;
 const OLD_PAGE = /AI subscription/u;
+/** The agent sheet when its account needs a sign-in (expired or none). */
+const sheetSignedOut = (page: Page): Locator =>
+  page
+    .getByText("sign-in expired", { exact: false })
+    .or(page.getByText("isn't signed in", { exact: false }));
 
 const step = (text: string) => process.stdout.write(`\n▶ ${text}\n`);
 const expect = (ok: boolean, what: string) => {
@@ -193,7 +201,72 @@ const chooseChecks = async (page: Page, adminKey: string) => {
   );
 };
 
-const signOutChecks = async (page: Page) => {
+/** Handoff's one sign-in store (pi-ai's auth.json shape). */
+const authFile = (data: string): string => join(data, "llm", "auth.json");
+
+const readAuth = (
+  data: string
+): Record<string, Record<string, unknown> | undefined> =>
+  JSON.parse(readFileSync(authFile(data), "utf8"));
+
+const expiryChecks = async (page: Page, data: string) => {
+  step("The Claude sign-in expires: one Sign in again, in one place");
+  const saved = readAuth(data);
+  expect(
+    saved.anthropic?.type === "oauth" && saved.anthropic.refresh === "",
+    "the Claude Code login was carried over once, as Handoff's own sign-in (access token only)"
+  );
+  writeFileSync(
+    authFile(data),
+    JSON.stringify({
+      ...saved,
+      anthropic: { ...saved.anthropic, expires: Date.now() - 1000 },
+    })
+  );
+  await page.goto(`${WEB}${ACCOUNTS}`);
+  await rowSays(page, "anthropic", "Needs sign-in");
+  const again = row(page, "anthropic").getByRole("button", {
+    name: "Sign in again",
+  });
+  await again.waitFor({ timeout: UI_TIMEOUT_MS });
+  await shot(page, "accounts-after-3-expired");
+  await page.goto(`${WEB}${ACCOUNTS}?harness=claude-code`);
+  await sheetSignedOut(page).first().waitFor({ timeout: STEP_TIMEOUT_MS });
+  expect(true, "the Claude agent sheet asks to sign in");
+  await page.keyboard.press("Escape");
+
+  step("Sign in again starts Claude's own sign-in in the browser (pi-ai)");
+  const popup = page.context().waitForEvent("page", { timeout: UI_TIMEOUT_MS });
+  await row(page, "anthropic")
+    .getByRole("button", { name: "Sign in again" })
+    .click();
+  const panel = row(page, "anthropic").getByText(
+    "Waiting for you to sign in in your browser",
+    { exact: false }
+  );
+  await panel.waitFor({ timeout: STEP_TIMEOUT_MS });
+  // Offline here: the page that opened can't load, so read the link.
+  const opened = await popup.catch(() => undefined);
+  const signInUrl =
+    (await row(page, "anthropic")
+      .getByRole("link", { name: "Open sign-in page" })
+      .getAttribute("href")) ?? "";
+  expect(
+    signInUrl.includes("claude.ai") || signInUrl.includes("anthropic.com"),
+    `the browser opens Claude's sign-in page (${signInUrl.split("?")[0]})`
+  );
+  await opened?.close().catch(() => undefined);
+  await shot(page, "accounts-after-4-sign-in-again");
+  await row(page, "anthropic").getByRole("button", { name: "Cancel" }).click();
+
+  // As if the browser sign-in finished: the store has a fresh credential.
+  writeFileSync(authFile(data), JSON.stringify(saved));
+  await page.goto(`${WEB}${ACCOUNTS}`);
+  await rowSays(page, "anthropic", "Signed in");
+  expect(true, "signed in again for agents and Handoff");
+};
+
+const signOutChecks = async (page: Page, data: string) => {
   step("Sign out of Claude: agents and Handoff stop using it, everywhere");
   await page.goto(`${WEB}${ACCOUNTS}`);
   await rowSays(page, "anthropic", "Signed in");
@@ -202,32 +275,24 @@ const signOutChecks = async (page: Page) => {
     .click();
   const dialog = page.getByRole("alertdialog");
   await dialog
-    .getByText("Your own apps stay signed in", { exact: false })
-    .waitFor({
-      timeout: UI_TIMEOUT_MS,
-    });
+    .getByText("until you sign in again", { exact: false })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
   await dialog.getByRole("button", { name: "Sign out" }).click();
   await rowSays(page, "anthropic", "Not signed in");
-  await shot(page, "accounts-after-3-signed-out");
-  // The agent sheet (what runs see) follows.
+  await shot(page, "accounts-after-5-signed-out");
+  expect(
+    readAuth(data).anthropic === undefined,
+    "the one stored Claude sign-in is gone"
+  );
+  // The agent sheet (what runs see) follows; the Claude Code login still on
+  // the computer isn't picked up again.
   await page.goto(`${WEB}${ACCOUNTS}?harness=claude-code`);
-  await page
-    .getByText("isn't signed in on this computer", { exact: false })
-    .first()
-    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await sheetSignedOut(page).first().waitFor({ timeout: STEP_TIMEOUT_MS });
   expect(true, "the Claude agent sheet says it isn't signed in");
   await page.keyboard.press("Escape");
-
-  step("Sign in: the computer's Claude login is used again, no browser");
-  await row(page, "anthropic").getByRole("button", { name: "Sign in" }).click();
-  await rowSays(page, "anthropic", "Signed in");
-  await page.goto(`${WEB}${ACCOUNTS}?harness=claude-code`);
-  await page
-    .getByText("Using the Claude", { exact: false })
-    .first()
-    .waitFor({ timeout: STEP_TIMEOUT_MS });
-  expect(true, "signed in again for agents and Handoff");
-  await page.keyboard.press("Escape");
+  await page.reload();
+  await rowSays(page, "anthropic", "Not signed in");
+  expect(true, "the computer's Claude Code login doesn't count by itself");
 };
 
 const { dataDir, hostEnvironment } = makeFakeComputer(OUT, "path");
@@ -259,7 +324,8 @@ try {
   });
   await listChecks(page);
   await chooseChecks(page, adminKey);
-  await signOutChecks(page);
+  await expiryChecks(page, dataDir);
+  await signOutChecks(page, dataDir);
   step("AI accounts: all checks passed");
   code = 0;
 } catch (error) {

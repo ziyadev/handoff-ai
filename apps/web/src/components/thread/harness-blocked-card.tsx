@@ -9,11 +9,7 @@ import { toast } from "sonner";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
-import {
-  GOOGLE_SIGN_IN_PLACE,
-  HOST_SIGN_IN_COMMANDS,
-  IS_DESKTOP,
-} from "#/lib/desktop.ts";
+import { IS_DESKTOP, SIGN_IN_PLACE } from "#/lib/desktop.ts";
 import type { HarnessBlockCode } from "#/lib/harness-blocks.ts";
 import {
   blockTitle,
@@ -40,7 +36,7 @@ const RETRY_FALLBACK = "Couldn't restart this run. Try again.";
 
 const GOOGLE_HARNESSES = new Set(["antigravity", "gemini-cli"]);
 
-/** Desktop: sign in once in a terminal; Handoff notices it by itself. */
+/** Desktop: sign in once in Settings > AI accounts; the run continues. */
 const desktopSignInText = (
   harnessId: string,
   code: HarnessBlockCode
@@ -48,12 +44,11 @@ const desktopSignInText = (
   if (GOOGLE_HARNESSES.has(harnessId)) {
     return code === "needs_reconnect"
       ? "Google asked to sign in again. Reconnect Google here and the run continues. There's no code to paste in the chat."
-      : `Install it and sign in with Google in ${GOOGLE_SIGN_IN_PLACE}, then continue here.`;
+      : `Install it and sign in with Google in ${SIGN_IN_PLACE}, then continue here.`;
   }
-  const command = HOST_SIGN_IN_COMMANDS[harnessId];
-  return command
-    ? `Sign in once in a terminal on this computer with \`${command}\`, then continue here.`
-    : "Sign in to Claude Code, Codex or GitHub Copilot in a terminal on this computer, then continue here.";
+  return code === "needs_reconnect"
+    ? `This sign-in expired. Sign in again in ${SIGN_IN_PLACE}, then continue here.`
+    : `Sign in once in ${SIGN_IN_PLACE}, then continue here.`;
 };
 
 /** The line under the title: what happened and who can fix it. */

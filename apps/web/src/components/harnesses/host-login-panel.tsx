@@ -3,27 +3,28 @@ import {
   Pulse01Icon,
   ReloadIcon,
 } from "@hugeicons/core-free-icons";
+import { Link } from "@tanstack/react-router";
 import { useCallback, useId } from "react";
 import { toast } from "sonner";
 import { DefaultModelSelect } from "#/components/harnesses/default-model-select.tsx";
 import { HarnessTile } from "#/components/harnesses/harness-badges.tsx";
 import { formatRelative, Spinner } from "#/components/harnesses/harness-ui.tsx";
+import { AI_ACCOUNTS_PATH } from "#/components/nav-items.ts";
 import {
   GOOGLE_CLI_PROVIDER_OF,
   GoogleCliSignIn,
 } from "#/components/settings/google-cli-sign-in.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
-import { HOST_SIGN_IN_COMMANDS } from "#/lib/desktop.ts";
 import type { HarnessWithConnection } from "#/lib/harness-types.ts";
 import { isHarnessError } from "#/lib/harness-types.ts";
 import { DEFAULT_MODEL_HINT, useRefreshHostLogins } from "#/lib/harnesses.ts";
 import { useCan } from "#/lib/workspace.ts";
 
-// Desktop app (lib/desktop.ts): a coding agent runs on the login already on
-// this computer, so the sheet shows which login that is, or how to sign in
-// once in a terminal. Google's CLIs install and sign in right here
-// (google-cli-sign-in.tsx). There is nothing to connect or disconnect.
+// Desktop app (lib/desktop.ts): a coding agent runs on the one sign-in for
+// its AI account, made in Settings > AI accounts, so the sheet shows which
+// sign-in that is, or where to sign in. Google's CLIs install and sign in
+// right here (google-cli-sign-in.tsx). There is nothing else to connect.
 
 /** Google's CLIs: Install / Sign in / Signed in, as in Settings. */
 const GoogleCliControl = ({ harness }: { harness: HarnessWithConnection }) => {
@@ -63,9 +64,19 @@ const RefreshButton = ({ name }: { name: string }) => {
   );
 };
 
-/** "Sign in once in a terminal", with the command for this harness. */
+/** The harnesses that run on a sign-in made in Settings > AI accounts. */
+const SIGNS_IN_HERE = new Set(["claude-code", "codex", "github-copilot"]);
+
+/** Where the one sign-in is made: Settings > AI accounts. */
+const SignInLink = ({ label }: { label: string }) => (
+  <Button asChild size="sm" variant="secondary">
+    <Link to={AI_ACCOUNTS_PATH}>{label}</Link>
+  </Button>
+);
+
+/** Where to sign in, for this harness's account. */
 const SignInSteps = ({ harness }: { harness: HarnessWithConnection }) => {
-  const command = HOST_SIGN_IN_COMMANDS[harness.id];
+  const command = SIGNS_IN_HERE.has(harness.id);
   const google = harness.id in GOOGLE_CLI_PROVIDER_OF;
   const expired = harness.connection?.health === "auth-expired";
   return (
@@ -81,8 +92,8 @@ const SignInSteps = ({ harness }: { harness: HarnessWithConnection }) => {
         <div className="min-w-0 flex-1">
           <p className="text-base font-medium">
             {expired
-              ? `The ${harness.name} login on this computer stopped working`
-              : `${harness.name} isn't signed in on this computer`}
+              ? `The ${harness.name} sign-in expired`
+              : `${harness.name} isn't signed in`}
           </p>
           {google ? (
             <p className="text-fg-2 mt-1 text-sm">
@@ -92,11 +103,8 @@ const SignInSteps = ({ harness }: { harness: HarnessWithConnection }) => {
           ) : null}
           {command && !google ? (
             <p className="text-fg-2 mt-1 text-sm">
-              Sign in from Settings &gt; AI accounts, or once in a terminal and
-              press Refresh:{" "}
-              <code className="bg-sunken rounded border px-1.5 py-0.5 font-mono text-xs">
-                {command}
-              </code>
+              {expired ? "Sign in again" : "Sign in once"} in Settings &gt; AI
+              accounts: your agents and Handoff both use that sign-in.
             </p>
           ) : null}
           {command || google ? null : (
@@ -109,6 +117,7 @@ const SignInSteps = ({ harness }: { harness: HarnessWithConnection }) => {
       {google ? <GoogleCliControl harness={harness} /> : null}
       {command && !google ? (
         <div className="flex flex-wrap items-center gap-2 border-t px-3.5 py-3">
+          <SignInLink label={expired ? "Sign in again" : "Sign in"} />
           <RefreshButton name={harness.name} />
         </div>
       ) : null}
@@ -116,7 +125,7 @@ const SignInSteps = ({ harness }: { harness: HarnessWithConnection }) => {
   );
 };
 
-/** The login on this computer a harness runs on, or how to sign in. */
+/** The sign-in a harness runs on, or where to sign in. */
 export const HostLoginPanel = ({
   harness,
 }: {
@@ -139,9 +148,7 @@ export const HostLoginPanel = ({
         <HarnessTile icon={harness.icon} size={36} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-base">
-            <span className="text-fg-2">
-              Using the {harness.name} login on this computer
-            </span>
+            <span className="text-fg-2">Using your {harness.name} sign-in</span>
             {account.email ? (
               <span className="font-medium"> ({who})</span>
             ) : null}
@@ -183,7 +190,8 @@ export const HostLoginPanel = ({
         <div className="flex flex-wrap items-center gap-2 border-t px-3.5 py-3">
           <RefreshButton name={harness.name} />
           <p className="text-fg-3 text-xs">
-            To switch accounts, sign in again in a terminal.
+            To switch accounts, sign out and in again in Settings &gt; AI
+            accounts.
           </p>
         </div>
       )}

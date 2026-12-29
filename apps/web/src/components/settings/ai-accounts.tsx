@@ -14,15 +14,13 @@ import { AI_ACCOUNTS_PATH } from "#/components/nav-items.ts";
 import type {
   Gateway,
   GatewayProvider,
-  LoginView,
   ProviderId,
 } from "#/components/settings/gateway-sign-in.tsx";
 import {
   LoginPanel,
-  openExternal,
   SignOutButton,
+  useAccountSignIn,
   useGatewayStatus,
-  useLoginPoll,
 } from "#/components/settings/gateway-sign-in.tsx";
 import { GoogleCliAccount } from "#/components/settings/google-cli-sign-in.tsx";
 import {
@@ -37,9 +35,8 @@ import type {
   AccountProviderId,
   AccountState,
   AiAccount,
-  ComputerSide,
 } from "#/lib/ai-accounts.ts";
-import { AI_ACCOUNTS, mergeAccountState } from "#/lib/ai-accounts.ts";
+import { AI_ACCOUNTS, accountState } from "#/lib/ai-accounts.ts";
 import type { HarnessWithConnection } from "#/lib/harness-types.ts";
 import {
   useHarnesses,
@@ -50,9 +47,11 @@ import { errorMessage } from "#/lib/repositories.ts";
 import { useCan } from "#/lib/workspace.ts";
 
 // Settings > AI accounts (desktop app, lib/ai-accounts.ts): each AI account
-// once, with one status and one button. Signing in once serves the agents
-// and Handoff's orchestrators; "Use for Handoff" picks the one Handoff
-// thinks with. Every call goes through Convex actions (gateway-sign-in.tsx).
+// once, with one status and one button. One sign-in per account, made here
+// (pi-ai's OAuth; Google's own CLI for Google), serves the agents and
+// Handoff's orchestrators; when it expires, this is the one place that says
+// "Sign in again". "Use for Handoff" picks the one Handoff thinks with.
+// Every call goes through Convex actions (gateway-sign-in.tsx).
 
 const TILE_SIZE = 32;
 const handoffAccountQuery = convexQuery(api.aiAccounts.handoffAccount, {});
@@ -67,51 +66,39 @@ const API_KEYS: readonly {
   { id: "openrouter", label: "OpenRouter API key", placeholder: "sk-or-…" },
 ];
 
-const isBroken = (harness: HarnessWithConnection | undefined): boolean => {
-  const health = harness?.connection?.health;
-  return health === "auth-expired" || health === "error";
-};
-
-/** The computer's login for the account, as the agents see it. */
-const computerSide = (
+/** Who the sign-in belongs to, as the agents' connection reports it. */
+const accountName = (
   harness: HarnessWithConnection | undefined
-): ComputerSide | null => {
-  const connection = harness?.connection;
-  if (!connection) {
-    return null;
-  }
-  const who = connection.account.email ?? connection.account.name;
-  return { broken: isBroken(harness), ...(who ? { account: who } : {}) };
+): string | undefined => {
+  const account = harness?.connection?.account;
+  return account?.email ?? account?.name;
 };
 
 const stateOf = (
-  account: AiAccount,
   harness: HarnessWithConnection | undefined,
   provider: GatewayProvider | undefined
 ): AccountState =>
-  mergeAccountState(
-    account.providerId,
-    computerSide(harness),
+  accountState(
     provider
       ? {
           signedIn: provider.signedIn,
           kind: provider.kind,
-          ...(provider.fromComputer ? { fromComputer: true } : {}),
-          ...(provider.computerOff ? { computerOff: true } : {}),
+          ...(provider.expired ? { expired: true } : {}),
           ...(provider.cli?.problem ? { problem: provider.cli.problem } : {}),
         }
-      : undefined
+      : undefined,
+    accountName(harness)
   );
 
 /** What the row says under the name. */
 const metaOf = (account: AiAccount, state: AccountState): string => {
-  if (state.note) {
-    return state.note;
-  }
   if (state.status === "signed-in") {
     return state.account
       ? `Signed in as ${state.account}. Your agents and Handoff use it.`
       : "Your agents and Handoff use it.";
+  }
+  if (state.status === "expired") {
+    return "This sign-in expired. Sign in again: your agents and Handoff both use it.";
   }
   return account.hint;
 };
@@ -217,7 +204,7 @@ interface RowProps {
   onChanged: () => void;
 }
 
-/** Claude, ChatGPT, Copilot: Handoff's sign-in plus the computer's login. */
+/** Claude, ChatGPT, Copilot: one pi-ai sign-in for agents and Handoff. */
 const SubscriptionRow = ({
   account,
   canManage,
@@ -226,51 +213,15 @@ const SubscriptionRow = ({
   harness,
   onChanged,
 }: RowProps) => {
-  const startLogin = useAction(api.llmGateway.login);
   const signOut = useAction(api.llmGateway.logout);
-  const [login, setLogin] = useState<LoginView | null>(null);
-  const [starting, setStarting] = useState(false);
+  const { cancel, login, signIn, starting } = useAccountSignIn(
+    account.providerId as ProviderId,
+    onChanged
+  );
   const provider = gateway.status?.providers.find(
     (row) => row.id === account.providerId
   );
-  const state = stateOf(account, harness, provider);
-  useLoginPoll(
-    login,
-    setLogin,
-    {
-      onDone: () => {
-        toast.success("Signed in");
-        onChanged();
-      },
-      onError: (message) => {
-        toast.error(message ?? "Sign-in failed.");
-      },
-    },
-    account.providerId
-  );
-  const signIn = useCallback(async () => {
-    setStarting(true);
-    try {
-      const view = await startLogin({ provider: account.providerId });
-      if (view.status === "error") {
-        toast.error(view.message ?? "Sign-in failed.");
-        return;
-      }
-      if (view.status === "done") {
-        toast.success("Signed in");
-        onChanged();
-        return;
-      }
-      if (view.url) {
-        openExternal(view.url);
-      }
-      setLogin(view);
-    } catch (error) {
-      toast.error(errorMessage(error, "Couldn't start the sign-in."));
-    } finally {
-      setStarting(false);
-    }
-  }, [account.providerId, onChanged, startLogin]);
+  const state = stateOf(harness, provider);
   const remove = useCallback(async () => {
     try {
       await signOut({ provider: account.providerId });
@@ -280,7 +231,6 @@ const SubscriptionRow = ({
       toast.error(errorMessage(error, "Couldn't sign out."));
     }
   }, [account.providerId, onChanged, signOut]);
-  const cancel = useCallback(() => setLogin(null), []);
   // Until the runtime answers, what a click would do isn't known yet.
   const busy = starting || login !== null || !provider;
   const action =
@@ -289,16 +239,12 @@ const SubscriptionRow = ({
         disabled={busy}
         onSignOut={remove}
         title={account.name}
-        warning={
-          provider?.fromComputer
-            ? `Handoff and your agents stop using the ${account.name} login on this computer. Your own apps stay signed in. Sign in brings it back.`
-            : undefined
-        }
+        warning={`Handoff and your agents stop using ${account.name} until you sign in again.`}
       />
     ) : (
       <Button disabled={busy} onClick={signIn} size="sm">
         {busy ? <Spinner /> : null}
-        Sign in
+        {state.actionLabel}
       </Button>
     );
   return (

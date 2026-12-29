@@ -393,7 +393,7 @@ const GoogleCliActions = ({
     action = (
       <Button disabled={cli.busy} onClick={cli.signIn} size="sm">
         {cli.busy ? <Spinner /> : null}
-        {reconnect ? "Reconnect" : "Sign in"}
+        {reconnect ? "Sign in again" : "Sign in"}
       </Button>
     );
   } else if (provider.kind !== "api_key") {
@@ -437,7 +437,7 @@ const CliBadge = ({
   reconnect: boolean;
 }) => {
   if (reconnect) {
-    return <Badge variant="amber">Needs reconnect</Badge>;
+    return <Badge variant="amber">Needs sign-in</Badge>;
   }
   if (provider.signedIn && check?.status === "ok") {
     return (

@@ -594,7 +594,7 @@ try {
   await page.getByLabel("Message Handoff").waitFor();
   await shot("01c-home-chat");
 
-  step("the Claude Code login on this computer is used");
+  step("the Claude sign-in (carried over from Claude Code once) is used");
   await page.goto(`${WEB}/harnesses`);
   await page.waitForLoadState("networkidle");
   await shot("02-agents");

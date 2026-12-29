@@ -193,10 +193,8 @@ const statusValidator = v.object({
       supportsOAuth: v.boolean(),
       supportsApiKey: v.boolean(),
       loginPending: v.boolean(),
-      /** Signed in with the computer's own login (its CLI), not in Handoff. */
-      fromComputer: v.optional(v.boolean()),
-      /** Signed out of the computer's own login: Handoff stopped using it. */
-      computerOff: v.optional(v.boolean()),
+      /** Signed in once, but it expired and can't be renewed: sign in again. */
+      expired: v.optional(v.boolean()),
       cli: v.optional(cliValidator),
     })
   ),
@@ -294,8 +292,7 @@ const toStatusView = (json: unknown): StatusView => {
         supportsOAuth: provider.supportsOAuth === true,
         supportsApiKey: provider.supportsApiKey === true,
         loginPending: provider.loginPending === true,
-        ...(provider.fromComputer === true ? { fromComputer: true } : {}),
-        ...(provider.computerOff === true ? { computerOff: true } : {}),
+        ...(provider.expired === true ? { expired: true } : {}),
         ...(cli ? { cli } : {}),
       };
     }),
@@ -538,11 +535,11 @@ export const logout = action({
   returns: v.null(),
   handler: async (ctx, { provider }) => {
     const { organizationId, userId } = await requireManager(ctx);
-    const answer = await callAuth("POST", "/logout", { provider });
-    // Handoff stopped using the computer's login (Claude, ChatGPT,
-    // Copilot): the agents' connection is signed out, not "expired".
+    await callAuth("POST", "/logout", { provider });
+    // The one sign-in is gone (Claude, ChatGPT, Copilot): the agents'
+    // connection is signed out, not "expired".
     const harnessId = HARNESS_OF[provider as keyof typeof HARNESS_OF];
-    if (harnessId && isRecord(answer) && answer.computerOff === true) {
+    if (harnessId && !(provider in GOOGLE_HARNESS_OF)) {
       await ctx.runMutation(internal.harnesses.recordDisconnect, {
         organizationId,
         harnessId,

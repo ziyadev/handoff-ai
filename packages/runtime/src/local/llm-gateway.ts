@@ -1,14 +1,14 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   Api,
   AssistantMessage,
   AssistantMessageEvent,
   AuthCheck,
+  AuthContext,
   AuthInteraction,
   AuthPrompt,
-  CredentialInfo,
   CredentialStore,
   ImageContent,
   Model,
@@ -48,8 +48,12 @@ import {
 // orchestrator runs on the user's Claude (Pro/Max) or ChatGPT (Plus/Pro,
 // Codex) subscription, GitHub Copilot, a Google AI Pro / Ultra subscription
 // (through the Antigravity CLI's own login, google-cli-provider.ts), or an
-// API key, instead of an OpenRouter key. Mounted under /llm/ by the local runtime; every route needs
-// `Authorization: Bearer <serviceSecret>`. Credentials: <dataDir>/llm/auth.json.
+// API key, instead of an OpenRouter key. Mounted under /llm/ by the local
+// runtime; every route needs `Authorization: Bearer <serviceSecret>`.
+//
+// It also owns the one sign-in per AI account: Settings > AI accounts signs
+// in with pi-ai's own OAuth, kept in <dataDir>/llm/auth.json, and agents'
+// runs use that same credential (`signedIn`, host-logins.ts).
 
 export interface GatewayProvider {
   /** Model used when a request names a model this provider can't serve. */
@@ -95,26 +99,20 @@ export const GATEWAY_PROVIDERS: readonly GatewayProvider[] = [
   },
 ];
 
-/** Logins already on this computer, used when nothing is signed in here. */
-export interface HostCredentials {
-  /** Whether the computer has its own login (even one Handoff stopped using). */
-  hasLogin?: (providerId: string) => Promise<boolean>;
-  /** Whether Handoff was told to stop using the computer's login. */
-  isOff?: (providerId: string) => boolean;
-  read: (providerId: string) => Promise<OAuthCredential | undefined>;
-  save: (providerId: string, credential: OAuthCredential) => void;
-  /** Sign out (true) / Sign in (false) of the computer's login, for Handoff. */
-  setOff?: (providerId: string, off: boolean) => void;
-}
-
 export interface LlmGatewayOptions {
   dataDir: string;
   /** Desktop: the Google CLIs on this computer (their own logins). */
   googleCli?: GoogleCliRunner;
-  /** Desktop: the Claude / Codex logins on this computer. */
-  hostCredentials?: HostCredentials;
+  /**
+   * Desktop, once per install: logins found in the CLIs on this computer
+   * (Claude Code, Codex, `gh`), copied into Handoff's own store for the
+   * providers it holds nothing for yet (cli-login-import.ts). After that
+   * the CLIs are never read again.
+   */
+  importLogins?: () => Promise<Record<string, OAuthCredential>>;
   /** Tests: an image loader instead of fetch. */
   loadImage?: ImageLoader;
+  log?: (message: string) => void;
   /** Tests: builds the collection (e.g. with pi-ai's faux provider). */
   models?: (credentials: CredentialStore) => MutableModels;
   /** Tests: the providers to offer, in fallback order. */
@@ -126,10 +124,15 @@ export interface LlmGateway {
   /** The response for a `/llm/...` request; undefined for any other path. */
   handle: (request: Request) => Promise<Response | undefined>;
   /**
-   * The sign-in made in Handoff (not the computer's) as a token agents' CLIs
-   * can run on: Claude's (fresh) access token, Copilot's GitHub token.
+   * The one sign-in for `providerId` (Settings > AI accounts), as agents'
+   * runs use it: refreshed by pi-ai when less than `minValidMs` is left.
+   * Undefined when nothing is signed in, or the sign-in expired and can't be
+   * renewed (Settings then says "Sign in again").
    */
-  handoffLogin: (providerId: string) => Promise<string | undefined>;
+  signedIn: (
+    providerId: string,
+    minValidMs?: number
+  ) => Promise<OAuthCredential | undefined>;
 }
 
 const PREFIX = "/llm/";
@@ -261,8 +264,18 @@ const defaultImageLoader: ImageLoader = async (url) => {
   }
 };
 
+/**
+ * No ambient credentials (`ANTHROPIC_API_KEY`, `COPILOT_GITHUB_TOKEN`, …
+ * in the environment): the one store is the only source, so Settings,
+ * the orchestrator and the agents always agree on what is signed in.
+ */
+const NO_AMBIENT_AUTH: AuthContext = {
+  env: () => Promise.resolve(undefined),
+  fileExists: () => Promise.resolve(false),
+};
+
 const createDefaultModels = (credentials: CredentialStore): MutableModels => {
-  const models = createModels({ credentials });
+  const models = createModels({ credentials, authContext: NO_AMBIENT_AUTH });
   models.setProvider(anthropicProvider());
   models.setProvider(openaiCodexProvider());
   models.setProvider(githubCopilotProvider());
@@ -484,50 +497,6 @@ const loginInteraction = (session: LoginSession): AuthInteraction => ({
 
 // ---- the gateway ---------------------------------------------------------------
 
-/**
- * A credential store that falls back to this computer's logins for a
- * provider nothing was signed in to here. Host credentials are never copied
- * into the gateway's own file: a refresh goes back to where the CLI keeps it.
- */
-const withHostCredentials = (
-  stored: CredentialStore,
-  host: HostCredentials
-): CredentialStore => ({
-  read: async (providerId) =>
-    (await stored.read(providerId)) ?? (await host.read(providerId)),
-  list: async () => {
-    const own = await stored.list();
-    const extra: CredentialInfo[] = [];
-    for (const provider of GATEWAY_PROVIDERS) {
-      const known = own.some((info) => info.providerId === provider.id);
-      // biome-ignore lint/performance/noAwaitInLoops: a handful of providers.
-      if (!known && (await host.read(provider.id))) {
-        extra.push({ providerId: provider.id, type: "oauth" });
-      }
-    }
-    return [...own, ...extra];
-  },
-  modify: async (providerId, fn) => {
-    if (await stored.read(providerId)) {
-      return stored.modify(providerId, fn);
-    }
-    const current = await host.read(providerId);
-    if (!current) {
-      return stored.modify(providerId, fn);
-    }
-    const next = await fn(current);
-    if (next === undefined) {
-      return current;
-    }
-    if (next.type === "oauth") {
-      host.save(providerId, next);
-      return next;
-    }
-    return stored.modify(providerId, () => Promise.resolve(next));
-  },
-  delete: (providerId) => stored.delete(providerId),
-});
-
 /** The gateway providers served by a Google CLI, and which CLI. */
 const GOOGLE_CLIS: Readonly<Record<string, GoogleCliId>> = {
   [ANTIGRAVITY_PROVIDER.id]: ANTIGRAVITY_PROVIDER.cli,
@@ -542,10 +511,8 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
   // (pi-ai otherwise loads them from its own files through a variable path).
   registerLazyOAuthFlows();
   const llmDir = join(opts.dataDir, "llm");
-  const stored = createFileCredentialStore(join(llmDir, "auth.json"));
-  const credentials = opts.hostCredentials
-    ? withHostCredentials(stored, opts.hostCredentials)
-    : stored;
+  // The one place every AI sign-in lives (pi-ai's auth.json shape).
+  const credentials = createFileCredentialStore(join(llmDir, "auth.json"));
   const models = (opts.models ?? createDefaultModels)(credentials);
   if (opts.googleCli) {
     models.setProvider(googleCliProvider(ANTIGRAVITY_PROVIDER, opts.googleCli));
@@ -556,16 +523,56 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
   const getDeviceId = deviceIdReader(llmDir);
   const logins = new Map<string, LoginSession>();
 
+  /**
+   * The provider's auth when it can be used now: an OAuth sign-in pi-ai can
+   * still renew (an expired one that can't is signed out: "Sign in again").
+   */
   const authOf = async (providerId: string): Promise<AuthCheck | undefined> => {
     if (!models.getProvider(providerId)) {
       return;
     }
     try {
-      return await models.checkAuth(providerId);
+      const auth = await models.checkAuth(providerId);
+      if (auth?.type === "oauth") {
+        // Refreshes only when due; rejects when the refresh fails.
+        await models.getAuth(providerId);
+      }
+      return auth;
     } catch {
-      // A broken credential counts as signed out.
+      // A broken or expired credential counts as signed out.
     }
   };
+
+  /** Imports the CLIs' logins once per install (see `importLogins`). */
+  const importOnce = async (): Promise<void> => {
+    const marker = join(llmDir, "cli-logins-imported");
+    if (!opts.importLogins || existsSync(marker)) {
+      return;
+    }
+    try {
+      const found = await opts.importLogins();
+      for (const [providerId, credential] of Object.entries(found)) {
+        // biome-ignore lint/performance/noAwaitInLoops: a handful, in order.
+        if (await credentials.read(providerId)) {
+          continue;
+        }
+        await credentials.modify(providerId, () => Promise.resolve(credential));
+        // Kept only when pi-ai can use it (Copilot: GitHub gives it a token).
+        if (!(await authOf(providerId))) {
+          await credentials.delete(providerId);
+          continue;
+        }
+        opts.log?.(`AI accounts: imported the ${providerId} sign-in once`);
+      }
+    } catch (error) {
+      opts.log?.(
+        `AI accounts: importing CLI logins failed: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+    mkdirSync(llmDir, { recursive: true, mode: 0o700 });
+    writeFileSync(marker, new Date().toISOString(), { mode: 0o600 });
+  };
+  const ready = importOnce();
 
   const defaultModelOf = (provider: GatewayProvider) =>
     models.getModel(provider.id, provider.defaultModel) ??
@@ -830,6 +837,27 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     };
   };
 
+  /** A pi-ai provider's row: the one sign-in, or "Sign in again". */
+  const piStatus = async (
+    provider: GatewayProvider,
+    piProvider: { auth: { apiKey?: unknown; oauth?: unknown } }
+  ) => {
+    const auth = await authOf(provider.id);
+    const own = auth ? undefined : await credentials.read(provider.id);
+    return {
+      id: provider.id,
+      label: provider.label,
+      signedIn: Boolean(auth),
+      kind: auth?.type ?? null,
+      source: auth?.source ?? null,
+      // Signed in once, but it can't be renewed: "Sign in again".
+      ...(own?.type === "oauth" ? { expired: true } : {}),
+      supportsOAuth: Boolean(piProvider.auth.oauth),
+      supportsApiKey: Boolean(piProvider.auth.apiKey),
+      loginPending: loginPending(provider.id),
+    };
+  };
+
   const authStatus = async (): Promise<Response> => {
     const out: Record<string, unknown>[] = [];
     for (const provider of providers) {
@@ -840,26 +868,7 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
       const cli = GOOGLE_CLIS[provider.id];
       // biome-ignore lint/performance/noAwaitInLoops: a handful of providers.
       const cliRow = cli ? await cliStatus(provider, cli) : undefined;
-      if (cliRow) {
-        out.push(cliRow);
-        continue;
-      }
-      const auth = await authOf(provider.id);
-      const own = auth ? await stored.read(provider.id) : undefined;
-      out.push({
-        id: provider.id,
-        label: provider.label,
-        signedIn: Boolean(auth),
-        kind: auth?.type ?? null,
-        source: auth?.source ?? null,
-        // Signed in with the computer's own login (its CLI), not here.
-        fromComputer: Boolean(auth) && !own,
-        // Signed out of the computer's own login (Handoff stopped using it).
-        computerOff: opts.hostCredentials?.isOff?.(provider.id) === true,
-        supportsOAuth: Boolean(piProvider.auth.oauth),
-        supportsApiKey: Boolean(piProvider.auth.apiKey),
-        loginPending: loginPending(provider.id),
-      });
+      out.push(cliRow ?? (await piStatus(provider, piProvider)));
     }
     const fallback = await resolveModel("");
     return Response.json({
@@ -979,7 +988,7 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
   ): Promise<Response | undefined> => {
     if (cli === "gemini-cli" && request.apiKey) {
       const key = request.apiKey;
-      await stored.modify(providerId, () =>
+      await credentials.modify(providerId, () =>
         Promise.resolve({ type: "api_key" as const, key })
       );
       return Response.json({ status: "done", provider: providerId });
@@ -1014,18 +1023,6 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     return Response.json({ status: "done", provider: providerId });
   };
 
-  /** Signed out of the computer's own login earlier: Sign in uses it again. */
-  const useComputerLoginAgain = async (
-    providerId: string
-  ): Promise<boolean> => {
-    const host = opts.hostCredentials;
-    if (!(host?.isOff?.(providerId) && (await host.hasLogin?.(providerId)))) {
-      return false;
-    }
-    host.setOff?.(providerId, false);
-    return Boolean(await credentials.read(providerId));
-  };
-
   const login = async (request: Request): Promise<Response> => {
     pruneLogins();
     const body = await readBody(request);
@@ -1055,9 +1052,6 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
         HTTP_BAD_REQUEST,
         `${piProvider.name} has no subscription sign-in; use an API key`
       );
-    }
-    if (await useComputerLoginAgain(providerId)) {
-      return Response.json({ status: "done", provider: providerId });
     }
     return await startOAuth(providerId);
   };
@@ -1102,8 +1096,8 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     endPending(providerId, "Signed out");
     const cli = GOOGLE_CLIS[providerId];
     // Gemini CLI on a key saved here: removing the key is its sign-out.
-    if (cli === "gemini-cli" && (await stored.read(providerId))) {
-      await stored.delete(providerId);
+    if (cli === "gemini-cli" && (await credentials.read(providerId))) {
+      await credentials.delete(providerId);
       return Response.json({ status: "done", provider: providerId });
     }
     const cliLogout = opts.googleCli?.logout;
@@ -1111,38 +1105,35 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
       await cliLogout(cli);
       return Response.json({ status: "done", provider: providerId });
     }
-    // Handoff's own sign-in or API key: only that goes.
-    if (await stored.read(providerId)) {
-      await models.logout(providerId);
-      return Response.json({ status: "done", provider: providerId });
-    }
-    // The computer's own login: Handoff stops using it (agents too); the
-    // person's terminal stays signed in.
-    const host = opts.hostCredentials;
-    if (host?.setOff && (await host.hasLogin?.(providerId))) {
-      host.setOff(providerId, true);
-      return Response.json({
-        status: "done",
-        provider: providerId,
-        computerOff: true,
-      });
-    }
     await models.logout(providerId);
     return Response.json({ status: "done", provider: providerId });
   };
 
-  const handoffLogin = async (
-    providerId: string
-  ): Promise<string | undefined> => {
-    const own = await stored.read(providerId);
-    if (own?.type !== "oauth") {
+  const signedIn = async (
+    providerId: string,
+    minValidMs?: number
+  ): Promise<OAuthCredential | undefined> => {
+    await ready;
+    if (!models.getProvider(providerId)?.auth.oauth) {
       return;
     }
-    if (providerId === "github-copilot") {
-      return own.refresh || undefined;
+    if ((await credentials.read(providerId))?.type !== "oauth") {
+      return;
     }
-    const auth = await models.getAuth(providerId).catch(() => undefined);
-    return auth?.auth.apiKey || undefined;
+    try {
+      // Renewed early when a run needs it to last (a CLI can't renew it).
+      await models.getAuth(
+        providerId,
+        minValidMs ? { minOAuthValidityMs: minValidMs } : {}
+      );
+    } catch {
+      // Can't renew it now: still usable while it hasn't expired.
+      if (!(await authOf(providerId))) {
+        return;
+      }
+    }
+    const after = await credentials.read(providerId);
+    return after?.type === "oauth" ? after : undefined;
   };
 
   /** A Google CLI: one real request exactly as an agent run makes it. */
@@ -1185,12 +1176,13 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
   };
 
   return {
-    handoffLogin,
+    signedIn,
     handle: async (request) => {
       const path = new URL(request.url).pathname;
       if (!path.startsWith(PREFIX)) {
         return;
       }
+      await ready;
       if (!isAuthorized(request, opts.serviceSecret)) {
         return errorJson(HTTP_UNAUTHORIZED, "Unauthorized");
       }

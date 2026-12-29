@@ -1,26 +1,12 @@
 /**
  * The web app built into the desktop app (apps/desktop, `VITE_HANDOFF_DESKTOP=1`):
- * coding agents run on the Claude Code, Codex, GitHub Copilot and Google logins
- * already on the user's computer, so there is nothing to connect in Handoff.
+ * coding agents run on the one sign-in per AI account made in Settings > AI
+ * accounts (the user's own subscriptions), so there is nothing to connect.
  */
 export const IS_DESKTOP = import.meta.env.VITE_HANDOFF_DESKTOP === "1";
 
-/**
- * The terminal command that signs a harness in on this computer. Google's
- * CLIs aren't here: they install and sign in in the app
- * (GOOGLE_SIGN_IN_PLACE).
- */
-export const HOST_SIGN_IN_COMMANDS: Readonly<Record<string, string>> = {
-  "claude-code": "claude",
-  codex: "codex login",
-  "github-copilot": "gh auth login",
-};
-
-/** Where Google's CLIs install and sign in (also each one's Agents page). */
-export const GOOGLE_SIGN_IN_PLACE = "Settings > AI accounts";
-
-/** One line on how to sign the coding agents in on this computer. */
-export const HOST_SIGN_IN_HINT = `Sign in once in ${GOOGLE_SIGN_IN_PLACE}, or in a terminal on this computer: \`claude\`, \`codex login\` or \`gh auth login\`.`;
+/** Where every AI account signs in, once (also each one's Agents page). */
+export const SIGN_IN_PLACE = "Settings > AI accounts";
 
 /**
  * Website pages the desktop app never shows (`/` already goes to sign-in or
