@@ -3,10 +3,12 @@ import { X509Certificate } from "node:crypto";
 import { serve } from "bun";
 import { makePhoneCert } from "./phone-cert.ts";
 import {
+  answeredRequest,
   createGateway,
   DEVICE_COOKIE,
   deviceNameFrom,
   isConvexPath,
+  sentRequest,
   sha256Hex,
 } from "./phone-gateway.ts";
 
@@ -20,6 +22,9 @@ const KEY = "desktop-key";
 const devices = new Map<string, string>();
 const codes = new Set([sha256Hex(CODE)]);
 const seenCookies: string[] = [];
+const convexEvents: string[] = [];
+const SLOW_MUTATION_MS = 300;
+const POLL_MS = 20;
 
 const web = serve({
   port: 0,
@@ -56,7 +61,21 @@ const convex = serve({
   },
   websocket: {
     message: (socket, message) => {
-      socket.send(`echo ${String(message)}`);
+      const text = String(message);
+      if (text.startsWith('{"type":"Mutation"')) {
+        // A slow mutation: answered after the phone has gone.
+        setTimeout(() => {
+          convexEvents.push("answered");
+          socket.send(
+            '{"type":"MutationResponse","requestId":7,"success":true}'
+          );
+        }, SLOW_MUTATION_MS);
+        return;
+      }
+      socket.send(`echo ${text}`);
+    },
+    close: () => {
+      convexEvents.push("closed");
     },
   },
 });
@@ -173,6 +192,42 @@ describe("phone gateway", () => {
     expect(await (await get("/api/query", deviceCookie)).text()).toBe(
       "convex /api/query"
     );
+  });
+
+  test("tells Convex sync requests and their answers apart", () => {
+    expect(
+      sentRequest('{"type":"Mutation","requestId":2,"udfPath":"a:b"}')
+    ).toBe("Mutation:2");
+    expect(sentRequest('{"type":"Action","requestId":0}')).toBe("Action:0");
+    expect(sentRequest('{"type":"ModifyQuerySet","baseVersion":1}')).toBe(
+      undefined
+    );
+    expect(
+      answeredRequest('{"type":"MutationResponse","requestId":2,"ts":"x"}')
+    ).toBe("Mutation:2");
+    expect(answeredRequest('{"type":"Transition"}')).toBe(undefined);
+    expect(answeredRequest(new ArrayBuffer(1))).toBe(undefined);
+  });
+
+  test("a phone that leaves right after a yes still gets it saved", async () => {
+    const socket = new WebSocket(
+      `${base.replace("https", "wss")}/api/1.51.0/sync`,
+      {
+        headers: { cookie: deviceCookie },
+        tls: { rejectUnauthorized: false },
+      } as unknown as string[]
+    );
+    await new Promise((done) => socket.addEventListener("open", done));
+    convexEvents.length = 0;
+    socket.send('{"type":"Mutation","requestId":7,"udfPath":"threads:yes"}');
+    socket.close();
+    const deadline = Date.now() + SLOW_MUTATION_MS * 10;
+    while (!convexEvents.includes("closed") && Date.now() < deadline) {
+      // biome-ignore lint/performance/noAwaitInLoops: polling.
+      await new Promise((done) => setTimeout(done, POLL_MS));
+    }
+    expect(convexEvents).toEqual(["answered", "closed"]);
+    expect(gateway.openSockets()).toBe(0);
   });
 
   test("removing the device refuses it and closes its socket", async () => {

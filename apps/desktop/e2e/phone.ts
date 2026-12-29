@@ -356,6 +356,8 @@ const approveFromPhone = async (page: Page) => {
     );
   }
   await yes.click();
+  // Leaves at once, as a phone often does (screen locked, page changed):
+  // the gateway keeps Convex working on the yes until it's saved.
   await page.goto(`${PHONE}/threads/${seeded.key.toLowerCase()}`);
   await page
     .getByText(APPROVED_LINE)

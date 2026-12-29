@@ -19,7 +19,9 @@ import { loadPhoneCert } from "./phone-cert.ts";
  * :13210, everything else to the web app on :14000. The web app, served over
  * https, points its Convex client at this origin (apps/web/src/lib/convex.ts).
  * Open sockets are checked again every few seconds, so removing a device
- * cuts its live connection too.
+ * cuts its live connection too. When a phone's socket drops, its Convex
+ * socket stays open until the mutations and actions it sent are answered
+ * (Convex abandons what a closed socket had running).
  */
 
 export const PHONE_PORT = Number(process.env.HANDOFF_PHONE_PORT ?? 14_443);
@@ -32,6 +34,8 @@ const BACKOFF_MS = 10_000;
 const CHECK_CACHE_MS = 2000;
 const SOCKET_SWEEP_MS = 3000;
 const TOUCH_EVERY_MS = 60_000;
+/** How long a closed phone's Convex socket may wait for its answers. */
+const DRAIN_MAX_MS = 30_000;
 /** Close code for a socket whose device was removed. */
 const REVOKED_CLOSE = 4401;
 const FORBIDDEN = 403;
@@ -207,12 +211,36 @@ interface UpgradeServer {
   ) => boolean;
 }
 
+const SENT_REQUEST =
+  /^\{"type":"(?<kind>Mutation|Action)","requestId":(?<id>\d+)[,}]/u;
+const ANSWER =
+  /^\{"type":"(?<kind>Mutation|Action)Response","requestId":(?<id>\d+)[,}]/u;
+
+const requestKey = (match: RegExpExecArray | null): string | undefined =>
+  match?.groups ? `${match.groups.kind}:${match.groups.id}` : undefined;
+
+/**
+ * "Mutation:3" for a Convex sync message that runs a mutation or an action
+ * (convex/browser's protocol: the type and request id come first), else
+ * undefined.
+ */
+export const sentRequest = (message: unknown): string | undefined =>
+  requestKey(typeof message === "string" ? SENT_REQUEST.exec(message) : null);
+
+/** The request a Convex sync reply answers, in sentRequest's form. */
+export const answeredRequest = (message: unknown): string | undefined =>
+  requestKey(typeof message === "string" ? ANSWER.exec(message) : null);
+
 /** The request handler and socket bridge, apart from Bun.serve (tested). */
 export const createGateway = (deps: GatewayDeps) => {
   const cache = new Map<string, { at: number; deviceId: string | null }>();
   const touched = new Map<string, number>();
   const upstreams = new Map<ProxySocket, WebSocket>();
   const pending = new Map<ProxySocket, (string | ArrayBuffer | Uint8Array)[]>();
+  /** Mutations and actions a phone sent that Convex hasn't answered yet. */
+  const inFlight = new Map<ProxySocket, Set<string>>();
+  /** Phones gone while Convex still works on what they sent. */
+  const draining = new Map<ProxySocket, ReturnType<typeof setTimeout>>();
 
   const deviceFor = async (
     request: Request,
@@ -374,30 +402,67 @@ export const createGateway = (deps: GatewayDeps) => {
     }
   };
 
+  /** Drops a phone socket's bridge and closes its Convex socket. */
+  const release = (socket: ProxySocket) => {
+    clearTimeout(draining.get(socket));
+    draining.delete(socket);
+    pending.delete(socket);
+    inFlight.delete(socket);
+    const upstream = upstreams.get(socket);
+    upstreams.delete(socket);
+    upstream?.close();
+  };
+
+  /** A closed phone's Convex socket, once nothing it sent is unanswered. */
+  const releaseIfDone = (socket: ProxySocket) => {
+    const queued = pending.get(socket)?.length ?? 0;
+    const unanswered = inFlight.get(socket)?.size ?? 0;
+    if (draining.has(socket) && queued === 0 && unanswered === 0) {
+      release(socket);
+    }
+  };
+
   const websocket = {
     open: (socket: ProxySocket) => {
       const upstream = new WebSocket(socket.data.target);
       upstream.binaryType = "arraybuffer";
       upstreams.set(socket, upstream);
       pending.set(socket, []);
+      inFlight.set(socket, new Set());
       upstream.addEventListener("open", () => {
         for (const message of pending.get(socket) ?? []) {
           upstream.send(message);
         }
         pending.delete(socket);
+        releaseIfDone(socket);
       });
       upstream.addEventListener("message", (event) => {
+        const answered = answeredRequest(event.data);
+        if (answered) {
+          inFlight.get(socket)?.delete(answered);
+        }
+        if (draining.has(socket)) {
+          releaseIfDone(socket);
+          return;
+        }
         socket.send(event.data as string | ArrayBuffer);
       });
       upstream.addEventListener("close", (event) => {
-        upstreams.delete(socket);
-        socket.close(event.code === 1005 ? 1000 : event.code, event.reason);
+        const wasDraining = draining.has(socket);
+        release(socket);
+        if (!wasDraining) {
+          socket.close(event.code === 1005 ? 1000 : event.code, event.reason);
+        }
       });
       upstream.addEventListener("error", () => {
         socket.close(1011, "upstream error");
       });
     },
     message: (socket: ProxySocket, message: string | Uint8Array) => {
+      const request = sentRequest(message);
+      if (request) {
+        inFlight.get(socket)?.add(request);
+      }
       const queue = pending.get(socket);
       if (queue) {
         queue.push(message);
@@ -406,11 +471,37 @@ export const createGateway = (deps: GatewayDeps) => {
       upstreams.get(socket)?.send(message);
     },
     close: (socket: ProxySocket) => {
-      pending.delete(socket);
-      const upstream = upstreams.get(socket);
-      upstreams.delete(socket);
-      upstream?.close();
+      if (!upstreams.has(socket)) {
+        return;
+      }
+      // A phone drops its connection all the time (a tap on "Yes", then
+      // the screen locks or the page changes). Convex drops whatever a
+      // socket had running when it closes, and a new page never sends it
+      // again, so the answer would be lost though the phone showed it:
+      // keep the Convex side open until what the phone sent is answered.
+      draining.set(
+        socket,
+        setTimeout(() => release(socket), DRAIN_MAX_MS)
+      );
+      releaseIfDone(socket);
     },
+  };
+
+  /** Cuts a removed device's sockets at once; how many were live. */
+  const revoke = (tokenHash: string): number => {
+    let closed = 0;
+    for (const socket of [...upstreams.keys()]) {
+      if (socket.data.tokenHash !== tokenHash) {
+        continue;
+      }
+      const wasDraining = draining.has(socket);
+      release(socket);
+      if (!wasDraining) {
+        socket.close(REVOKED_CLOSE, "device removed");
+        closed += 1;
+      }
+    }
+    return closed;
   };
 
   /** Closes the live sockets of devices removed since they connected. */
@@ -426,14 +517,10 @@ export const createGateway = (deps: GatewayDeps) => {
         deviceId: found?.deviceId ?? null,
       });
       if (!found) {
-        let closed = 0;
-        for (const socket of upstreams.keys()) {
-          if (socket.data.tokenHash === tokenHash) {
-            socket.close(REVOKED_CLOSE, "device removed");
-            closed += 1;
-          }
-        }
-        log("phone", `a removed phone: closed its ${closed} live connections`);
+        log(
+          "phone",
+          `a removed phone: closed its ${revoke(tokenHash)} live connections`
+        );
       }
     }
   };
