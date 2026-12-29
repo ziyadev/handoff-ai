@@ -88,6 +88,23 @@ Apps read integrations through the MCP integrations Handoff already has (Connect
 - **Refresh.** Each source is re-read at its `refresh_seconds` (15 s to a day, default 5 minutes) while the app is open, and when a Refresh button or action names it.
 - **Tests and staging.** `HANDOFF_INTEGRATION_URLS` (JSON, `{"stripe": "http://…/mcp"}`) points a provider at another server. The e2e uses it with a fake OAuth + MCP Stripe.
 
+## Templates
+
+Starting apps for common businesses live in `appTemplates.ts`: **Gym members** (members, plans, check-ins, renewals), **Shop orders** (orders and stock), **Leads** (a simple CRM) and **Bookings** (appointments). Each is a normal spec definition with its icon, accent, description and empty collections (no sample records), and `checkApp` must accept every one (`tests/app-templates.test.ts`).
+
+- **People** pick one under Apps, "Start from a template". `appGallery.createFromTemplate` makes the app at once in a chat of its own (the person's pick, then the lead's message with the app's chip; nobody is woken) and opens it with `?adapt=true`, which offers "Ask an agent to adapt it" with a prefilled message. Sending it starts a chat about the app; "Not now" keeps the app as it is.
+- **Agents** call `list_app_templates` (ids, pages and records), then `create_app` with `template` (and an optional `name`) instead of a whole `app`, and adapt it with `update_app`.
+
+## Empty apps
+
+An app with nothing to show yet gets one card on top (`app-empty-state.tsx`): what it is (its description), why it's empty and one next step. Why is worked out from the definition's sources, never per app (`lib/app-empty.ts`):
+
+- **It reads a computer and can't:** `apps.computerSnapshot` answers `reason: "elsewhere"` when this Handoff isn't the desktop app on that computer ("Open Handoff on that computer"), or `"failed"` when reading broke ("Try again"). The per-chart notes are hidden then.
+- **An integration source hasn't synced:** "Sync now" asks the agent to sync.
+- **Every collection is empty:** "Add the first member" opens the page with that collection's form and puts the cursor in it; "Ask an agent to fill it" offers a prefilled message.
+
+The card goes away as soon as there is data. The app stays usable underneath.
+
 ## Versions and migration
 
 `create_app` and `update_app` make artifact versions like every other artifact. People can step back through them in the panel's version picker. Records are never part of a version, so a redesign never loses data.
@@ -116,6 +133,7 @@ What we looked at, and what we took from each:
   - `packages/backend/convex/appModel.ts`: schema, checks, patches, `formToApp`;
   - `appData.ts`: sources, expressions, formatting, computer rows;
   - `appContent.ts`: versions ↔ definitions;
+  - `appTemplates.ts` and `appGallery.ts`: templates and "Start from a template";
   - `apps.ts`: records, actions, computer, `update_app`, `write_app_records`;
   - `appIntegrations.ts` (live integration reads) and `appIntegrationChecks.ts` (connection lookup, read-only checks);
   - `integrationEndpoints.ts`: provider server URLs and `HANDOFF_INTEGRATION_URLS`;
@@ -125,9 +143,10 @@ What we looked at, and what we took from each:
 - Runtime: `packages/runtime/src/local/computer-metrics.ts`.
 - Web:
   - `apps/web/src/components/apps/`: `app-view.tsx` (shell, pages, actions), `app-blocks.tsx`, `app-data-views.tsx`, `app-chart.tsx`, `app-icon.tsx`, `app-integration.tsx` (Connect banner and gates), `custom-app-frame.tsx`;
-  - `apps/web/src/lib/apps.ts` and `lib/custom-app.ts`.
+  - `app-empty-state.tsx`, `ask-agent-dialog.tsx`, `app-template-gallery.tsx`;
+  - `apps/web/src/lib/apps.ts`, `lib/app-empty.ts` and `lib/custom-app.ts`.
 - Tests:
-  - `packages/backend/tests/apps.test.ts` and `app-integrations.test.ts`;
-  - `apps/web/tests/apps.test.tsx` and `app-integrations.test.tsx`;
+  - `packages/backend/tests/apps.test.ts`, `app-templates.test.ts` and `app-integrations.test.ts`;
+  - `apps/web/tests/apps.test.tsx`, `app-empty.test.tsx` and `app-integrations.test.tsx`;
   - `packages/runtime/test/computer-metrics.test.ts`;
   - `apps/desktop/e2e/apps.ts`, and `apps-integrations.ts` with a fake Stripe (`e2e/lib/fake-integration.ts`). The example apps are in `packages/backend/tests/fixtures/apps.ts` and `integration-apps.ts`.

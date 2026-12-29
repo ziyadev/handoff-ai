@@ -24,7 +24,12 @@
  */
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  createHmac,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -58,11 +63,24 @@ import {
   withNote,
   withoutDeclaredFields,
 } from "../browser-guard.ts";
+import type { PageProbe, SigninEvent, SigninState } from "../browser-signin.ts";
+import {
+  PAGE_FIELDS_SCRIPT,
+  SECRET_PAGE_REFUSAL,
+  SIGNIN_NOTE,
+  signinAnswerText,
+  signinFinished,
+  signinRequestOf,
+  signinResult,
+} from "../browser-signin.ts";
 import type { BrowserAccess, BrowserTurn } from "../browser-spec.ts";
 import {
   BROWSER_ACCESS,
   BROWSER_ACTING_TOOLS,
   BROWSER_MCP_PATH,
+  BROWSER_SESSION_HEADER,
+  BROWSER_SIGNIN_TOOL,
+  BROWSER_SIGNIN_WAIT_MS,
   BROWSER_TOKEN_LABEL,
   browserTurn,
   siteOf,
@@ -75,6 +93,7 @@ import {
   agentBannerScript,
   HIDE_BANNER_SCRIPT,
   START_PATH,
+  signinBannerScript,
   startPageHtml,
   TRY_BUTTON,
   TRY_FIELD,
@@ -130,7 +149,26 @@ export interface BrowserServiceOptions {
   /** Where to look for the user's own browser (tests); this computer's otherwise. */
   ownBrowsers?: readonly OwnBrowser[];
   serviceSecret: string;
+  /** How often a waiting sign-in checks the agent's tab (tests: faster). */
+  signinPollMs?: number;
+  /** How long a sign-in request waits (`BROWSER_SIGNIN_WAIT_MS`; tests). */
+  signinWaitMs?: number;
 }
+
+/** An agent's sign-in request while the person signs in. */
+interface PendingSignin {
+  /** The Handoff session it is from (its card), when the CLI said. */
+  handoffSession?: string;
+  id: string;
+  /** The agent's MCP session (its tab). */
+  mcpSession?: string;
+  reason: string;
+  settle: (state: SigninState, detected?: boolean) => void;
+  site: string;
+}
+
+/** What a person can say on the card. */
+export type SigninAnswer = "decline" | "done" | "show";
 
 /**
  * How long a starting window may take to open its debugging port. A first
@@ -177,6 +215,13 @@ export const browserToken = (
         : `${BROWSER_TOKEN_LABEL}:${access}`
     )
     .digest("base64url");
+
+/** How often a waiting sign-in looks at the agent's tab. */
+const SIGNIN_POLL_MS = 1500;
+/** A comment on the waiting call's stream, so no client gives up on it. */
+const SIGNIN_BEAT_MS = 15_000;
+/** Tools that type into a page (refused where it asks for a password). */
+const TYPING_TOOLS = new Set(["browser_type", "browser_fill_form"]);
 
 /** An agent counts as working this long after its last tool call. */
 const WORKING_MS = 15_000;
@@ -647,14 +692,15 @@ const frontTab = async (port: number, sessionId: string): Promise<void> => {
 };
 
 /**
- * Runs `expression` in the tab at `url` (Chrome's page endpoint; another
- * DevTools client beside Playwright's is fine): the agent banner.
+ * DevTools calls on the tab at `url` (Chrome's page endpoint; another
+ * DevTools client beside Playwright's is fine), in order: their results, or
+ * undefined when the tab isn't there or doesn't answer.
  */
-const evaluateOn = async (
+const onPage = async (
   port: number,
   url: string,
-  expression: string
-): Promise<void> => {
+  calls: readonly { method: string; params?: Record<string, unknown> }[]
+): Promise<unknown[] | undefined> => {
   const targets = (await fetch(`${cdpUrl(port)}/json/list`, {
     signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
   }).then((response) => response.json())) as {
@@ -669,26 +715,109 @@ const evaluateOn = async (
   if (!socketUrl) {
     return;
   }
-  await new Promise<void>((resolve) => {
+  return await new Promise<unknown[] | undefined>((resolve) => {
+    const results: unknown[] = [];
     const socket = new WebSocket(socketUrl);
-    const done = () => {
+    const done = (value: unknown[] | undefined) => {
       clearTimeout(timer);
       socket.close();
-      resolve();
+      resolve(value);
     };
-    const timer = setTimeout(done, PROBE_TIMEOUT_MS);
+    const timer = setTimeout(() => done(undefined), PROBE_TIMEOUT_MS);
     socket.addEventListener("open", () => {
-      socket.send(
-        JSON.stringify({
-          id: 1,
-          method: "Runtime.evaluate",
-          params: { expression },
-        })
-      );
+      for (const [index, call] of calls.entries()) {
+        socket.send(JSON.stringify({ id: index + 1, ...call }));
+      }
     });
-    socket.addEventListener("message", done);
-    socket.addEventListener("error", done);
+    socket.addEventListener("message", (event) => {
+      const message = JSON.parse(String(event.data)) as {
+        id?: number;
+        result?: unknown;
+      };
+      if (typeof message.id === "number") {
+        results[message.id - 1] = message.result ?? null;
+        if (
+          results.filter((item) => item !== undefined).length >= calls.length
+        ) {
+          done(results);
+        }
+      }
+    });
+    socket.addEventListener("error", () => done(undefined));
   });
+};
+
+/** Runs `expression` in the tab at `url` (the agent banner). */
+const evaluateOn = async (
+  port: number,
+  url: string,
+  expression: string
+): Promise<void> => {
+  await onPage(port, url, [
+    { method: "Runtime.evaluate", params: { expression } },
+  ]);
+};
+
+/** An agent's MCP request body, as text, and the tool calls in it. */
+const mcpBodyOf = async (request: Request) => {
+  if (request.method === "GET" || request.method === "HEAD") {
+    return { body: undefined, text: "", calls: [] };
+  }
+  const body = await request.arrayBuffer();
+  const text = new TextDecoder().decode(body);
+  return { body, text, calls: toolCallsOf(text) ?? [] };
+};
+
+/** A JSON-RPC answer already in text. */
+const jsonText = (text: string): Response =>
+  new Response(text, { headers: { "content-type": "application/json" } });
+
+const evaluatedValue = (result: unknown): Record<string, unknown> => {
+  const value = (result as { result?: { value?: unknown } } | undefined)?.result
+    ?.value;
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : {};
+};
+
+/**
+ * What the tab at `url` shows: a password or code field, and the site's
+ * HttpOnly cookies (`cookieUrls`: whose cookies count).
+ */
+const probePage = async (
+  port: number,
+  url: string,
+  cookieUrls: readonly string[] = [url]
+): Promise<PageProbe | undefined> => {
+  const results = await onPage(port, url, [
+    {
+      method: "Runtime.evaluate",
+      params: { expression: PAGE_FIELDS_SCRIPT, returnByValue: true },
+    },
+    { method: "Network.getCookies", params: { urls: [...cookieUrls] } },
+  ]);
+  if (!results) {
+    return;
+  }
+  const fields = evaluatedValue(results[0]);
+  const cookies =
+    (
+      results[1] as
+        | {
+            cookies?: { httpOnly?: boolean; name: string; value: string }[];
+          }
+        | undefined
+    )?.cookies ?? [];
+  return {
+    url,
+    secret: fields.secret === true,
+    code: fields.code === true,
+    cookies: cookies
+      .filter((cookie) => cookie.httpOnly)
+      .map((cookie) => `${cookie.name}=${cookie.value}`)
+      .sort()
+      .join("; "),
+  };
 };
 
 /** An MCP answer that isn't a tool call's; a tool list asks for `effect`. */
@@ -723,6 +852,13 @@ export class BrowserService {
   private readonly agentPages = new Map<string, number>();
   /** The last agent action, for the start page and the tab banner. */
   private activity: { at: number; words: string } | undefined;
+  /** Sign-in requests waiting for the person, by id. */
+  private readonly signins = new Map<string, PendingSignin>();
+  /** Who hears about a Handoff session's sign-in requests (its run). */
+  private readonly signinWatchers = new Map<
+    string,
+    (event: SigninEvent) => void
+  >();
   private own: { at: number; found: OwnBrowser | undefined } | null = null;
   private cdpPort: number | undefined;
   /** The DevTools id of the window Handoff started (state.json). */
@@ -775,12 +911,63 @@ export class BrowserService {
   }
 
   /** What one turn gets (every agent's runs on this computer). */
-  turn(access: BrowserAccess): BrowserTurn {
+  turn(access: BrowserAccess, sessionId?: string): BrowserTurn {
     return browserTurn({
       access,
+      ...(sessionId ? { sessionId } : {}),
       token: browserToken(this.options.serviceSecret, access),
       url: `${this.runtimeUrl ?? ""}${BROWSER_MCP_PATH}`,
     });
+  }
+
+  /**
+   * A run hears about its session's sign-in requests (the card in the
+   * thread) until the returned stop, which also ends a request still
+   * waiting (the turn is over: nobody would read its answer).
+   */
+  watchSignins(
+    sessionId: string,
+    listener: (event: SigninEvent) => void
+  ): () => void {
+    this.signinWatchers.set(sessionId, listener);
+    return () => {
+      for (const pending of [...this.signins.values()]) {
+        if (pending.handoffSession === sessionId) {
+          pending.settle("cancelled");
+        }
+      }
+      if (this.signinWatchers.get(sessionId) === listener) {
+        this.signinWatchers.delete(sessionId);
+      }
+    };
+  }
+
+  /**
+   * The person's answer on a session's sign-in card: signed in, not now,
+   * or show the tab again. False when no request of that session waits.
+   */
+  async answerSignin(input: {
+    answer: SigninAnswer;
+    id?: string;
+    sessionId: string;
+  }): Promise<boolean> {
+    const pending = [...this.signins.values()].find(
+      (item) =>
+        item.handoffSession === input.sessionId &&
+        (input.id === undefined || item.id === input.id)
+    );
+    if (!pending) {
+      return false;
+    }
+    if (input.answer === "show") {
+      const port = this.mcp?.port;
+      if (port && pending.mcpSession) {
+        await frontTab(port, pending.mcpSession).catch(() => undefined);
+      }
+      return true;
+    }
+    pending.settle(input.answer === "done" ? "signed-in" : "declined");
+    return true;
   }
 
   /** The page "Open browser" shows: what this window is for. */
@@ -1460,8 +1647,12 @@ export class BrowserService {
         words: `held back what the page tried to send to ${siteOf(held[0]?.url ?? "") ?? "a site"}`,
       };
     }
-    const answer =
-      held.length > 0 ? withNote(raw, heldWords(call.name, held)) : raw;
+    const notes = [
+      ...(held.length > 0 ? [heldWords(call.name, held)] : []),
+      // A sign-in page: the person signs in, never the agent.
+      ...((await this.asksSecret(page)) ? [SIGNIN_NOTE] : []),
+    ];
+    const answer = notes.reduce((body, note) => withNote(body, note), raw);
     return new Response(answer, { status: upstream.status, headers });
   }
 
@@ -1500,18 +1691,258 @@ export class BrowserService {
     return watch instanceof Response ? watch : { port, watch };
   }
 
+  /** Whether the agent's tab shows a password or one-time-code field. */
+  private async asksSecret(page: string | undefined): Promise<boolean> {
+    if (!(page && this.cdpPort) || page.startsWith(this.runtimeUrl ?? "-")) {
+      return false;
+    }
+    const fields = await probePage(this.cdpPort, page).catch(() => undefined);
+    return fields?.secret === true;
+  }
+
+  /** Tells the session's run (its card) where a sign-in request is. */
+  private emitSignin(
+    pending: PendingSignin,
+    state: SigninState,
+    detected?: boolean
+  ): void {
+    const watcher = pending.handoffSession
+      ? this.signinWatchers.get(pending.handoffSession)
+      : undefined;
+    watcher?.({
+      id: pending.id,
+      site: pending.site,
+      reason: pending.reason,
+      state,
+      ...(detected ? { detected: true } : {}),
+    });
+  }
+
+  /**
+   * While a sign-in waits: the banner on the agent's tab (again after each
+   * page load) and Handoff's own check that the person finished, twice in
+   * a row (`signinFinished`).
+   */
+  private async watchSignin(
+    pending: PendingSignin,
+    port: number,
+    before: PageProbe | undefined,
+    settled: () => boolean
+  ): Promise<void> {
+    const pollMs = this.options.signinPollMs ?? SIGNIN_POLL_MS;
+    const origin = before ? new URL(before.url).origin : undefined;
+    let finishedOnce = false;
+    while (!settled()) {
+      // biome-ignore lint/performance/noAwaitInLoops: one look at a time.
+      await sleep(pollMs);
+      const tab = pending.mcpSession
+        ? await currentTab(port, pending.mcpSession).catch(() => undefined)
+        : undefined;
+      if (settled() || !(tab && this.cdpPort)) {
+        continue;
+      }
+      await evaluateOn(
+        this.cdpPort,
+        tab.url,
+        signinBannerScript(pending.site)
+      ).catch(() => undefined);
+      if (!(before && origin)) {
+        continue;
+      }
+      const now = await probePage(this.cdpPort, tab.url, [
+        origin,
+        tab.url,
+      ]).catch(() => undefined);
+      const finished = now !== undefined && signinFinished(before, now);
+      if (finished && finishedOnce) {
+        pending.settle("signed-in", true);
+        return;
+      }
+      finishedOnce = finished;
+    }
+  }
+
+  /**
+   * `browser_request_signin`: the agent hit a sign-in. Its tab comes to the
+   * front with a banner, the session's card asks the person to sign in, and
+   * the call waits (an event stream with a comment every 15 s) until the
+   * person says they're signed in or not now, Handoff sees the sign-in
+   * finish, the wait runs out, or the CLI goes away.
+   */
+  private async requestSignin(
+    call: BrowserToolCall,
+    request: Request,
+    port: number,
+    mcpSession: string | undefined
+  ): Promise<Response> {
+    let tab = mcpSession
+      ? await currentTab(port, mcpSession).catch(() => undefined)
+      : undefined;
+    const asked = signinRequestOf(call.args, tab?.url);
+    if ("error" in asked) {
+      return jsonText(signinResult(call.id, asked.error, true));
+    }
+    if (
+      [...this.signins.values()].some((item) => item.mcpSession === mcpSession)
+    ) {
+      return jsonText(
+        signinResult(
+          call.id,
+          "You already asked the person to sign in: wait for that answer.",
+          true
+        )
+      );
+    }
+    // Asked before opening the site: open it, so there is a page to sign in on.
+    const blank = !tab || tab.url === "about:blank";
+    if (blank && mcpSession && safeOpenUrl(asked.site)) {
+      await mcpCall(port, mcpSession, {
+        id: "handoff-signin-open",
+        method: "tools/call",
+        params: {
+          name: "browser_navigate",
+          arguments: { url: safeOpenUrl(asked.site) },
+        },
+      }).catch(() => undefined);
+      tab = await currentTab(port, mcpSession).catch(() => undefined);
+    }
+    if (mcpSession) {
+      await frontTab(port, mcpSession).catch(() => undefined);
+    }
+    const before =
+      tab && this.cdpPort
+        ? await probePage(this.cdpPort, tab.url).catch(() => undefined)
+        : undefined;
+    const waitMs = this.options.signinWaitMs ?? BROWSER_SIGNIN_WAIT_MS;
+    const handoffSession =
+      request.headers.get(BROWSER_SESSION_HEADER) ?? undefined;
+    let outcome: { detected?: boolean; state: SigninState } | undefined;
+    let answer: (value: { detected?: boolean; state: SigninState }) => void =
+      () => undefined;
+    const answered = new Promise<{ detected?: boolean; state: SigninState }>(
+      (resolve) => {
+        answer = resolve;
+      }
+    );
+    const pending: PendingSignin = {
+      id: randomUUID(),
+      ...(handoffSession ? { handoffSession } : {}),
+      ...(mcpSession ? { mcpSession } : {}),
+      site: asked.site,
+      reason: asked.reason,
+      settle: (state, detected) => {
+        if (outcome) {
+          return;
+        }
+        outcome = { state, ...(detected ? { detected } : {}) };
+        this.signins.delete(pending.id);
+        this.log(`browser: sign-in to ${asked.site}: ${state}`);
+        this.activity = {
+          at: Date.now(),
+          words:
+            state === "signed-in"
+              ? `went on after you signed in to ${asked.site}`
+              : `stopped waiting for a sign-in to ${asked.site}`,
+        };
+        this.emitSignin(pending, state, detected);
+        if (mcpSession && this.cdpPort) {
+          const cdp = this.cdpPort;
+          currentTab(port, mcpSession)
+            .then((now) =>
+              now ? evaluateOn(cdp, now.url, HIDE_BANNER_SCRIPT) : undefined
+            )
+            .catch(() => undefined);
+        }
+        answer(outcome);
+      },
+    };
+    this.signins.set(pending.id, pending);
+    this.activity = {
+      at: Date.now(),
+      words: `is waiting for you to sign in to ${asked.site}`,
+    };
+    this.log(`browser: sign-in to ${asked.site} asked`);
+    this.emitSignin(pending, "waiting");
+    if (tab && this.cdpPort) {
+      await evaluateOn(
+        this.cdpPort,
+        tab.url,
+        signinBannerScript(asked.site)
+      ).catch(() => undefined);
+    }
+    const timer = setTimeout(() => pending.settle("timed-out"), waitMs);
+    request.signal.addEventListener("abort", () => pending.settle("cancelled"));
+    this.watchSignin(pending, port, before, () => outcome !== undefined).catch(
+      () => undefined
+    );
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        const send = (text: string) => {
+          try {
+            controller.enqueue(encoder.encode(text));
+          } catch {
+            // The CLI went away: the request settles as cancelled.
+          }
+        };
+        send(": waiting for the person to sign in\n\n");
+        const beat = setInterval(
+          () => send(": still waiting\n\n"),
+          SIGNIN_BEAT_MS
+        );
+        answered
+          .then((result) => {
+            clearInterval(beat);
+            clearTimeout(timer);
+            const text = signinAnswerText(
+              { site: asked.site, ...result },
+              waitMs
+            );
+            send(`event: message\ndata: ${signinResult(call.id, text)}\n\n`);
+            controller.close();
+          })
+          .catch(() => undefined);
+      },
+      cancel: () => pending.settle("cancelled"),
+    });
+    return new Response(body, {
+      headers: {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+      },
+    });
+  }
+
+  /**
+   * The calls the proxy answers itself: a sign-in request (held until the
+   * person signs in), and typing on a page that asks for a password.
+   */
+  private async answeredHere(
+    call: BrowserToolCall | undefined,
+    request: Request,
+    port: number,
+    sessionId: string | undefined
+  ): Promise<Response | undefined> {
+    if (!call) {
+      return undefined;
+    }
+    if (call.name === BROWSER_SIGNIN_TOOL) {
+      return await this.requestSignin(call, request, port, sessionId);
+    }
+    const page = sessionId ? this.sessions.get(sessionId)?.page : undefined;
+    if (TYPING_TOOLS.has(call.name) && (await this.asksSecret(page))) {
+      return this.refusal(call, SECRET_PAGE_REFUSAL);
+    }
+    return undefined;
+  }
+
   /** `/browser/mcp`: forwards an agent's MCP request to the server. */
   private async proxy(request: Request): Promise<Response> {
     const access = this.accessOf(request);
     if (!access) {
       return errorResponse(401, "unauthorized", "Missing or invalid token.");
     }
-    const body =
-      request.method === "GET" || request.method === "HEAD"
-        ? undefined
-        : await request.arrayBuffer();
-    const text = body ? new TextDecoder().decode(body) : "";
-    const calls = body ? (toolCallsOf(text) ?? []) : [];
+    const { body, text, calls } = await mcpBodyOf(request);
     if (calls.length > 1) {
       return errorResponse(400, "bad_request", "One tool call at a time.");
     }
@@ -1533,6 +1964,11 @@ export class BrowserService {
       }
       const { port } = ready;
       ({ watch } = ready);
+      const own = await this.answeredHere(call, request, port, sessionId);
+      if (own) {
+        watch?.close();
+        return own;
+      }
       const upstream = await fetch(`http://127.0.0.1:${port}/mcp`, {
         method: request.method,
         headers: forwardHeaders(request.headers),
@@ -1561,11 +1997,12 @@ export class BrowserService {
   private async startState(): Promise<Record<string, unknown>> {
     const connected = (await this.running()) && existsSync(this.mcpCli());
     const { activity } = this;
+    const waiting = this.signins.size > 0;
     return {
       connected,
       agent: activity
         ? {
-            working: Date.now() - activity.at < WORKING_MS,
+            working: waiting || Date.now() - activity.at < WORKING_MS,
             words: activity.words,
             at: activity.at,
           }
@@ -1673,6 +2110,25 @@ export class BrowserService {
     return errorResponse(404, "not_found", "No such page.");
   }
 
+  /** `/browser/signin`: the person's answer on a sign-in card. */
+  private async signinRoute(
+    record: Record<string, unknown>
+  ): Promise<Response> {
+    const { answer, id, sessionId } = record;
+    if (
+      typeof sessionId !== "string" ||
+      !(answer === "done" || answer === "decline" || answer === "show")
+    ) {
+      return errorResponse(400, "bad_request", "sessionId and answer.");
+    }
+    const found = await this.answerSignin({
+      sessionId,
+      answer,
+      ...(typeof id === "string" ? { id } : {}),
+    });
+    return Response.json({ ok: true, found });
+  }
+
   /** The browser routes, or undefined for any other path. */
   async handle(request: Request): Promise<Response | undefined> {
     const { pathname } = new URL(request.url);
@@ -1707,6 +2163,9 @@ export class BrowserService {
       if (pathname === "/browser/install") {
         await this.install();
         return Response.json({ ok: true, ...(await this.status()) });
+      }
+      if (pathname === "/browser/signin") {
+        return await this.signinRoute(record);
       }
     } catch (error) {
       return Response.json({

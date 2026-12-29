@@ -20,6 +20,7 @@ import { renderToReadableStream } from "react-dom/server";
 import type { AppHandlers } from "../src/components/apps/app-runtime.tsx";
 import { SpecAppView } from "../src/components/apps/app-view.tsx";
 import { answerBridge } from "../src/components/apps/custom-app-frame.tsx";
+import { appEmptyState } from "../src/lib/app-empty.ts";
 import type { IntegrationSourceState } from "../src/lib/apps.ts";
 
 // Live integration sources in the web app: the Stripe dashboard with its
@@ -169,6 +170,16 @@ describe("live integration sources", () => {
     expect(html).toContain("€555.00");
     // The chart still reads the field's own currency.
     expect(html).toContain("$400.00");
+  });
+
+  test('a live app is never "not synced yet": Connect says what\'s missing', () => {
+    expect(
+      appEmptyState(specOf(stripeApp), {
+        computer: { message: null, problem: null, readings: 0 },
+        records: {},
+        recordsPending: false,
+      })
+    ).toBeNull();
   });
 
   test("expired and failed reads: reconnect, or the reason with Try again", async () => {

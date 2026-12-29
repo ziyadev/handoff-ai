@@ -69,6 +69,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
     "The signed-in member's own MCP API tokens; create returns a secret (shown once).",
   artifacts:
     "People's own entries in agent-made forms and edits to agent-made tables; agents use create_artifact and friends.",
+  appGallery:
+    "A person picking a starter app under Apps (Start from a template); agents use create_app with template.",
   appIntegrations:
     "An open app reading its live integration sources with the viewer's own connection (read-only tools only); agents call integrations directly.",
   apps: "A person using an agent-made app: removing records and pressing its agent buttons (people's clicks); agents use create_app and friends.",

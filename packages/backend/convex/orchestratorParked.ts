@@ -77,6 +77,7 @@ export const PARKED_BLOCKED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "mark_pr_ready",
   "request_approval",
   "hand_off",
+  "handoff_to_agent",
   "recall_specialist",
   "merge_pull_request",
   // A parked thread runs no long job anyone waits on.

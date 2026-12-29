@@ -349,7 +349,12 @@ export const computerSnapshot = action({
   args: { artifactId: v.id("artifacts") },
   returns: v.union(
     v.object({ ok: v.literal(true), snapshot: snapshotValidator }),
-    v.object({ ok: v.literal(false), message: v.string() })
+    v.object({
+      ok: v.literal(false),
+      message: v.string(),
+      /** elsewhere: this deployment isn't on that computer; failed: reading broke. */
+      reason: v.optional(v.union(v.literal("elsewhere"), v.literal("failed"))),
+    })
   ),
   handler: async (ctx, args) => {
     const allowed: boolean = await ctx.runQuery(internal.apps.canUse, {
@@ -361,6 +366,7 @@ export const computerSnapshot = action({
     if (!(isDesktop() && workerConfigured())) {
       return {
         ok: false as const,
+        reason: "elsewhere" as const,
         message:
           "Open this app in the Handoff desktop app to see your computer.",
       };
@@ -371,7 +377,11 @@ export const computerSnapshot = action({
         snapshot: parseSnapshot(await computerMetricsRequest()),
       };
     } catch (error) {
-      return { ok: false as const, message: attemptErrorOf(error).message };
+      return {
+        ok: false as const,
+        reason: "failed" as const,
+        message: attemptErrorOf(error).message,
+      };
     }
   },
 });

@@ -17,16 +17,18 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { useArtifact } from "#/lib/artifacts.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
-import { numberParam, searchParams } from "#/lib/search-params.ts";
+import { flagParam, numberParam, searchParams } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 
 // An artifact on its own page (the panel's "Open full screen", an Apps card):
 // the same header and body, the whole width. `?v=` shows an older version.
 // Back returns where you came from, or to Apps for an app opened from a link;
 // the desktop app has none of its own here (its top bar has Back).
+// `?adapt=true`: an app just made from a template offers "Ask an agent to
+// adapt it" (Apps, "Start from a template").
 
 export const Route = createFileRoute("/_app/artifacts/$artifactId")({
-  validateSearch: searchParams({ v: numberParam }),
+  validateSearch: searchParams({ v: numberParam, adapt: flagParam }),
   head: () => ({ meta: seo({ title: "Artifact" }) }),
   component: ArtifactRoute,
 });
@@ -59,7 +61,7 @@ const BackButton = ({ isApp }: { isApp: boolean }) => {
 
 function ArtifactRoute() {
   const { artifactId } = Route.useParams();
-  const { v } = Route.useSearch();
+  const { v, adapt } = Route.useSearch();
   const navigate = useNavigate();
   const { view, isPending } = useArtifact(artifactId as Id<"artifacts">, v);
   const onVersion = useCallback(
@@ -103,7 +105,7 @@ function ArtifactRoute() {
         )}
         <ArtifactHeader fullPage onVersion={onVersion} view={view} />
       </div>
-      <ArtifactBody view={view} />
+      <ArtifactBody adapt={adapt === true} view={view} />
     </div>
   );
 }
