@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import type { AppDefinition } from "./appModel";
-import { APP_NAME_MAX } from "./appModel";
+import { APP_NAME_MAX, formApp } from "./appModel";
 import { appTemplate, templatesText } from "./appTemplates";
 import { ArtifactInputError } from "./artifactModel";
 import type { artifactToolSchemas } from "./artifactToolKit";
@@ -28,17 +28,35 @@ const asToolError = (error: unknown): never => {
   throw error;
 };
 
-/** What create_app makes: the agent's definition, or a template (renamed). */
+/**
+ * What create_app makes: a form app laid out from its fields, the agent's
+ * definition, or a template (renamed). Always a spec app: custom code only
+ * ever comes in as a custom component on one of its pages.
+ */
 export const appOfCreateInput = (
-  input: Pick<Input<"create_app">, "app" | "template" | "name">
+  input: Pick<
+    Input<"create_app">,
+    "app" | "description" | "form_app" | "template" | "name"
+  >
 ): AppDefinition => {
+  const given = [input.form_app, input.app, input.template].filter(
+    (each) => each !== undefined
+  );
+  if (given.length !== 1) {
+    throw new Error(
+      given.length === 0
+        ? "Pass form_app (a form and its records), app (the whole definition) or template (list_app_templates)."
+        : "Pass only one of form_app, app and template."
+    );
+  }
+  if (input.form_app) {
+    return formApp(input.form_app);
+  }
   if (input.app) {
     return input.app;
   }
   if (!input.template) {
-    throw new Error(
-      "Pass app (the whole definition) or template (list_app_templates)."
-    );
+    throw new Error("Pass a template (list_app_templates).");
   }
   const found = appTemplate(input.template);
   if (!found) {
@@ -47,7 +65,17 @@ export const appOfCreateInput = (
     );
   }
   const name = input.name?.trim().slice(0, APP_NAME_MAX);
-  return name ? { ...found.app, name } : found.app;
+  if (!name) {
+    return found.app;
+  }
+  // A renamed template keeps no words of the old business: its description too.
+  const description = input.description?.trim();
+  if (!description) {
+    throw new Error(
+      `A template renamed "${name}" needs its description too: one sentence on what it's for here.`
+    );
+  }
+  return { ...found.app, name, description };
 };
 
 /** The tools' work, for one agent; `afterPost`: it already posted this turn. */
@@ -115,6 +143,11 @@ export const artifactCalls = (
   // The definition travels as JSON: its expressions aren't Convex field names.
   create_app: async (input: Input<"create_app">) => {
     const app = appOfCreateInput(input);
+    if (app.kind !== "spec") {
+      throw new Error(
+        "Apps are made with Handoff's components: put custom HTML in a custom component on a page."
+      );
+    }
     return await ctx.runMutation(internal.artifacts.createForAgent, {
       actor,
       title: app.name,
@@ -141,6 +174,7 @@ export const artifactCalls = (
         : { definition: JSON.stringify(input.app) }),
       ...(input.patch ? { patch: JSON.stringify(input.patch) } : {}),
       ...(input.files ? { files: JSON.stringify(input.files) } : {}),
+      ...(input.component ? { component: input.component } : {}),
       ...(input.change ? { note: input.change } : {}),
       ...(onRowAdded ? { onRowAdded } : {}),
     });

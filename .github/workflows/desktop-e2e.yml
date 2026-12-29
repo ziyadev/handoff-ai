@@ -128,6 +128,11 @@ jobs:
           # thinking, an API error that ends the turn (make-app).
           - followup
           - make-app
+          # Apps from Handoff's components: a multilingual contact form
+          # (custom refused, form_app, Arabic right to left), a contacts
+          # table (⋯ row menu, multi-select, floating bar, bulk delete),
+          # plain HTML in a custom component styled like Handoff.
+          - app-kit
           - when-routines
           # Handoff on your phone: pairing, chat, approvals and apps from an
           # emulated iPhone through the HTTPS gateway; unpaired/removed refused.
