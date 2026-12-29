@@ -183,6 +183,12 @@ jobs:
             bun apps/desktop/e2e/${{ matrix.script }}.ts
           fi
 
+      # real-triggers ran as root, and its private folders (the sign-ins' 0700
+      # ones) would stop the upload from reading the tree.
+      - name: Give the run's files back to the runner
+        if: ${{ always() && matrix.script == 'real-triggers' }}
+        run: sudo chown -R "$(id -u):$(id -g)" "${{ runner.temp }}/handoff-${{ matrix.script }}"
+
       - name: Upload screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4
