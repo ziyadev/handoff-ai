@@ -216,29 +216,41 @@ export const reportStalled = async (
 export type ModelErrorKind =
   | "auth"
   | "credits"
+  | "model_unavailable"
   | "network"
   | "rate_limit"
+  | "refused"
+  | "rejected"
   | "server"
   | "timeout"
-  | "unknown";
+  | "unknown"
+  | "usage_limit";
 
 /** One short sentence per kind for the thread (raw detail stays in the logs). */
 export const MODEL_ERROR_TEXT: Record<ModelErrorKind, string> = {
   auth: "Orchestrator couldn't reach its model: the API key was rejected. Check OPENROUTER_API_KEY",
   credits:
     "Orchestrator couldn't reach its model: the model account is out of credits",
+  model_unavailable: "Orchestrator's model isn't available: pick another one",
   rate_limit: "Orchestrator's model is rate-limited right now",
+  refused: "Orchestrator's model declined to answer this",
+  rejected: "Orchestrator's model provider rejected the request",
+  usage_limit: "Orchestrator's model account reached its usage limit",
   server: "Orchestrator's model provider had an error this turn",
   timeout: "Orchestrator's model timed out this turn",
   network: "Orchestrator lost its connection to the model this turn",
   unknown: "Orchestrator couldn't reach its model this turn",
 };
 
+const HTTP_BAD_REQUEST = 400;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_PAYMENT_REQUIRED = 402;
 const HTTP_FORBIDDEN = 403;
+const HTTP_NOT_FOUND = 404;
 const HTTP_TIMEOUT = 408;
 const HTTP_TOO_MANY = 429;
+/** The local gateway's status for a model's refusal (llm-gateway.ts). */
+const HTTP_REFUSED = 451;
 const HTTP_SERVER_ERROR = 500;
 const HTTP_GATEWAY_TIMEOUT = 504;
 const ERROR_CHAIN_MAX = 4;
@@ -252,34 +264,75 @@ const NETWORK_TEXT =
 const SERVER_TEXT =
   /\b5\d\d\b|overloaded|internal server error|bad gateway|service unavailable/iu;
 
-/** The HTTP status anywhere in an AI SDK error chain (APICallError, RetryError). */
-const statusOf = (error: unknown): number | undefined => {
+/** Each error of an AI SDK error chain (APICallError, RetryError), outermost first. */
+const errorChain = (error: unknown): object[] => {
+  const chain: object[] = [];
   let current: unknown = error;
   for (let depth = 0; depth < ERROR_CHAIN_MAX && current; depth += 1) {
     if (typeof current !== "object") {
-      return;
+      break;
     }
-    const status: unknown = Reflect.get(current, "statusCode");
-    if (typeof status === "number") {
-      return status;
-    }
+    chain.push(current);
     current =
       Reflect.get(current, "lastError") ?? Reflect.get(current, "cause");
   }
+  return chain;
 };
 
-const kindOfStatus = (status: number): ModelErrorKind | undefined => {
-  if (status === HTTP_UNAUTHORIZED || status === HTTP_FORBIDDEN) {
-    return "auth";
+/** The HTTP status anywhere in an AI SDK error chain (APICallError, RetryError). */
+const statusOf = (error: unknown): number | undefined => {
+  for (const link of errorChain(error)) {
+    const status: unknown = Reflect.get(link, "statusCode");
+    if (typeof status === "number") {
+      return status;
+    }
   }
-  if (status === HTTP_PAYMENT_REQUIRED) {
-    return "credits";
+};
+
+/**
+ * A rate limit that lifts later than this is a usage limit (a subscription's
+ * 5-hour or weekly window): retrying every few minutes can't help.
+ */
+const USAGE_LIMIT_MIN_SECONDS = 15 * 60;
+
+/** The provider's `retry-after` (seconds) anywhere in the chain. */
+const retryAfterOf = (error: unknown): number | undefined => {
+  for (const link of errorChain(error)) {
+    const headers: unknown = Reflect.get(link, "responseHeaders");
+    if (headers && typeof headers === "object") {
+      const seconds = Number(Reflect.get(headers, "retry-after"));
+      if (Number.isFinite(seconds) && seconds > 0) {
+        return seconds;
+      }
+    }
   }
-  if (status === HTTP_TOO_MANY) {
-    return "rate_limit";
+};
+
+const STATUS_KINDS: ReadonlyMap<number, ModelErrorKind> = new Map([
+  [HTTP_BAD_REQUEST, "rejected"],
+  [HTTP_UNAUTHORIZED, "auth"],
+  [HTTP_PAYMENT_REQUIRED, "credits"],
+  [HTTP_FORBIDDEN, "auth"],
+  [HTTP_NOT_FOUND, "model_unavailable"],
+  [HTTP_TIMEOUT, "timeout"],
+  [HTTP_TOO_MANY, "rate_limit"],
+  [HTTP_REFUSED, "refused"],
+  [HTTP_GATEWAY_TIMEOUT, "timeout"],
+]);
+
+const kindOfStatus = (
+  status: number,
+  error: unknown
+): ModelErrorKind | undefined => {
+  const kind = STATUS_KINDS.get(status);
+  if (kind === "rate_limit") {
+    const after = retryAfterOf(error);
+    return after !== undefined && after >= USAGE_LIMIT_MIN_SECONDS
+      ? "usage_limit"
+      : "rate_limit";
   }
-  if (status === HTTP_TIMEOUT || status === HTTP_GATEWAY_TIMEOUT) {
-    return "timeout";
+  if (kind) {
+    return kind;
   }
   if (status >= HTTP_SERVER_ERROR) {
     return "server";
@@ -298,7 +351,8 @@ const TEXT_KINDS: readonly [RegExp, ModelErrorKind][] = [
 /** What kind of failure a model call hit (status first, then the message). */
 export const classifyModelError = (error: unknown): ModelErrorKind => {
   const status = statusOf(error);
-  const byStatus = status === undefined ? undefined : kindOfStatus(status);
+  const byStatus =
+    status === undefined ? undefined : kindOfStatus(status, error);
   if (byStatus) {
     return byStatus;
   }
@@ -497,6 +551,29 @@ export const idleLeadOutcome = (
     ? "post"
     : "retry";
 
+/** How a model step finished (AI SDK `finishReason`). */
+type StepFinish = StepResult<ToolSet>["finishReason"];
+
+const EMPTY_TURN_KINDS: Partial<Record<StepFinish, TurnFailureKind>> = {
+  length: "output_limit",
+  "content-filter": "refused",
+};
+
+/**
+ * Why a lead turn that wrote nothing and called no tool failed: its output
+ * cap ran out (thinking can use all of it), the provider filtered it, or the
+ * model sent back an empty reply. Never "did nothing": the model said nothing.
+ */
+export const emptyTurnKind = (
+  finish: StepFinish | undefined
+): TurnFailureKind =>
+  (finish ? EMPTY_TURN_KINDS[finish] : undefined) ?? "empty_reply";
+
+/** The last step's finish reason, if any step ran. */
+const lastFinish = (
+  steps: readonly Pick<StepResult<ToolSet>, "finishReason">[]
+): StepFinish | undefined => steps.at(-1)?.finishReason;
+
 /** The longest reply a turn may post: a chat's or a task's. */
 const messageMaxFor = (chat: boolean): number =>
   chat ? CHAT_MESSAGE_MAX : ORCHESTRATOR_MESSAGE_MAX;
@@ -516,11 +593,45 @@ export const idleReplyText = (text: string, chat: boolean): string => {
   return length <= max ? trimmed : clampSummary(trimmed, max);
 };
 
+/** The gateway's note when it served another model than asked (llm-gateway.ts). */
+const MODEL_FALLBACK_HEADER = "x-handoff-model-fallback";
+
+/** The model-fallback note of the turn's steps, if the gateway sent one. */
+export const modelFallbackNote = (
+  steps: readonly Pick<StepResult<ToolSet>, "response">[]
+): string | undefined => {
+  for (const step of steps) {
+    const note = step.response.headers?.[MODEL_FALLBACK_HEADER]?.trim();
+    if (note) {
+      return note;
+    }
+  }
+};
+
+/**
+ * Says once in the thread that the subscription served another model than
+ * the orchestrator's ("X isn't available on this subscription; using Y").
+ */
+const noteModelFallback = async (
+  ctx: ActionCtx,
+  threadId: Id<"threads">,
+  steps: readonly Pick<StepResult<ToolSet>, "response">[]
+) => {
+  const note = modelFallbackNote(steps);
+  if (note) {
+    await ctx.runMutation(internal.orchestratorContext.postModelNote, {
+      threadId,
+      text: `Model: ${note}.`,
+    });
+  }
+};
+
 /**
  * After the model's last step: a turn that still called no tool reports
- * `blocked` (specialist), answers a person with its prose or fails with
- * `no_action` (lead); otherwise its trailing text may become the turn's
- * message.
+ * `blocked` (specialist), answers a person with its prose, or fails (lead):
+ * `empty_reply` / `output_limit` / `refused` when the model wrote nothing,
+ * `no_action` when its prose had nobody to go to; otherwise its trailing
+ * text may become the turn's message.
  */
 const finishWithText = async (
   ctx: ActionCtx,
@@ -529,6 +640,8 @@ const finishWithText = async (
   options: {
     chat: boolean;
     eventKinds: readonly string[];
+    /** How the model's last step finished (an empty turn's cause). */
+    finish: StepFinish | undefined;
     label: string;
     post: PostReply;
   }
@@ -553,6 +666,13 @@ const finishWithText = async (
         `orchestrator turn${label}: idle reply not posted: ${error instanceof Error ? error.message : String(error)}`
       );
     }
+  }
+  if (!text.trim()) {
+    const kind = emptyTurnKind(options.finish);
+    console.warn(
+      `orchestrator turn${label}: the model replied with nothing (finish: ${options.finish ?? "none"}) -> ${kind}`
+    );
+    return failedResult(kind, scope.turn);
   }
   console.warn(
     `orchestrator turn${label}: still no tool call after the nudge: ${text.trim().slice(0, LOG_TEXT_MAX)}`
@@ -1342,7 +1462,11 @@ const runTurn = async (
     const first = await generate(opening);
     const steps = [...first.steps];
     let { text } = first;
-    if (needsNudge(scope.turn, text, chat)) {
+    // A reply cut off by the output cap would be cut off again: no nudge.
+    if (
+      needsNudge(scope.turn, text, chat) &&
+      !(text.trim() === "" && lastFinish(first.steps) === "length")
+    ) {
       // No tool call at all ("1 steps, tools []"): nudge once in this turn.
       console.info(
         `orchestrator turn${label}: no tool call, nudging once: ${text.trim().slice(0, LOG_TEXT_MAX)}`
@@ -1352,9 +1476,11 @@ const runTurn = async (
       ({ text } = retry);
     }
     costUsd = stepsCostUsd(steps);
+    await noteModelFallback(ctx, threadId, steps);
     outcome = await finishWithText(ctx, scope, text, {
       chat,
       eventKinds: events.map((event) => event.kind),
+      finish: lastFinish(steps),
       label,
       post,
     });

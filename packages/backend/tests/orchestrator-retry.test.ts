@@ -48,8 +48,17 @@ const threads = await import("../convex/threads");
 const orchestratorWake = await import("../convex/orchestratorWake");
 const orchestratorRuntime = await import("../convex/orchestratorRuntime");
 const orchestratorContext = await import("../convex/orchestratorContext");
-const { idleLeadOutcome, idleReplyText, turnFailureKind, causeOfThrown } =
-  await import("../convex/orchestratorAgent");
+const {
+  idleLeadOutcome,
+  idleReplyText,
+  turnFailureKind,
+  causeOfThrown,
+  emptyTurnKind,
+  modelFallbackNote,
+} = await import("../convex/orchestratorAgent");
+const { BLOCKED_FAILURES, turnFailureText } = await import(
+  "../convex/orchestratorLive"
+);
 const { guardRefusals, newTurnState, actedToolsOf, repeatedRefusal } =
   await import("../convex/orchestratorTools");
 
@@ -456,6 +465,47 @@ describe("turn outcomes", () => {
     expect(idleLeadOutcome("Yes, it's fixed.", ["human-message"])).toBe("post");
     expect(idleLeadOutcome("  ", ["human-message"])).toBe("retry");
     expect(idleLeadOutcome("All good.", ["worker-finished"])).toBe("retry");
+  });
+
+  test("a turn whose model said nothing names why, never 'did nothing'", () => {
+    // Thinking used the whole output cap: retrying the same can't help.
+    expect(emptyTurnKind("length")).toBe("output_limit");
+    expect(emptyTurnKind("content-filter")).toBe("refused");
+    expect(emptyTurnKind("stop")).toBe("empty_reply");
+    expect(emptyTurnKind(undefined)).toBe("empty_reply");
+    const text = (kind: string) => turnFailureText(kind, true);
+    expect(text("empty_reply")).toBe("The model sent back an empty reply");
+    expect(text("output_limit")).toContain("output limit");
+    expect(BLOCKED_FAILURES.has("output_limit")).toBe(true);
+    expect(BLOCKED_FAILURES.has("empty_reply")).toBe(false);
+  });
+
+  test("subscription failures say what to do, and the ones a retry can't fix stop", () => {
+    const text = (kind: string) => turnFailureText(kind, true);
+    expect(text("auth")).toContain("sign in again under Settings");
+    expect(text("model_unavailable")).toContain("isn't available");
+    expect(text("usage_limit")).toContain("usage limit");
+    expect(text("refused")).toBe("The model declined to answer this request");
+    for (const kind of [
+      "auth",
+      "model_unavailable",
+      "usage_limit",
+      "refused",
+      "rejected",
+    ]) {
+      expect(BLOCKED_FAILURES.has(kind)).toBe(true);
+    }
+  });
+
+  test("the gateway's model fallback note is read from the steps", () => {
+    const step = (headers?: Record<string, string>) =>
+      ({ response: { headers } }) as never;
+    expect(modelFallbackNote([step(), step({})])).toBeUndefined();
+    expect(
+      modelFallbackNote([
+        step({ "x-handoff-model-fallback": "a isn't available; using b" }),
+      ])
+    ).toBe("a isn't available; using b");
   });
 
   test("an idle reply keeps its Markdown, so it matches the draft that streamed", () => {

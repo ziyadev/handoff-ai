@@ -105,6 +105,7 @@ import {
 } from "./lib/fake-computer.ts";
 import { adminKeyOf, startHost, WEB } from "./lib/host.ts";
 import { rememberSignIn } from "./lib/windows.ts";
+import { checkModelFailures } from "./model-failures.ts";
 import { expectPresentedFiles } from "./presented-files.ts";
 import {
   expectChatStrip,
@@ -1455,6 +1456,9 @@ try {
     path: join(OUT, "17-quick-prompt-ask.png"),
     omitBackground: true,
   });
+  // A failing model says why, in its own chats (before the manager takes
+  // new chats over).
+  await checkModelFailures(page, WEB, step);
   // Last: a business manager changes who new chats talk to.
   await runBusinessManagerChecks({
     browser,
