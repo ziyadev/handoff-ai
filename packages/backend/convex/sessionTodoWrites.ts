@@ -13,7 +13,9 @@ import {
 // shows as soon as it lands. A list can also come ahead of the callback that
 // carries it (`kind: "run-todos"`, runProtocol.ts) when that callback waits
 // behind slower ones; `seq` keeps the newest list either way, and drops a
-// retried, repeated or older delivery.
+// retried, repeated or older delivery. The runtime sends one session's list
+// writes one at a time (`todoLane`, packages/runtime/src/session.ts), so two
+// of them never run at once on this row.
 //
 // Kept apart from the read side on purpose: this module imports nothing
 // beyond the schema's validators, so the mutation the runtime calls for

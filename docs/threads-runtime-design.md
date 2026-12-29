@@ -437,7 +437,11 @@ What keeps threads moving when something fails (backend paths under
   is ignored. A changed to-do list queued behind other callbacks (the run's
   `started` above all) also goes ahead on its own as `kind: "run-todos"`
   with its callback's `seq` (one attempt, `sessionTodoWrites.ts` keeps the
-  newest), so an agent's progress shows without waiting for them.
+  newest), so an agent's progress shows without waiting for them. The
+  session's DO writes its list one write at a time (`todoLane` in
+  `session.ts`): a list sent ahead never meets a callback carrying one at
+  Convex, and a callback whose list already landed goes without it, so the
+  list's row never sees a write conflict.
 - **Light HTTP path** (`http.ts`, `httpPaths.ts`): every HTTP request loads
   `http.ts` and its static imports, so it imports only the run callback's
   handler; Better Auth (`authHttp.ts`), MCP, signals, OAuth and GitHub

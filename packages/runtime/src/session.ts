@@ -30,7 +30,7 @@
  */
 
 import { browserAccessOf } from "./browser-spec.ts";
-import type { CallbackConfig } from "./callback.ts";
+import type { CallbackConfig, RunTodosCallback } from "./callback.ts";
 import { sendRunCallback, sendRunTodos } from "./callback.ts";
 import {
   ACCESS_FLOOR_MS,
@@ -86,7 +86,7 @@ import {
 } from "./mcp.ts";
 import type { StagedUpload } from "./multipart.ts";
 import { stageMultipartUpload } from "./multipart.ts";
-import type { Outbox } from "./outbox.ts";
+import type { Outbox, SendOutcome } from "./outbox.ts";
 import { createOutbox } from "./outbox.ts";
 import type { PresentedFile } from "./presented-files.ts";
 import { canPresentFiles } from "./presented-files.ts";
@@ -968,6 +968,17 @@ export class RunSession {
   /** Every run callback goes through it (durable, numbered, in order). */
   private readonly outbox: Outbox<RunCallback>;
   private readonly callbacks: CallbackConfig;
+  /**
+   * Every write of this session's to-do list, one at a time: a list sent
+   * ahead (`run-todos`) and a run callback carrying one never reach Convex
+   * together, so the two never contend for the list's row (a write
+   * conflict there would make one of them retry, and the list wait).
+   */
+  private todoLane: Promise<unknown> = Promise.resolve();
+  /** The newest `seq` whose list Convex confirmed (in memory). */
+  private todosLandedSeq = 0;
+  /** The newest `seq` whose list was queued to go ahead (in memory). */
+  private todosAheadSeq = 0;
   /** A stop's background half (snapshot, teardown) in progress. */
   private stopping?: Promise<void>;
   /** Remote Control launching / winding down (in memory). */
@@ -989,7 +1000,7 @@ export class RunSession {
     this.callbacks = config;
     this.outbox = createOutbox<RunCallback>({
       storage: ctx.storage.kv,
-      send: (payload) => sendRunCallback(config, payload),
+      send: (payload) => this.sendRun(payload),
       onArm: (at) => this.armOutboxAlarm(at),
     });
   }
@@ -3730,10 +3741,11 @@ export class RunSession {
     // A changed to-do list behind other callbacks (the run's `started`,
     // which takes longest, or a slow batch): the list goes ahead on its
     // own, so the agent's progress shows now, not when those are through.
-    // Its callback still goes in order and still carries it.
+    // Its callback still goes in order, and still carries the list unless
+    // this one landed first.
     if (payload.todos && this.outbox.status().pending > 1) {
       this.ctx.waitUntil(
-        sendRunTodos(this.callbacks, {
+        this.sendTodosAhead({
           kind: "run-todos",
           organizationId: payload.organizationId,
           userId: payload.userId,
@@ -3744,6 +3756,54 @@ export class RunSession {
         })
       );
     }
+  }
+
+  /** Runs `work` after every to-do write before it (see `todoLane`). */
+  private inTodoLane<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.todoLane.then(work);
+    this.todoLane = run.catch(() => undefined);
+    return run;
+  }
+
+  /** A list ahead of its callback, unless a newer one is queued or landed. */
+  private sendTodosAhead(payload: RunTodosCallback): Promise<void> {
+    this.todosAheadSeq = Math.max(this.todosAheadSeq, payload.seq);
+    return this.inTodoLane(async () => {
+      const superseded =
+        payload.seq < this.todosAheadSeq || payload.seq <= this.todosLandedSeq;
+      if (superseded) {
+        return;
+      }
+      if (await sendRunTodos(this.callbacks, payload)) {
+        this.todosLandedSeq = Math.max(this.todosLandedSeq, payload.seq);
+      }
+    });
+  }
+
+  /**
+   * The outbox's delivery of one run callback. One carrying a list waits
+   * for the to-do writes before it; when Convex already has that list or a
+   * newer one (sent ahead), it goes without it, else it writes it in the
+   * lane like any other list.
+   */
+  private async sendRun(payload: RunCallback): Promise<SendOutcome> {
+    const { todos, ...rest } = payload;
+    const seq = payload.seq ?? 0;
+    if (!todos) {
+      return await sendRunCallback(this.callbacks, payload);
+    }
+    const inLane = await this.inTodoLane(async () => {
+      if (seq > 0 && seq <= this.todosLandedSeq) {
+        return;
+      }
+      const outcome = await sendRunCallback(this.callbacks, payload);
+      if (outcome === "ack") {
+        this.todosLandedSeq = Math.max(this.todosLandedSeq, seq);
+      }
+      return outcome;
+    });
+    // Its list is there already: the rest needn't hold the lane.
+    return inLane ?? (await sendRunCallback(this.callbacks, rest));
   }
 
   /** While a turn runs: an empty `items` batch every 5 minutes. */

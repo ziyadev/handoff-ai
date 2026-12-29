@@ -87,8 +87,9 @@ export const sendRunCallback = async (
 /**
  * An agent's to-do list sent ahead of the run callback that carries it
  * (`seq` is that callback's), while the callback waits in the outbox behind
- * slower ones: the list shows without waiting for them. Convex keeps the
- * newest `seq`, so the callback's own copy, arriving later, changes nothing.
+ * slower ones: the list shows without waiting for them. Once it landed,
+ * the callback goes without it (session.ts, `todoLane`); Convex keeps the
+ * newest `seq` either way.
  */
 export interface RunTodosCallback {
   kind: "run-todos";
@@ -101,15 +102,16 @@ export interface RunTodosCallback {
 }
 
 /**
- * One attempt at a `run-todos` callback; never throws. Nothing to retry:
- * the run callback it runs ahead of still carries the list.
+ * One attempt at a `run-todos` callback; never throws. True when Convex has
+ * the list (or a newer one). Nothing to retry: the run callback it runs
+ * ahead of still carries the list, and sends it when this didn't land.
  */
 export const sendRunTodos = async (
   config: CallbackConfig,
   payload: RunTodosCallback
-): Promise<void> => {
+): Promise<boolean> => {
   if (!config.siteUrl) {
-    return;
+    return false;
   }
   try {
     const response = await fetch(new URL("/harness/callback", config.siteUrl), {
@@ -122,8 +124,10 @@ export const sendRunTodos = async (
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     await response.body?.cancel().catch(() => undefined);
+    return response.ok;
   } catch {
     // The run callback brings the list anyway.
+    return false;
   }
 };
 
