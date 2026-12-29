@@ -90,7 +90,12 @@ import {
 import { WAKE_TEXT_MAX } from "./orchestratorWake";
 import { buildRoutineAgentTools } from "./routineAgentTools";
 import { buildRoutineFileTools } from "./routineFiles";
-import type { LivePhase, ReasoningEffort, WakePayload } from "./threadModel";
+import type {
+  LivePhase,
+  ReasoningEffort,
+  TurnWork,
+  WakePayload,
+} from "./threadModel";
 import {
   checkOrchestratorMessage,
   clampSummary,
@@ -1245,6 +1250,15 @@ const liveLineOf = (
   return { label: LIVE_THINKING_LABEL, phase: "thinking" };
 };
 
+/** Ends the turn's steps; they're kept only for a turn people saw. */
+const finishedWork = (
+  progress: Pick<ReturnType<typeof createTurnProgress>, "finish" | "snapshot">,
+  seen: boolean
+): { endedAt?: number; work?: TurnWork } => {
+  const endedAt = progress.finish();
+  return seen ? { endedAt, work: progress.snapshot() } : {};
+};
+
 /** A tool call starting to stream is a visible move (not a quiet wait). */
 const opensVisibleTool = (chunk: ProgressChunk): boolean =>
   chunk.type === "tool-input-start" &&
@@ -1360,9 +1374,7 @@ const runTurn = async (
     agentKey: setup.specialistKey,
     onTool: (name, input) => {
       clock.step();
-      if (!(visible || QUIET_TOOLS.has(name))) {
-        visible = true;
-      }
+      visible ||= !QUIET_TOOLS.has(name);
       // The stream already put this call's step up (onToolExecutionStart);
       // a call made outside the stream (a parked turn's post) shows as is.
       if (progress.latest()?.running) {
@@ -1633,14 +1645,14 @@ const runTurn = async (
       steps: doneSteps,
       ...(turnError === undefined ? {} : { error: turnError }),
     });
-    const endedAt = progress.finish();
+    const finalWork = finishedWork(progress, visible);
     await live.stop();
     // The final steps go with the clear: the chat folds them into "Worked
     // for …" above the reply (only for a turn people saw).
     await ctx.runMutation(internal.threadOps.setLive, {
       threadId,
       agentKey,
-      ...(visible ? { work: progress.snapshot(), endedAt } : {}),
+      ...finalWork,
     });
     if (costUsd > 0) {
       await ctx.runMutation(internal.threadOps.recordCost, {
