@@ -72,6 +72,7 @@ import {
   turnTools,
   usage,
 } from "./lib/openai-fake.ts";
+import { failureFor } from "./model-failures.ts";
 
 /** What "Generate" draws (a mark that passes every rule). */
 export const AVATAR_MARK = LIGHTHOUSE;
@@ -1146,6 +1147,11 @@ export const startFakeLlm = (options: FakeLlmOptions) => {
     ) {
       calls.push("chat_title");
       return textJson(request, `"${CHAT_TITLE}."`);
+    }
+    const failure = failureFor(request);
+    if (failure) {
+      calls.push("model_failure");
+      return failure;
     }
     const step = nextCall(request, options);
     calls.push(stepName(step));

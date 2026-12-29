@@ -369,6 +369,33 @@ export const restartPlan = (
   return workingAgents > 0 ? "ask" : "now";
 };
 
+/**
+ * What the update card says while Restart to update waits, or once it
+ * couldn't go ahead: a press is never ignored without a word.
+ */
+export const restartNotice = (
+  reason:
+    | { kind: "checking" }
+    | { kind: "sending"; count: number }
+    | { kind: "kept"; count: number }
+    | { kind: "refused"; message: string }
+): string => {
+  switch (reason.kind) {
+    case "checking":
+      return "Checking whether an agent is working…";
+    case "sending":
+      return reason.count === 1
+        ? "Sending your last change to Handoff first…"
+        : `Sending your last ${reason.count} changes to Handoff first…`;
+    case "kept":
+      return reason.count === 1
+        ? "Not restarted: a change you made hasn't reached Handoff yet."
+        : `Not restarted: ${reason.count} changes you made haven't reached Handoff yet.`;
+    default:
+      return `Couldn't restart: ${reason.message}`;
+  }
+};
+
 /** "2 agents are working" / "1 agent is working". */
 export const workingLabel = (count: number): string =>
   count === 1 ? "1 agent is working" : `${count} agents are working`;
@@ -649,11 +676,17 @@ export const installWhenQuiet = async (): Promise<boolean> => {
   }
 };
 
-export const restartToUpdate = async () => {
+/**
+ * Installs the downloaded update and relaunches (the app exits, so this
+ * normally never returns). When the app refuses: the reason, for the card
+ * to say; the update stays ready, so the card stays up with it.
+ */
+export const restartToUpdate = async (): Promise<string | null> => {
   try {
     await call("restart_to_update");
+    return null;
   } catch (error) {
-    publishError(error);
+    return errorMessage(error);
   }
 };
 

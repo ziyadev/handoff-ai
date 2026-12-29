@@ -23,6 +23,14 @@ export function getContext() {
       queries: {
         // A static export has no backend to ask.
         enabled: !IS_STATIC_SITE,
+        // Never paused on the browser's "offline": TanStack Query's default
+        // holds every fetch while the system says there's no network, and
+        // nothing resumes it until an "online" event. The desktop app's
+        // backend is on this computer, and Convex waits for its own
+        // connection anyway. A held fetch left a query that wasn't loaded
+        // yet without data for good (Restart to update waited on the
+        // working-agents count, silently, after a network blip).
+        networkMode: "always",
         queryKeyHashFn: convexQueryClient.hashFn(),
         queryFn: convexQueryClient.queryFn(),
       },

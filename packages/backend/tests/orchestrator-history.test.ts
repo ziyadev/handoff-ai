@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ModelMessage, ToolSet } from "ai";
 import { InvalidToolInputError, NoSuchToolError } from "ai";
 import {
+  alternateTurns,
   cacheableInstructions,
   clipTurnMessages,
   createHistoryContextHandler,
@@ -18,7 +19,9 @@ import {
   rewriteToolError,
   sanitizeMessage,
   TOOL_INPUT_STRING_MAX,
+  TURN_END_TEXT,
   turnUsage,
+  withoutTurnEnd,
   withTurnState,
 } from "../convex/orchestratorHistory";
 
@@ -454,5 +457,90 @@ describe("turnUsage", () => {
       reasoningTokens: 10,
       maxStepInputTokens: 300,
     });
+  });
+});
+
+describe("turns take turns (follow-ups on Claude with thinking)", () => {
+  // A past turn ends on a tool call (every turn ends with `wait`) and its
+  // thinking isn't replayed: sent as is, the next prompt right after the
+  // tool result reads as still answering that call, and Claude refuses
+  // every follow-up with a 400 ("a final `assistant` message must start
+  // with a thinking block").
+  const pastTurn: ModelMessage[] = [
+    { role: "user", content: "New events: hi" },
+    {
+      role: "assistant",
+      content: [
+        {
+          type: "tool-call",
+          toolCallId: "w1",
+          toolName: "wait",
+          input: { on: "person", reason: "their reply" },
+        },
+      ],
+    },
+    {
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "w1",
+          toolName: "wait",
+          output: { type: "json", value: { ok: true } },
+        },
+      ],
+    },
+  ];
+  const roles = (messages: readonly ModelMessage[]) =>
+    messages.map((message) => message.role).join(",");
+
+  test("a past turn that ended on a tool result is closed before the next prompt", async () => {
+    const handler = createHistoryContextHandler(undefined, () => "STATE");
+    const sent = await handler({} as never, {
+      allMessages: [],
+      search: [],
+      recent: pastTurn,
+      inputMessages: [],
+      inputPrompt: [{ role: "user", content: "New events: follow-up" }],
+      existingResponses: [],
+      userId: undefined,
+      threadId: "t",
+    });
+    expect(roles(sent)).toBe("user,assistant,tool,assistant,user");
+    expect(sent[3]).toEqual({
+      role: "assistant",
+      content: [{ type: "text", text: TURN_END_TEXT }],
+    });
+  });
+
+  test("a failed turn's prompt, stored again by its retry, is sent once", () => {
+    const again: ModelMessage = { role: "user", content: "New events: tim?" };
+    const sent = alternateTurns([
+      ...pastTurn,
+      again,
+      again,
+      { role: "user", content: "STATE\n\nNew events: tim?" },
+    ]);
+    expect(roles(sent)).toBe("user,assistant,tool,assistant,user");
+    expect(sent.at(-1)?.content).toEqual([
+      { type: "text", text: "New events: tim?" },
+      { type: "text", text: "STATE\n\nNew events: tim?" },
+    ]);
+  });
+
+  test("a turn's own tool loop and a plain reply are left alone", () => {
+    const plain: ModelMessage[] = [
+      { role: "user", content: "a" },
+      { role: "assistant", content: [{ type: "text", text: "b" }] },
+      { role: "user", content: "c" },
+    ];
+    expect(alternateTurns(plain)).toEqual(plain);
+    expect(alternateTurns(pastTurn)).toEqual(pastTurn);
+  });
+
+  test("the closing line is never posted as a reply", () => {
+    expect(withoutTurnEnd(`${TURN_END_TEXT}`)).toBe("");
+    expect(withoutTurnEnd(`Sure. ${TURN_END_TEXT}`)).toBe("Sure.");
+    expect(withoutTurnEnd(" Sure. ")).toBe(" Sure. ");
   });
 });

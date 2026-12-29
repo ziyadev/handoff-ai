@@ -6,6 +6,7 @@ import {
   compareVersions,
   describeUpdate,
   releaseBullets,
+  restartNotice,
   restartPlan,
   shouldAutoInstall,
   shouldFinishWaitingUpdate,
@@ -355,6 +356,27 @@ describe("safe restarts", () => {
     expect(restartPlan(2)).toBe("ask");
     expect(workingLabel(2)).toBe("2 agents are working");
     expect(workingLabel(1)).toBe("1 agent is working");
+  });
+
+  test("Restart to update always says why it waits or didn't restart", () => {
+    expect(restartNotice({ kind: "checking" })).toBe(
+      "Checking whether an agent is working…"
+    );
+    expect(restartNotice({ kind: "sending", count: 1 })).toBe(
+      "Sending your last change to Handoff first…"
+    );
+    expect(restartNotice({ kind: "sending", count: 3 })).toBe(
+      "Sending your last 3 changes to Handoff first…"
+    );
+    expect(restartNotice({ kind: "kept", count: 2 })).toBe(
+      "Not restarted: 2 changes you made haven't reached Handoff yet."
+    );
+    expect(
+      restartNotice({
+        kind: "refused",
+        message: "No downloaded update to install.",
+      })
+    ).toBe("Couldn't restart: No downloaded update to install.");
   });
 });
 

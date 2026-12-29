@@ -567,7 +567,10 @@ interface ComposerSubmitProps extends Omit<SendButtonProps, "shortcut"> {
   contextUsage?: ContextUsage;
   /** Quiet content before the pickers (e.g. the keyboard hint). */
   hint?: ReactNode;
-  /** Set while the agent works: the button stops it instead of sending. */
+  /**
+   * Set while the agent works: Stop shows, always; Send shows next to it
+   * only once there is something to send.
+   */
   onStop?: () => void;
 }
 
@@ -585,9 +588,8 @@ export const ComposerSubmit = ({
   <span className="ml-auto flex items-center gap-1 pl-2">
     {hint}
     {contextUsage ? <ContextRing usage={contextUsage} /> : null}
-    {onStop ? (
-      <StopButton onClick={onStop} />
-    ) : (
+    {onStop ? <StopButton onClick={onStop} /> : null}
+    {onStop && send.disabled ? null : (
       <SendButton {...send} shortcut={`↵ ${action} · ⇧↵ new line`} />
     )}
   </span>
