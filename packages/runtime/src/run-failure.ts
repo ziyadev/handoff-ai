@@ -126,7 +126,7 @@ export const isSignInPrompt = (text: string): boolean =>
 
 /** What a run that wanted an interactive Google sign-in fails with. */
 export const GOOGLE_SIGN_IN_NEEDED =
-  "Google sign-in needed: the agent's Google CLI isn't signed in for Handoff's agents. Reconnect Google in Handoff (Settings > AI subscription), then continue. Never paste sign-in codes into the chat.";
+  "Google sign-in needed: the agent's Google CLI isn't signed in for Handoff's agents. Reconnect Google in Handoff (Settings > AI accounts), then continue. Never paste sign-in codes into the chat.";
 
 /** A server throttle that says outright it isn't the plan's limit. */
 const NOT_A_LIMIT = /not your usage limit/iu;

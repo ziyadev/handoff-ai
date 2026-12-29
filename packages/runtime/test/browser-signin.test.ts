@@ -260,6 +260,15 @@ const client = (url: string, token: string, session: string) => {
   };
 };
 
+/**
+ * A call the test waits on later (a held sign-in request). If the test fails
+ * first, the runtime's stop cuts it: that must not hide the first failure.
+ */
+const held = <T>(promise: Promise<T>): Promise<T> => {
+  promise.catch(() => undefined);
+  return promise;
+};
+
 const until = async (what: string, ready: () => boolean, ms = 20_000) => {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
@@ -344,10 +353,12 @@ describe("the sign-in hand-off (real Chrome + Playwright MCP)", () => {
         ).toContain(SECRET_PAGE_REFUSAL);
 
         // The agent asks; the call waits.
-        const asked = agent.call(BROWSER_SIGNIN_TOOL, {
-          site: "127.0.0.1",
-          reason: "to read today's orders",
-        });
+        const asked = held(
+          agent.call(BROWSER_SIGNIN_TOOL, {
+            site: "127.0.0.1",
+            reason: "to read today's orders",
+          })
+        );
         await until("the waiting card", () => events.length > 0);
         expect(events[0]).toMatchObject({
           state: "waiting",
@@ -392,10 +403,12 @@ describe("the sign-in hand-off (real Chrome + Playwright MCP)", () => {
         expect(await agent.call("browser_snapshot", {})).toContain(SECRET);
 
         // Not now: the agent is told to stop.
-        const again = agent.call(BROWSER_SIGNIN_TOOL, {
-          site: "127.0.0.1",
-          reason: "again",
-        });
+        const again = held(
+          agent.call(BROWSER_SIGNIN_TOOL, {
+            site: "127.0.0.1",
+            reason: "again",
+          })
+        );
         await until(
           "the second card",
           () => events.at(-1)?.state === "waiting"
@@ -413,10 +426,12 @@ describe("the sign-in hand-off (real Chrome + Playwright MCP)", () => {
         });
 
         // "I'm signed in" on the card answers at once.
-        const third = agent.call(BROWSER_SIGNIN_TOOL, {
-          site: "127.0.0.1",
-          reason: "once more",
-        });
+        const third = held(
+          agent.call(BROWSER_SIGNIN_TOOL, {
+            site: "127.0.0.1",
+            reason: "once more",
+          })
+        );
         await until("the third card", () => events.at(-1)?.state === "waiting");
         await admin({ sessionId: "sess_a", answer: "done" });
         expect(await third).toContain("The person says they're signed in");
@@ -435,10 +450,12 @@ describe("the sign-in hand-off (real Chrome + Playwright MCP)", () => {
         expect(orders).not.toContain(SIGNIN_NOTE);
 
         // The run ends while one waits: it is cancelled.
-        const left = agent.call(BROWSER_SIGNIN_TOOL, {
-          site: "127.0.0.1",
-          reason: "left",
-        });
+        const left = held(
+          agent.call(BROWSER_SIGNIN_TOOL, {
+            site: "127.0.0.1",
+            reason: "left",
+          })
+        );
         await until("the last card", () => events.at(-1)?.state === "waiting");
         stop();
         expect(await left).toContain("cancelled");

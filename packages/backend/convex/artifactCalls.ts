@@ -140,6 +140,7 @@ export const artifactCalls = (
         ? {}
         : { definition: JSON.stringify(input.app) }),
       ...(input.patch ? { patch: JSON.stringify(input.patch) } : {}),
+      ...(input.files ? { files: JSON.stringify(input.files) } : {}),
       ...(input.change ? { note: input.change } : {}),
       ...(onRowAdded ? { onRowAdded } : {}),
     });

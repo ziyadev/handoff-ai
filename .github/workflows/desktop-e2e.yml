@@ -115,6 +115,7 @@ jobs:
       matrix:
         script:
           - home-clarity
+          - ai-accounts
           - artifacts
           - apps
           # Live integration data in an app, against a fake OAuth + MCP server.
@@ -135,6 +136,10 @@ jobs:
           # (Chrome on the runner) through the runtime: start page,
           # typing and clicking, an order stopped, sign-ins that stay.
           - browser-real
+          # An agent uses a real app (Mousepad over AT-SPI, under Xvfb):
+          # off by default, turned on from its profile, types, Save asked
+          # first, the "Agent is using" bar and Stop.
+          - desktop-real
     steps:
       - uses: actions/checkout@v4
 
@@ -168,6 +173,12 @@ jobs:
         if: matrix.script == 'real-triggers'
         run: sudo apt-get update && sudo apt-get install -y iproute2 faketime
 
+      - name: A desktop with an accessibility bus and Mousepad (desktop-real)
+        if: matrix.script == 'desktop-real'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus-x11 at-spi2-core mousepad xdotool python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0
+
       - name: Run ${{ matrix.script }}.ts
         env:
           E2E_OUT: ${{ runner.temp }}/handoff-${{ matrix.script }}
@@ -181,6 +192,8 @@ jobs:
             sudo --preserve-env=E2E_OUT,E2E_SHOTS HOME="$HOME" PATH="$PATH" \
               GIT_CONFIG_GLOBAL="$HOME/.gitconfig" \
               "$(command -v bun)" apps/desktop/e2e/real-triggers.ts
+          elif [ "${{ matrix.script }}" = desktop-real ]; then
+            xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bun apps/desktop/e2e/desktop-real.ts
           else
             bun apps/desktop/e2e/${{ matrix.script }}.ts
           fi
@@ -347,6 +360,79 @@ jobs:
   # while there is input, installs quietly once away (no installer window,
   # the window in front unchanged), comes back in the tray as X+1; Restart
   # to update and Quit from the tray icon install it too.
+  # The runtime's desktop helper on each OS's own accessibility API, with a
+  # real app: AT-SPI + Mousepad on Linux, UI Automation + Notepad on
+  # Windows. Opens, reads, types, waits while "the person" moves the mouse,
+  # Save asked first, Stop (apps/desktop/e2e/desktop-apps.ts).
+  desktop-apps:
+    name: Desktop apps (${{ matrix.os }})
+    if: github.event_name != 'schedule' && inputs.suite != 'stress'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-24.04, windows-latest ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - run: bun install --frozen-lockfile
+
+      - name: A desktop with an accessibility bus and Mousepad
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus-x11 at-spi2-core mousepad xdotool python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0
+
+      - name: Run desktop-apps.ts (Linux)
+        if: runner.os == 'Linux'
+        env:
+          E2E_OUT: ${{ runner.temp }}/handoff-desktop-apps
+        run: xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bun apps/desktop/e2e/desktop-apps.ts
+
+      - name: Run desktop-apps.ts (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          E2E_OUT: ${{ runner.temp }}/handoff-desktop-apps
+        run: bun apps/desktop/e2e/desktop-apps.ts
+
+      - name: Windows desktop diagnostics
+        if: failure() && runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          "OS: " + [Environment]::OSVersion.VersionString + " / " + (Get-CimInstance Win32_OperatingSystem).Caption
+          "Me: session " + (Get-Process -Id $PID).SessionId + ", user " + [Environment]::UserName + ", interactive " + [Environment]::UserInteractive
+          "Execution policy: " + (Get-ExecutionPolicy -List | Out-String)
+          "notepad command: " + ((Get-Command notepad -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }) -join ', ')
+          "Notepad packages: " + ((Get-AppxPackage -Name *Notepad* -ErrorAction SilentlyContinue | ForEach-Object { $_.PackageFullName }) -join ', ')
+          Start-Process -FilePath notepad
+          Start-Sleep -Seconds 8
+          "--- processes with windows or notepad"
+          Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -or $_.ProcessName -like '*notepad*' } | ForEach-Object { "{0} pid={1} session={2} hwnd={3} title='{4}' path={5}" -f $_.ProcessName, $_.Id, $_.SessionId, $_.MainWindowHandle, $_.MainWindowTitle, $_.Path }
+          "--- UIA top-level windows"
+          $root = [System.Windows.Automation.AutomationElement]::RootElement
+          foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+            $c = $w.Current
+            "pid={0} name='{1}' class='{2}' hwnd={3} offscreen={4} box={5}" -f $c.ProcessId, $c.Name, $c.ClassName, $c.NativeWindowHandle, $c.IsOffscreen, $c.BoundingRectangle
+          }
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-apps-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/handoff-desktop-apps/*.png
+            ${{ runner.temp }}/handoff-desktop-apps/presented/**
+          if-no-files-found: ignore
+
   update-real-windows:
     name: Windows real update (NSIS)
     if: github.event_name != 'schedule' && inputs.suite != 'stress'

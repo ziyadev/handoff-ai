@@ -24,6 +24,8 @@ import {
   laptopApp,
   ordersApp,
   sampleMembers,
+  studioApp,
+  studioEdits,
 } from "./fixtures/apps";
 
 // Apps (appModel.ts, appData.ts, apps.ts): definitions checked in code
@@ -448,6 +450,64 @@ describe("apps in the workspace", () => {
     await expect(
       createApp(ctx, threadId, kioskApp("artifacts:404"))
     ).rejects.toThrow();
+  });
+
+  test("a multi-file app: one file edited at a time, each a version", async () => {
+    const { db, ctx, threadId } = await setup();
+    const appId = await createApp(ctx, threadId, studioApp);
+    await run(apps.updateAppForAgent, ctx, {
+      actor: { threadId },
+      artifactId: appId,
+      files: JSON.stringify(studioEdits),
+      note: "Renamed and recoloured",
+    });
+    const versions = db.rows("artifactVersions");
+    expect(versions.map((each) => each.version)).toEqual([1, 2]);
+    const definitionOf = (index: number) => {
+      const content = versions[index]?.content;
+      return JSON.parse(
+        content?.kind === "app" ? content.definition : "{}"
+      ) as { files: Record<string, string> };
+    };
+    expect(definitionOf(1).files["js/nav.js"]).toContain("Pulse Studio Nine");
+    expect(definitionOf(1).files["index.html"]).toBe(
+      studioApp.files["index.html"]
+    );
+    // The first version is kept as it was, for the version picker.
+    expect(definitionOf(0).files["js/nav.js"]).not.toContain("Nine");
+    const read = await run<string>(artifacts.readForAgent, ctx, {
+      actor: { threadId },
+      artifactId: appId,
+    });
+    expect(read).toContain("Files: index.html (");
+    expect(read).toContain("js/nav.js (");
+
+    await expect(
+      run(apps.updateAppForAgent, ctx, {
+        actor: { threadId },
+        artifactId: appId,
+        files: JSON.stringify([
+          { op: "edit", path: "js/nav.js", find: "missing", replace: "x" },
+        ]),
+      })
+    ).rejects.toThrow("the text to find isn't in js/nav.js");
+    await expect(
+      run(apps.updateAppForAgent, ctx, {
+        actor: { threadId },
+        artifactId: appId,
+        files: JSON.stringify([
+          { op: "write", path: "big.js", content: "x".repeat(200_001) },
+        ]),
+      })
+    ).rejects.toThrow("at most 200,000 in one file");
+    const gymId = await createApp(ctx, threadId, gymApp);
+    await expect(
+      run(apps.updateAppForAgent, ctx, {
+        actor: { threadId },
+        artifactId: gymId,
+        files: JSON.stringify([{ op: "delete", path: "index.html" }]),
+      })
+    ).rejects.toThrow("File edits are for a custom app");
   });
 
   test("forms made before apps migrate to app definitions", async () => {

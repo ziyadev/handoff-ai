@@ -171,7 +171,7 @@ const SwitchActions = ({
   if (targets.length === 0) {
     return (
       <Button asChild size="sm" variant="secondary">
-        <Link to="/settings/ai-subscription">Connect another login</Link>
+        <Link to="/settings/ai-accounts">Connect another login</Link>
       </Button>
     );
   }

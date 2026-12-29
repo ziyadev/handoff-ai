@@ -1,5 +1,5 @@
 /**
- * Signs a Google CLI in from Settings > AI subscription, with the CLI's own
+ * Signs a Google CLI in from Settings > AI accounts, with the CLI's own
  * sign-in (its Google OAuth; nothing is stored by Handoff):
  *
  * - Antigravity CLI: `agy login` opens the browser on Google's sign-in page

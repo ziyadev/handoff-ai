@@ -352,7 +352,7 @@ describe("the task card", () => {
     expect(card.action).toEqual({
       kind: "fix",
       label: "Reconnect Google",
-      href: "/settings/ai-subscription",
+      href: "/settings/ai-accounts",
     });
   });
 
@@ -389,7 +389,7 @@ describe("the task card", () => {
     expect(card.action).toEqual({
       kind: "fix",
       label: "Reconnect Google",
-      href: "/settings/ai-subscription",
+      href: "/settings/ai-accounts",
     });
     expect(card.next).not.toMatch(PASTE_CODE);
     expect(signInSays("codex").service).toBe("ChatGPT");

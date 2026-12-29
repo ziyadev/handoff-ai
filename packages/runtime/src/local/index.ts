@@ -12,6 +12,8 @@ import { LOCAL_REPOS_ENV } from "../local-repo-spec.ts";
 import type { BrowserServiceOptions } from "./browser.ts";
 import { BrowserService } from "./browser.ts";
 import { handleComputerRoute } from "./computer.ts";
+import type { DesktopServiceOptions, DesktopState } from "./desktop.ts";
+import { DesktopService } from "./desktop.ts";
 import { createFileAllowlist, handleFileRoute } from "./files.ts";
 import type { HostLoginOptions } from "./host-logins.ts";
 import { createHostLogins } from "./host-logins.ts";
@@ -38,6 +40,15 @@ export interface RuntimeOptions {
   convexSiteUrl: string;
   credKey: string;
   dataDir: string;
+  /**
+   * Agents using apps on this computer (desktop.ts): `onState` tells the
+   * desktop shell to show, change or hide the "Agent is using <app>" bar;
+   * tests replace the helper (`driver`) and the waits.
+   */
+  desktop?: Pick<
+    DesktopServiceOptions,
+    "driver" | "onState" | "pauseMaxMs" | "pollMs"
+  >;
   /** Routes served before the runtime's own (the desktop host's pages). */
   extraRoutes?: (request: Request) => Promise<Response | undefined>;
   /** Where host logins are looked up (tests); the real home otherwise. */
@@ -61,11 +72,15 @@ export interface RuntimeOptions {
 
 export interface LlmGatewayHandler {
   handle: (request: Request) => Promise<Response | undefined>;
+  /** The sign-in made in Handoff, for agents' runs (llm-gateway.ts). */
+  handoffLogin?: (providerId: string) => Promise<string | undefined>;
 }
 
 export interface RunningRuntime {
   /** The agents' browser (tests watch its sign-in requests). */
   browser: BrowserService;
+  /** Stop: no agent acts in an app until the person turns it back on. */
+  desktopStop: () => DesktopState;
   stop: () => Promise<void>;
   url: string;
 }
@@ -164,11 +179,18 @@ export const startRuntime = async (
     VAULT: new LocalNamespace("UserVault", classes.UserVault, nsOptions),
   };
   const hostLogins = options.hostLogins !== false;
+  let handoffLogin:
+    | ((providerId: string) => Promise<string | undefined>)
+    | undefined;
   const hostLoginProvider = hostLogins
     ? createHostLogins({
-        // Gemini CLI's API key saved in Settings > AI subscription.
+        // Gemini CLI's API key saved in Settings > AI accounts.
         storedApiKey: (providerId) =>
           readStoredApiKey(join(dataDir, "llm", "auth.json"), providerId),
+        // A sign-in made in Handoff serves agents too (bound below).
+        handoffLogin: (providerId) =>
+          handoffLogin?.(providerId) ?? Promise.resolve(undefined),
+        offFile: join(dataDir, "llm", "computer-logins-off.json"),
         ...options.hostLoginOptions,
         pathBefore: tools.pathBefore,
         pathAfter: tools.pathAfter,
@@ -182,9 +204,17 @@ export const startRuntime = async (
     log,
     ...options.browser,
   });
+  // Agents' use of apps on this computer (`/desktop/*`, docs/desktop.md).
+  const desktop = new DesktopService({
+    dataDir,
+    serviceSecret: options.serviceSecret,
+    log,
+    ...options.desktop,
+  });
   const env = {
     ...namespaces,
     BROWSER: browser,
+    DESKTOP: desktop,
     ...(hostLogins
       ? {
           HOST_LOGINS: "1",
@@ -211,11 +241,15 @@ export const startRuntime = async (
             hostCredentials: {
               read: hostLoginProvider.gatewayCredential,
               save: hostLoginProvider.saveGatewayCredential,
+              hasLogin: hostLoginProvider.hasComputerLogin,
+              isOff: hostLoginProvider.isOff,
+              setOff: hostLoginProvider.setOff,
             },
             googleCli: hostLoginProvider.googleCli,
           }
         : {}),
     });
+  ({ handoffLogin } = gateway);
   const handler = worker as unknown as {
     fetch: (request: Request, env: unknown) => Promise<Response>;
   };
@@ -242,6 +276,10 @@ export const startRuntime = async (
       const browserRoute = await browser.handle(request);
       if (browserRoute) {
         return browserRoute;
+      }
+      const desktopRoute = await desktop.handle(request);
+      if (desktopRoute) {
+        return desktopRoute;
       }
       const file = await handleFileRoute(request, {
         allowlist: files,
@@ -283,6 +321,7 @@ export const startRuntime = async (
   }
   const url = `http://${hostname}:${server.port}`;
   browser.setRuntimeUrl(url);
+  desktop.setRuntimeUrl(url);
   log(`listening on ${url} (${woken} objects resumed)`);
   appendFileSync(
     join(dataDir, "logs", "runtime.log"),
@@ -291,10 +330,15 @@ export const startRuntime = async (
 
   return {
     url,
+    desktopStop: () => {
+      desktop.stopNow();
+      return desktop.getState();
+    },
     browser,
     stop: async () => {
       server.stop(true);
       await browser.stop();
+      desktop.stop();
       for (const namespace of Object.values(namespaces)) {
         namespace.shutdown();
       }

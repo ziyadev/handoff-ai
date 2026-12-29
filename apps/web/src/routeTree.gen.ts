@@ -55,6 +55,7 @@ import { Route as AppSessionsIndexRouteImport } from './routes/_app/sessions.ind
 import { Route as AppSessionsSessionIdRouteImport } from './routes/_app/sessions.$sessionId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsAgentRolesRouteImport } from './routes/_app/settings/agent-roles'
+import { Route as AppSettingsAiAccountsRouteImport } from './routes/_app/settings/ai-accounts'
 import { Route as AppSettingsAiSubscriptionRouteImport } from './routes/_app/settings/ai-subscription'
 import { Route as AppSettingsApiTokensRouteImport } from './routes/_app/settings/api-tokens'
 import { Route as AppSettingsAppearanceRouteImport } from './routes/_app/settings/appearance'
@@ -312,6 +313,11 @@ const AppSettingsAgentRolesRoute = AppSettingsAgentRolesRouteImport.update({
   path: '/agent-roles',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsAiAccountsRoute = AppSettingsAiAccountsRouteImport.update({
+  id: '/ai-accounts',
+  path: '/ai-accounts',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsAiSubscriptionRoute =
   AppSettingsAiSubscriptionRouteImport.update({
     id: '/ai-subscription',
@@ -490,6 +496,7 @@ export interface FileRoutesByFullPath {
   '/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/settings/agent-roles': typeof AppSettingsAgentRolesRoute
+  '/settings/ai-accounts': typeof AppSettingsAiAccountsRoute
   '/settings/ai-subscription': typeof AppSettingsAiSubscriptionRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
@@ -562,6 +569,7 @@ export interface FileRoutesByTo {
   '/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/settings/agent-roles': typeof AppSettingsAgentRolesRoute
+  '/settings/ai-accounts': typeof AppSettingsAiAccountsRoute
   '/settings/ai-subscription': typeof AppSettingsAiSubscriptionRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
@@ -638,6 +646,7 @@ export interface FileRoutesById {
   '/_app/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/_app/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/_app/settings/agent-roles': typeof AppSettingsAgentRolesRoute
+  '/_app/settings/ai-accounts': typeof AppSettingsAiAccountsRoute
   '/_app/settings/ai-subscription': typeof AppSettingsAiSubscriptionRoute
   '/_app/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/_app/settings/appearance': typeof AppSettingsAppearanceRoute
@@ -713,6 +722,7 @@ export interface FileRouteTypes {
     | '/routines/$routineId'
     | '/sessions/$sessionId'
     | '/settings/agent-roles'
+    | '/settings/ai-accounts'
     | '/settings/ai-subscription'
     | '/settings/api-tokens'
     | '/settings/appearance'
@@ -785,6 +795,7 @@ export interface FileRouteTypes {
     | '/routines/$routineId'
     | '/sessions/$sessionId'
     | '/settings/agent-roles'
+    | '/settings/ai-accounts'
     | '/settings/ai-subscription'
     | '/settings/api-tokens'
     | '/settings/appearance'
@@ -860,6 +871,7 @@ export interface FileRouteTypes {
     | '/_app/routines/$routineId'
     | '/_app/sessions/$sessionId'
     | '/_app/settings/agent-roles'
+    | '/_app/settings/ai-accounts'
     | '/_app/settings/ai-subscription'
     | '/_app/settings/api-tokens'
     | '/_app/settings/appearance'
@@ -1245,6 +1257,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsAgentRolesRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/ai-accounts': {
+      id: '/_app/settings/ai-accounts'
+      path: '/ai-accounts'
+      fullPath: '/settings/ai-accounts'
+      preLoaderRoute: typeof AppSettingsAiAccountsRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/ai-subscription': {
       id: '/_app/settings/ai-subscription'
       path: '/ai-subscription'
@@ -1452,6 +1471,7 @@ const AppChatRouteWithChildren =
 
 interface AppSettingsRouteChildren {
   AppSettingsAgentRolesRoute: typeof AppSettingsAgentRolesRoute
+  AppSettingsAiAccountsRoute: typeof AppSettingsAiAccountsRoute
   AppSettingsAiSubscriptionRoute: typeof AppSettingsAiSubscriptionRoute
   AppSettingsApiTokensRoute: typeof AppSettingsApiTokensRoute
   AppSettingsAppearanceRoute: typeof AppSettingsAppearanceRoute
@@ -1476,6 +1496,7 @@ interface AppSettingsRouteChildren {
 
 const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsAgentRolesRoute: AppSettingsAgentRolesRoute,
+  AppSettingsAiAccountsRoute: AppSettingsAiAccountsRoute,
   AppSettingsAiSubscriptionRoute: AppSettingsAiSubscriptionRoute,
   AppSettingsApiTokensRoute: AppSettingsApiTokensRoute,
   AppSettingsAppearanceRoute: AppSettingsAppearanceRoute,

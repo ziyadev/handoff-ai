@@ -237,6 +237,12 @@ export const agentRoleFields = {
   slug: v.string(),
   ...agentRoleEditableFields,
   /**
+   * A person let this agent use apps on their computer (desktopModel.ts,
+   * docs/desktop.md). Absent: off. Set only by agentRoles.setDesktopApps,
+   * never through a role patch, so no agent can turn it on.
+   */
+  desktopApps: v.optional(v.boolean()),
+  /**
    * Deprecated: the per-agent "Can use the web browser" switch. Every agent
    * gets the browser on the desktop app now. Kept so old rows validate;
    * never read (migrations.dropRoleBrowserFlag clears it).

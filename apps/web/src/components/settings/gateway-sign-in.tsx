@@ -26,7 +26,7 @@ import { Input } from "#/components/ui/input.tsx";
 import { errorMessage } from "#/lib/repositories.ts";
 
 // The local runtime's sign-ins (desktop app), shared by Settings > AI
-// subscription, onboarding and the Agents catalog. The browser can't reach
+// accounts, onboarding and the Agents catalog. The browser can't reach
 // the runtime, so every call goes through Convex actions (api.llmGateway.*),
 // which call it with the service secret.
 
@@ -103,7 +103,9 @@ export const useLoginPoll = (
   handlers: {
     onDone: (view: LoginView) => void;
     onError: (message: string | undefined) => void;
-  }
+  },
+  /** The provider signing in: its agents are checked again once done. */
+  provider?: ProviderId
 ) => {
   const poll = useAction(api.llmGateway.loginStatus);
   const loginId = login?.status === "pending" ? login.loginId : undefined;
@@ -115,7 +117,7 @@ export const useLoginPoll = (
       return;
     }
     const timer = setInterval(() => {
-      poll({ loginId })
+      poll(provider ? { loginId, provider } : { loginId })
         .then((view) => {
           if (view.status === "pending") {
             setLogin(view);
@@ -134,7 +136,7 @@ export const useLoginPoll = (
         });
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [loginId, poll, setLogin]);
+  }, [loginId, poll, provider, setLogin]);
 };
 
 const CodeForm = ({ loginId }: { loginId: string }) => {
