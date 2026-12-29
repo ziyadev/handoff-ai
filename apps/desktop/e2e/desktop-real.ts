@@ -174,7 +174,9 @@ def walk(node, depth=0):
 desktop = Atspi.get_desktop(0)
 for i in range(desktop.get_child_count()):
     app = desktop.get_child_at_index(i)
-    if app is not None and app.get_name() == "${APP}":
+    name = (app.get_name() or "").lower() if app is not None else ""
+    # Mousepad 0.7 (Ubuntu 26.04) registers as "org.xfce.mousepad", 0.6 as "mousepad".
+    if name == "${APP}" or name.endswith(".${APP}"):
         text = walk(app)
         if text is not None:
             count = Atspi.Text.get_character_count(text)

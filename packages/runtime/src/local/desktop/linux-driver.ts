@@ -68,7 +68,8 @@ def find_app(wanted):
         if app is None:
             continue
         name = (safe(app.get_name, "") or "").lower()
-        if name == wanted:
+        # Newer GTK apps register under their app id (Mousepad 0.7: "org.xfce.mousepad").
+        if name == wanted or name.endswith("." + wanted):
             return app
         titles = [
             (safe(lambda: app.get_child_at_index(w).get_name(), "") or "").lower()
