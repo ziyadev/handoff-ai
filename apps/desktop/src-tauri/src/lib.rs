@@ -9,7 +9,9 @@
 
 mod actions;
 mod files;
+mod low_priority;
 mod notify;
+mod presence;
 mod quick;
 mod startup;
 mod tray;
@@ -429,6 +431,9 @@ pub fn run() {
             updater::update_status,
             updater::check_for_updates,
             updater::restart_to_update,
+            updater::update_presence,
+            updater::install_update_while_away,
+            updater::install_update_when_quiet,
             quick::quick_prompt_hide,
             quick::quick_prompt_dispatch,
             startup::finish_onboarding,

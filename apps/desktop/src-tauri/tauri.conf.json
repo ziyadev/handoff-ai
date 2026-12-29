@@ -40,6 +40,7 @@
         "headerImage": "windows/header.bmp",
         "installerHooks": "windows/hooks.nsh",
         "installerIcon": "icons/handoff.ico",
+        "installMode": "currentUser",
         "sidebarImage": "windows/sidebar.bmp",
         "uninstallerIcon": "icons/handoff.ico"
       },

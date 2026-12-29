@@ -32,11 +32,15 @@ import {
 } from "#/components/ui/popover.tsx";
 import {
   checkForUpdates,
+  installWhenQuiet,
+  installWhileAway,
   noteVersionSeen,
+  readPresence,
   restartPlan,
   restartToUpdate,
   saveResumePoint,
   shouldAutoInstall,
+  shouldFinishWaitingUpdate,
   sidebarUpdate,
   statusLine,
   takeResumePoint,
@@ -57,15 +61,23 @@ import {
 // download line, then "Update ready · v…" with Restart to update, and the
 // version with its status and What's new. Restarting never cuts an agent
 // off: with agents working it asks, and "Update when they finish" restarts
-// the moment they are done. With "Install updates automatically when idle"
-// (Settings > About & updates, on by default) an untouched app with no
-// agent working restarts on its own after 10 minutes and reopens the same
-// screen.
+// the moment they are done. With "Install updates automatically while
+// you're away" (Settings > About & updates, on by default) it installs on
+// its own only once the person has been away from the computer for 10
+// minutes (the system's idle time, so playing a game or working in another
+// app counts as being there), nothing fullscreen is in front and no agent
+// is working. It installs silently, comes back in the tray when the window
+// wasn't in front, and reopens the same screen.
 
 /** How long a restart waits for unsent messages before asking. */
 const RESTART_SEND_WAIT_MS = 5000;
-/** How often an idle app looks whether it may restart into the update. */
-const IDLE_CHECK_MS = 30_000;
+/** How often a waiting update asks whether the person is away. */
+const AWAY_CHECK_MS = 30_000;
+/**
+ * "Update when they finish", agents done: how often it looks for a moment
+ * the person isn't using the computer.
+ */
+const QUIET_CHECK_MS = 10_000;
 /** The version's "checked 2 min ago" stays current while the panel is open. */
 const PANEL_TICK_MS = 30_000;
 
@@ -111,26 +123,6 @@ export const useRestartState = (): RestartState =>
 /** "Restart to update" anywhere (the card, Settings): the footer decides. */
 export const requestUpdateRestart = () => setRestartState({ requested: true });
 
-// ---- idle: no key press, click or scroll in the window ---------------------
-
-let lastActive = Date.now();
-let tracking = false;
-const ACTIVITY_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel"];
-
-const markActive = () => {
-  lastActive = Date.now();
-};
-
-const startIdleTracking = () => {
-  if (tracking || typeof window === "undefined") {
-    return;
-  }
-  tracking = true;
-  for (const name of ACTIVITY_EVENTS) {
-    window.addEventListener(name, markActive, { capture: true, passive: true });
-  }
-};
-
 // ---- the controller --------------------------------------------------------
 
 /**
@@ -142,34 +134,46 @@ const useWorkingAgents = (ready: boolean): number | undefined => {
   return ready ? data?.agents.length : undefined;
 };
 
-const useUpdateController = (ready: boolean) => {
+const useUpdateController = (ready: boolean, needsPermission: boolean) => {
   const convex = useConvex();
   const router = useRouter();
   const working = useWorkingAgents(ready);
   const autoInstall = useAutoInstall();
   const state = useRestartState();
 
-  /** `quiet`: the idle restart, which never asks and never drops a send. */
-  const restart = useCallback(
-    async (quiet: boolean) => {
-      setRestartState({ asking: false, restarting: true });
-      const sent = await waitForSends(convex, quiet ? 0 : RESTART_SEND_WAIT_MS);
-      const count = pendingSendCount(convex);
-      const keep =
-        !sent &&
-        count > 0 &&
-        (quiet || !confirmDropping(pendingSendsWarning(count, "restart")));
-      if (keep) {
-        setRestartState({ restarting: false });
-        return;
-      }
-      saveResumePoint(router.state.location.href);
-      await restartToUpdate();
-      // Only reached when the install didn't take over (an error shows).
-      setRestartState({ restarting: false, waiting: false });
-    },
-    [convex, router]
-  );
+  /** Restart to update, or "Update when they finish": the person asked. */
+  const restart = useCallback(async () => {
+    setRestartState({ asking: false, restarting: true });
+    const sent = await waitForSends(convex, RESTART_SEND_WAIT_MS);
+    const count = pendingSendCount(convex);
+    const keep =
+      !sent &&
+      count > 0 &&
+      !confirmDropping(pendingSendsWarning(count, "restart"));
+    if (keep) {
+      setRestartState({ restarting: false });
+      return;
+    }
+    saveResumePoint(router.state.location.href);
+    await restartToUpdate();
+    // Only reached when the install didn't take over (an error shows).
+    setRestartState({ restarting: false, waiting: false });
+  }, [convex, router]);
+
+  /**
+   * Nobody asked: installs only if the app confirms the person is still
+   * away. Never asks anything and never drops a send.
+   */
+  const installAway = useCallback(async () => {
+    if (pendingSendCount(convex) > 0) {
+      return;
+    }
+    saveResumePoint(router.state.location.href);
+    if (!(await installWhileAway())) {
+      // The person came back first: nothing to reopen later.
+      takeResumePoint();
+    }
+  }, [convex, router]);
 
   useEffect(() => {
     if (!state.requested) {
@@ -179,35 +183,66 @@ const useUpdateController = (ready: boolean) => {
     if (restartPlan(working) === "ask") {
       setRestartState({ asking: true });
     } else {
-      restart(false);
+      restart();
     }
   }, [state.requested, working, restart]);
 
-  useEffect(() => {
-    if (state.waiting && ready && working === 0 && !state.restarting) {
-      restart(false);
-    }
-  }, [state.waiting, state.restarting, ready, working, restart]);
-
-  useEffect(() => {
-    if (!(ready && autoInstall)) {
+  /**
+   * "Update when they finish", agents done: installs at the first moment
+   * the person isn't using the computer and nothing fullscreen is in front
+   * (the app checks again). Never asks anything, never drops a send.
+   */
+  const installQuiet = useCallback(async () => {
+    if (restartState.restarting || pendingSendCount(convex) > 0) {
       return;
     }
-    startIdleTracking();
-    const timer = setInterval(() => {
+    const due = shouldFinishWaitingUpdate({
+      needsPermission,
+      presence: await readPresence(),
+      ready,
+      waiting: restartState.waiting,
+      workingAgents: working,
+    });
+    if (!due) {
+      return;
+    }
+    saveResumePoint(router.state.location.href);
+    if (!(await installWhenQuiet())) {
+      takeResumePoint();
+    }
+  }, [convex, router, needsPermission, ready, working]);
+
+  useEffect(() => {
+    if (!(state.waiting && ready && working === 0)) {
+      return;
+    }
+    installQuiet();
+    const timer = setInterval(installQuiet, QUIET_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [state.waiting, ready, working, installQuiet]);
+
+  useEffect(() => {
+    if (!(ready && autoInstall) || needsPermission) {
+      return;
+    }
+    const timer = setInterval(async () => {
+      if (restartState.restarting) {
+        return;
+      }
       const due = shouldAutoInstall({
         enabled: autoInstall,
-        idleMs: Date.now() - lastActive,
+        needsPermission,
         pendingSends: pendingSendCount(convex),
+        presence: await readPresence(),
         ready,
         workingAgents: working,
       });
-      if (due && !restartState.restarting) {
-        restart(true);
+      if (due) {
+        await installAway();
       }
-    }, IDLE_CHECK_MS);
+    }, AWAY_CHECK_MS);
     return () => clearInterval(timer);
-  }, [ready, autoInstall, working, convex, restart]);
+  }, [ready, autoInstall, needsPermission, working, convex, installAway]);
 
   return { restart, state, working };
 };
@@ -281,7 +316,11 @@ export const AppUpdateFooter = () => {
   const reply = useAppUpdate();
   const update = sidebarUpdate(reply);
   const ready = update.kind === "ready";
-  const { restart, state, working } = useUpdateController(ready);
+  const needsPermission = update.kind === "ready" && update.needsPermission;
+  const { restart, state, working } = useUpdateController(
+    ready,
+    needsPermission
+  );
   useAfterUpdate(reply?.currentVersion);
 
   const onOpenChange = useCallback((open: boolean) => {
@@ -293,7 +332,7 @@ export const AppUpdateFooter = () => {
     () => setRestartState({ asking: false, waiting: true }),
     []
   );
-  const onRestartNow = useCallback(() => restart(false), [restart]);
+  const onRestartNow = useCallback(() => restart(), [restart]);
   const onCancelWait = useCallback(
     () => setRestartState({ waiting: false }),
     []
@@ -310,6 +349,7 @@ export const AppUpdateFooter = () => {
   return (
     <>
       <UpdateCard
+        needsPermission={update.needsPermission}
         note={update.note}
         onCancelWait={onCancelWait}
         onRestart={requestUpdateRestart}

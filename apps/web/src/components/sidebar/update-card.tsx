@@ -13,24 +13,37 @@ import type { UpdateTone } from "#/lib/desktop-updates.ts";
 // panel. Plain props only; app-update.tsx wires them to the app.
 
 interface UpdateCardProps {
+  /**
+   * Installing asks for an administrator's permission: it never installs
+   * on its own, so the card says when it will.
+   */
+  needsPermission?: boolean;
   /** One line of what's new (the release's first bullet). */
   note: string | null;
   onCancelWait: () => void;
   onRestart: () => void;
   restarting: boolean;
   version: string;
-  /** Waiting for this many agents to finish before restarting. */
+  /**
+   * "Update when they finish": this many agents still working (0: they
+   * are done, waiting for a moment nobody uses the computer).
+   */
   waitingFor: number | null;
 }
 
-/** "Updates when 2 agents finish". */
-const waitingLabel = (count: number) =>
-  count === 1
+/** "Updates when 2 agents finish", then "Updates when you step away". */
+const waitingLabel = (count: number) => {
+  if (count === 0) {
+    return "Updates when you step away";
+  }
+  return count === 1
     ? "Updates when the agent finishes"
     : `Updates when ${count} agents finish`;
+};
 
 /** "Update ready · v0.1.53", what's new in one line, Restart to update. */
 export const UpdateCard = ({
+  needsPermission = false,
   note,
   onCancelWait,
   onRestart,
@@ -38,7 +51,7 @@ export const UpdateCard = ({
   version,
   waitingFor,
 }: UpdateCardProps) => {
-  const waiting = waitingFor !== null && waitingFor > 0;
+  const waiting = waitingFor !== null;
   return (
     <section
       aria-label="Update ready"
@@ -53,6 +66,12 @@ export const UpdateCard = ({
       {note ? (
         <p className="text-fg-2 mt-1 line-clamp-2 text-xs leading-snug">
           {note}
+        </p>
+      ) : null}
+      {needsPermission ? (
+        <p className="text-fg-3 mt-1 text-xs leading-snug">
+          Needs your permission to install, so it waits until you next open
+          Handoff.
         </p>
       ) : null}
       {waiting ? (

@@ -11,8 +11,15 @@
  *   first note and Restart to update,
  * - with an agent working (fake-llm.ts UPDATE_HOLD_ASK, held by its cue),
  *   Restart to update asks "… working" instead of restarting; "Update when
- *   they finish" restarts by itself once the agent is done, and saves the
- *   screen to come back to.
+ *   they finish" waits for the agent, then still waits while the person
+ *   plays a game or types, and installs at the first quiet moment, saving
+ *   the screen to come back to,
+ * - nobody asked: it never installs while the person plays a game (no
+ *   input, something fullscreen in front) or uses another app (recent input
+ *   anywhere on the computer), and installs once they are away
+ *   (`update_presence`, presence.rs in the shell),
+ * - an install that needs an administrator's permission says so on the
+ *   card and never installs on its own.
  *
  * Dark screenshots at 2x in E2E_UPDATE_SHOTS (else OUT/updates).
  */
@@ -34,12 +41,26 @@ const CURRENT = "0.1.52";
 const NEXT = "0.1.53";
 const MINUTE_MS = 60_000;
 const NOTES =
-  "- Updates install by themselves when Handoff is idle\n- The version and What's new live in the sidebar\n- Restarting waits for agents to finish";
-const FIRST_NOTE = "Updates install by themselves when Handoff is idle";
+  "- Updates install by themselves while you're away\n- The version and What's new live in the sidebar\n- Restarting waits for agents to finish";
+const FIRST_NOTE = "Updates install by themselves while you're away";
 const WORKING = /agents? (?:is|are) working/u;
 const RESUME_KEY = "handoff:update-resume";
 const WAITING = /Updates when/u;
 const PRESS_WAIT_MS = 1500;
+/** The sidebar asks whether the person is away every 30 s. */
+const AWAY_POLL_WAIT_MS = 35_000;
+const AWAY_INSTALL_TIMEOUT_MS = 90_000;
+const PERMISSION_NOTE = "Needs your permission to install";
+/** Playing with a gamepad: no keyboard or mouse for an hour, a game in front. */
+const IN_A_GAME = { userIdleMs: 60 * MINUTE_MS, fullscreen: true };
+/** Typing in another app: Handoff's window saw nothing, the computer did. */
+const IN_ANOTHER_APP = { userIdleMs: 1000, fullscreen: false };
+const AWAY = { userIdleMs: 11 * MINUTE_MS, fullscreen: false };
+/** Two minutes without input: enough for an update the person asked for. */
+const QUIET = { userIdleMs: 3 * MINUTE_MS, fullscreen: false };
+/** "Update when they finish" looks for a quiet moment every 10 s. */
+const QUIET_POLL_WAIT_MS = 13_000;
+const STEP_AWAY = "Updates when you step away";
 
 interface UpdateUiCheck {
   bin: string;
@@ -57,6 +78,10 @@ interface UpdateUiCheck {
  */
 const FAKE_SHELL = `(() => {
   window.__restartCalls = 0;
+  window.__awayInstalls = 0;
+  window.__quietInstalls = 0;
+  window.__presenceCalls = 0;
+  window.__presence = { userIdleMs: 0, fullscreen: false };
   window.__updateReply = null;
   window.__TAURI_INTERNALS__ = {
     invoke: async (command) => {
@@ -65,6 +90,18 @@ const FAKE_SHELL = `(() => {
       }
       if (command === "restart_to_update") {
         window.__restartCalls += 1;
+        return null;
+      }
+      if (command === "update_presence") {
+        window.__presenceCalls += 1;
+        return window.__presence;
+      }
+      if (command === "install_update_when_quiet") {
+        window.__quietInstalls += 1;
+        return null;
+      }
+      if (command === "install_update_while_away") {
+        window.__awayInstalls += 1;
         return null;
       }
       return null;
@@ -179,6 +216,80 @@ const pressUntilAsked = async (page: Page, deadline: number): Promise<void> => {
   await pressUntilAsked(page, deadline);
 };
 
+interface ShellCounters {
+  awayInstalls: number;
+  presenceCalls: number;
+  restartCalls: number;
+}
+
+const counters = (page: Page) =>
+  page.evaluate(() => {
+    const shell = window as unknown as {
+      __awayInstalls: number;
+      __presenceCalls: number;
+      __restartCalls: number;
+    };
+    return {
+      awayInstalls: shell.__awayInstalls,
+      presenceCalls: shell.__presenceCalls,
+      restartCalls: shell.__restartCalls,
+    } satisfies ShellCounters;
+  });
+
+const setPresence = (page: Page, presence: unknown) =>
+  page.evaluate((value) => {
+    const shell = window as unknown as {
+      __presence: unknown;
+      __presenceCalls: number;
+    };
+    shell.__presence = value;
+    shell.__presenceCalls = 0;
+  }, presence);
+
+/** Presence `what` for a full poll: asked, and nothing installed. */
+const expectNoInstall = async (
+  page: Page,
+  presence: unknown,
+  what: string
+): Promise<void> => {
+  await setPresence(page, presence);
+  await page.waitForTimeout(AWAY_POLL_WAIT_MS);
+  const after = await counters(page);
+  if (after.presenceCalls === 0) {
+    throw new Error(`never asked whether the person is away (${what})`);
+  }
+  if (after.awayInstalls > 0 || after.restartCalls > 0) {
+    throw new Error(`installed on its own while ${what}`);
+  }
+};
+
+/** "Update when they finish", agents done: `what` holds it for a while. */
+const expectNoQuietInstall = async (
+  page: Page,
+  presence: unknown,
+  what: string
+): Promise<void> => {
+  await setPresence(page, presence);
+  await page.waitForTimeout(QUIET_POLL_WAIT_MS);
+  const after = await page.evaluate(() => {
+    const shell = window as unknown as {
+      __presenceCalls: number;
+      __quietInstalls: number;
+      __restartCalls: number;
+    };
+    return {
+      asked: shell.__presenceCalls,
+      installs: shell.__quietInstalls + shell.__restartCalls,
+    };
+  });
+  if (after.asked === 0) {
+    throw new Error(`never asked whether the person is there (${what})`);
+  }
+  if (after.installs > 0) {
+    throw new Error(`Update when they finish installed while ${what}`);
+  }
+};
+
 const checkSafeRestart = async (
   check: UpdateUiCheck,
   page: Page,
@@ -207,16 +318,28 @@ const checkSafeRestart = async (
   }
   step("Update when they finish: waits, nothing restarted yet");
 
+  // The agent finishes while the person is typing: still waits.
   writeFileSync(join(check.bin, UPDATE_HOLD_RELEASE), "");
   await page
     .getByText(UPDATE_HOLD_DONE_REPLY)
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await card.getByText(STEP_AWAY).waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("update-waits-for-a-quiet-moment");
+  await expectNoQuietInstall(page, IN_ANOTHER_APP, "the person is typing");
+  step("the agent finished while the person types: still waits");
+  await expectNoQuietInstall(page, IN_A_GAME, "a game is in front");
+  step("then a game in front: still waits");
+  await setPresence(page, QUIET);
   await page.waitForFunction(
-    () => (window as unknown as { __restartCalls: number }).__restartCalls > 0,
+    () =>
+      (window as unknown as { __quietInstalls: number }).__quietInstalls > 0,
     undefined,
     { timeout: STEP_TIMEOUT_MS }
   );
+  if ((await restartCalls(page)) > 0) {
+    throw new Error("Update when they finish restarted without checking");
+  }
   const resume = await page.evaluate(
     (key) => localStorage.getItem(key),
     RESUME_KEY
@@ -225,7 +348,48 @@ const checkSafeRestart = async (
   if (!threadUrl.endsWith(path)) {
     throw new Error(`saved ${path} to come back to, not ${threadUrl}`);
   }
-  step(`the agent finished: restarted by itself, coming back to ${path}`);
+  step(`a quiet moment: installed by itself, coming back to ${path}`);
+};
+
+const checkAwayInstall = async (
+  page: Page,
+  shot: (name: string) => Promise<void>,
+  step: (text: string) => void
+) => {
+  // Needs permission: the card says so, and it never installs on its own.
+  await showReply(page, {
+    ...ready(),
+    status: { ...ready().status, needsPermission: true },
+  });
+  const card = page.locator('[data-slot="update-card"]');
+  await card.getByText(PERMISSION_NOTE).waitFor({ timeout: UI_TIMEOUT_MS });
+  await shot("update-needs-permission");
+  await setPresence(page, AWAY);
+  await page.waitForTimeout(AWAY_POLL_WAIT_MS);
+  if ((await counters(page)).awayInstalls > 0) {
+    throw new Error("an update that needs permission installed on its own");
+  }
+  step("needs permission: the card says so, never installs on its own");
+
+  await showReply(page, ready());
+  await card.getByText(`v${NEXT}`).waitFor({ timeout: UI_TIMEOUT_MS });
+  if ((await card.getByText(PERMISSION_NOTE).count()) > 0) {
+    throw new Error("the permission note shows on a per-user install");
+  }
+  await expectNoInstall(page, IN_A_GAME, "a game is in front");
+  step("a game in front, no keyboard or mouse for an hour: waits");
+  await expectNoInstall(page, IN_ANOTHER_APP, "the person uses another app");
+  step("the person types in another app: waits");
+  await setPresence(page, AWAY);
+  await page.waitForFunction(
+    () => (window as unknown as { __awayInstalls: number }).__awayInstalls > 0,
+    undefined,
+    { timeout: AWAY_INSTALL_TIMEOUT_MS }
+  );
+  if ((await counters(page)).restartCalls > 0) {
+    throw new Error("the unattended install went through Restart to update");
+  }
+  step("away from the computer 11 min, nothing in front: installs");
 };
 
 export const runUpdateUiChecks = async (check: UpdateUiCheck) => {
@@ -254,6 +418,7 @@ export const runUpdateUiChecks = async (check: UpdateUiCheck) => {
     await checkVersion(page, shot, check.step);
     await checkStates(page, shot, check.step);
     await checkSafeRestart(check, page, threadUrl, shot);
+    await checkAwayInstall(page, shot, check.step);
   } catch (error) {
     await page.screenshot({ path: join(check.out, "updates-failure.png") });
     writeFileSync(
