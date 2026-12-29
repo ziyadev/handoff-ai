@@ -38,7 +38,6 @@ import {
 } from "./convex-admin.ts";
 import type { ConvexBackend } from "./convex-backend.ts";
 import { startConvexBackend } from "./convex-backend.ts";
-import { fileActionRoutes } from "./file-actions.ts";
 import type { CrashReporter } from "./crash-reports.ts";
 import {
   appVersion,
@@ -48,6 +47,7 @@ import {
   createCrashReporter,
   hostCrashInput,
 } from "./crash-reports.ts";
+import { fileActionRoutes } from "./file-actions.ts";
 import { githubSetupRoutes } from "./github-setup.ts";
 import { installCrashGuards, watchHealth } from "./health.ts";
 import type { DesktopSignIn } from "./local-account.ts";
