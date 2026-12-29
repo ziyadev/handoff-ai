@@ -53,7 +53,7 @@ import { installCrashGuards, watchHealth } from "./health.ts";
 import type { DesktopSignIn } from "./local-account.ts";
 import { DESKTOP_SIGN_IN_GLOBAL, ensureLocalAccount } from "./local-account.ts";
 import { errorMessage, log, openLog, status } from "./log.ts";
-import { isPortFree } from "./net.ts";
+import { isPortFree, sleep } from "./net.ts";
 import { watchNotifications } from "./notifications.ts";
 import { onboardingNeeded } from "./onboarding.ts";
 import { watchPhoneGateway } from "./phone-gateway.ts";
@@ -62,11 +62,23 @@ import { watchRoutines } from "./routine-watch.ts";
 import type { LocalRuntime } from "./runtime.ts";
 import { startLocalRuntime } from "./runtime.ts";
 import { loadSecrets } from "./secrets.ts";
+import { withRetryingServe } from "./serve-retry.ts";
 import { ACTIVITY_SNAPSHOTS_DIR, SnapshotStore } from "./snapshot-store.ts";
 import { startWebServer } from "./web.ts";
 
 const JWKS_ATTEMPTS = 10;
 const JWKS_RETRY_MS = 500;
+/**
+ * How long a start waits for the last host to let go of its ports: after
+ * an update, the new app can start while the old host is still exiting.
+ */
+const PORTS_FREE_WAIT_MS = 20_000;
+const PORTS_FREE_POLL_MS = 250;
+/**
+ * Exits even if stopping hangs (the runtime and backend each bound their
+ * own stop at about 5 s); the shell kills the host a little later anyway.
+ */
+const SHUTDOWN_DEADLINE_MS = 8000;
 
 const ERROR_PREFIX = "HANDOFF_ERROR";
 const ONBOARDING_PREFIX = "HANDOFF_ONBOARDING";
@@ -79,6 +91,7 @@ let shuttingDown = false;
 let stopNotifications: (() => void) | undefined;
 let stopRoutines: (() => void) | undefined;
 let stopPhone: (() => void) | undefined;
+let web: { stop: () => void } | undefined;
 let stopCrashPending: (() => void) | undefined;
 
 /** In-process servers (runtime, web) log through console: keep it in host.log. */
@@ -108,12 +121,23 @@ const shutdown = (code: number, reason: string): Promise<never> => {
     stopPhone?.();
     stopCrashPending?.();
     log("host", `shutting down (${reason})`);
+    // The app's port goes first: a relaunched app (an update) binds it
+    // while the rest still stops.
+    try {
+      web?.stop();
+    } catch (error) {
+      log("host", `stopping the web app failed: ${errorMessage(error)}`);
+    }
     // Side by side: the backend is the one process that would outlive us.
-    const results = await Promise.allSettled([
-      runtime?.stop(),
-      backend?.stop(),
+    const stopped = Promise.allSettled([runtime?.stop(), backend?.stop()]);
+    const results = await Promise.race([
+      stopped,
+      sleep(SHUTDOWN_DEADLINE_MS).then(() => undefined),
     ]);
-    for (const result of results) {
+    if (!results) {
+      log("host", `still stopping after ${SHUTDOWN_DEADLINE_MS} ms; exiting`);
+    }
+    for (const result of results ?? []) {
       if (result.status === "rejected") {
         log("host", `stop failed: ${errorMessage(result.reason)}`);
       }
@@ -163,17 +187,30 @@ const installSignalHandlers = (): void => {
   }
 };
 
-/** The runtime and web app run in this process: their ports must be free. */
+/**
+ * The runtime and web app run in this process: their ports must be free.
+ * A host that is still exiting (the app restarting for an update) gets
+ * PORTS_FREE_WAIT_MS to let go of them.
+ */
 const assertPortsFree = async (): Promise<void> => {
+  const deadline = Date.now() + PORTS_FREE_WAIT_MS;
   for (const [port, what] of [
     [WEB_PORT, "the web app"],
     [RUNTIME_PORT, "the agent runtime"],
   ] as const) {
-    // biome-ignore lint/performance/noAwaitInLoops: two quick checks, clearer errors in order
-    if (!(await isPortFree(port))) {
-      throw new Error(
-        `Port ${port} (${what}) is already in use. Another Handoff may still be running, or another program uses it; quit it and start Handoff again.`
-      );
+    let waited = false;
+    // biome-ignore lint/performance/noAwaitInLoops: two ports, checked in order
+    while (!(await isPortFree(port))) {
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `Port ${port} (${what}) is already in use. Another Handoff may still be running, or another program uses it; quit it and start Handoff again.`
+        );
+      }
+      if (!waited) {
+        waited = true;
+        log("host", `port ${port} (${what}) is busy; waiting for it`);
+      }
+      await sleep(PORTS_FREE_POLL_MS);
     }
   }
 };
@@ -332,26 +369,35 @@ const start = async (): Promise<void> => {
   );
 
   status("Starting the agent runtime");
-  runtime = await startLocalRuntime({
-    credKey: secrets.CRED_KEY,
-    dataDir: paths.dataDir,
-    serviceSecret: secrets.SERVICE_SECRET,
-    resourcesDir: paths.resourcesDir,
-    onRunFailure: (note) =>
-      crashReports.capture({ source: "agent-run", ...note }),
-    extraRoutes: hostRoutes(
-      githubSetupRoutes(backend.adminKey),
-      crashTestRoutes(),
-      // Folder routines' file moves (move_file and Undo).
-      routineFileRoutes(secrets.SERVICE_SECRET),
-      // Agents' file changes with their way back (Activity's Undo).
-      fileActionRoutes(secrets.SERVICE_SECRET, {
-        snapshots: new SnapshotStore(
-          join(paths.dataDir, ACTIVITY_SNAPSHOTS_DIR)
+  const { adminKey } = backend;
+  // A port check or the last host can hold the port a moment longer.
+  const started = await withRetryingServe(
+    () =>
+      startLocalRuntime({
+        credKey: secrets.CRED_KEY,
+        dataDir: paths.dataDir,
+        serviceSecret: secrets.SERVICE_SECRET,
+        resourcesDir: paths.resourcesDir,
+        onRunFailure: (note) =>
+          crashReports.capture({ source: "agent-run", ...note }),
+        extraRoutes: hostRoutes(
+          githubSetupRoutes(adminKey),
+          crashTestRoutes(),
+          // Folder routines' file moves (move_file and Undo).
+          routineFileRoutes(secrets.SERVICE_SECRET),
+          // Agents' file changes with their way back (Activity's Undo).
+          fileActionRoutes(secrets.SERVICE_SECRET, {
+            snapshots: new SnapshotStore(
+              join(paths.dataDir, ACTIVITY_SNAPSHOTS_DIR)
+            ),
+          })
         ),
-      })
-    ),
-  });
+      }),
+    {
+      onRetry: () => log("runtime", `port ${RUNTIME_PORT} is busy; retrying`),
+    }
+  );
+  runtime = started.result;
 
   status("Starting the app");
   if (signIn) {
@@ -359,7 +405,7 @@ const start = async (): Promise<void> => {
       DESKTOP_SIGN_IN_GLOBAL
     ] = signIn;
   }
-  await startWebServer(paths.webEntry);
+  web = await startWebServer(paths.webEntry);
 
   status("Almost there");
   // Only the shell reads stdout: the window opens signed in. The log gets

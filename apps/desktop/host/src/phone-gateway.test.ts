@@ -230,6 +230,34 @@ describe("phone gateway", () => {
     expect(gateway.openSockets()).toBe(0);
   });
 
+  test("stopping the gateway drops a phone's Convex socket at once, drain or not", async () => {
+    const socket = new WebSocket(
+      `${base.replace("https", "wss")}/api/1.51.0/sync`,
+      {
+        headers: { cookie: deviceCookie },
+        tls: { rejectUnauthorized: false },
+      } as unknown as string[]
+    );
+    await new Promise((done) => socket.addEventListener("open", done));
+    convexEvents.length = 0;
+    socket.send('{"type":"Mutation","requestId":7,"udfPath":"threads:yes"}');
+    socket.close();
+    // Draining: the phone is gone, Convex hasn't answered the mutation yet.
+    await new Promise((done) => setTimeout(done, SLOW_MUTATION_MS / 3));
+    expect(gateway.openSockets()).toBe(1);
+    const deadline = Date.now() + SLOW_MUTATION_MS * 2;
+    gateway.closeAll();
+    expect(gateway.openSockets()).toBe(0);
+    while (!convexEvents.includes("closed") && Date.now() < deadline) {
+      // biome-ignore lint/performance/noAwaitInLoops: polling.
+      await new Promise((done) => setTimeout(done, POLL_MS));
+    }
+    // Closed before the slow answer came: nothing waits out the drain.
+    expect(convexEvents).toEqual(["closed"]);
+    // Let the slow answer land before the next test.
+    await new Promise((done) => setTimeout(done, SLOW_MUTATION_MS));
+  });
+
   test("removing the device refuses it and closes its socket", async () => {
     const socket = new WebSocket(
       `${base.replace("https", "wss")}/api/1.51.0/sync`,

@@ -525,10 +525,26 @@ export const createGateway = (deps: GatewayDeps) => {
     }
   };
 
+  /**
+   * Drops every bridge at once, draining ones included (the gateway stops:
+   * no phone is paired anymore, or the host quits). Waiting out a drain
+   * would keep Convex sockets and their timers alive up to DRAIN_MAX_MS.
+   */
+  const closeAll = (): void => {
+    for (const socket of [...upstreams.keys()]) {
+      const wasDraining = draining.has(socket);
+      release(socket);
+      if (!wasDraining) {
+        socket.close(1001, "going away");
+      }
+    }
+  };
+
   return {
     fetch: fetchHandler,
     websocket,
     sweep,
+    closeAll,
     openSockets: () => upstreams.size,
   };
 };
@@ -626,11 +642,12 @@ export const watchPhoneGateway = ({
     log("phone", `listening on port ${PHONE_PORT}`);
   };
 
-  const stop = () => {
+  const stop = (why: string) => {
     clearInterval(sweepTimer);
+    gateway.closeAll();
     server?.stop(true);
     server = undefined;
-    log("phone", "stopped listening (no phone paired)");
+    log("phone", `stopped listening (${why})`);
   };
 
   const tick = async (): Promise<void> => {
@@ -640,6 +657,10 @@ export const watchPhoneGateway = ({
         (await runFunction(adminKey, "phone:gatewayWanted", {
           now: Date.now(),
         })) === true;
+      // Stopped while asking: never listen again after the host quits.
+      if (stopped) {
+        return;
+      }
       const addresses = gatewayAddresses();
       const cert = loadPhoneCert(
         dataDir,
@@ -648,7 +669,7 @@ export const watchPhoneGateway = ({
       if (wanted && !server) {
         start(cert);
       } else if (!wanted && server) {
-        stop();
+        stop("no phone paired");
       }
       const state = {
         addresses,
@@ -674,7 +695,7 @@ export const watchPhoneGateway = ({
     stopped = true;
     clearTimeout(timer);
     if (server) {
-      stop();
+      stop("shutting down");
     }
   };
 };
