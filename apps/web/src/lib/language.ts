@@ -14,6 +14,8 @@ import {
 // (dir="auto"), so Arabic or Hebrew lines read right to left.
 
 const FALLBACK = "en";
+/** What follows the language in a POSIX locale: ".UTF-8", "@euro". */
+const POSIX_SUFFIX = /[.@]/u;
 
 /** Right-to-left scripts, by primary language subtag. */
 const RTL_LANGUAGES = new Set([
@@ -70,7 +72,8 @@ export const isRtlLanguage = (tag: string): boolean =>
  * language at all, so it is the fallback, never sent as "c".
  */
 export const toLanguageTag = (reported: string | undefined): string => {
-  const name = (reported ?? "").split(/[.@]/u)[0]?.replaceAll("_", "-") ?? "";
+  const name =
+    (reported ?? "").split(POSIX_SUFFIX)[0]?.replaceAll("_", "-") ?? "";
   try {
     const [tag] = Intl.getCanonicalLocales(name);
     return tag && LANGUAGE_TAG.test(tag) ? tag : FALLBACK;

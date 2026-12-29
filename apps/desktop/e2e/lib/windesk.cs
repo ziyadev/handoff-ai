@@ -103,6 +103,8 @@ static class WinDesk
     [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("kernel32.dll")] static extern uint GetTickCount();
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint key, out byte alpha, out uint flags);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
     [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT rect);
     [DllImport("kernel32.dll")] static extern IntPtr OpenThread(uint access, bool inherit, uint id);
@@ -121,6 +123,11 @@ static class WinDesk
     const uint KEYEVENTF_KEYUP = 0x0002;
     const ushort VK_MENU = 0x12;
     const int DWMWA_CLOAKED = 14;
+    const int GWL_EXSTYLE = -20;
+    const int WS_EX_LAYERED = 0x80000;
+    const int WS_EX_TRANSPARENT = 0x20;
+    const int WS_EX_NOACTIVATE = 0x8000000;
+    const uint LWA_ALPHA = 0x2;
     const int SW_RESTORE = 9;
     const int SW_MAXIMIZE = 3;
     const uint THREAD_QUERY_LIMITED_INFORMATION = 0x0800;
@@ -286,14 +293,39 @@ static class WinDesk
         return DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out cloaked, 4) == 0 && cloaked != 0;
     }
 
-    /// <summary>On screen: visible, not minimized, not cloaked, not empty.</summary>
+    /// <summary>
+    /// The helper windows apps keep (Tauri's single-instance and event
+    /// windows): layered and never given an opacity or a picture, so they
+    /// draw nothing, click-through and never activated. Nobody sees one; an
+    /// installer's or an app's window is none of these.
+    /// </summary>
+    static bool Helper(IntPtr hwnd)
+    {
+        int style = GetWindowLong(hwnd, GWL_EXSTYLE);
+        int helper = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+        if ((style & helper) != helper)
+        {
+            return false;
+        }
+        uint key;
+        byte alpha;
+        uint flags;
+        if (GetLayeredWindowAttributes(hwnd, out key, out alpha, out flags))
+        {
+            // Given an opacity: seen unless it is 0.
+            return (flags & LWA_ALPHA) != 0 && alpha == 0;
+        }
+        return true;
+    }
+
+    /// <summary>On screen: visible, not minimized, not cloaked, not empty, not a helper.</summary>
     static List<IntPtr> VisibleWindows()
     {
         List<IntPtr> found = new List<IntPtr>();
         EnumWindows(delegate (IntPtr hwnd, IntPtr unused)
         {
             RECT rect;
-            if (IsWindowVisible(hwnd) && !IsIconic(hwnd) && !Cloaked(hwnd)
+            if (IsWindowVisible(hwnd) && !IsIconic(hwnd) && !Cloaked(hwnd) && !Helper(hwnd)
                 && GetWindowRect(hwnd, out rect) && rect.Right > rect.Left && rect.Bottom > rect.Top)
             {
                 found.Add(hwnd);
