@@ -2,7 +2,9 @@ name: Desktop release
 
 # Builds the Handoff desktop installers (apps/desktop, Tauri v2) and publishes
 # them as a GitHub release: .dmg (macOS arm64 + x64), .msi + setup .exe
-# (Windows x64), .AppImage + .deb (Linux x64).
+# (Windows x64), .AppImage + .deb (Linux x64). Both macOS builds run on Intel
+# runners (arm64 cross-compiled), so a release never waits on the hosted
+# macOS arm64 pool.
 #
 # Every merge to main releases desktop-v0.1.<run number>. Pushing a tag
 # desktop-v<version> releases that version. A manual run on any other branch
@@ -76,13 +78,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Both macOS builds run on Intel runners: the hosted macOS arm64
+          # pool (macos-latest) left release runs without a runner for hours
+          # ("not acquired ... capacity constraints"), and one missing
+          # platform publishes nothing. Apple silicon is cross-compiled
+          # (rustup target + --target); build-resources takes the bun sidecar
+          # and convex-local-backend for the target and pushes the Convex
+          # bundle with a backend that runs on the runner. "Check the macOS
+          # architectures" below fails the build if anything in the .app is
+          # not built for the target.
           - name: macOS (Apple silicon)
-            os: macos-latest
+            os: macos-15-intel
             target: aarch64-apple-darwin
           - name: macOS (Intel)
-            # Cross-compiled on the arm64 runner; build-resources pushes the
-            # Convex bundle with a backend that runs on the runner.
-            os: macos-latest
+            os: macos-15-intel
             target: x86_64-apple-darwin
           - name: Windows (x64)
             os: windows-latest
@@ -204,6 +213,50 @@ jobs:
           projectPath: apps/desktop
           tauriScript: bunx tauri
           args: --target ${{ matrix.target }} --config '{"version":"${{ needs.version.outputs.version }}"}' ${{ env.TAURI_SIGN_CONFIG && format('--config {0}', env.TAURI_SIGN_CONFIG) || '' }} ${{ env.TAURI_NO_UPDATER_CONFIG && format('--config {0}', env.TAURI_NO_UPDATER_CONFIG) || '' }}
+
+      # Every Mach-O file in the .app (the app, the bun sidecar,
+      # convex-local-backend, anything else in resources) must run on the
+      # target's CPU, so a cross build can never ship host-arch binaries.
+      - name: Check the macOS architectures
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            aarch64-apple-darwin) want=arm64 ;;
+            x86_64-apple-darwin) want=x86_64 ;;
+            *)
+              echo "::error::Unknown macOS target $TARGET"
+              exit 1 ;;
+          esac
+          shopt -s nullglob
+          apps=("apps/desktop/src-tauri/target/$TARGET/release/bundle/macos/"*.app)
+          if [ "${#apps[@]}" -ne 1 ]; then
+            echo "::error::$TARGET: expected one .app, found ${#apps[@]}."
+            exit 1
+          fi
+          checked=0
+          bad=0
+          while IFS= read -r -d '' f; do
+            if [[ "$(file -b "$f")" != Mach-O* ]]; then
+              continue
+            fi
+            archs=$(lipo -archs "$f")
+            echo "$archs  ${f#"${apps[0]}"/}"
+            checked=$((checked + 1))
+            if [[ " $archs " != *" $want "* ]]; then
+              echo "::error::$TARGET: ${f#"${apps[0]}"/} is $archs, not $want."
+              bad=1
+            fi
+          done < <(find "${apps[0]}" -type f -print0)
+          # The app itself, the bun sidecar and convex-local-backend at least.
+          if [ "$checked" -lt 3 ]; then
+            echo "::error::$TARGET: found only $checked Mach-O files in ${apps[0]}."
+            exit 1
+          fi
+          exit "$bad"
 
       # Updates 0.1.7, the last version with the old logo. A release whose
       # shortcuts keep that logo is not published.
