@@ -1,3 +1,4 @@
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   ArrowDown01Icon,
   ArrowRight01Icon,
@@ -20,6 +21,7 @@ import { WorkspaceInviteDialog } from "#/components/settings/workspace/workspace
 import { PeekLink } from "#/components/team/peek/peek-link.tsx";
 import { usePeekTarget } from "#/components/team/peek/use-peek-target.ts";
 import { DelegationTrails } from "#/components/thread/delegation-trail.tsx";
+import { HandoffChain } from "#/components/thread/handoff-chain.tsx";
 import {
   LiveStatus,
   liveOf,
@@ -930,6 +932,8 @@ const PersonRow = ({
 export interface AgentsPanelProps extends LinkActions {
   agents: AgentParticipant[];
   drivingId: string | null;
+  /** The task, for its chain of hand-offs between teams. */
+  handoffs?: { threadId: Id<"threads"> | undefined; threadKey?: string };
   /** Alerts, PRs, tickets and releases attached to the thread. */
   links: ResolvedLink[];
   /** Insert `@handle ` into the thread composer. */
@@ -1008,6 +1012,7 @@ const PanelHeader = ({ cost, onCollapse, variant }: PanelHeaderProps) => {
 export const AgentsPanel = ({
   agents,
   drivingId,
+  handoffs,
   links,
   onAddLink,
   onCollapse,
@@ -1077,6 +1082,13 @@ export const AgentsPanel = ({
             </ul>
           )}
         </Section>
+        {handoffs ? (
+          <HandoffChain
+            currentKey={handoffs.threadKey}
+            id={`${variant}-handoffs`}
+            threadId={handoffs.threadId}
+          />
+        ) : null}
         <Section count={links.length} id={`${variant}-linked`} title="Linked">
           <LinkedList
             links={links}

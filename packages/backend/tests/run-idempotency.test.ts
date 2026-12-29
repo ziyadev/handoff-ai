@@ -645,4 +645,59 @@ describe("the web browser (desktop app)", () => {
       "competitor.example",
     ]);
   });
+
+  test("a sign-in request is one card that ends with the request, and the agent waits on you", async () => {
+    const { sessionId } = await runningWorker();
+    const signin = {
+      id: "req-1",
+      site: "instagram.com",
+      reason: "to read this week's messages",
+    };
+    await callback(sessionId, {
+      event: "items",
+      seq: 2,
+      items: [],
+      signin: { ...signin, state: "waiting" },
+    });
+    const cards = () =>
+      rows("threadActivities").filter(
+        (row) => row.type === "event" && row.kind === "browser-signin"
+      );
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0]).toMatchObject({
+      text: "needs you to sign in to instagram.com",
+      signin: { ...signin, state: "waiting", sessionId },
+    });
+    const agentOf = () =>
+      rows("threadAgents").find(
+        (row) => row.key === sessionRow(sessionId).agentKey
+      );
+    expect(agentOf()).toMatchObject({
+      status: "needs-you",
+      activity: "Waiting for you to sign in to instagram.com",
+    });
+    // The same request again (a retried delivery): still one card.
+    await callback(sessionId, {
+      event: "items",
+      seq: 3,
+      items: [],
+      signin: { ...signin, state: "waiting" },
+    });
+    expect(cards()).toHaveLength(1);
+    await callback(sessionId, {
+      event: "items",
+      seq: 4,
+      items: [],
+      signin: { ...signin, state: "signed-in", detected: true },
+    });
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0]?.signin).toMatchObject({
+      state: "signed-in",
+      detected: true,
+    });
+    expect(agentOf()).toMatchObject({
+      status: "working",
+      activity: "Signed in to instagram.com",
+    });
+  });
 });

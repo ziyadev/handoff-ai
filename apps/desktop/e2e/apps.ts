@@ -21,6 +21,11 @@
  * 6. "A front desk check-in kiosk": a custom app (the agent's own HTML) in
  *    its sandboxed frame, sharing the gym's members (a linked collection):
  *    checking a member in updates the same record the gym app shows.
+ * 7. Templates: Apps' "Start from a template" makes the Gym members app,
+ *    offers "Ask an agent to adapt it" with a prefilled message, shows the
+ *    empty state ("No members yet"), and its "Add the first member" form
+ *    makes it go away. Then the laptop dashboard seen from a Handoff that
+ *    isn't on that computer shows the computer-only empty state.
  *
  * Screenshots (E2E_OUT): apps-<name>-<light|dark>.png.
  *
@@ -77,6 +82,9 @@ const ORDERS_REPLY = "Your orders app is ready.";
 const KIOSK_REPLY = "The check-in kiosk is ready.";
 const ID_IN_RESULT = /"artifactId":"(?<id>[^"]+)"/u;
 const CHAT_URL = /\/chat\//u;
+const APP_URL = /\/artifacts\//u;
+const TEMPLATE_NAME = "Gym members";
+const TEMPLATE_MEMBER = "Rana Aziz";
 
 const OUT = process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-apps-"));
 mkdirSync(OUT, { recursive: true });
@@ -585,6 +593,80 @@ const kiosk = async (page: Page) => {
   });
 };
 
+const templates = async (page: Page) => {
+  step("Templates: pick Gym members, adapt offered, empty until a record");
+  await page.goto(`${origin}/apps`);
+  const gallery = page.getByRole("region", { name: "Start from a template" });
+  await gallery.waitFor({ timeout: UI_TIMEOUT_MS });
+  for (const id of ["gym_members", "shop_orders", "leads", "bookings"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one tile at a time.
+    await gallery.locator(`[data-app-template="${id}"]`).waitFor();
+  }
+  await shot(page, "tpl-gallery");
+  await page
+    .getByRole("button", { name: `Use the ${TEMPLATE_NAME} template` })
+    .click();
+  await page.waitForURL(APP_URL, { timeout: UI_TIMEOUT_MS });
+  const dialog = page.getByRole("dialog", { name: "Ask an agent to adapt it" });
+  await dialog.waitFor({ timeout: UI_TIMEOUT_MS });
+  const prompt = await dialog.getByLabel("Message to the agent").inputValue();
+  if (!prompt.includes(`Adapt my "${TEMPLATE_NAME}" app`)) {
+    throw new Error(`the adapt prompt isn't prefilled: ${prompt}`);
+  }
+  note("made from the template; adapt offered with a prefilled message");
+  await dialog.getByRole("button", { name: "Not now" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  const app = await appRow(TEMPLATE_NAME);
+  const thread = (await rowsOf("threads")).find(
+    (row) => row._id === app.threadId
+  );
+  if (thread?.kind !== "chat" || app.rowCount !== 0) {
+    throw new Error(
+      `the template app isn't an empty app in a chat: ${String(thread?.kind)}`
+    );
+  }
+  const empty = page.locator('[data-app-empty="records"]');
+  await empty.getByText("No members yet").waitFor({ timeout: UI_TIMEOUT_MS });
+  await shot(page, "tpl-empty");
+  await empty.getByRole("button", { name: "Add the first member" }).click();
+  const form = page.getByRole("form", { name: "New member" });
+  await form.waitFor({ timeout: UI_TIMEOUT_MS });
+  await form.getByLabel("Name").fill(TEMPLATE_MEMBER);
+  await form.getByRole("button", { name: "Sign up" }).click();
+  await until("the first member stored", async () =>
+    (await rowsOf("artifactRows")).some(
+      (row) =>
+        row.artifactId === app._id &&
+        (row.values as Record<string, unknown>).name === TEMPLATE_MEMBER
+    )
+  );
+  await page
+    .getByRole("region", { name: "Members", exact: true })
+    .getByRole("cell", { name: TEMPLATE_MEMBER })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  if ((await page.locator("[data-app-empty]").count()) !== 0) {
+    throw new Error("the empty state is still there after the first member");
+  }
+  note("added the first member from its form; the empty state went away");
+  await shot(page, "tpl-app");
+
+  step("Computer-only app seen from elsewhere: says where to open it");
+  const adminKey = adminKeyOf(dataDir);
+  await setDeploymentEnv(adminKey, { HANDOFF_DESKTOP: "0" });
+  try {
+    await openApp(page, laptopApp.name);
+    const elsewhere = page.locator('[data-app-empty="elsewhere"]');
+    await elsewhere
+      .getByText("This app shows one computer")
+      .waitFor({ timeout: UI_TIMEOUT_MS });
+    await elsewhere.getByText("Open Handoff on that computer").waitFor();
+    note("the laptop dashboard explains it only shows on that computer");
+    await shot(page, "tpl-computer");
+  } finally {
+    await setDeploymentEnv(adminKey, { HANDOFF_DESKTOP: "1" });
+  }
+};
+
 // ---- run --------------------------------------------------------------------------------
 let exitCode = 1;
 const chrome = await chromium.launch();
@@ -621,6 +703,7 @@ try {
   await laptop(page);
   await orders(page);
   await kiosk(page);
+  await templates(page);
   exitCode = 0;
   step(`PASS (screenshots in ${OUT})`);
 } catch (error) {

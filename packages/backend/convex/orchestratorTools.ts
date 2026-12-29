@@ -6,6 +6,11 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import {
+  AGENT_HANDOFF_CONTEXT_MAX,
+  AGENT_HANDOFF_EXPECTED_MAX,
+  AGENT_HANDOFF_TASK_MAX,
+} from "./agentHandoffModel";
+import {
   askSaysFields,
   reportSaysFields,
   saysProblem,
@@ -248,6 +253,39 @@ export const orchestratorToolSchemas = {
       .max(TASK_MAX)
       .describe("The specialist's full brief; collapsed in the thread."),
     reason: z.string().min(1),
+  }),
+  handoff_to_agent: z.object({
+    agent: z
+      .string()
+      .min(1)
+      .describe(
+        'The teammate\'s handle from "Teammates you can hand work to", e.g. "ops".'
+      ),
+    task: z
+      .string()
+      .min(1)
+      .max(AGENT_HANDOFF_TASK_MAX)
+      .describe(
+        `What to do, as a short plain title (<= ${AGENT_HANDOFF_TASK_MAX} chars), e.g. "Ship order #12". People see it in the chain.`
+      ),
+    context: z
+      .string()
+      .max(AGENT_HANDOFF_CONTEXT_MAX)
+      .describe(
+        "Everything the teammate needs and can't see: names, numbers, addresses, decisions made. Its task can't read this one."
+      ),
+    expectedResult: z
+      .string()
+      .min(1)
+      .max(AGENT_HANDOFF_EXPECTED_MAX)
+      .describe(
+        'What it should send back, e.g. "the tracking number and the ship date".'
+      ),
+    wait: z
+      .boolean()
+      .describe(
+        'true: you need the result to go on; call wait with on "handoff" and you\'re woken with it. false: carry on; the result shows under "Handed to teammates" when it\'s in.'
+      ),
   }),
   recall_specialist: z.object({
     agent: handle.describe('The specialist orchestrator\'s handle, e.g. "qa".'),
@@ -541,7 +579,7 @@ export const orchestratorToolSchemas = {
     on: z
       .enum(WAIT_ON)
       .describe(
-        "What will wake you: worker (a running worker reports), ci (CI being watched), person (after you posted or used request_human, or the thread already needs a person), approval (a pending approval), pr_review (an open PR's review), specialist (a working specialist reports), timer (check again after minutes, at most 60)."
+        "What will wake you: worker (a running worker reports), ci (CI being watched), person (after you posted or used request_human, or the thread already needs a person), approval (a pending approval), pr_review (an open PR's review), specialist (a working specialist reports), handoff (a teammate you handed work to with handoff_to_agent sends its result), timer (check again after minutes, at most 60)."
       ),
     agent: z
       .string()
@@ -593,6 +631,8 @@ export const orchestratorToolDescriptions: Record<
     "Change the thread status (done when the ask is answered or merged, failed/cancelled when it can't go on, backlog to park it: its workers are paused and nobody is woken until a person moves it out). A note counts as your one message this turn.",
   hand_off:
     "Hand part of the work to a specialist orchestrator (e.g. QA, security). It takes its own turns and posts a report; you're woken with it.",
+  handoff_to_agent:
+    'Hand a piece of work to another team (a teammate from "Teammates you can hand work to"), e.g. a confirmed order to the team that ships. It opens a task for that team, linked to this one; the team works with its own agents and permissions and reports back, and its result comes back to you. Only for work that is clearly that team\'s job.',
   recall_specialist:
     "Recall a specialist orchestrator you handed work to: stops its workers and pauses it. A later hand_off resumes it.",
   add_department:
@@ -862,6 +902,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "handoff_search_tools",
   "suggest_owner",
   "query_artifact_rows",
+  "list_app_templates",
   "wait",
 ]);
 
@@ -1375,6 +1416,27 @@ export const orchestratorToolHandlers: {
     return {
       agent: `@${result.agentKey}`,
       note: "It runs on its own and reports back; you'll be woken with its report.",
+    };
+  },
+  handoff_to_agent: async (ctx, scope, input) => {
+    const result = await ctx.runMutation(internal.agentHandoffs.start, {
+      threadId: scope.threadId,
+      ...(scope.agentKey ? { fromKey: scope.agentKey } : {}),
+      agent: input.agent,
+      task: input.task,
+      context: input.context,
+      expectedResult: input.expectedResult,
+      wait: input.wait,
+    });
+    const link = `[${result.threadKey}](${result.path})`;
+    scope.turn.actions.push(
+      `Handed "${input.task.trim()}" to ${result.toName} (${link}).`
+    );
+    return {
+      task: link,
+      note: input.wait
+        ? `${result.toName} works on it in ${result.threadKey}. Call wait with on "handoff"; you're woken with its result.`
+        : `${result.toName} works on it in ${result.threadKey}. Carry on; its result shows under "Handed to teammates" when it's in.`,
     };
   },
   recall_specialist: async (ctx, scope, { agent }) => {
