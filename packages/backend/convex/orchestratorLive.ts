@@ -1,5 +1,5 @@
 import { isGatewayMode } from "./llmGateway";
-import type { LivePhase } from "./threadModel";
+import type { LivePhase, TurnWork } from "./threadModel";
 import {
   clipLine,
   messageLength,
@@ -106,8 +106,15 @@ const statusLabel = (status: string): string =>
     ? THREAD_STATUS_LABELS[status as keyof typeof THREAD_STATUS_LABELS]
     : status;
 
-/** The live line for a tool call about to run. */
-export const liveLabelFor = (name: string, input: unknown): LiveLabel => {
+/**
+ * The live line for one of the orchestrator's own tools, from its name and a
+ * few safe arguments; undefined for any other tool (its definition's own
+ * label is used then, orchestratorProgress.ts activityOf).
+ */
+export const knownLiveLabel = (
+  name: string,
+  input: unknown
+): LiveLabel | undefined => {
   const tool = (label: string): LiveLabel => ({
     phase: "tool",
     label: clipLine(label, LIVE_LABEL_MAX),
@@ -172,9 +179,16 @@ export const liveLabelFor = (name: string, input: unknown): LiveLabel => {
     case "wait":
       return tool("Wrapping up");
     default:
-      return tool("Working");
+      return;
   }
 };
+
+/** The live line for a tool call about to run. */
+export const liveLabelFor = (name: string, input: unknown): LiveLabel =>
+  knownLiveLabel(name, input) ?? {
+    phase: "tool",
+    label: clipLine("Working", LIVE_LABEL_MAX),
+  };
 
 export interface LiveWrite {
   label: string;
@@ -192,7 +206,9 @@ export interface LiveWrite {
 export const createLiveReporter = (options: {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
-  write: (live: LiveWrite & { at: number }) => Promise<void>;
+  /** The turn's steps, read at write time (the newest go with each write). */
+  snapshot?: () => TurnWork;
+  write: (live: LiveWrite & { at: number }, work?: TurnWork) => Promise<void>;
 }) => {
   const now = options.now ?? Date.now;
   const sleep =
@@ -208,7 +224,7 @@ export const createLiveReporter = (options: {
   const writeOnce = async (live: LiveWrite) => {
     lastAt = now();
     try {
-      await options.write({ ...live, at: lastAt });
+      await options.write({ ...live, at: lastAt }, options.snapshot?.());
     } catch {
       // Best effort: progress never fails a turn.
     }

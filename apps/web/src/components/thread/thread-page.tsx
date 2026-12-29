@@ -71,6 +71,7 @@ import {
   useSessionTranscript,
   useThreadState,
 } from "#/components/thread/use-thread-state.ts";
+import { useTurnSummaries } from "#/components/thread/use-turn-summaries.tsx";
 import { useViewingPresence } from "#/components/thread/viewing-presence.ts";
 import { Button } from "#/components/ui/button.tsx";
 import { Sheet, SheetContent } from "#/components/ui/sheet.tsx";
@@ -382,6 +383,7 @@ export const ThreadPage = ({
     window: timelineWindow,
   });
   const { clearNew } = place;
+  const worked = useTurnSummaries(threadId, activities, viewerId);
   const settled = useSettled(ready);
   useReadyEntries(state, settled);
   const openId = useOpeningEntry({ activities, ready, threadId, viewerId });
@@ -777,6 +779,7 @@ export const ThreadPage = ({
               >
                 <ThreadTimeline
                   activities={activities}
+                  before={worked}
                   byId={state.byId}
                   findingsId={findingsId}
                   newId={place.newId}
