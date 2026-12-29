@@ -9,8 +9,8 @@
  * own private copy, the way it installs the pinned Claude Code: on first
  * start it downloads the pinned PortableGit release (sh, bash, git and the
  * coreutils, as one self-extracting archive) into `<dataDir>/tools/posix`,
- * in the background, checked against its SHA-256. Its folders go on the
- * agents' PATH; nothing is installed system-wide and the user sees nothing.
+ * in the background, checked against its SHA-256. Its folders go first on
+ * the agents' PATH; nothing is installed system-wide and the user sees nothing.
  * A run that needs one of these programs waits for the download; if it
  * failed (offline, a proxy), the next run tries again.
  */

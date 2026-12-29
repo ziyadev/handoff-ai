@@ -158,13 +158,12 @@ export const prepareTools = (dataDir: string): ToolDirs => {
   });
   return {
     ...(windowsTools ? { windowsTools } : {}),
-    pathBefore: [pre],
-    pathAfter: [
-      join(toolsDir, "node_modules", ".bin"),
-      post,
-      ...(windowsTools ?? []),
-      ...agyDirs,
-    ],
+    // Windows: Handoff's tools come first. Its sh must start its own `rm`,
+    // `mkdir`, ...: an MSYS program from another Git (the user's
+    // Git\usr\bin on PATH) next to its own dies with "cygheap base
+    // mismatch", and System32's `find`/`sort` aren't the POSIX ones.
+    pathBefore: [pre, ...(windowsTools ?? [])],
+    pathAfter: [join(toolsDir, "node_modules", ".bin"), post, ...agyDirs],
   };
 };
 
