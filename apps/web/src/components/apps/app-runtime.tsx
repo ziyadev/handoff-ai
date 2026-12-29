@@ -14,6 +14,7 @@ import type {
 import type { CellValue } from "@handoff/backend/convex/artifactModel";
 import type { ReactNode } from "react";
 import { createContext, useContext } from "react";
+import type { IntegrationSourceState } from "#/lib/apps.ts";
 
 // What every component of a spec app reads while it draws (app-view.tsx
 // SpecAppView provides it): the definition, the sources' rows as they are
@@ -33,7 +34,7 @@ export interface AppHandlers {
   ) => Promise<string>;
   deleteRecords: (recordIds: string[]) => Promise<void>;
   openUrl: (url: string) => Promise<void>;
-  /** Reads a source again (the computer now; an integration: ask to sync). */
+  /** Reads a source again (the computer or a live integration now; a synced one: ask to sync). */
   refresh: (sourceId: string) => Promise<void>;
   updateRecord: (
     recordId: string,
@@ -54,6 +55,8 @@ export interface AppRuntime {
   computerMessage: string | null;
   handlers: AppHandlers;
   inputs: AppInputs;
+  /** Live integration sources as read now, by source id. */
+  integrations: Record<string, IntegrationSourceState>;
   /** The component under an id (containers draw their children with it). */
   render: (id: string) => ReactNode;
   run: (ref: AppActionRef, context?: RunContext) => Promise<void>;
@@ -88,10 +91,17 @@ export const useValue = (raw: Value | undefined, row?: Row): Scalar => {
   return resolveValue(raw, evalContext(runtime, row));
 };
 
-/** The collection field a source's column reads, if any (for its format). */
-const fieldOf = (app: SpecApp, sourceId: string, key: string) => {
+/** The field a source's column reads, if any (for its format and label). */
+const fieldOf = (
+  app: SpecApp,
+  sourceId: string,
+  key: string
+): { currency?: string; label?: string; type?: string } | null => {
   const source = app.sources?.[sourceId];
-  if (!(source && "collection" in source)) {
+  if (source?.kind === "integration" && source.fields) {
+    return source.fields.find((each) => each.key === key) ?? null;
+  }
+  if (!(source && "collection" in source && source.collection)) {
     return null;
   }
   return (
@@ -119,7 +129,7 @@ export const fieldFormat = (
     return { format: format ?? "relative_date" };
   }
   const found = fieldOf(app, sourceId, key);
-  const shape = format ?? (found ? FIELD_FORMATS[found.type] : undefined);
+  const shape = format ?? (found?.type ? FIELD_FORMATS[found.type] : undefined);
   return {
     ...(shape ? { format: shape } : {}),
     ...(found?.currency ? { currency: found.currency } : {}),

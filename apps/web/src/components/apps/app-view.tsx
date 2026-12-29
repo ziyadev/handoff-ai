@@ -15,6 +15,7 @@ import type {
   Scalar,
   SpecApp,
 } from "@handoff/backend/convex/appModel";
+import { isLiveIntegration } from "@handoff/backend/convex/appModel";
 import type { CellValue } from "@handoff/backend/convex/artifactModel";
 import { Alert02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
@@ -33,12 +34,13 @@ import {
   AlertDialogTitle,
 } from "#/components/ui/alert-dialog.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
-import type { AppId } from "#/lib/apps.ts";
+import type { AppId, IntegrationSourceState } from "#/lib/apps.ts";
 import {
   accentStyle,
   actionSpecs,
   useAppRecords,
   useComputerReadings,
+  useIntegrationSources,
 } from "#/lib/apps.ts";
 import { todayIso } from "#/lib/artifacts.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
@@ -66,6 +68,7 @@ import {
 } from "./app-blocks.tsx";
 import { ChartView, FormView, ListView, TableView } from "./app-data-views.tsx";
 import { AppIconTile, glyphOf } from "./app-icon.tsx";
+import { IntegrationBanner } from "./app-integration.tsx";
 import type { AppHandlers, AppRuntime, RunContext } from "./app-runtime.tsx";
 import { evalContext, RuntimeProvider, selectedIds } from "./app-runtime.tsx";
 import { CustomAppFrame } from "./custom-app-frame.tsx";
@@ -330,6 +333,8 @@ const PageButton = ({
   );
 };
 
+const NO_INTEGRATIONS: Record<string, IntegrationSourceState> = {};
+
 export interface SpecAppViewProps {
   app: SpecApp;
   computerMessage?: string | null;
@@ -337,6 +342,8 @@ export interface SpecAppViewProps {
   /** The page shown first (tests). */
   initialPage?: string;
   inputs: AppInputs;
+  /** Live integration sources as read now (lib/apps.ts useIntegrationSources). */
+  integrations?: Record<string, IntegrationSourceState>;
   /** Show the app's name and icon on top (off where the page has its own header). */
   showHeader?: boolean;
   today?: string;
@@ -349,6 +356,7 @@ export const SpecAppView = ({
   handlers,
   initialPage,
   inputs,
+  integrations = NO_INTEGRATIONS,
   showHeader = true,
   today = todayIso(),
 }: SpecAppViewProps) => {
@@ -370,6 +378,12 @@ export const SpecAppView = ({
   const sources = useMemo(
     () => evaluateSources(app, inputs, state, today),
     [app, inputs, state, today]
+  );
+  const retrySource = useCallback(
+    (sourceId: string) => {
+      handlers.refresh(sourceId).catch(() => undefined);
+    },
+    [handlers]
   );
   const runtimeRef = useRef<AppRuntime | null>(null);
   const askConfirm = useCallback(
@@ -411,6 +425,7 @@ export const SpecAppView = ({
     computerMessage,
     handlers,
     inputs,
+    integrations,
     render,
     run,
     setState,
@@ -457,6 +472,7 @@ export const SpecAppView = ({
             </div>
           </header>
         ) : null}
+        <IntegrationBanner onRetry={retrySource} states={integrations} />
         <div
           className={cn(
             "flex min-w-0 gap-5",
@@ -501,9 +517,14 @@ export const SpecAppView = ({
 
 const useAppHandlers = (
   appId: AppId,
-  refreshComputer: () => Promise<void>,
+  refreshers: {
+    computer: () => Promise<void>;
+    integration: (sourceId: string) => Promise<void>;
+  },
   app: AppDefinition
 ): AppHandlers => {
+  const { computer: refreshComputer, integration: refreshIntegration } =
+    refreshers;
   const addRow = useMutation(api.artifacts.addRow);
   const updateRow = useMutation(api.artifacts.updateRow);
   const deleteRecords = useMutation(api.apps.deleteRecords);
@@ -532,6 +553,8 @@ const useAppHandlers = (
         const source = app.sources?.[sourceId];
         if (source?.kind === "computer") {
           await refreshComputer();
+        } else if (isLiveIntegration(source)) {
+          await refreshIntegration(sourceId);
         } else if (source?.kind === "integration") {
           const result = await runAction({
             artifactId: appId,
@@ -550,6 +573,7 @@ const useAppHandlers = (
       appId,
       deleteRecords,
       refreshComputer,
+      refreshIntegration,
       runAction,
       updateRow,
     ]
@@ -569,10 +593,25 @@ export const AppView = ({
   const collections = useMemo(() => collectionsRead(app), [app]);
   const { records } = useAppRecords(appId, collections);
   const computer = useComputerReadings(appId, computerRefreshSeconds(app));
-  const handlers = useAppHandlers(appId, computer.refresh, app);
+  const live = useIntegrationSources(appId, app);
+  const refreshers = useMemo(
+    () => ({ computer: computer.refresh, integration: live.refresh }),
+    [computer.refresh, live.refresh]
+  );
+  const handlers = useAppHandlers(appId, refreshers, app);
   const inputs = useMemo<AppInputs>(
-    () => ({ collections: records, computer: computer.snapshots }),
-    [computer.snapshots, records]
+    () => ({
+      collections: records,
+      computer: computer.snapshots,
+      integrations: live.rows,
+    }),
+    [computer.snapshots, live.rows, records]
+  );
+  const retry = useCallback(
+    (sourceId: string) => {
+      live.refresh(sourceId).catch(() => undefined);
+    },
+    [live.refresh]
   );
   const today = todayIso();
   if (app.kind === "custom") {
@@ -592,10 +631,12 @@ export const AppView = ({
             </div>
           </header>
         ) : null}
+        <IntegrationBanner onRetry={retry} states={live.states} />
         <CustomAppFrame
           app={app}
           handlers={handlers}
           inputs={inputs}
+          integrations={live.states}
           today={today}
         />
       </div>
@@ -607,6 +648,7 @@ export const AppView = ({
       computerMessage={computer.snapshots.length > 0 ? null : computer.message}
       handlers={handlers}
       inputs={inputs}
+      integrations={live.states}
       showHeader={showHeader}
       today={today}
     />

@@ -13,7 +13,7 @@ Every app is an artifact with `kind: "app"`. Its versions hold a JSON **definiti
 - **`sources`.** Rows the app reads:
   - `records`: a collection, filtered, sorted and with derived fields;
   - `computer`: this computer's battery, CPU, memory, storage and cores, read by the desktop runtime;
-  - `integration`: rows an agent syncs from a connected integration into a collection;
+  - `integration`: rows from a connected integration. **Live** (`operation`, `params`, `fields`): the app calls one of the integration's read-only tools with the viewer's connection and shows the answer, re-read every `refresh_seconds`. **Synced** (`collection`, `instructions`): an agent copies rows into a collection when asked. See [Live integration data](#live-integration-data);
   - `static`: fixed rows.
 - **`actions`.** Named things a button can do. `ask_agent` wakes the agent that made the app, with records and the person's text. Only actions written into the stored definition can run.
 
@@ -53,7 +53,7 @@ Expressions use an `expr` discriminator, such as `{ "expr": "count", "source": "
 
 - **People** add, change and remove records with `artifacts.addRow`, `updateRow` and `deleteRow`, plus `apps.deleteRecords` for picked rows. Every value is checked against the collection's fields. Additions fire the workspace's "new entry" routines and, if asked, wake the agent.
 - **Agents** use `write_app_records` (add / update by `_id` / remove), `query_artifact_rows` (with `collection`) and `read_artifact` (the definition plus each collection's newest records as CSV with ids).
-- **Ask the agent.** `apps.runAction` loads the records that the action names (a source's rows, the picked rows or the clicked row) and wakes the agent that made the app with the prompt, the records as CSV and where to write results (`output_collection`). The gym's "Draft Arabic renewal messages" button works this way. Integration sources' Refresh asks the agent to sync.
+- **Ask the agent.** `apps.runAction` loads the records that the action names (a source's rows, the picked rows or the clicked row) and wakes the agent that made the app with the prompt, the records as CSV and where to write results (`output_collection`). The gym's "Draft Arabic renewal messages" button works this way. A synced integration source's Refresh asks the agent to sync; a live one is simply read again.
 - **The computer.** The runtime answers `GET /computer/metrics` (service secret) with one reading:
   - CPU use per core, measured over a short window;
   - memory;
@@ -62,6 +62,30 @@ Expressions use an `expr` discriminator, such as `{ "expr": "count", "source": "
 
   The backend's `apps.computerSnapshot` action relays it, desktop only. The app polls while it is open, at the fastest `refresh_seconds` its sources ask for, and keeps a short history for charts.
 - **Shared records.** A collection can carry `link: { app, collection }` to use another app's records. The kiosk checks in the gym's own members this way. The fields are copied from the other app when the definition is stored, and reads and writes go to that app's records (same workspace only).
+
+## Live integration data
+
+Apps read integrations through the MCP integrations Handoff already has (Connections: OAuth, tokens, tool lists, health). There is no second connector layer: a live source names a provider (`integration`, e.g. `"stripe"`) and one of its MCP tools (`operation`, e.g. `"list_customers"`) with `params`, then says which `fields` each row has.
+
+```json
+"customers": {
+  "kind": "integration", "integration": "stripe",
+  "operation": "list_customers", "params": { "limit": 20 }, "rows": "data",
+  "fields": [
+    { "key": "name" },
+    { "key": "email", "label": "Email" },
+    { "key": "created", "type": "date", "label": "Since" }
+  ],
+  "sort": [{ "field": "created", "dir": "desc" }], "refresh_seconds": 60
+}
+```
+
+- **Shape.** `rows` is a dotted path to the list in the tool's answer (`"."` takes the whole answer as one row); without it the first list is used. A field's `path` reads nested values (`customer.name`). `type` turns values into numbers, money (`scale: 0.01` for cents, `currency`), dates (ISO or Unix seconds) or yes/no. `where`, `sort` and `limit` apply afterwards, and tables, lists, charts, stats and the custom bridge's `source(id)` read the rows as they read a collection's.
+- **The viewer's connection.** `appIntegrations.integrationSource` uses the viewer's personal connection, else the workspace's. Tokens never leave the backend.
+- **Read-only, in code.** The tool must be in the integration's tool list, marked read-only (`readOnlyHint`), and not turned off on the Connections page. `create_app` / `update_app` refuse anything else when the workspace is connected (`appIntegrationChecks.bindingErrors`), and the runtime refuses it again on every read. Changes go through an `ask_agent` action, so the agent's usual approval flow applies.
+- **Not connected.** The source answers `not_connected` (or `expired`, `refused`, `error`) instead of rows. The app shows one banner per integration with **Connect Stripe** (or **Reconnect**), which opens the usual connect steps, and each table, list and chart of that source says what's missing. A custom app's `source(id)` rejects with the same reason. Connecting re-reads the app at once.
+- **Refresh.** Each source is re-read at its `refresh_seconds` (15 s to a day, default 5 minutes) while the app is open, and when a Refresh button or action names it.
+- **Tests and staging.** `HANDOFF_INTEGRATION_URLS` (JSON, `{"stripe": "http://…/mcp"}`) points a provider at another server. The e2e uses it with a fake OAuth + MCP Stripe.
 
 ## Versions and migration
 
@@ -83,7 +107,7 @@ What we looked at, and what we took from each:
 - **MCP Apps** (the official MCP extension that succeeds MCP-UI and the Apps SDK pattern; [modelcontextprotocol.io](https://modelcontextprotocol.io/extensions/apps)). HTML resources (`ui://`) run in a sandboxed iframe and talk to the host with JSON-RPC over postMessage. _Taken:_ custom apps work this way, with a small bridge that only reaches this app's own data.
 - **Thesys C1 / Crayon** ([thesys.dev](https://www.thesys.dev)). An OpenAI-compatible API that returns UI drawn with their React components. _Not taken:_ a hosted model in the loop for every render. Our definitions are stored and drawn locally.
 - **CopilotKit** ([docs.copilotkit.ai](https://docs.copilotkit.ai)) describes three tiers of generative UI: static/controlled (AG-UI), declarative (A2UI, Open-JSON-UI) and open-ended (MCP Apps, HTML in iframes), which can be combined. _Taken:_ our `spec` is the declarative tier and `custom` the open-ended one, as one concept with one data model.
-- **Pi** (`@earendil-works/pi-*`). Handoff uses `pi-ai` for model providers and sign-in. Pi's own UI packages (`pi-tui`, `pi-web-ui`) render chats and terminals, not stored business apps, so there was nothing to reuse here. Integrations stay where they are: Handoff's MCP integrations, reached by the agent that syncs an `integration` source. No new connector layer was built.
+- **Pi** (`@earendil-works/pi-*`). Handoff uses `pi-ai` for model providers and sign-in. Pi's own UI packages (`pi-tui`, `pi-web-ui`) render chats and terminals, not stored business apps, so there was nothing to reuse here. Pi has no integration layer either, so integrations stay where they are: Handoff's MCP integrations, read live by an `integration` source (or synced into a collection by the agent). No new connector layer was built.
 
 ## Files
 
@@ -92,15 +116,17 @@ What we looked at, and what we took from each:
   - `appData.ts`: sources, expressions, formatting, computer rows;
   - `appContent.ts`: versions ↔ definitions;
   - `apps.ts`: records, actions, computer, `update_app`, `write_app_records`;
+  - `appIntegrations.ts` (live integration reads) and `appIntegrationChecks.ts` (connection lookup, read-only checks);
+  - `integrationEndpoints.ts`: provider server URLs and `HANDOFF_INTEGRATION_URLS`;
   - `artifacts.ts`: create, records and links;
   - `migrations.ts`.
 - Agent tools: `artifactToolKit.ts`, `artifactCalls.ts`, `artifactTools.ts`, `handoffTools/worker.ts`.
 - Runtime: `packages/runtime/src/local/computer-metrics.ts`.
 - Web:
-  - `apps/web/src/components/apps/`: `app-view.tsx` (shell, pages, actions), `app-blocks.tsx`, `app-data-views.tsx`, `app-chart.tsx`, `app-icon.tsx`, `custom-app-frame.tsx`;
+  - `apps/web/src/components/apps/`: `app-view.tsx` (shell, pages, actions), `app-blocks.tsx`, `app-data-views.tsx`, `app-chart.tsx`, `app-icon.tsx`, `app-integration.tsx` (Connect banner and gates), `custom-app-frame.tsx`;
   - `apps/web/src/lib/apps.ts` and `lib/custom-app.ts`.
 - Tests:
-  - `packages/backend/tests/apps.test.ts`;
-  - `apps/web/tests/apps.test.tsx`;
+  - `packages/backend/tests/apps.test.ts` and `app-integrations.test.ts`;
+  - `apps/web/tests/apps.test.tsx` and `app-integrations.test.tsx`;
   - `packages/runtime/test/computer-metrics.test.ts`;
-  - `apps/desktop/e2e/apps.ts`. The example apps are in `packages/backend/tests/fixtures/apps.ts`.
+  - `apps/desktop/e2e/apps.ts`, and `apps-integrations.ts` with a fake Stripe (`e2e/lib/fake-integration.ts`). The example apps are in `packages/backend/tests/fixtures/apps.ts` and `integration-apps.ts`.

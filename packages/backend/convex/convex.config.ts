@@ -103,6 +103,10 @@ const app = defineApp({
     // installs from (skillModel.ts). Unset = https://skills.sh; tests point
     // it at a fixture server.
     HANDOFF_SKILLS_URL: v.optional(v.string()),
+    // Integration (remote MCP) servers to use instead of the vendors' own,
+    // as JSON {"<integration id>": "<url>"} (integrationEndpoints.ts). Unset
+    // = the real servers; tests point one at a fixture server.
+    HANDOFF_INTEGRATION_URLS: v.optional(v.string()),
     // Desktop app: when the host last started this deployment (ms since the
     // epoch). A turn marked running from before then died with the old
     // process (orchestratorWake.ts isStaleState).

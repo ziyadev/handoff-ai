@@ -5,11 +5,17 @@ import type {
   Condition,
   ConditionOp,
   Expression,
+  IntegrationField,
+  IntegrationSource,
   Scalar,
   Value,
   ValueFormat,
 } from "./appModel";
-import { HISTORY_MAX, SOURCE_ROWS_MAX } from "./appModel";
+import {
+  HISTORY_MAX,
+  INTEGRATION_REFRESH_DEFAULT,
+  SOURCE_ROWS_MAX,
+} from "./appModel";
 
 // An app's data, worked out the same way wherever it is read: the web app's
 // renderer (each draw), a custom app's bridge, and agents reading a source.
@@ -304,6 +310,8 @@ export interface AppInputs {
   collections: Record<string, readonly StoredRecord[]>;
   /** The computer's readings this session, newest last. */
   computer: readonly ComputerSnapshot[];
+  /** Each live integration source's rows as last read, by source id. */
+  integrations?: Record<string, readonly Row[]>;
 }
 
 const derivedRows = (
@@ -341,26 +349,39 @@ const sortedRows = (rows: Row[], source: AppSource): Row[] => {
   });
 };
 
-const baseRows = (source: AppSource, inputs: AppInputs): Row[] => {
+const baseRows = (
+  source: AppSource,
+  inputs: AppInputs,
+  sourceId: string
+): Row[] => {
   if (source.kind === "static") {
     return source.rows.map((row) => ({ ...row }));
   }
   if (source.kind === "computer") {
     return computerRows(source.view, inputs.computer);
   }
-  return (inputs.collections[source.collection] ?? []).map(recordRow);
+  if (source.kind === "integration" && source.operation !== undefined) {
+    return (inputs.integrations?.[sourceId] ?? []).map((row) => ({ ...row }));
+  }
+  return source.collection
+    ? (inputs.collections[source.collection] ?? []).map(recordRow)
+    : [];
 };
 
 /** One source's rows: read, derived, filtered, sorted, limited. */
 export const sourceRows = (
   source: AppSource,
   inputs: AppInputs,
-  ctx: EvalContext
+  ctx: EvalContext,
+  sourceId = ""
 ): Row[] => {
-  const derived = derivedRows(baseRows(source, inputs), source, ctx);
+  const derived = derivedRows(baseRows(source, inputs, sourceId), source, ctx);
   const where = "where" in source ? source.where : undefined;
   const kept = derived.filter((row) => matches(row, where, ctx));
-  const limit = source.kind === "records" ? source.limit : undefined;
+  const limit =
+    source.kind === "records" || source.kind === "integration"
+      ? source.limit
+      : undefined;
   return sortedRows(kept, source).slice(0, limit ?? SOURCE_ROWS_MAX);
 };
 
@@ -373,7 +394,7 @@ export const evaluateSources = (
 ): Record<string, Row[]> => {
   const sources: Record<string, Row[]> = {};
   for (const [name, source] of Object.entries(app.sources ?? {})) {
-    sources[name] = sourceRows(source, inputs, { sources, state, today });
+    sources[name] = sourceRows(source, inputs, { sources, state, today }, name);
   }
   return sources;
 };
@@ -383,7 +404,7 @@ export const collectionsRead = (app: AppDefinition): string[] => [
   ...new Set([
     ...Object.keys(app.collections ?? {}),
     ...Object.values(app.sources ?? {}).flatMap((source) =>
-      "collection" in source ? [source.collection] : []
+      "collection" in source && source.collection ? [source.collection] : []
     ),
   ]),
 ];
@@ -395,6 +416,208 @@ export const computerRefreshSeconds = (app: AppDefinition): number | null => {
   );
   return asks.length > 0 ? Math.min(...asks) : null;
 };
+
+// ---- Live integration sources ---------------------------------------------------------------
+
+/** Characters one integration value keeps. */
+export const INTEGRATION_TEXT_MAX = 500;
+const PATH_PARTS_MAX = 12;
+/** `rows: "."`: the result itself (an object is one row). */
+const WHOLE_RESULT = ".";
+const UNIX_SECONDS_BELOW = 100_000_000_000;
+const NUMERIC = /^-?\d+(?:\.\d+)?$/u;
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T/u;
+
+const isObject = (raw: unknown): raw is Record<string, unknown> =>
+  typeof raw === "object" && raw !== null && !Array.isArray(raw);
+
+/** The value at a dotted path ("customer.email", "labels.0.name"). */
+export const valueAt = (raw: unknown, path: string): unknown => {
+  let at: unknown = raw;
+  for (const part of path.split(".").slice(0, PATH_PARTS_MAX)) {
+    if (Array.isArray(at) && NUMERIC.test(part)) {
+      at = at[Number(part)];
+    } else if (isObject(at)) {
+      at = at[part];
+    } else {
+      return undefined;
+    }
+  }
+  return at;
+};
+
+/** The first list in an object, one level down at most. */
+const firstList = (raw: Record<string, unknown>): unknown[] | null => {
+  const values = Object.values(raw);
+  const top = values.find(Array.isArray);
+  if (top) {
+    return top;
+  }
+  for (const item of values) {
+    if (isObject(item)) {
+      const inner = Object.values(item).find(Array.isArray);
+      if (inner) {
+        return inner;
+      }
+    }
+  }
+  return null;
+};
+
+/** The items of a result: at `path`, else the result's list, else one row. */
+export const integrationItems = (
+  data: unknown,
+  path: string | undefined
+): { error: string } | { items: unknown[] } => {
+  if (path === WHOLE_RESULT) {
+    return { items: Array.isArray(data) ? data : [data] };
+  }
+  const at = path ? valueAt(data, path) : data;
+  if (Array.isArray(at)) {
+    return { items: at };
+  }
+  if (path) {
+    return {
+      error: `The result has no list at "${path}"${at === undefined ? "" : ` (it's ${typeof at})`}.`,
+    };
+  }
+  if (isObject(at)) {
+    return { items: firstList(at) ?? [at] };
+  }
+  return { error: "The result isn't data Handoff can read as rows." };
+};
+
+const clipValue = (text: string): string =>
+  text.length > INTEGRATION_TEXT_MAX
+    ? `${text.slice(0, INTEGRATION_TEXT_MAX - 1)}…`
+    : text;
+
+/** Any JSON value as one cell (lists joined, objects by name or as JSON). */
+const asCell = (raw: unknown): Scalar => {
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  if (typeof raw === "string") {
+    return clipValue(raw);
+  }
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  if (typeof raw === "boolean") {
+    return raw;
+  }
+  if (Array.isArray(raw)) {
+    return clipValue(
+      raw
+        .map((item) => asCell(item))
+        .filter((item) => item !== null && item !== "")
+        .join(", ")
+    );
+  }
+  if (isObject(raw)) {
+    const named = raw.name ?? raw.title ?? raw.label ?? raw.id;
+    return typeof named === "string" || typeof named === "number"
+      ? asCell(named)
+      : clipValue(JSON.stringify(raw));
+  }
+  return null;
+};
+
+const asNumber = (raw: Scalar): Scalar => {
+  if (typeof raw === "string" && NUMERIC.test(raw.trim())) {
+    return Number(raw.trim());
+  }
+  return raw;
+};
+
+/** A time as ms (ISO text, unix seconds or ms), for date columns. */
+const asTime = (raw: Scalar): Scalar => {
+  if (typeof raw === "number") {
+    return raw < UNIX_SECONDS_BELOW ? raw * 1000 : raw;
+  }
+  if (typeof raw === "string" && ISO_TIME.test(raw)) {
+    const time = Date.parse(raw);
+    return Number.isNaN(time) ? raw : time;
+  }
+  return raw;
+};
+
+const asYesNo = (raw: Scalar): Scalar => {
+  if (raw === "true") {
+    return true;
+  }
+  return raw === "false" ? false : raw;
+};
+
+const typedCell = (raw: unknown, field: IntegrationField): Scalar => {
+  const cell = asCell(raw);
+  if (field.type === "number" || field.type === "money") {
+    const value = asNumber(cell);
+    return typeof value === "number" && field.scale
+      ? Math.round(value * field.scale * 1e6) / 1e6
+      : value;
+  }
+  if (field.type === "date") {
+    return asTime(cell);
+  }
+  return field.type === "yesno" ? asYesNo(cell) : cell;
+};
+
+/**
+ * A live integration source's rows from a tool's result (JSON): its items,
+ * each read into the declared columns. Pure; the backend runs it on what
+ * the integration answered, tests on fixtures.
+ */
+export const integrationRows = (
+  source: Pick<IntegrationSource, "fields" | "limit" | "rows">,
+  data: unknown
+): { error: string; ok: false } | { ok: true; rows: Row[]; total: number } => {
+  const found = integrationItems(data, source.rows);
+  if ("error" in found) {
+    return { ok: false, error: found.error };
+  }
+  const fields = source.fields ?? [];
+  const cap = Math.min(source.limit ?? SOURCE_ROWS_MAX, SOURCE_ROWS_MAX);
+  const rows = found.items.slice(0, cap).map((item) => {
+    const row: Row = {};
+    for (const field of fields) {
+      row[field.key] = typedCell(valueAt(item, field.path ?? field.key), field);
+    }
+    return row;
+  });
+  return { ok: true, rows, total: found.items.length };
+};
+
+/** A tool's answer as data: its structured content, else its text as JSON. */
+export const integrationData = (answer: {
+  structured?: unknown;
+  text: string;
+}): { data: unknown; ok: true } | { error: string; ok: false } => {
+  if (answer.structured !== undefined && answer.structured !== null) {
+    return { ok: true, data: answer.structured };
+  }
+  const text = answer.text.trim();
+  try {
+    return { ok: true, data: JSON.parse(text) };
+  } catch {
+    return {
+      ok: false,
+      error: `It answered with text, not data: "${clipValue(text).slice(0, 120)}".`,
+    };
+  }
+};
+
+/** How often each live integration source reads again (seconds), by id. */
+export const integrationRefreshSeconds = (
+  app: AppDefinition
+): Record<string, number> =>
+  Object.fromEntries(
+    Object.entries(app.sources ?? {}).flatMap(([name, source]) =>
+      source.kind === "integration" && source.operation !== undefined
+        ? [[name, source.refresh_seconds ?? INTEGRATION_REFRESH_DEFAULT]]
+        : []
+    )
+  );
 
 // ---- Showing values -----------------------------------------------------------------------
 
