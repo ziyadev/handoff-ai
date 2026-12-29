@@ -107,6 +107,8 @@ import {
   threadPriorityValidator,
   threadSourceValidator,
   threadStatusValidator,
+  turnWorkFields,
+  turnWorkValidator,
   updateActivityValidator,
   userKey,
 } from "./threadModel";
@@ -131,6 +133,7 @@ import {
   scheduleThreadStart,
 } from "./threadSchedule";
 import { cardPlanCounts, settleTodosOnClose } from "./threadTodos";
+import { threadTurnWork } from "./turnWork";
 
 // Threads of the active workspace (docs/threads-runtime-design.md). Reads:
 // any member. Writes (create, messages, approvals, status, links):
@@ -480,6 +483,8 @@ const liveRowValidator = v.object({
   live: liveValidator,
   /** The reply streaming in right now (liveFor only). */
   draft: v.optional(v.string()),
+  /** The turn's steps so far (liveFor only). */
+  work: v.optional(turnWorkValidator),
 });
 
 /**
@@ -494,12 +499,35 @@ export const liveFor = query({
       return [];
     }
     const rows = await threadLiveRows(ctx, threadId);
-    return rows.map(({ agentKey, live, draft }) => ({
+    return rows.map(({ agentKey, live, draft, work }) => ({
       threadId,
       agentKey,
       live,
       ...(draft ? { draft } : {}),
+      ...(work ? { work } : {}),
     }));
+  },
+});
+
+/**
+ * A thread's finished turns that did real work, oldest first: the chat
+ * shows each as "Worked for 1m 12s · 6 steps" above the reply it led to.
+ * Written once per turn, so it changes far less often than liveFor.
+ */
+export const turnWorkFor = query({
+  args: { threadId: v.id("threads") },
+  returns: v.array(
+    v.object({
+      _id: v.id("turnWork"),
+      ...turnWorkFields,
+    })
+  ),
+  handler: async (ctx, { threadId }) => {
+    if (!(await canRead(ctx, threadId))) {
+      return [];
+    }
+    const rows = await threadTurnWork(ctx, threadId);
+    return rows.map(({ _creationTime: _created, ...row }) => row);
   },
 });
 

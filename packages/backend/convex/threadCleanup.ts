@@ -75,6 +75,7 @@ const deleteThreadChildren = async (
     turnStats,
     overrides,
     liveRows,
+    workRows,
     attachments,
     todos,
     plans,
@@ -119,6 +120,10 @@ const deleteThreadChildren = async (
     ctx.db
       .query("agentLive")
       .withIndex("by_threadId_and_agentKey", (q) => q.eq("threadId", threadId))
+      .take(budget),
+    ctx.db
+      .query("turnWork")
+      .withIndex("by_threadId_and_endedAt", (q) => q.eq("threadId", threadId))
       .take(budget),
     ctx.db
       .query("threadAttachments")
@@ -171,6 +176,7 @@ const deleteThreadChildren = async (
       (row) => () => ctx.db.delete("threadRoleOverrides", row._id)
     ),
     ...liveRows.map((row) => () => ctx.db.delete("agentLive", row._id)),
+    ...workRows.map((row) => () => ctx.db.delete("turnWork", row._id)),
     ...todos.map((row) => () => ctx.db.delete("threadTodos", row._id)),
     ...plans.map((row) => () => ctx.db.delete("threadPlans", row._id)),
     ...turns.map((row) => () => ctx.db.delete("threadTurns", row._id)),

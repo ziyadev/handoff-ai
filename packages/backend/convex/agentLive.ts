@@ -1,6 +1,6 @@
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import type { Live } from "./threadModel";
+import type { Live, TurnWork } from "./threadModel";
 
 // Orchestrators' live progress (`agentLive` rows, orchestratorLive.ts). A row
 // exists only while that agent's turn runs, so the per-workspace read stays
@@ -30,14 +30,17 @@ export const patchAgentLive = async (
   ctx: MutationCtx,
   threadId: Id<"threads">,
   agentKey: string,
-  change: { draft: string } | { live: Live }
+  change: { draft: string } | { live: Live; work?: TurnWork }
 ): Promise<boolean> => {
   const row = await liveRow(ctx, threadId, agentKey);
   if (!row) {
     return false;
   }
   if ("live" in change) {
-    await ctx.db.patch("agentLive", row._id, { live: change.live });
+    await ctx.db.patch("agentLive", row._id, {
+      live: change.live,
+      ...(change.work ? { work: change.work } : {}),
+    });
   } else if ((row.draft ?? "") !== change.draft) {
     await ctx.db.patch("agentLive", row._id, {
       draft: change.draft || undefined,
@@ -51,11 +54,15 @@ export const writeAgentLive = async (
   ctx: MutationCtx,
   thread: { _id: Id<"threads">; organizationId: string },
   agentKey: string,
-  live: Live
+  live: Live,
+  work?: TurnWork
 ): Promise<void> => {
   const row = await liveRow(ctx, thread._id, agentKey);
   if (row) {
-    await ctx.db.patch("agentLive", row._id, { live });
+    await ctx.db.patch("agentLive", row._id, {
+      live,
+      ...(work ? { work } : {}),
+    });
     return;
   }
   await ctx.db.insert("agentLive", {
@@ -63,6 +70,7 @@ export const writeAgentLive = async (
     organizationId: thread.organizationId,
     agentKey,
     live,
+    ...(work ? { work } : {}),
   });
 };
 
