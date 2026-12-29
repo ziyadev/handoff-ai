@@ -402,8 +402,9 @@ export const GATEWAY_FAILURE_TEXT: Partial<Record<TurnFailureKind, string>> = {
   not_configured:
     "No AI subscription is signed in (sign in under Settings > AI accounts)",
   rate_limit: "The AI subscription is rate-limiting",
+  // A 400: the request itself, not the sign-in (that is a 401/403, "auth").
   rejected:
-    "The AI subscription refused Handoff's request (sign in again under Settings > AI accounts)",
+    "The AI model refused Handoff's request as invalid (not a sign-in problem)",
   usage_limit:
     "The AI subscription's usage limit is reached until it resets (reply here then)",
 };

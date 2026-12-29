@@ -7,8 +7,11 @@
  *
  * The stand-in checks each Messages request the way the real API does and
  * answers 400 `invalid_request_error` when it breaks a rule
- * (`messagesRequestProblem`). Otherwise it answers like Claude Sonnet 5.6:
- * a signed thinking block, then the text `answer` returns for the request.
+ * (`messagesRequestProblem`), extended-thinking rules included: no forced
+ * tool choice with thinking, and the thinking it signed handed back
+ * unchanged with the tool calls it led to. Otherwise it answers like Claude
+ * Sonnet 5.6: signed thinking (streamed in deltas, a redacted block when
+ * asked), then the text or tool calls `answer` returns for the request.
  * `requests` keeps every request body and `rejected` every rule broken.
  * No real model is involved.
  */
@@ -129,6 +132,84 @@ const thinkingOn = (body: Json): boolean =>
   isRecord(body.thinking) && body.thinking.type !== "disabled";
 
 /**
+ * The thinking the stand-in answered with, as the real API checks it: a
+ * thinking block's signature covers its exact text, a redacted block's data
+ * is opaque, and the assistant turn that made tool calls is bound to the
+ * thinking blocks of that same response.
+ */
+export interface IssuedThinking {
+  /** redacted_thinking `data` handed out. */
+  redacted: Set<string>;
+  /** signature -> the exact thinking text it was issued with. */
+  signed: Map<string, string>;
+  /** tool_use id -> the thinking blocks of the response that made it. */
+  toolTurns: Map<string, Json[]>;
+}
+
+export const createIssuedThinking = (): IssuedThinking => ({
+  redacted: new Set(),
+  signed: new Map(),
+  toolTurns: new Map(),
+});
+
+/** A thinking block that isn't exactly one the model gave (signature check). */
+const forgedThinkingProblem = (
+  messages: Json[],
+  issued: IssuedThinking
+): string | undefined => {
+  for (const [index, message] of messages.entries()) {
+    for (const [at, block] of blocksOf(message.content).entries()) {
+      if (block.type === "thinking") {
+        const signature = String(block.signature ?? "");
+        if (issued.signed.get(signature) !== block.thinking) {
+          return `messages.${index}.content.${at}: Invalid \`signature\` in \`thinking\` block`;
+        }
+      }
+      if (
+        block.type === "redacted_thinking" &&
+        !issued.redacted.has(String(block.data ?? ""))
+      ) {
+        return `messages.${index}.content.${at}: Invalid \`data\` in \`redacted_thinking\` block`;
+      }
+    }
+  }
+};
+
+/**
+ * The latest assistant turn with tool calls must carry the thinking blocks
+ * of the response that made them, unchanged and in order, before anything
+ * else ("thinking blocks in the latest assistant message cannot be
+ * modified").
+ */
+const latestThinkingProblem = (
+  turns: Json[],
+  issued: IssuedThinking
+): string | undefined => {
+  const index = turns.findLastIndex((turn) => turn.role === "assistant");
+  const blocks = blocksOf(turns[index]?.content);
+  const [firstUse] = toolUseIds(blocks);
+  const expected = firstUse ? issued.toolTurns.get(firstUse) : undefined;
+  if (!expected || expected.length === 0) {
+    return;
+  }
+  const sent = blocks.slice(0, expected.length);
+  const same = expected.every(
+    (block, at) => JSON.stringify(sent[at]) === JSON.stringify(block)
+  );
+  if (!same) {
+    return `messages.${index}.content: \`thinking\` or \`redacted_thinking\` blocks in the latest assistant message cannot be modified. These blocks must remain as they were in the original response.`;
+  }
+};
+
+/** Thinking with a forced tool choice is refused outright. */
+const forcedToolChoiceProblem = (body: Json): string | undefined => {
+  const choice = isRecord(body.tool_choice) ? body.tool_choice.type : undefined;
+  if (thinkingOn(body) && (choice === "any" || choice === "tool")) {
+    return "Thinking may not be enabled when `tool_choice` forces tool use.";
+  }
+};
+
+/**
  * With thinking on, a request that still answers tool calls (its last user
  * turn holds a `tool_result`) must send the assistant turn that made them
  * with its thinking first: the API's "a final `assistant` message must
@@ -153,12 +234,34 @@ const openToolLoopProblem = (body: Json, messages: Json[]) => {
   return `messages.${turns.length - 2}.content.0.type: Expected \`thinking\` or \`redacted_thinking\`, but found \`${String(first?.type)}\`. When \`thinking\` is enabled, a final \`assistant\` message must start with a thinking block (preceeding the lastmost set of \`tool_use\` and \`tool_result\` blocks). We recommend you include thinking blocks from previous turns.`;
 };
 
+/** The extended-thinking rules: tool choice, the open loop, signatures. */
+const thinkingProblem = (
+  body: Json,
+  messages: Json[],
+  issued: IssuedThinking | undefined
+): string | undefined => {
+  const problem =
+    forcedToolChoiceProblem(body) ?? openToolLoopProblem(body, messages);
+  if (problem || !issued) {
+    return problem;
+  }
+  return (
+    forgedThinkingProblem(messages, issued) ??
+    (thinkingOn(body)
+      ? latestThinkingProblem(mergedTurns(messages), issued)
+      : undefined)
+  );
+};
+
 /**
  * Why the real Messages API would answer this request with a 400, or
  * undefined when it would take it. Per-message system entries (pi's effort
  * markers, `output_config`) are left out of the turn order, as the API does.
  */
-export const messagesRequestProblem = (body: Json): string | undefined => {
+export const messagesRequestProblem = (
+  body: Json,
+  issued?: IssuedThinking
+): string | undefined => {
   const all = Array.isArray(body.messages)
     ? body.messages.filter(isRecord)
     : [];
@@ -169,9 +272,9 @@ export const messagesRequestProblem = (body: Json): string | undefined => {
   if (messages[0]?.role !== "user") {
     return 'messages: first message must use the "user" role';
   }
-  const openLoop = openToolLoopProblem(body, messages);
-  if (openLoop) {
-    return openLoop;
+  const thinking = thinkingProblem(body, messages, issued);
+  if (thinking) {
+    return thinking;
   }
   for (const [index, message] of messages.entries()) {
     const last = index === messages.length - 1;
@@ -213,7 +316,14 @@ let replies = 0;
 
 /** What the model answers: text, tool calls, or both (text first). */
 export interface StandinReply {
+  /** A redacted_thinking block before the thinking (safety-flagged thinking). */
+  redacted?: boolean;
   text?: string;
+  /**
+   * Thinking as it streams, one delta each (default: two). A long think,
+   * as "make me an app" gets, comes in many.
+   */
+  thinking?: string[];
   tools?: { input: Json; name: string }[];
 }
 
@@ -231,15 +341,54 @@ const sseBlock = (index: number, start: Json, deltas: Json[]): SseEvent[] => [
   ["content_block_stop", { type: "content_block_stop", index }],
 ];
 
-/** A Sonnet 5.6 answer: signed thinking, then the reply's blocks, streamed. */
-const replyStream = (model: string, reply: StandinReply): Response => {
+/** Splits a tool input's JSON into a few deltas, as the API streams it. */
+const jsonDeltas = (input: Json): Json[] => {
+  const json = JSON.stringify(input);
+  const size = Math.max(1, Math.ceil(json.length / 4));
+  const parts: Json[] = [];
+  for (let at = 0; at < json.length; at += size) {
+    parts.push({
+      type: "input_json_delta",
+      partial_json: json.slice(at, at + size),
+    });
+  }
+  return parts;
+};
+
+/**
+ * A Sonnet 5.6 answer: signed thinking (and a redacted block when asked),
+ * then the reply's blocks, streamed. What it hands out goes in `issued`.
+ */
+const replyStream = (
+  model: string,
+  reply: StandinReply,
+  issued: IssuedThinking
+): Response => {
   replies += 1;
-  const blocks: SseEvent[][] = [
-    sseBlock(0, { type: "thinking", thinking: "", signature: "" }, [
-      { type: "thinking_delta", thinking: `Thinking about reply ${replies}.` },
-      { type: "signature_delta", signature: `sig-${replies}` },
-    ]),
+  const blocks: SseEvent[][] = [];
+  const thinkingBlocks: Json[] = [];
+  if (reply.redacted) {
+    const data = `redacted-${replies}`;
+    issued.redacted.add(data);
+    thinkingBlocks.push({ type: "redacted_thinking", data });
+    blocks.push(
+      sseBlock(blocks.length, { type: "redacted_thinking", data }, [])
+    );
+  }
+  const deltas = reply.thinking ?? [
+    `Thinking about reply ${replies}. `,
+    "Then answering.",
   ];
+  const thinking = deltas.join("");
+  const signature = `sig-${replies}`;
+  issued.signed.set(signature, thinking);
+  thinkingBlocks.push({ type: "thinking", thinking, signature });
+  blocks.push(
+    sseBlock(blocks.length, { type: "thinking", thinking: "", signature: "" }, [
+      ...deltas.map((delta) => ({ type: "thinking_delta", thinking: delta })),
+      { type: "signature_delta", signature },
+    ])
+  );
   if (reply.text) {
     blocks.push(
       sseBlock(blocks.length, { type: "text", text: "" }, [
@@ -248,16 +397,13 @@ const replyStream = (model: string, reply: StandinReply): Response => {
     );
   }
   for (const [at, tool] of (reply.tools ?? []).entries()) {
+    const id = `toolu_${replies}_${at}`;
+    issued.toolTurns.set(id, thinkingBlocks);
     blocks.push(
       sseBlock(
         blocks.length,
-        {
-          type: "tool_use",
-          id: `toolu_${replies}_${at}`,
-          name: tool.name,
-          input: {},
-        },
-        [{ type: "input_json_delta", partial_json: JSON.stringify(tool.input) }]
+        { type: "tool_use", id, name: tool.name, input: {} },
+        jsonDeltas(tool.input)
       )
     );
   }
@@ -411,13 +557,14 @@ export const startAnthropicStandin = (opts: {
 }): AnthropicStandin => {
   const requests: Json[] = [];
   const rejected: string[] = [];
+  const issued = createIssuedThinking();
   const api = serve({
     port: 0,
     idleTimeout: 0,
     fetch: async (request) => {
       const body = (await request.json()) as Json;
       requests.push(body);
-      const problem = messagesRequestProblem(body);
+      const problem = messagesRequestProblem(body, issued);
       if (problem) {
         rejected.push(problem);
         process.stdout.write(`  [anthropic stand-in] 400: ${problem}\n`);
@@ -435,7 +582,8 @@ export const startAnthropicStandin = (opts: {
       }
       return replyStream(
         String(body.model),
-        typeof answer === "string" ? { text: answer } : answer
+        typeof answer === "string" ? { text: answer } : answer,
+        issued
       );
     },
   });
