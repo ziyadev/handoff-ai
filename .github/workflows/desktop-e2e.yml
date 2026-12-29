@@ -115,6 +115,7 @@ jobs:
       matrix:
         script:
           - home-clarity
+          - ai-accounts
           - artifacts
           - apps
           # Live integration data in an app, against a fake OAuth + MCP server.

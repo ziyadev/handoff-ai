@@ -28,6 +28,7 @@ import type * as agentMemoryModel from "../agentMemoryModel.js";
 import type * as agentMemoryStore from "../agentMemoryStore.js";
 import type * as agentRoles from "../agentRoles.js";
 import type * as agentSays from "../agentSays.js";
+import type * as aiAccounts from "../aiAccounts.js";
 import type * as apiTokenModel from "../apiTokenModel.js";
 import type * as apiTokens from "../apiTokens.js";
 import type * as appContent from "../appContent.js";
@@ -344,6 +345,7 @@ declare const fullApi: ApiFromModules<{
   agentMemoryStore: typeof agentMemoryStore;
   agentRoles: typeof agentRoles;
   agentSays: typeof agentSays;
+  aiAccounts: typeof aiAccounts;
   apiTokenModel: typeof apiTokenModel;
   apiTokens: typeof apiTokens;
   appContent: typeof appContent;

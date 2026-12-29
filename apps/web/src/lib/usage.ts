@@ -112,7 +112,7 @@ export const attentionLogins = (
         Number(limitStateNow(a, now) === "limited")
     );
 
-/** Gateway logins the orchestrators can switch to (Settings > AI subscription ids). */
+/** Gateway logins the orchestrators can switch to (Settings > AI accounts ids). */
 export const SWITCHABLE_LOGINS: readonly string[] = [
   "anthropic",
   "openai-codex",

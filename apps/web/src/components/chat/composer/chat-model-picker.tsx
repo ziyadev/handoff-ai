@@ -139,7 +139,7 @@ export const ChatModelPicker = ({
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
-          <Link to={IS_DESKTOP ? "/settings/ai-subscription" : "/teams"}>
+          <Link to={IS_DESKTOP ? "/settings/ai-accounts" : "/teams"}>
             <Icon icon={Settings02Icon} />
             Model settings…
           </Link>
