@@ -300,10 +300,25 @@ const cloudflareShimBuildPlugin = {
   },
 };
 
+/**
+ * Where opt-in crash reports go (a Sentry DSN, host crash-reports.ts): baked
+ * into host.js only when HANDOFF_CRASH_REPORTS_DSN is set for the build (the
+ * release workflow's secret). Without it, dev builds and forks send nothing.
+ */
+const crashReportsDefine = (): Record<string, string> => {
+  const dsn = process.env.HANDOFF_CRASH_REPORTS_DSN?.trim();
+  if (!dsn) {
+    return {};
+  }
+  say("crash reports: sending to the DSN set for this build");
+  return { "process.env.HANDOFF_CRASH_REPORTS_DSN": JSON.stringify(dsn) };
+};
+
 const bundleHost = async (withoutRuntime: boolean): Promise<void> => {
   say("bundling host.js");
   const bun =
     (globalThis as { Bun?: BunGlobal }).Bun ?? fail("run this script with bun");
+  const crashDefine = crashReportsDefine();
   const options = {
     entrypoints: [join(DESKTOP, "host/src/main.ts")],
     outdir: RESOURCES,
@@ -316,10 +331,14 @@ const bundleHost = async (withoutRuntime: boolean): Promise<void> => {
     ? await bun.build({
         ...options,
         external: ["@handoff/runtime/local"],
-        define: { "process.env.HANDOFF_WITHOUT_RUNTIME": '"1"' },
+        define: {
+          ...crashDefine,
+          "process.env.HANDOFF_WITHOUT_RUNTIME": '"1"',
+        },
       })
     : await bun.build({
         ...options,
+        define: crashDefine,
         plugins: [cloudflareShimBuildPlugin],
       });
   if (!result.success) {

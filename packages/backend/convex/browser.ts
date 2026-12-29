@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { ActionCtx } from "./_generated/server";
-import { action } from "./_generated/server";
+import { action, internalMutation, internalQuery } from "./_generated/server";
 import { isDesktop } from "./harnessFallback";
 import {
   attemptErrorOf,
@@ -136,5 +136,106 @@ export const install = action({
   handler: async (ctx) => {
     await requireMember(ctx, true);
     return await call("install");
+  },
+});
+
+// ---- The sign-in card (browserSigninModel.ts) ---------------------------------------
+
+const signinAnswerValidator = v.union(
+  v.literal("done"),
+  v.literal("decline"),
+  v.literal("show")
+);
+
+/** A sign-in card of the workspace: what the runtime needs to answer it. */
+export const signinCardOf = internalQuery({
+  args: { activityId: v.id("threadActivities"), organizationId: v.string() },
+  returns: v.union(
+    v.null(),
+    v.object({
+      sessionId: v.id("sessions"),
+      id: v.string(),
+      waiting: v.boolean(),
+    })
+  ),
+  handler: async (ctx, { activityId, organizationId }) => {
+    const row = await ctx.db.get("threadActivities", activityId);
+    if (
+      row?.type !== "event" ||
+      !row.signin ||
+      row.organizationId !== organizationId
+    ) {
+      return null;
+    }
+    return {
+      sessionId: row.signin.sessionId,
+      id: row.signin.id,
+      waiting: row.signin.state === "waiting",
+    };
+  },
+});
+
+/** The runtime no longer holds the request (it restarted): the card ends. */
+export const endSigninCard = internalMutation({
+  args: { activityId: v.id("threadActivities") },
+  returns: v.null(),
+  handler: async (ctx, { activityId }) => {
+    const row = await ctx.db.get("threadActivities", activityId);
+    if (row?.type === "event" && row.signin?.state === "waiting") {
+      await ctx.db.patch("threadActivities", activityId, {
+        signin: { ...row.signin, state: "cancelled", resolvedAt: Date.now() },
+      });
+    }
+    return null;
+  },
+});
+
+/**
+ * The person's answer on a sign-in card: "I'm signed in" (`done`), "Not
+ * now" (`decline`) or "Show me where" (`show`: the agent's tab again). The
+ * runtime answers the agent's waiting call; its callback updates the card.
+ */
+export const answerSignin = action({
+  args: {
+    activityId: v.id("threadActivities"),
+    answer: signinAnswerValidator,
+  },
+  returns: v.object({ ok: v.boolean(), message: v.optional(v.string()) }),
+  handler: async (ctx, { activityId, answer }) => {
+    const viewer: { organizationId: string } | null = await ctx.runQuery(
+      internal.repositories.viewer,
+      {}
+    );
+    if (!viewer) {
+      throw new ConvexError("No active workspace.");
+    }
+    const card: { id: string; sessionId: string; waiting: boolean } | null =
+      await ctx.runQuery(internal.browser.signinCardOf, {
+        activityId,
+        organizationId: viewer.organizationId,
+      });
+    if (!card) {
+      throw new ConvexError("No such sign-in request.");
+    }
+    if (!card.waiting) {
+      return { ok: true };
+    }
+    if (!(isDesktop() && workerConfigured())) {
+      return { ok: false, message: "Open Handoff on this computer to answer." };
+    }
+    try {
+      const json = await browserRequest("signin", {
+        sessionId: card.sessionId,
+        id: card.id,
+        answer,
+      });
+      if (json.found === false) {
+        await ctx.runMutation(internal.browser.endSigninCard, { activityId });
+        return { ok: false, message: "The agent stopped waiting." };
+      }
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, message: attemptErrorOf(error).message };
+    }
   },
 });

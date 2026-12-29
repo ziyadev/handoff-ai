@@ -389,7 +389,7 @@ export interface TurnSummary {
   sawResult: boolean;
   /** Claude: what its structured output said about a failure (run-failure.ts). */
   signals?: FailureSignals;
-  /** Tokens the turn used, where the CLI reports them (Google CLIs). */
+  /** Tokens the turn used, where the CLI reports them (Claude, Codex, Google CLIs). */
   usage?: TurnUsage;
 }
 
@@ -653,12 +653,33 @@ const claudeToolResults = (
   return items;
 };
 
+const tokenCount = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+
+/**
+ * Claude's `result.usage`: `input_tokens` leaves out the prompt cache, so
+ * cache reads and writes are added (the turn's whole prompt).
+ */
+export const claudeUsage = (value: unknown): TurnUsage | undefined => {
+  if (!(isRecord(value) && typeof value.output_tokens === "number")) {
+    return;
+  }
+  return {
+    inputTokens:
+      tokenCount(value.input_tokens) +
+      tokenCount(value.cache_creation_input_tokens) +
+      tokenCount(value.cache_read_input_tokens),
+    outputTokens: tokenCount(value.output_tokens),
+  };
+};
+
 const takeResult = (event: Json, state: JsonParserState): void => {
   state.sawResult = true;
   state.result = asString(event.result) ?? state.result;
   if (typeof event.total_cost_usd === "number") {
     state.costUsd = event.total_cost_usd;
   }
+  state.usage = claudeUsage(event.usage) ?? state.usage;
   if (event.is_error === true) {
     state.error =
       asString(event.result) ??
@@ -952,6 +973,8 @@ const codexTurnEvent = (event: Json, state: JsonParserState): boolean => {
   if (event.type === "turn.completed") {
     state.sawResult = true;
     state.result = state.lastMessage || state.result;
+    // `input_tokens` already counts the cached ones.
+    state.usage = usageOf(event.usage) ?? state.usage;
     return true;
   }
   if (event.type === "turn.failed") {

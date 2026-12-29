@@ -43,6 +43,12 @@ export interface McpServer {
   headers: Record<string, string>;
   /** Short id, also the CLI's server name (`mcp__<name>__<tool>`). */
   name: string;
+  /**
+   * How long one tool call may take, where the CLI has a per-server limit
+   * (Codex `tool_timeout_sec`, Gemini `timeout`): the browser's sign-in
+   * request waits for the person.
+   */
+  toolTimeoutMs?: number;
   url: string;
 }
 
@@ -384,6 +390,12 @@ const codexSetup = (
         ? ["-c", `${key}.env_http_headers={ ${headers.join(", ")} }`]
         : []),
       ...(enabled ? ["-c", `${key}.enabled_tools=${tomlList(enabled)}`] : []),
+      ...(server.toolTimeoutMs
+        ? [
+            "-c",
+            `${key}.tool_timeout_sec=${Math.ceil(server.toolTimeoutMs / 1000)}`,
+          ]
+        : []),
       ...(server.deniedTools?.length
         ? ["-c", `${key}.disabled_tools=${tomlList(server.deniedTools)}`]
         : [])
@@ -450,6 +462,9 @@ const geminiSetup = (
                 headers: server.headers,
                 // Handoff picked these tools for the role: no prompt.
                 trust: true,
+                ...(server.toolTimeoutMs
+                  ? { timeout: server.toolTimeoutMs }
+                  : {}),
                 ...(included ? { includeTools: included } : {}),
                 ...(server.deniedTools?.length
                   ? { excludeTools: server.deniedTools }

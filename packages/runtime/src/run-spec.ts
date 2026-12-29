@@ -5,6 +5,7 @@
  * Contract: docs/threads-runtime-design.md, "Runtime Worker: run sessions".
  */
 
+import type { SigninEvent } from "./browser-signin.ts";
 import type { ContainerSize } from "./container-sizes.ts";
 import {
   CONTAINER_SIZES,
@@ -257,8 +258,12 @@ export interface RunResult {
   filesChanged?: number;
   /** The work branch was rewritten (force-pushed) by this turn. */
   historyRewritten?: boolean;
+  /** Input tokens of this turn (incl. cached), where the CLI reports them. */
+  inputTokens?: number;
   /** Commits this turn added (newest first, <= 20); [] = none. */
   newCommits?: TurnCommit[];
+  /** Output tokens of this turn, where the CLI reports them. */
+  outputTokens?: number;
   /** `pushState: "failed"` only: a short machine-readable reason (<= 64). */
   pushErrorCode?: string;
   pushed: boolean;
@@ -302,6 +307,11 @@ export interface RunCallback {
   /** Per-run callback sequence number (orders and dedupes events). */
   seq?: number;
   sessionId: string;
+  /**
+   * `items` only: where one of the agent's browser sign-in requests is
+   * (browser-signin.ts), for its card in the thread.
+   */
+  signin?: SigninEvent;
   /**
    * `suspended` only: when the workspace snapshot it resumes from was
    * written (an older one when this suspend saved none); absent = none.

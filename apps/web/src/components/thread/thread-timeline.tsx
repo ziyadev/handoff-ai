@@ -39,6 +39,7 @@ import { KnownFilesProvider } from "#/components/files/known-files.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { WorkspaceFileLink } from "#/components/sessions/session-transcript.tsx";
 import { ApprovalCard } from "#/components/thread/approval-card.tsx";
+import { BrowserSigninCard } from "#/components/thread/browser-signin-card.tsx";
 import { useChatStyle } from "#/components/thread/chat-style.tsx";
 import { Disclosure } from "#/components/thread/disclosure.tsx";
 import type { BlockedRun } from "#/components/thread/harness-blocked-card.tsx";
@@ -119,6 +120,7 @@ const eventIcon: Record<EventKind, AppIcon> = {
   stopped: StopCircleIcon,
   "self-update": BrainIcon,
   "team-created": UserGroupIcon,
+  "browser-signin": ChromeIcon,
 };
 
 /**
@@ -612,6 +614,20 @@ const TimelineItem = memo(
           return (
             <div className="py-2.5">
               <TeamCreatedCard team={item.team} />
+            </div>
+          );
+        }
+        if (item.signin) {
+          return (
+            <div className="py-2.5">
+              <BrowserSigninCard
+                activityId={item.id}
+                agent={
+                  (item.actorId ? byId.get(item.actorId)?.name : undefined) ??
+                  "the agent"
+                }
+                signin={item.signin}
+              />
             </div>
           );
         }

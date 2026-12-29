@@ -1,4 +1,6 @@
 import { buildBrainSection } from "./agentFileModel";
+import type { TeamHandoffContext } from "./agentHandoffModel";
+import { teamHandoffLines } from "./agentHandoffModel";
 import { isDesktop } from "./harnessFallback";
 import { HARNESS_MODELS } from "./harnessModels";
 import type { HandoffGrant } from "./mcpGrants";
@@ -243,6 +245,8 @@ export interface TurnContext {
   specialists: ContextSpecialist[];
   /** The role the routing rule that opened the thread assigned. */
   suggestedRole?: { name: string; rule?: string; slug: string };
+  /** Teammates to hand work to and hand-offs so far (handoff_to_agent); tasks only. */
+  teamHandoffs?: TeamHandoffContext;
   /** Teams waiting on the person through this lead (lead turns only). */
   teamQuestions?: ContextTeamQuestion[];
   thread: {
@@ -1040,6 +1044,7 @@ export const buildTurnState = (context: TurnContext): string => {
     );
   }
   lines.push(...teamLines(context));
+  lines.push(...teamHandoffLines(context.teamHandoffs));
   const decisions = context.decisions ?? [];
   if (decisions.length > 0) {
     lines.push(

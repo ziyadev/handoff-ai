@@ -14,6 +14,8 @@ import type {
 import type { CellValue } from "@handoff/backend/convex/artifactModel";
 import type { ReactNode } from "react";
 import { createContext, useContext } from "react";
+import type { IntegrationSourceState } from "#/lib/apps.ts";
+import { isBlocked } from "#/lib/apps.ts";
 
 // What every component of a spec app reads while it draws (app-view.tsx
 // SpecAppView provides it): the definition, the sources' rows as they are
@@ -33,7 +35,7 @@ export interface AppHandlers {
   ) => Promise<string>;
   deleteRecords: (recordIds: string[]) => Promise<void>;
   openUrl: (url: string) => Promise<void>;
-  /** Reads a source again (the computer now; an integration: ask to sync). */
+  /** Reads a source again (the computer or a live integration now; a synced one: ask to sync). */
   refresh: (sourceId: string) => Promise<void>;
   updateRecord: (
     recordId: string,
@@ -54,6 +56,8 @@ export interface AppRuntime {
   computerMessage: string | null;
   handlers: AppHandlers;
   inputs: AppInputs;
+  /** Live integration sources as read now, by source id. */
+  integrations: Record<string, IntegrationSourceState>;
   /** The component under an id (containers draw their children with it). */
   render: (id: string) => ReactNode;
   run: (ref: AppActionRef, context?: RunContext) => Promise<void>;
@@ -88,10 +92,17 @@ export const useValue = (raw: Value | undefined, row?: Row): Scalar => {
   return resolveValue(raw, evalContext(runtime, row));
 };
 
-/** The collection field a source's column reads, if any (for its format). */
-const fieldOf = (app: SpecApp, sourceId: string, key: string) => {
+/** The field a source's column reads, if any (for its format and label). */
+const fieldOf = (
+  app: SpecApp,
+  sourceId: string,
+  key: string
+): { currency?: string; label?: string; type?: string } | null => {
   const source = app.sources?.[sourceId];
-  if (!(source && "collection" in source)) {
+  if (source?.kind === "integration" && source.fields) {
+    return source.fields.find((each) => each.key === key) ?? null;
+  }
+  if (!(source && "collection" in source && source.collection)) {
     return null;
   }
   return (
@@ -119,10 +130,69 @@ export const fieldFormat = (
     return { format: format ?? "relative_date" };
   }
   const found = fieldOf(app, sourceId, key);
-  const shape = format ?? (found ? FIELD_FORMATS[found.type] : undefined);
+  const shape = format ?? (found?.type ? FIELD_FORMATS[found.type] : undefined);
   return {
     ...(shape ? { format: shape } : {}),
     ...(found?.currency ? { currency: found.currency } : {}),
+  };
+};
+
+const isRecord = (raw: unknown): raw is Record<string, unknown> =>
+  typeof raw === "object" && raw !== null && !Array.isArray(raw);
+
+/** Every source id a component or expression names (`source` keys), deep. */
+export const sourcesIn = (node: unknown, found = new Set<string>()) => {
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      sourcesIn(item, found);
+    }
+    return found;
+  }
+  if (!isRecord(node)) {
+    return found;
+  }
+  for (const [key, raw] of Object.entries(node)) {
+    if (key === "source" && typeof raw === "string") {
+      found.add(raw);
+    } else {
+      sourcesIn(raw, found);
+    }
+  }
+  return found;
+};
+
+/** A live integration source this component reads that can't be read now. */
+export const blockedSourceOf = (runtime: AppRuntime, node: unknown) => {
+  for (const sourceId of sourcesIn(node)) {
+    const state = runtime.integrations[sourceId];
+    if (isBlocked(state)) {
+      return state;
+    }
+  }
+  return null;
+};
+
+/**
+ * How a computed value shows: its own format and currency first, else the
+ * field it reads (`{ "expr": "sum", "source": "payments", "field":
+ * "amount" }` takes the amount field's money format and currency).
+ */
+export const valueFormat = (
+  app: SpecApp,
+  raw: unknown,
+  own: { currency?: string; format?: ValueFormat }
+): { currency?: string; format?: ValueFormat } => {
+  const read =
+    isRecord(raw) &&
+    typeof raw.source === "string" &&
+    typeof raw.field === "string"
+      ? fieldFormat(app, raw.source, raw.field, undefined)
+      : {};
+  const format = own.format ?? read.format;
+  const currency = own.currency ?? read.currency;
+  return {
+    ...(format ? { format } : {}),
+    ...(currency ? { currency } : {}),
   };
 };
 

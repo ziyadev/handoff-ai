@@ -148,6 +148,7 @@ import {
   isSignInPrompt,
   plainLines,
 } from "./run-failure.ts";
+import { noteRunFailure } from "./run-failure-listener.ts";
 import type {
   InFlightTurn,
   RemoteControlEndReason,
@@ -2736,6 +2737,12 @@ export class RunSession {
         ),
         ...git.result,
         ...(summary.costUsd === undefined ? {} : { costUsd: summary.costUsd }),
+        ...(summary.usage
+          ? {
+              inputTokens: summary.usage.inputTokens,
+              outputTokens: summary.usage.outputTokens,
+            }
+          : {}),
         ...(summary.timedOut ? { cutOff: "timeout" as const } : {}),
       };
       const error = summary.error ?? git.error;
@@ -3318,7 +3325,8 @@ export class RunSession {
     // person's yes started may do the step they approved (the runtime's
     // proxy enforces both, browser-guard.ts).
     const turn = binding.turn(
-      browserAccessOf({ lookOnly: plan || state.readOnly === true, prompt })
+      browserAccessOf({ lookOnly: plan || state.readOnly === true, prompt }),
+      state.sessionId
     );
     if (turn.server) {
       secretList.push(turn.token);
@@ -3426,6 +3434,18 @@ export class RunSession {
     });
     const signIn = signInWatch(state.harnessId);
     const watchSignIn = signIn.watch;
+    // The browser's sign-in requests: a card in the thread while one waits.
+    const stopSignins =
+      browser.servers.length > 0
+        ? this.env.BROWSER?.watchSignins?.(state.sessionId, (signin) => {
+            this.post(this.load() ?? state, {
+              event: "items",
+              items: [],
+              signin,
+            });
+            this.ctx.waitUntil(this.flushOutbox());
+          })
+        : undefined;
     let result: StreamResult<void>;
     try {
       if (state.harnessId === "antigravity") {
@@ -3454,6 +3474,7 @@ export class RunSession {
         },
       });
     } finally {
+      stopSignins?.();
       if (mcp.written) {
         // The files hold bearer tokens (and logins): gone as soon as the
         // CLI exits.
@@ -3697,6 +3718,9 @@ export class RunSession {
         : {}),
       ...body,
     });
+    if (body.event === "failed") {
+      noteRunFailure(state.harnessId, body.errorCode);
+    }
     const seq = this.outbox.enqueue(payload, {
       terminal: isTerminalRunEvent(body.event),
       turn: state.turns,

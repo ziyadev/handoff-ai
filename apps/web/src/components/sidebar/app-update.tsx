@@ -176,11 +176,13 @@ const useUpdateController = (ready: boolean, needsPermission: boolean) => {
   }, [convex, router]);
 
   useEffect(() => {
-    if (!state.requested) {
+    const plan = restartPlan(working);
+    // Still loading who's working: decide once it's known (this re-runs).
+    if (!state.requested || plan === "wait") {
       return;
     }
     setRestartState({ requested: false });
-    if (restartPlan(working) === "ask") {
+    if (plan === "ask") {
       setRestartState({ asking: true });
     } else {
       restart();

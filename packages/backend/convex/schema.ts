@@ -5,6 +5,7 @@ import {
   agentFileFields,
   agentFileSnapshotFields,
 } from "./agentFileModel";
+import { agentHandoffFields } from "./agentHandoffModel";
 import { apiTokenFields } from "./apiTokenModel";
 import {
   artifactFields,
@@ -88,6 +89,7 @@ import {
 } from "./threadModel";
 import { threadRoleOverrideFields } from "./threadRoleOverrides";
 import { threadPlanFields, threadTodoFields } from "./threadTodoModel";
+import { agentUsageDayFields, planLimitFields } from "./usageModel";
 import { workerReportFields } from "./workerReportModel";
 
 // App tables. Better Auth's tables (user, session, organization, member,
@@ -219,6 +221,12 @@ export default defineSchema({
     ])
     // Agents working right now in a workspace (teamActivity.workingNow).
     .index("by_organizationId_and_status", ["organizationId", "status"]),
+  // Work one team's agent handed to another (agentHandoffModel.ts): the
+  // task it came from, the task opened for the target, and the result.
+  agentHandoffs: defineTable(agentHandoffFields)
+    .index("by_fromThreadId_and_createdAt", ["fromThreadId", "createdAt"])
+    .index("by_toThreadId", ["toThreadId"])
+    .index("by_organizationId", ["organizationId"]),
   // Orchestrators' live progress during a turn (agentLive.ts).
   agentLive: defineTable(agentLiveFields)
     .index("by_threadId_and_agentKey", ["threadId", "agentKey"])
@@ -471,6 +479,19 @@ export default defineSchema({
   memberSpend: defineTable(memberSpendFields).index(
     "by_organizationId_and_month_and_userId",
     ["organizationId", "month", "userId"]
+  ),
+  // Tokens and runs per agent per UTC day, and each AI login's plan limits
+  // as its provider last reported them (usageModel.ts, Settings > Usage).
+  agentUsageDays: defineTable(agentUsageDayFields)
+    .index("by_organizationId_and_day", ["organizationId", "day"])
+    .index("by_organizationId_and_agentKey_and_day", [
+      "organizationId",
+      "agentKey",
+      "day",
+    ]),
+  planLimits: defineTable(planLimitFields).index(
+    "by_organizationId_and_login",
+    ["organizationId", "login"]
   ),
   // What each member owns, their skills, capacity and availability, for
   // routing (memberProfileModel.ts, routingModel.ts). Absent row = empty

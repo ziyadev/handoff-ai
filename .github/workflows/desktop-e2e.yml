@@ -117,10 +117,13 @@ jobs:
           - home-clarity
           - artifacts
           - apps
+          # Live integration data in an app, against a fake OAuth + MCP server.
+          - apps-integrations
           - todo-progress
           - when-routines
           - newcomers
           - personas
+          - usage-meter
           # Real network changes, a fake battery sysfs and a faked clock:
           # runs as root in its own namespaces (see the script's header).
           - real-triggers
