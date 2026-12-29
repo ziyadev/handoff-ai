@@ -75,6 +75,13 @@ tests. People don't think in trigger types. They think "when X happens".
 - They poll at most every 10 s. Polling costs a little battery but works
   the same on every OS without setup.
 - On Linux the Wi-Fi name comes from `nmcli`, else `iwgetid`, else `iw dev`.
+- On Linux a check without internet runs in its own network namespace:
+  `unshare -rn` for a normal user, plain `unshare -n` when Handoff runs as
+  root (a user namespace would cost root access to other users' files, so
+  the check couldn't even load).
+- A folder routine's `move_file` follows the workspace's Ask me first list:
+  a move under one of its lines waits for a yes in the run's thread, and
+  each yes allows one move.
 - The sandbox is defense in depth, not a hard boundary. The person approves
   each check once, and can read it under Details.
 
@@ -82,6 +89,8 @@ tests. People don't think in trigger types. They think "when X happens".
 
 `apps/desktop/e2e/real-triggers.ts` drives the app like a person: a veth
 link really coming up (the Wi-Fi), a real file landing in Downloads and
-really moved, a fake battery sysfs, a looping and a crashing check, a
+really moved (and, once "moving or deleting my files" is on the Ask me
+first list, held until the person says yes in the thread), a fake battery
+sysfs, a looping and a crashing check, a
 "do this on my computer" button that really deletes files after a yes, and a
 9am schedule firing under libfaketime. Only the model is scripted.

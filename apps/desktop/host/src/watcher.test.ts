@@ -263,7 +263,7 @@ return { fired: name === "Office-WiFi", details: "Connected to " + name, key: na
     expect(
       checkCommand(
         { network: false, timeoutMs: 10_000 },
-        { ...opts, platform: "linux", unshare: true }
+        { ...opts, platform: "linux", root: false, unshare: true }
       )
     ).toEqual([
       "/bin/sh",
@@ -275,6 +275,14 @@ return { fired: name === "Office-WiFi", details: "Connected to " + name, key: na
       "bun",
       "r.js",
     ]);
+    // Root drops only the network: a user namespace would cost it access to
+    // other users' files (a runner under a 750 home).
+    expect(
+      checkCommand(
+        { network: false, timeoutMs: 10_000 },
+        { ...opts, platform: "linux", root: true, unshare: true }
+      ).slice(4)
+    ).toEqual(["unshare", "-n", "bun", "r.js"]);
     expect(
       checkCommand(
         { network: true, timeoutMs: 10_000 },

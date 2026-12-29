@@ -913,6 +913,9 @@ export const approvalPurposeValidator = v.union(
   // [orchestrator MCP] one MCP write tool call (orchestratorMcp.ts) and a
   // worker's PR merge (orchestratorMerge.ts; `overrideCi` = merge despite CI).
   v.object({ kind: v.literal("mcp_write"), tool: v.string() }),
+  // A folder routine's move_file that falls under an Ask me first line
+  // (routineFiles.ts moveGate): one yes, one move.
+  v.object({ kind: v.literal("file_move") }),
   v.object({
     kind: v.literal("merge"),
     agent: v.string(),

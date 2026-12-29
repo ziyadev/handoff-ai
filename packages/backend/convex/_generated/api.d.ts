@@ -204,6 +204,7 @@ import type * as routineSchedule from "../routineSchedule.js";
 import type * as routineTriggers from "../routineTriggers.js";
 import type * as routineWhen from "../routineWhen.js";
 import type * as routineWhenModel from "../routineWhenModel.js";
+import type * as routineWhenSplit from "../routineWhenSplit.js";
 import type * as routines from "../routines.js";
 import type * as routingModel from "../routingModel.js";
 import type * as runAs from "../runAs.js";
@@ -495,6 +496,7 @@ declare const fullApi: ApiFromModules<{
   routineTriggers: typeof routineTriggers;
   routineWhen: typeof routineWhen;
   routineWhenModel: typeof routineWhenModel;
+  routineWhenSplit: typeof routineWhenSplit;
   routines: typeof routines;
   routingModel: typeof routingModel;
   runAs: typeof runAs;

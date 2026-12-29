@@ -6,7 +6,10 @@
  * - an environment with no secrets: only PATH, the home and temp folders;
  * - no network unless the check needs it: the runner removes fetch and
  *   refuses `ctx.fetch`, and where the OS offers it the whole process has
- *   no network (Linux: a user + network namespace via `unshare -rn`;
+ *   no network (Linux: a user + network namespace via `unshare -rn`, or
+ *   just a network namespace when the host runs as root: root inside a new
+ *   user namespace loses access to files of other users, such as a runner
+ *   under a 750 home;
  *   macOS: `sandbox-exec` denying network);
  * - code refused before it runs when it reaches past `ctx`
  *   (watcher-policy.ts), and only read-only system tools through `ctx.run`.
@@ -117,10 +120,18 @@ export const checkEnv = (
 
 let unshareWorks: boolean | undefined;
 
-/** Whether this Linux lets an unprivileged process drop its network. */
+/**
+ * unshare's flags for a process without network: root needs no user
+ * namespace (and one would cost it access to other users' files).
+ */
+export const unshareFlags = (root: boolean): string => (root ? "-n" : "-rn");
+
+const runsAsRoot = (): boolean => process.getuid?.() === 0;
+
+/** Whether this Linux lets the host drop a process's network. */
 const canUnshare = (): boolean => {
   if (unshareWorks === undefined) {
-    const probe = spawnSync("unshare", ["-rn", "true"], {
+    const probe = spawnSync("unshare", [unshareFlags(runsAsRoot()), "true"], {
       stdio: "ignore",
       timeout: 3000,
     });
@@ -137,6 +148,7 @@ export const checkCommand = (
   opts: {
     bun?: string;
     platform?: NodeJS.Platform;
+    root?: boolean;
     runner?: string;
     unshare?: boolean;
   } = {}
@@ -152,7 +164,7 @@ export const checkCommand = (
     platform === "linux" &&
     (opts.unshare ?? canUnshare())
   ) {
-    isolated = ["unshare", "-rn", ...base];
+    isolated = ["unshare", unshareFlags(opts.root ?? runsAsRoot()), ...base];
   }
   if (!input.network && platform === "darwin") {
     isolated = ["sandbox-exec", "-p", MAC_NO_NETWORK, ...base];

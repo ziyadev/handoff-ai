@@ -124,6 +124,11 @@ const WIFI_WHEN = `When I join my Wi-Fi called ${SSID}, say hi`;
 const WIFI_HI = `Hi! You're on ${SSID}.`;
 const SORT_WHEN = "When a new file lands in my Downloads, sort it into folders";
 const SORT_NOTE = "Sorted taxes-2026.pdf into Documents.";
+/** The line the person adds in Settings > Ask me first. */
+const ASK_LINE = "moving or deleting my files";
+const RECEIPT = "receipts-2026.pdf";
+const RECEIPT_NOTE = "Filed receipts-2026.pdf in Documents, after your OK.";
+const RECEIPT_ASK = `I'm about to move ${RECEIPT} from Downloads into Documents.`;
 const BATTERY_WHEN = "Tell me when my battery is below 20%";
 const BATTERY_NOTE = "Your battery is at 18%. Plug in soon.";
 const LOOP_WHEN = "When my backup drive is plugged in, start the backup";
@@ -298,9 +303,51 @@ const sortRun = (request: ChatRequest): Step => {
     return toolCall("move_file", {
       from: from.trim(),
       to: join(downloads, "Documents", "taxes-2026.pdf"),
+      ask_first: "none",
     });
   }
   return postAndFinish(request, SORT_NOTE);
+};
+
+/**
+ * The run after the person added "moving or deleting my files": the move
+ * says it falls under that line, is refused, asks, waits, and moves once
+ * the person said yes.
+ */
+const askedSortRun = (request: ChatRequest): Step => {
+  const all = calledTools(request.messages);
+  const moves = all.filter((name) => name === "move_file").length;
+  const from = FILE_LINE.exec(conversationText(request.messages))?.groups?.path;
+  if (!from) {
+    return { text: "I couldn't find the file in the brief." };
+  }
+  const move = toolCall("move_file", {
+    from: from.trim(),
+    to: join(downloads, "Documents", RECEIPT),
+    ask_first: ASK_LINE,
+  });
+  if (moves === 0) {
+    return move;
+  }
+  if (!all.includes("request_approval")) {
+    return toolCall("request_approval", {
+      about_to: RECEIPT_ASK,
+      changes: "It leaves Downloads and sits with your other documents.",
+      can_undo: true,
+      ask_first: ASK_LINE,
+      purpose: { kind: "file_move" },
+    });
+  }
+  if (!all.includes("wait")) {
+    return toolCall("wait", { on: "approval", reason: "your OK to move it" });
+  }
+  if (turnTools(request.messages).includes("wait")) {
+    return { text: "Waiting for your OK." };
+  }
+  if (moves === 1) {
+    return move;
+  }
+  return postAndFinish(request, RECEIPT_NOTE);
 };
 
 const freeUpSpace = (request: ChatRequest): Step => {
@@ -342,6 +389,9 @@ const routeTurn = (request: ChatRequest): Step => {
   }
   if (text.includes("Battery at 18%")) {
     return postAndFinish(request, BATTERY_NOTE);
+  }
+  if (text.includes(RECEIPT)) {
+    return askedSortRun(request);
   }
   if (text.includes("taxes-2026.pdf")) {
     return sortRun(request);
@@ -488,7 +538,7 @@ const exactlyOneRun = async (routineId: string, what: string) => {
 
 /** The run's thread, as the person opens it from Run history. */
 const openRunThread = async (page: Page, message: string) => {
-  const runs = page.getByRole("list", { name: "Runs" });
+  const runs = page.getByRole("list", { name: "Runs", exact: true });
   await runs.waitFor({ timeout: UI_TIMEOUT_MS });
   await runs.getByRole("link").first().click();
   await page.waitForURL((url) => url.pathname.startsWith("/threads/"), {
@@ -586,6 +636,77 @@ const sortScenario = async (page: Page) => {
     .first()
     .scrollIntoViewIfNeeded();
   await shot(page, "05-sort-done");
+  return routineId;
+};
+
+/** Pending file-move approvals on any of these threads. */
+const pendingFileMoveAsks = async (threadIds: readonly unknown[]) =>
+  (await rows("threadActivities")).filter((row) => {
+    const purpose = row.purpose as { kind?: string } | undefined;
+    return (
+      threadIds.includes(row.threadId) &&
+      row.type === "approval" &&
+      row.state === "pending" &&
+      purpose?.kind === "file_move"
+    );
+  });
+
+const askFirstScenario = async (page: Page, routineId: string) => {
+  step(`2b. Ask me first: "${ASK_LINE}" holds a routine's move until yes`);
+  await page.goto(`${origin(page)}/settings/ask-first`);
+  const input = page.getByLabel("Something to ask you about first");
+  await input.waitFor({ timeout: UI_TIMEOUT_MS });
+  await input.fill(ASK_LINE);
+  await input.press("Enter");
+  await page
+    .getByRole("list", { name: "Ask me first before" })
+    .getByText(ASK_LINE)
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  await shot(page, "05b-ask-first-line");
+
+  await page.goto(`${origin(page)}/routines/${routineId}`);
+  const dropped = join(downloads, RECEIPT);
+  const filed = join(downloads, "Documents", RECEIPT);
+  writeFileSync(dropped, "%PDF-1.4\n% receipts\n");
+  await until(
+    "a second run for the new file",
+    async () => (await runsOf(routineId)).length === 2
+  );
+  const threads = (await runsOf(routineId)).map((item) => item.threadId);
+  await until(
+    "the run to ask in its thread",
+    async () => (await pendingFileMoveAsks(threads)).length > 0
+  );
+  // Asked, and nothing moved while nobody answered.
+  await sleep(QUIET_MS);
+  if (!existsSync(dropped) || existsSync(filed)) {
+    throw new Error(`${RECEIPT} moved before anyone said yes`);
+  }
+  note(`ok: asked first; ${RECEIPT} still in Downloads`);
+
+  const runs = page.getByRole("list", { name: "Runs", exact: true });
+  await runs.waitFor({ timeout: UI_TIMEOUT_MS });
+  await runs.getByRole("link", { name: new RegExp(RECEIPT, "u") }).click();
+  await page.waitForURL((url) => url.pathname.startsWith("/threads/"), {
+    timeout: UI_TIMEOUT_MS,
+  });
+  const card = page.getByRole("region", { name: RECEIPT_ASK });
+  await card.waitFor({ timeout: STEP_TIMEOUT_MS });
+  await card.getByText(ASK_LINE).waitFor({ timeout: UI_TIMEOUT_MS });
+  await card.scrollIntoViewIfNeeded();
+  await shot(page, "05c-ask-first-holds");
+
+  await card.getByRole("button", { name: "Yes, go ahead" }).click();
+  await until(
+    `${RECEIPT} to be filed after the yes`,
+    () => existsSync(filed) && !existsSync(dropped)
+  );
+  await page
+    .getByText(RECEIPT_NOTE)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  note(`ok: moved only after yes: ${filed}`);
+  await shot(page, "05d-ask-first-yes");
 };
 
 const batteryScenario = async (page: Page) => {
@@ -846,7 +967,8 @@ try {
   await finishOnboarding(page);
 
   const wifiRoutineId = await wifiScenario(page);
-  await sortScenario(page);
+  const sortRoutineId = await sortScenario(page);
+  await askFirstScenario(page, sortRoutineId);
   await batteryScenario(page);
   await containedScenario(page, wifiRoutineId);
   await freeUpScenario(page);
