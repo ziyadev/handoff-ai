@@ -262,6 +262,8 @@ export default defineSchema({
   threadActivities: defineTable(threadActivityValidator)
     .index("by_threadId_and_at", ["threadId", "at"])
     .index("by_threadId_and_type_and_at", ["threadId", "type", "at"])
+    // A person's message by the composer's id (threads.postHumanMessage).
+    .index("by_threadId_and_clientId", ["threadId", "clientId"])
     // Full-text search over what was said and found (threadSearch.ts
     // findActivityHits): messages by `body`; updates, reports and hand-offs
     // by `summary`. Only rows with the field are indexed.

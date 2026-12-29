@@ -263,6 +263,21 @@ export const stepName = (step: Step): string =>
  * Serves `/v1/chat/completions` on 127.0.0.1:`port` with `answer` (and an
  * empty `/v1/models`).
  */
+/**
+ * The backend's memory reflection on a finished thread
+ * (orchestratorReflection.ts REFLECTION_SYSTEM): a plain completion, no
+ * tools. It runs a while after a thread is done, so on a busy computer it
+ * lands mid-run; a scripted turn would read the thread's transcript in it
+ * and answer with that thread's tool call again. It is answered here, keeps
+ * nothing and isn't one of the run's model calls.
+ */
+const REFLECTION_SYSTEM_START = "You maintain the long-term memory";
+
+const isReflection = (request: ChatRequest): boolean =>
+  String(request.messages[0]?.content ?? "").startsWith(
+    REFLECTION_SYSTEM_START
+  );
+
 export const serveChatCompletions = (
   port: number,
   answer: (
@@ -282,7 +297,11 @@ export const serveChatCompletions = (
       if (!url.pathname.endsWith("/chat/completions")) {
         return new Response("not found", { status: 404 });
       }
-      return await answer((await req.json()) as ChatRequest, req.signal);
+      const request = (await req.json()) as ChatRequest;
+      if (isReflection(request)) {
+        return stepResponse(request, { text: '{"changes":[]}' });
+      }
+      return await answer(request, req.signal);
     },
   });
   return {

@@ -341,6 +341,10 @@ export const heldTurn = internalAction({
   args: { ...holdValidator, dueAt: v.number() },
   returns: v.null(),
   handler: async (ctx, { dueAt, ...hold }) => {
+    // Replaced already (a later message, a turn): load nothing.
+    if (!(await ctx.runQuery(internal.orchestratorWake.holdIsCurrent, hold))) {
+      return null;
+    }
     const loading = startLoading(ctx, hold.threadId, hold.agentKey);
     const wait = dueAt - Date.now();
     if (wait > 0) {

@@ -867,6 +867,11 @@ export const messageActivityValidator = v.object({
   blocks: uiBlocksField,
   /** A person's message that answered this form (threads.answerAsk). */
   answersAskId: v.optional(v.id("threadActivities")),
+  /**
+   * The composer's own id for a person's message: a send retried after a
+   * dropped connection finds it and stores nothing again.
+   */
+  clientId: v.optional(v.string()),
 });
 export const delegationActivityValidator = v.object({
   ...activityBase,

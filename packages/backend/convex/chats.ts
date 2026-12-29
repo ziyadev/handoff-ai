@@ -1,3 +1,4 @@
+import type { Infer } from "convex/values";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -379,24 +380,78 @@ export const create = mutation({
 });
 
 /** A message in one of the viewer's chats; wakes the lead like a thread message. */
+/** Most messages one `sendMany` call takes (message-outbox.ts sends 20). */
+const SEND_MANY_MAX = 20;
+
+const chatMessageValidator = v.object({
+  text: v.string(),
+  attachmentIds: v.optional(v.array(v.id("threadAttachments"))),
+  /** The composer's id for it: a retried send stores it once. */
+  clientId: v.optional(v.string()),
+});
+type ChatMessage = Infer<typeof chatMessageValidator>;
+
+/** Posts one message to the chat, to whoever it mentions or talks to. */
+const postChatMessage = async (
+  ctx: MutationCtx,
+  actor: ThreadActor,
+  chat: Doc<"threads">,
+  { text, attachmentIds, clientId }: ChatMessage
+): Promise<Doc<"threads">> => {
+  // An @mentioned orchestrator or agent answers this message; otherwise
+  // whoever the chat talks to by default (back from a one-off mention).
+  const target: ChatTarget | null =
+    (await mentionedChatTarget(ctx, actor.organizationId, text)) ??
+    chat.chatWith ??
+    null;
+  const current = await applyChatTarget(ctx, chat, target);
+  await postHumanMessage(
+    ctx,
+    actor,
+    current,
+    text,
+    attachmentIds,
+    undefined,
+    clientId
+  );
+  return current;
+};
+
 export const send = mutation({
-  args: {
-    chatId: v.id("threads"),
-    text: v.string(),
-    attachmentIds: v.optional(v.array(v.id("threadAttachments"))),
-  },
+  args: { chatId: v.id("threads"), ...chatMessageValidator.fields },
   returns: v.null(),
-  handler: async (ctx, { chatId, text, attachmentIds }) => {
+  handler: async (ctx, { chatId, ...message }) => {
     const actor = await requireThreadWriter(ctx);
     const chat = await requireChat(ctx, actor, chatId);
-    // An @mentioned orchestrator or agent answers this message; otherwise
-    // whoever the chat talks to by default (back from a one-off mention).
-    const target: ChatTarget | null =
-      (await mentionedChatTarget(ctx, actor.organizationId, text)) ??
-      chat.chatWith ??
-      null;
-    const current = await applyChatTarget(ctx, chat, target);
-    await postHumanMessage(ctx, actor, current, text, attachmentIds);
+    await postChatMessage(ctx, actor, chat, message);
+    return null;
+  },
+});
+
+/**
+ * Several messages typed in a row, stored in order in one transaction (the
+ * composer's outbox sends what was typed while the last call was on its
+ * way). Each `clientId` is stored once, so a retried call is safe.
+ */
+export const sendMany = mutation({
+  args: { chatId: v.id("threads"), messages: v.array(chatMessageValidator) },
+  returns: v.null(),
+  handler: async (ctx, { chatId, messages }) => {
+    if (messages.length === 0) {
+      throw threadError("invalid", "Write a message first.");
+    }
+    if (messages.length > SEND_MANY_MAX) {
+      throw threadError(
+        "invalid",
+        `Send at most ${SEND_MANY_MAX} messages at once.`
+      );
+    }
+    const actor = await requireThreadWriter(ctx);
+    let chat = await requireChat(ctx, actor, chatId);
+    for (const message of messages) {
+      // biome-ignore lint/performance/noAwaitInLoops: in the order typed.
+      chat = await postChatMessage(ctx, actor, chat, message);
+    }
     return null;
   },
 });

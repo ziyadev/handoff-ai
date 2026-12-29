@@ -582,6 +582,8 @@ export const ChatInput = ({
   const canSubmit =
     (text.trim().length > 0 || attachments.attachmentIds.length > 0) &&
     !(attachments.uploading || attachments.failed);
+  // Enter pressed while a file uploads: it sends once the file is up.
+  const [sendWhenUploaded, setSendWhenUploaded] = useState(false);
 
   // ---- The `/` and `@` menus ------------------------------------------------
   const commands = useMemo(
@@ -813,6 +815,17 @@ export const ChatInput = ({
     secretWarned.current = null;
     onSubmit();
   }, [addFiles, attachments.attachments, onChange, onSubmit, text]);
+  // Enter was pressed while a file uploaded: send now that it's up (or
+  // leave it in the composer if the upload failed).
+  useEffect(() => {
+    if (!sendWhenUploaded || attachments.uploading) {
+      return;
+    }
+    setSendWhenUploaded(false);
+    if (!attachments.failed) {
+      submit();
+    }
+  }, [attachments.failed, attachments.uploading, sendWhenUploaded, submit]);
 
   /**
    * Up in an empty composer brings back the last message sent, further Ups the
@@ -882,9 +895,27 @@ export const ChatInput = ({
         stop();
         return true;
       }
+      if (
+        event.key === "Enter" &&
+        !event.shiftKey &&
+        attachments.uploading &&
+        !attachments.failed
+      ) {
+        event.preventDefault();
+        setSendWhenUploaded(true);
+        return true;
+      }
       return false;
     },
-    [menuKey, menuOpen, stepRecall, stop, working]
+    [
+      attachments.failed,
+      attachments.uploading,
+      menuKey,
+      menuOpen,
+      stepRecall,
+      stop,
+      working,
+    ]
   );
 
   const closeMenu = useCallback(() => setMenu(null), []);

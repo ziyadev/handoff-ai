@@ -212,6 +212,13 @@ describe("human-message debounce", () => {
       T0 + 2000 + orchestratorWake.HUMAN_WAKE_DEBOUNCE_MS
     );
 
+    // A replaced hold's action loads nothing (a burst on a busy computer
+    // would otherwise load a whole turn per message).
+    expect(await run(orchestratorWake.holdIsCurrent, first?.args)).toBe(false);
+    expect(await run(orchestratorWake.holdIsCurrent, lastHold()?.args)).toBe(
+      true
+    );
+
     // The first timer is superseded: nothing starts.
     await release(first);
     expect(turns()).toHaveLength(0);
