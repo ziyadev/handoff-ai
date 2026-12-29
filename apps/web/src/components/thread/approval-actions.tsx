@@ -67,8 +67,9 @@ export const ApprovalActions = ({
       </span>
     );
   }
+  // DESIGN.md 4.2: tap targets of 40px+ below 640px (a phone says yes here).
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-1.5 max-sm:gap-2 max-sm:[&_a]:min-h-11 max-sm:[&_button]:min-h-11">
       {hasCapability ? (
         <Button
           onClick={approve}

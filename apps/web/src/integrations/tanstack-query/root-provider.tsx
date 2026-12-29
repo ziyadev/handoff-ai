@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { RecoveringConvexQueryClient } from "#/integrations/tanstack-query/recovering-query-client.ts";
-import { convexUrl } from "#/lib/convex.ts";
+import { clientConvexUrl } from "#/lib/convex.ts";
 import { IS_STATIC_SITE } from "#/lib/static-site.ts";
 
 // Per docs.convex.dev/quickstart/tanstack-start and the Convex Better Auth
@@ -13,7 +13,7 @@ import { IS_STATIC_SITE } from "#/lib/static-site.ts";
 // fresh one straight away: that extra fetch re-ran every query on a second
 // Authenticate, and when it failed it cleared auth and stalled the page.
 export function getContext() {
-  const convexQueryClient = new RecoveringConvexQueryClient(convexUrl, {
+  const convexQueryClient = new RecoveringConvexQueryClient(clientConvexUrl(), {
     expectAuth: true,
     initialAuthTokenReuse: true,
   });

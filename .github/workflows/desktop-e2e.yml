@@ -122,6 +122,9 @@ jobs:
           - apps-integrations
           - todo-progress
           - when-routines
+          # Handoff on your phone: pairing, chat, approvals and apps from an
+          # emulated iPhone through the HTTPS gateway; unpaired/removed refused.
+          - phone
           - activity-undo
           - newcomers
           - personas

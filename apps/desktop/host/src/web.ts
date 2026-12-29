@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { HOST, WEB_PORT, WEB_URL } from "./config.ts";
 import { log } from "./log.ts";
 import { answers, waitUntil } from "./net.ts";
+import { withRetryingServe } from "./serve-retry.ts";
 
 const STARTUP_TIMEOUT_MS = 30_000;
 const POLL_MS = 200;
@@ -20,11 +21,6 @@ interface ServeOptions {
   idleTimeout?: number;
 }
 
-/** The `Bun` global, as far as the web server needs it. */
-interface BunServe {
-  serve: (options: ServeOptions) => unknown;
-}
-
 /** `options` with the web app's idle timeout, unless it sets its own. */
 export const withIdleTimeout = <Options extends ServeOptions>(
   options: Options
@@ -38,7 +34,9 @@ export const withIdleTimeout = <Options extends ServeOptions>(
  * process. Its VITE_* values (Convex URLs) were inlined at build time
  * (build-resources.ts); at runtime it only reads PORT / HOST / NODE_ENV.
  */
-export const startWebServer = async (entry: string): Promise<void> => {
+export const startWebServer = async (
+  entry: string
+): Promise<{ stop: () => void }> => {
   if (!existsSync(entry)) {
     throw new Error(`The web app is missing: ${entry}`);
   }
@@ -46,15 +44,15 @@ export const startWebServer = async (entry: string): Promise<void> => {
   process.env.PORT = String(WEB_PORT);
   process.env.HOST = HOST;
   // Nitro's bun entry calls Bun.serve() when it is imported, without an
-  // idle timeout; give it ours for that one call.
-  const bun = (globalThis as unknown as { Bun: BunServe }).Bun;
-  const { serve } = bun;
-  bun.serve = (options) => serve.call(bun, withIdleTimeout(options));
-  try {
-    await import(pathToFileURL(entry).href);
-  } finally {
-    bun.serve = serve;
-  }
+  // idle timeout; give it ours for that one call. A port the last host
+  // (or a port check) still holds for a moment is retried (serve-retry.ts).
+  const { servers } = await withRetryingServe(
+    () => import(pathToFileURL(entry).href),
+    {
+      adjust: withIdleTimeout,
+      onRetry: () => log("web", `port ${WEB_PORT} is busy; retrying`),
+    }
+  );
   const ready = await waitUntil(
     () => answers(WEB_URL),
     STARTUP_TIMEOUT_MS,
@@ -64,4 +62,12 @@ export const startWebServer = async (entry: string): Promise<void> => {
     throw new Error(`The web app did not answer on ${WEB_URL}.`);
   }
   log("web", `ready on ${WEB_URL}`);
+  return {
+    // Lets go of the port at once, open connections included.
+    stop: () => {
+      for (const server of servers) {
+        server.stop(true);
+      }
+    },
+  };
 };

@@ -98,6 +98,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   aiAccounts:
     'A person\'s "Use for Handoff" choice in Settings > AI accounts on the desktop app: which signed-in AI account the orchestrators think with; a setting of this computer, not something agents do.',
   preferences: "The signed-in user's own UI preferences.",
+  phone:
+    "Pairing and removing the signed-in user's own phones (Handoff on your phone, desktop only); never an agent's to do.",
   desktopNotify:
     "Claims the signed-in user's own queued desktop notifications (a browser tab).",
   nav: "The signed-in user's own read marks and sidebar pins.",

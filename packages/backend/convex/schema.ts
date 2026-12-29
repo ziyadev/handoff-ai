@@ -48,6 +48,11 @@ import {
 } from "./memoryModel";
 import { pendingMessagePartFields } from "./messagePartModel";
 import { orchestratorTurnStatFields } from "./orchestratorHistory";
+import {
+  phoneDeviceFields,
+  phoneGatewayFields,
+  phonePairingFields,
+} from "./phoneModel";
 import { storedPreferenceFields } from "./preferenceFields";
 import { pictureSourceValidator } from "./profile";
 import {
@@ -270,6 +275,16 @@ export default defineSchema({
     .index("by_organizationId_and_at", ["organizationId", "at"])
     .index("by_organizationId_and_target_ref", ["organizationId", "target.ref"])
     .index("by_at", ["at"]),
+  // Handoff on your phone (desktop app; phoneModel.ts, phone.ts): paired
+  // devices, one-time pairing codes and the host's gateway addresses.
+  phoneDevices: defineTable(phoneDeviceFields)
+    .index("by_tokenHash", ["tokenHash"])
+    .index("by_userId", ["userId"]),
+  phonePairings: defineTable(phonePairingFields)
+    .index("by_tokenHash", ["tokenHash"])
+    .index("by_userId", ["userId"])
+    .index("by_usedAt_and_expiresAt", ["usedAt", "expiresAt"]),
+  phoneGateway: defineTable(phoneGatewayFields),
   // MCP API tokens and worker session tokens (apiTokenModel.ts, apiTokens.ts).
   apiTokens: defineTable(apiTokenFields)
     .index("by_hash", ["hash"])
