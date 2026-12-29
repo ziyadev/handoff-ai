@@ -250,6 +250,22 @@ describe("safe restarts", () => {
     ).toBe(false);
   });
 
+  test("goes by the shell's time away when it sends one", () => {
+    const testBuild = { awayMs: 20_000, fullscreen: false };
+    expect(
+      shouldAutoInstall({
+        ...away,
+        presence: { ...testBuild, userIdleMs: 20_000 },
+      })
+    ).toBe(true);
+    expect(
+      shouldAutoInstall({
+        ...away,
+        presence: { ...testBuild, userIdleMs: 19_999 },
+      })
+    ).toBe(false);
+  });
+
   test("never with a game, video or presentation in front, even with no input", () => {
     // A gamepad or a film: no keyboard or mouse for an hour.
     expect(

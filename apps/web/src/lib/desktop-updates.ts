@@ -262,6 +262,11 @@ export const AUTO_INSTALL_AWAY_MS = 10 * MINUTE_MS;
 
 /** The person at the computer (`update_presence`, presence.rs). */
 export interface Presence {
+  /**
+   * How long away counts as away (`away_ms` in presence.rs): 10 minutes,
+   * shorter only in the shell's test builds. Older shells don't send it.
+   */
+  awayMs?: number;
   /** A game, video, presentation or fullscreen app is in front; `null`: unknown. */
   fullscreen: boolean | null;
   /** Since the last input anywhere on the computer; `null`: unknown. */
@@ -296,7 +301,7 @@ export const shouldAutoInstall = (input: AutoInstallInput): boolean => {
   const away =
     presence !== null &&
     presence.userIdleMs !== null &&
-    presence.userIdleMs >= AUTO_INSTALL_AWAY_MS;
+    presence.userIdleMs >= (presence.awayMs ?? AUTO_INSTALL_AWAY_MS);
   return (
     input.enabled &&
     input.ready &&

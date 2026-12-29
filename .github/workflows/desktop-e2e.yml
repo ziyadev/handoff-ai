@@ -102,7 +102,8 @@ jobs:
   # The other end-to-end scripts in apps/desktop/e2e, each with its own
   # host and scripted model, one Linux runner per script so they run side by
   # side (a script alone takes 1-15 minutes). Every e2e script runs on some
-  # workflow: these, run.ts above, window-smoke.ts and the nightly stress.ts.
+  # workflow: these, run.ts above, window-smoke.ts, update-real.ts (its own
+  # job: it builds two release AppImages) and the nightly stress.ts.
   scripts:
     name: Linux ${{ matrix.script }}
     if: github.event_name != 'schedule' && inputs.suite != 'stress'
@@ -236,6 +237,75 @@ jobs:
             ${{ runner.temp }}/handoff-window/*.png
             ${{ runner.temp }}/handoff-window/*.log
             ${{ runner.temp }}/handoff-window/home/.local/share/ai.handoff.desktop/logs/**
+          if-no-files-found: ignore
+
+  # The real auto-update (apps/desktop/e2e/update-real.ts): two real
+  # AppImages, X and X+1 (signed with a key made for the run), a local
+  # latest.json, and X under a real X server with a window manager and a
+  # tray. It finds and downloads X+1 at low priority, never installs over a
+  # fullscreen window or while someone types, installs quietly once nobody
+  # touches the computer and relaunches in the tray without taking the
+  # focus, back on the same screen; Restart to update and Quit install it
+  # too. Two release builds (~5 min each with the Rust cache) and ~10 min of
+  # checks: on every change, beside the other jobs.
+  update-real:
+    name: Linux real update (AppImage)
+    if: github.event_name != 'schedule' && inputs.suite != 'stress'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          key: update-real
+
+      - name: Linux build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
+            xvfb openbox stalonetray xdotool xprintidle x11-utils xterm imagemagick dbus-x11 libfuse2t64
+
+      - run: bun install --frozen-lockfile
+
+      - name: Cache downloaded binaries (convex-local-backend, bun)
+        uses: actions/cache@v4
+        with:
+          path: apps/desktop/.cache/*.zip
+          key: desktop-downloads-x86_64-unknown-linux-gnu-${{ hashFiles('apps/desktop/scripts/build-resources.ts') }}
+
+      - name: Build resources
+        working-directory: apps/desktop
+        run: bun run build:resources --target x86_64-unknown-linux-gnu
+
+      - name: Build X and X+1, run the real update
+        env:
+          E2E_OUT: ${{ runner.temp }}/handoff-update-real
+        run: |
+          mkdir -p "$E2E_OUT"
+          bun apps/desktop/e2e/update-real.ts
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-update-real
+          path: |
+            ${{ runner.temp }}/handoff-update-real/shots/*.png
+            ${{ runner.temp }}/handoff-update-real/*.log
+            ${{ runner.temp }}/handoff-update-real/*.txt
+            ${{ runner.temp }}/handoff-update-real/home/.local/share/ai.handoff.desktop/logs/**
           if-no-files-found: ignore
 
   # Many chats at once, five parallel tasks in two folders, the host killed
