@@ -45,7 +45,7 @@ import { useCan } from "#/lib/workspace.ts";
 // Google's CLIs on this computer (desktop app): Install (Google's official
 // installer, run by the runtime), Sign in (the CLI's own Google sign-in,
 // which opens the browser), Signed in + Sign out. One control, used by
-// Settings > AI subscription, onboarding and the Agents catalog.
+// Settings > AI accounts, onboarding and the Agents catalog.
 
 export type GoogleCliProviderId = "google-antigravity" | "google-gemini-cli";
 
@@ -589,7 +589,7 @@ const GoogleCliPanels = ({
   return null;
 };
 
-/** Settings > AI subscription > Google: one CLI's row. */
+/** One CLI's row in a settings group. */
 export const GoogleCliRow = ({
   canManage,
   gateway,
@@ -740,4 +740,62 @@ export const GoogleCliSignIn = ({
       {offerKey ? <GeminiKeyForm onSave={cli.saveKey} /> : null}
     </section>
   );
+};
+
+/** What Settings > AI accounts puts in a Google account's row. */
+export interface GoogleCliParts {
+  /** Badge, Check and Install / Sign in / Sign out. */
+  actions: ReactNode;
+  /** One line on what to do, or who is signed in. */
+  description: string;
+  /** Gemini CLI: "Use a Gemini API key instead", when it isn't signed in. */
+  keyForm: ReactNode;
+  /** Under the row: the sign-in or install at work, or why it failed. */
+  panels: ReactNode;
+  provider: GatewayProvider;
+}
+
+/**
+ * A Google CLI's controls for a row someone else lays out (Settings > AI
+ * accounts), on a gateway status shared with the other rows.
+ */
+export const GoogleCliAccount = ({
+  canManage,
+  children,
+  gateway,
+  id,
+  onChange,
+}: {
+  canManage: boolean;
+  children: (parts: GoogleCliParts) => ReactNode;
+  gateway: Gateway;
+  id: GoogleCliProviderId;
+  onChange?: () => void;
+}) => {
+  const cli = useGoogleCli(id, gateway, onChange);
+  const login = cliLoginOf(id);
+  const provider = gateway.status?.providers.find((row) => row.id === id);
+  if (!provider) {
+    return null;
+  }
+  const offerKey =
+    id === "google-gemini-cli" &&
+    canManage &&
+    provider.cli?.installed === true &&
+    !provider.signedIn &&
+    cli.run === null;
+  return children({
+    actions: (
+      <GoogleCliActions
+        canManage={canManage}
+        cli={cli}
+        login={login}
+        provider={provider}
+      />
+    ),
+    description: cliDescription(login, provider),
+    keyForm: offerKey ? <GeminiKeyForm onSave={cli.saveKey} /> : null,
+    panels: <GoogleCliPanels cli={cli} login={login} />,
+    provider,
+  });
 };

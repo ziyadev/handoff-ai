@@ -38,6 +38,8 @@ import {
   SKILL_FILE,
   SKILL_TEXT_MAX,
 } from "./agentFileModel";
+import type { PromptMemory } from "./agentMemoryModel";
+import { promptMemories, undoMemoryChange } from "./agentMemoryStore";
 import { updateRole } from "./agentRoles";
 import { actingOrchestratorId } from "./orchestratorMemory";
 import { updateOrchestrator } from "./orchestrators";
@@ -95,7 +97,7 @@ export type Owner =
   | { doc: Doc<"agentRoles">; kind: "role" };
 
 /** Who is changing files: an agent in a thread, or a person. */
-interface Editor {
+export interface Editor {
   actorKey: string;
   actorName: string;
   /** An orchestrator: may edit its team's roles. A person: anyone. */
@@ -167,7 +169,7 @@ const liveRole = async (
 };
 
 /** The agent taking a turn or running a session (refused when it's gone). */
-const agentEditor = async (
+export const agentEditor = async (
   ctx: QueryCtx,
   actor: FileActor,
   turnActivityId?: Id<"threadActivities">
@@ -389,16 +391,19 @@ export const brainOf = async (
 ): Promise<{
   agent: string;
   memory: string;
+  remembered: PromptMemory[];
   skills: { description: string; name: string }[];
   user: string;
 }> => {
-  const [notes, skills] = await Promise.all([
+  const [notes, skills, remembered] = await Promise.all([
     noteFilesOf(ctx, owner),
     ownerSkills(ctx, owner),
+    promptMemories(ctx, owner),
   ]);
   return {
     agent: agentText(owner),
     ...notes,
+    remembered,
     skills: skills.map((pkg) => ({
       name: pkg.dirName,
       description: pkg.description,
@@ -406,12 +411,18 @@ export const brainOf = async (
   };
 };
 
-/** A role's MEMORY.md / USER.md by id (the worker prompt). */
+/** A role's MEMORY.md / USER.md and what it remembers (the worker prompt). */
 export const roleNoteFiles = async (
   ctx: QueryCtx,
   role: Doc<"agentRoles">
-): Promise<{ memory: string; user: string }> =>
-  await noteFilesOf(ctx, { kind: "role", doc: role });
+): Promise<{ memory: string; remembered: PromptMemory[]; user: string }> => {
+  const owner: Owner = { kind: "role", doc: role };
+  const [notes, remembered] = await Promise.all([
+    noteFilesOf(ctx, owner),
+    promptMemories(ctx, owner),
+  ]);
+  return { ...notes, remembered };
+};
 
 /**
  * Appends one line to an orchestrator's MEMORY.md (the migration from
@@ -460,7 +471,12 @@ const refreshLine = async (
   }
   const rows = await activityRows(ctx, activityId);
   const live = rows.filter((row) => row.undoneAt === undefined);
-  const text = live.length > 0 ? lineText(live) : `${lineText(rows)} (undone)`;
+  // A memory line ("Remembered: …") is its own change's label.
+  const labelOf = (changes: typeof rows) =>
+    activity.kind === "memory"
+      ? changes.map((row) => row.label).join(" · ")
+      : lineText(changes);
+  const text = live.length > 0 ? labelOf(live) : `${labelOf(rows)} (undone)`;
   if (text !== activity.text) {
     await ctx.db.patch("threadActivities", activityId, { text });
   }
@@ -1327,7 +1343,7 @@ const ownerArgs = {
   id: v.string(),
 };
 
-const ownerById = async (
+export const ownerById = async (
   ctx: QueryCtx,
   organizationId: string,
   kind: "orchestrator" | "role",
@@ -1587,6 +1603,9 @@ export const undoChange = async (
       break;
     case "skill_removed":
       await undoSkillRemoved(ctx, actor, owner, undo.snapshotId);
+      break;
+    case "memory":
+      await undoMemoryChange(ctx, row, undo.memoryId, `user:${actor.userId}`);
       break;
     default: {
       const pkg = await ctx.db.get("skillPackages", undo.packageId);

@@ -370,7 +370,7 @@ export const classifyModelError = (error: unknown): ModelErrorKind => {
 
 /** The auth note in the desktop app (models run on the user's subscription). */
 export const GATEWAY_AUTH_TEXT =
-  "Orchestrator couldn't reach its model: no AI subscription is signed in, or its sign-in expired. Sign in under Settings > AI subscription";
+  "Orchestrator couldn't reach its model: no AI subscription is signed in, or its sign-in expired. Sign in under Settings > AI accounts";
 
 /** The thread note for a failed model call. */
 export const modelErrorText = (error: unknown): string => {

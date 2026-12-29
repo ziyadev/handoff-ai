@@ -42,7 +42,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, posix, win32 } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import { ANTIGRAVITY_LOGIN_FILES } from "../mcp.ts";
 import { isSignInPrompt, plainLines } from "../run-failure.ts";
 import { checkGitHubToken } from "../token-probe.ts";
@@ -122,15 +122,34 @@ export interface HostFiles {
 }
 
 export interface HostLoginOptions {
+  /**
+   * Exchanges a GitHub token for a Copilot API token (default:
+   * api.github.com), so the orchestrator can think with this computer's
+   * Copilot login. Undefined when GitHub refuses it.
+   */
+  copilotExchange?: (token: string) => Promise<CopilotApiToken | undefined>;
   /** The user's environment (default `process.env`). */
   env?: Record<string, string | undefined>;
   /** Tests, a simulated computer: what is a program, a file's text. */
   files?: HostFiles;
   /** Looks up a GitHub account for a token (default: api.github.com). */
   githubAccount?: (token: string) => Promise<Account | undefined>;
+  /**
+   * The sign-in made in Handoff itself (Settings > AI accounts, the
+   * orchestrator's gateway) for `providerId`, as a token a CLI can run on:
+   * Claude's access token, Copilot's GitHub token. Used when the computer
+   * has no login of its own, so one sign-in serves agents too.
+   */
+  handoffLogin?: (providerId: string) => Promise<string | undefined>;
   /** The user's home directory (default `os.homedir()`). */
   home?: string;
   log?: (message: string) => void;
+  /**
+   * Where the logins Handoff was told to stop using are kept (Sign out of
+   * a login that belongs to the computer: the user's terminal stays signed
+   * in, Handoff stops using it until Sign in). Default: kept in memory.
+   */
+  offFile?: string;
   /** Directories after the user's PATH (fallback shims). */
   pathAfter?: string[];
   /** Directories before the user's PATH (the managed CLIs). */
@@ -140,9 +159,99 @@ export interface HostLoginOptions {
   run?: RunHostCommand;
   /** Spawns a Google CLI's sign-in and runs (tests replace it). */
   spawn?: CliLoginSpec["spawn"];
-  /** An API key saved in Settings > AI subscription, per gateway provider. */
+  /** An API key saved in Settings > AI accounts, per gateway provider. */
   storedApiKey?: (providerId: string) => string | undefined;
 }
+
+/** A Copilot API token (`copilot_internal/v2/token`). */
+export interface CopilotApiToken {
+  /** Epoch ms. */
+  expires: number;
+  token: string;
+}
+
+/** Gateway provider -> the harness on the same login. */
+export const HARNESS_OF_PROVIDER: Readonly<Record<string, HarnessId>> = {
+  anthropic: "claude-code",
+  "openai-codex": "codex",
+  "github-copilot": "github-copilot",
+  "google-antigravity": "antigravity",
+  "google-gemini-cli": "gemini-cli",
+};
+
+const COPILOT_TOKEN_URL = "https://api.github.com/copilot_internal/v2/token";
+const COPILOT_EXCHANGE_TIMEOUT_MS = 10_000;
+/** A refused Copilot exchange is tried again after this long. */
+const COPILOT_RETRY_MS = 10 * 60 * 1000;
+/** Copilot API tokens are renewed this long before they expire. */
+const COPILOT_EARLY_MS = 5 * 60 * 1000;
+
+/** Default `copilotExchange`: the token endpoint the Copilot editors use. */
+const exchangeCopilotToken = async (
+  token: string
+): Promise<CopilotApiToken | undefined> => {
+  try {
+    const response = await fetch(COPILOT_TOKEN_URL, {
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+        "User-Agent": "GitHubCopilotChat/0.35.0",
+        "Editor-Version": "vscode/1.107.0",
+        "Editor-Plugin-Version": "copilot-chat/0.35.0",
+        "Copilot-Integration-Id": "vscode-chat",
+      },
+      signal: AbortSignal.timeout(COPILOT_EXCHANGE_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      return;
+    }
+    const body: unknown = await response.json();
+    if (
+      isRecord(body) &&
+      typeof body.token === "string" &&
+      typeof body.expires_at === "number"
+    ) {
+      return { token: body.token, expires: body.expires_at * MS_PER_S };
+    }
+  } catch {
+    // Offline or refused: the orchestrator needs its own Copilot sign-in.
+  }
+};
+
+/** The harnesses Handoff was told to stop using, kept in `path` (if any). */
+const createOffSet = (path: string | undefined) => {
+  const read = (): Set<string> => {
+    if (!path) {
+      return new Set();
+    }
+    const json = readJsonFile(path);
+    return new Set(
+      Array.isArray(json)
+        ? json.filter((item): item is string => typeof item === "string")
+        : []
+    );
+  };
+  const off = read();
+  return {
+    has: (harnessId: HarnessId): boolean => off.has(harnessId),
+    set: (harnessId: HarnessId, value: boolean): void => {
+      if (value) {
+        off.add(harnessId);
+      } else {
+        off.delete(harnessId);
+      }
+      if (!path) {
+        return;
+      }
+      try {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, JSON.stringify([...off]));
+      } catch {
+        // Kept in memory for this run.
+      }
+    },
+  };
+};
 
 export interface ClaudeHostLogin {
   accessToken: string;
@@ -906,7 +1015,7 @@ export const detectGemini = (
   options: HostLoginOptions = {}
 ): GeminiHostLogin | undefined => geminiLogin(contextOf(options));
 
-// ---- Google CLI sign-in (Settings > AI subscription) ---------------------------
+// ---- Google CLI sign-in (Settings > AI accounts) ---------------------------
 
 /** Variables that make the CLIs skip the browser and ask for a pasted code. */
 const NO_BROWSER_VARS = ["CI", "DEBIAN_FRONTEND", "NO_BROWSER"];
@@ -1174,9 +1283,9 @@ const SIGN_IN_HINT: Record<RunHarnessId, string> = {
   cursor:
     "Cursor isn't supported with the logins on this computer yet. Use Claude Code, Codex or GitHub Copilot.",
   antigravity:
-    "Google sign-in needed: the Antigravity CLI isn't signed in for Handoff's agents. Reconnect Google in Settings > AI subscription, then continue.",
+    "Google sign-in needed: the Antigravity CLI isn't signed in for Handoff's agents. Reconnect Google in Settings > AI accounts, then continue.",
   "gemini-cli":
-    "Google sign-in needed: Gemini CLI isn't signed in for Handoff's agents. Reconnect Google in Settings > AI subscription (or save a Gemini API key there), then continue.",
+    "Google sign-in needed: Gemini CLI isn't signed in for Handoff's agents. Reconnect Google in Settings > AI accounts (or save a Gemini API key there), then continue.",
 };
 
 export const signInHint = (harnessId: RunHarnessId): string =>
@@ -1479,8 +1588,29 @@ export const createHostLogins = (
     providerId: string,
     credential: GatewayCredential
   ) => void;
+  /** Whether the computer has its own login for `providerId` (on or off). */
+  hasComputerLogin: (providerId: string) => Promise<boolean>;
+  /** Whether Handoff was told to stop using the computer's login. */
+  isOff: (providerId: string) => boolean;
+  /** Stops (true) or starts again (false) using the computer's login. */
+  setOff: (providerId: string, off: boolean) => void;
 } => {
   const ctx = contextOf(options);
+  const offSet = createOffSet(options.offFile);
+  const isOffHarness = (harnessId: HarnessId): boolean =>
+    // Google's CLIs sign out with the CLI itself.
+    rejectedCli(harnessId) === undefined && offSet.has(harnessId);
+  const handoffLogin = async (
+    providerId: string
+  ): Promise<string | undefined> =>
+    (await options.handoffLogin?.(providerId).catch(() => undefined)) ||
+    undefined;
+  const exchange = options.copilotExchange ?? exchangeCopilotToken;
+  /** Copilot API tokens per GitHub token; `undefined` while refused. */
+  const copilotTokens = new Map<
+    string,
+    { at: number; token: CopilotApiToken | undefined }
+  >();
   const log = options.log ?? (() => undefined);
   const cache: CommandCache = new Map();
   const githubAccounts = new Map<string, Account | undefined>();
@@ -1524,6 +1654,10 @@ export const createHostLogins = (
   const claudeToken = async (): Promise<string> => {
     let login = await claudeLogin(ctx);
     if (!login) {
+      const own = await handoffLogin("anthropic");
+      if (own) {
+        return own;
+      }
       throw new Error(signInHint("claude-code"));
     }
     if (!isFresh(login, Date.now()) && login.source !== "env") {
@@ -1545,8 +1679,11 @@ export const createHostLogins = (
 
   const copilotStatus = async (): Promise<HostLoginStatus> => {
     const login = await copilotLogin(ctx, cache);
-    return login
-      ? connectedAs(await githubAccount(login.token))
+    if (login) {
+      return connectedAs(await githubAccount(login.token));
+    }
+    return (await handoffLogin("github-copilot"))
+      ? { connected: true }
       : { connected: false };
   };
 
@@ -1567,7 +1704,7 @@ export const createHostLogins = (
 
   const status = async (harnessId: HarnessId): Promise<HostLoginStatus> => {
     const cli = rejectedCli(harnessId);
-    if (cli && rejected.has(cli)) {
+    if ((cli && rejected.has(cli)) || isOffHarness(harnessId)) {
       return { connected: false };
     }
     if (harnessId === "github-copilot") {
@@ -1576,6 +1713,9 @@ export const createHostLogins = (
     let login: { account?: Account } | undefined;
     if (harnessId === "claude-code") {
       login = await claudeLogin(ctx);
+      if (!login && (await handoffLogin("anthropic"))) {
+        return { connected: true };
+      }
     } else if (harnessId === "codex") {
       login = await codexLogin(ctx, cache);
     } else if (harnessId === "antigravity") {
@@ -1603,8 +1743,11 @@ export const createHostLogins = (
       return { token: "", env: { CODEX_HOME: login.codexHome } };
     },
     "github-copilot": async () => {
-      const login = required(await copilotLogin(ctx, cache), "github-copilot");
-      return { token: login.token, env: {} };
+      const login = await copilotLogin(ctx, cache);
+      const token =
+        login?.token ??
+        required(await handoffLogin("github-copilot"), "github-copilot");
+      return { token, env: {} };
     },
     antigravity: async () => {
       required(await antigravityLogin(ctx, cache), "antigravity");
@@ -1621,7 +1764,7 @@ export const createHostLogins = (
   ): Promise<HostRunCredential> => {
     const credential = RUN_CREDENTIALS[harnessId];
     const cli = rejectedCli(harnessId);
-    if (!credential || (cli && rejected.has(cli))) {
+    if (!credential || (cli && rejected.has(cli)) || isOffHarness(harnessId)) {
       throw new Error(signInHint(harnessId));
     }
     return await credential();
@@ -1632,9 +1775,53 @@ export const createHostLogins = (
    * logins: Claude (kept fresh by the user's own CLI, never refreshed here)
    * and Codex (`~/.codex/auth.json`; a refresh is written back there).
    */
+  /**
+   * This computer's Copilot login as a pi-ai `github-copilot` credential,
+   * only once GitHub gave it a Copilot API token (a gh token GitHub refuses
+   * for Copilot leaves the orchestrator signed out, not failing later).
+   */
+  const copilotGatewayCredential = async (): Promise<
+    GatewayCredential | undefined
+  > => {
+    const login = await copilotLogin(ctx, cache);
+    if (!login) {
+      return;
+    }
+    const now = Date.now();
+    const known = copilotTokens.get(login.token);
+    const usable =
+      known?.token && known.token.expires - COPILOT_EARLY_MS > now
+        ? known.token
+        : undefined;
+    const retry =
+      !known ||
+      (known.token === undefined && now - known.at > COPILOT_RETRY_MS);
+    let token = usable;
+    if (!token && (retry || known?.token)) {
+      token = await exchange(login.token);
+      copilotTokens.set(login.token, { at: now, token });
+    }
+    if (!token) {
+      return;
+    }
+    return {
+      type: "oauth",
+      refresh: login.token,
+      access: token.token,
+      expires: token.expires - COPILOT_EARLY_MS,
+    };
+  };
+
   const gatewayCredential = async (
     providerId: string
   ): Promise<GatewayCredential | undefined> => {
+    const harnessId = HARNESS_OF_PROVIDER[providerId];
+    if (harnessId && isOffHarness(harnessId)) {
+      return;
+    }
+    if (providerId === "github-copilot") {
+      return await copilotGatewayCredential();
+    }
     if (providerId === "anthropic") {
       const login = await claudeLogin(ctx);
       if (!login) {
@@ -1664,6 +1851,41 @@ export const createHostLogins = (
   ): void => {
     if (providerId === "openai-codex") {
       saveCodexTokens(codexHomeDir(ctx), credential);
+    }
+    // pi-ai renewed the Copilot API token: keep it for the next request.
+    if (providerId === "github-copilot" && credential.refresh) {
+      copilotTokens.set(credential.refresh, {
+        at: Date.now(),
+        token: {
+          token: credential.access,
+          expires: credential.expires + COPILOT_EARLY_MS,
+        },
+      });
+    }
+  };
+
+  const hasComputerLogin = async (providerId: string): Promise<boolean> => {
+    if (providerId === "anthropic") {
+      return (await claudeLogin(ctx)) !== undefined;
+    }
+    if (providerId === "openai-codex") {
+      return (await codexLogin(ctx, cache)) !== undefined;
+    }
+    if (providerId === "github-copilot") {
+      return (await copilotLogin(ctx, cache)) !== undefined;
+    }
+    return false;
+  };
+
+  const isOff = (providerId: string): boolean => {
+    const harnessId = HARNESS_OF_PROVIDER[providerId];
+    return harnessId ? isOffHarness(harnessId) : false;
+  };
+
+  const setOff = (providerId: string, off: boolean): void => {
+    const harnessId = HARNESS_OF_PROVIDER[providerId];
+    if (harnessId && rejectedCli(harnessId) === undefined) {
+      offSet.set(harnessId, off);
     }
   };
 
@@ -1708,5 +1930,8 @@ export const createHostLogins = (
     gatewayCredential,
     saveGatewayCredential,
     googleCli,
+    hasComputerLogin,
+    isOff,
+    setOff,
   };
 };

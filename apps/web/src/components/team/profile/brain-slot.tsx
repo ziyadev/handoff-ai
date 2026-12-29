@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { BrainFiles } from "#/components/brain/brain-files.tsx";
 import { ChangesFeed } from "#/components/brain/changes-feed.tsx";
+import { MemorySection } from "#/components/brain/memory-section.tsx";
 import { InlineMarkdown } from "#/components/team/peek/inline-markdown.tsx";
 import { ProfileSection } from "#/components/team/profile/profile-section.tsx";
 import type { AgentRoleId, OrchestratorId } from "#/lib/team-types.ts";
@@ -8,7 +9,7 @@ import type { AgentRoleId, OrchestratorId } from "#/lib/team-types.ts";
 // THE BRAIN SLOT. Who an agent is and how it works, in the peek and on the
 // profile pages, right under "What it does". Its files live in Handoff
 // (agentFiles.ts): AGENT.md is the instructions field (`children`, edited in
-// place); under it, what it has learned (MEMORY.md) and what it knows about
+// place); under it, what it remembers (agentMemories.ts), what it has learned (MEMORY.md) and what it knows about
 // you (USER.md), then "What changed" with Undo. Agents update these
 // themselves when given feedback; people can too.
 
@@ -41,6 +42,13 @@ export const BrainSlot = ({
       data-slot="brain"
     >
       {children}
+      <MemorySection
+        owner={
+          owner.kind === "role"
+            ? { kind: "role", id: owner.roleId }
+            : { kind: "orchestrator", id: owner.orchestratorId }
+        }
+      />
       <ProfileSection
         hint="It keeps these up to date when you give it feedback."
         title="What it has learned"

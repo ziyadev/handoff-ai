@@ -600,4 +600,51 @@ describe("logins on this computer", () => {
     await call(gateway, "/llm/auth/status");
     expect(existsSync(join(dataDir, "llm", "auth.json"))).toBe(false);
   });
+
+  test("Sign out stops using the computer's login; Sign in uses it again", async () => {
+    let off = false;
+    const host = {
+      read: (providerId: string) =>
+        Promise.resolve(
+          providerId === "fake-sub" && !off
+            ? {
+                type: "oauth" as const,
+                access: "host",
+                refresh: "r",
+                expires: Date.now() + OAUTH_TOKEN_EXPIRY_MS,
+              }
+            : undefined
+        ),
+      save: () => undefined,
+      hasLogin: (providerId: string) =>
+        Promise.resolve(providerId === "fake-sub"),
+      isOff: () => off,
+      setOff: (_providerId: string, value: boolean) => {
+        off = value;
+      },
+    };
+    const gateway = createLlmGateway({
+      dataDir,
+      serviceSecret: SECRET,
+      models: buildModels,
+      providers: [{ id: "fake-sub", label: "Fake", defaultModel: "none" }],
+      hostCredentials: host,
+    });
+    const fake = async () =>
+      (
+        (await (await call(gateway, "/llm/auth/status")).json()) as {
+          providers: { fromComputer: boolean; id: string; signedIn: boolean }[];
+        }
+      ).providers.find((p) => p.id === "fake-sub");
+    expect(await fake()).toMatchObject({ signedIn: true, fromComputer: true });
+    await call(gateway, "/llm/auth/logout", { provider: "fake-sub" });
+    expect(off).toBe(true);
+    expect(await fake()).toMatchObject({ signedIn: false });
+    const view = (await (
+      await call(gateway, "/llm/auth/login", { provider: "fake-sub" })
+    ).json()) as { status: string };
+    // No browser sign-in: the computer's login is used again at once.
+    expect(view.status).toBe("done");
+    expect(await fake()).toMatchObject({ signedIn: true, fromComputer: true });
+  });
 });

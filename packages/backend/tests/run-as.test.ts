@@ -931,7 +931,7 @@ describe("runs stopped by the harness connection", () => {
       state: "failed",
       errorCode: "needs_reconnect",
       error:
-        "Google sign-in needed. Reconnect Google in Settings > AI subscription, then continue.",
+        "Google sign-in needed. Reconnect Google in Settings > AI accounts, then continue.",
     });
     // The raw output is kept, without the link.
     const kept = rows("sessionItems")

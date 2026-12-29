@@ -1,0 +1,274 @@
+/**
+ * One place for AI accounts (Settings > AI accounts), end to end, on the
+ * fake computer (lib/fake-computer.ts: Claude Code and Gemini CLI logins,
+ * a GitHub token for Copilot):
+ * - Settings lists each AI account once, with one status: no "AI
+ *   subscription" page (its old address lands here), and Apps & folders no
+ *   longer lists AI accounts;
+ * - Claude is signed in from the computer's own login, for agents and
+ *   Handoff alike, and Handoff thinks with it;
+ * - "Use for Handoff" on Gemini CLI moves every orchestrator to it, and a
+ *   Home chat's model request really goes to Gemini CLI's model;
+ * - Sign out of Claude (the computer's login) stops agents and Handoff
+ *   using it (its agent sheet says so too); Sign in uses it again at once,
+ *   with no browser sign-in.
+ *
+ * Run: `bun apps/desktop/e2e/ai-accounts.ts` (after build:resources), with
+ * E2E_OUT for the data and screenshots (`accounts-*.png`, dark, 2x; also
+ * in E2E_SHOTS when set).
+ */
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+// biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
+import type { Locator, Page } from "playwright";
+// biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
+import { chromium } from "playwright";
+import { setDeploymentEnv } from "../host/src/convex-admin.ts";
+import { makeFakeComputer } from "./lib/fake-computer.ts";
+import { adminKeyOf, startHost, tableRows, WEB } from "./lib/host.ts";
+import { serveChatCompletions, stepResponse } from "./lib/openai-fake.ts";
+
+const OUT = process.env.E2E_OUT ?? join(process.cwd(), "e2e-out-accounts");
+const SHOTS = process.env.E2E_SHOTS ?? OUT;
+mkdirSync(SHOTS, { recursive: true });
+const FAKE_LLM_PORT = 14_996;
+const HOST_TIMEOUT_MS = 240_000;
+const STEP_TIMEOUT_MS = 120_000;
+const UI_TIMEOUT_MS = 30_000;
+const SETTLE_MS = 600;
+const WINDOW = { width: 1280, height: 1000 };
+const ACCOUNTS = "/settings/ai-accounts";
+const ACCOUNT_NAMES = [
+  "Claude",
+  "ChatGPT",
+  "GitHub Copilot",
+  "Google AI Pro / Ultra",
+  "Gemini CLI",
+];
+const GEMINI_MODEL = "google-gemini-cli/gemini-3.1-pro-preview";
+/** Every model request on Gemini CLI's account (chat titles use its fast model). */
+const GEMINI_ACCOUNT = "google-gemini-cli/";
+const CHAT_ASK = "Say hello in one line.";
+const CHAT_REPLY = "Hello from the account you chose.";
+const CLAUDE_CODE = /Claude/u;
+const OLD_PAGE = /AI subscription/u;
+
+const step = (text: string) => process.stdout.write(`\n▶ ${text}\n`);
+const expect = (ok: boolean, what: string) => {
+  if (!ok) {
+    throw new Error(`expected: ${what}`);
+  }
+  process.stdout.write(`  ✓ ${what}\n`);
+};
+
+/** The models the orchestrator asked for. */
+const models: string[] = [];
+const llm = serveChatCompletions(FAKE_LLM_PORT, (request) => {
+  models.push(request.model);
+  return stepResponse(request, { text: CHAT_REPLY });
+});
+
+const onboard = async (page: Page, openUrl: string) => {
+  await page.goto(openUrl);
+  await page.waitForURL((url) => url.pathname === "/onboarding", {
+    timeout: HOST_TIMEOUT_MS,
+  });
+  await page
+    .getByRole("heading", { name: "Welcome to Handoff" })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  await page.keyboard.press("Enter");
+  const nameField = page.getByLabel("Your name");
+  await nameField.waitFor();
+  await nameField.fill("Sam");
+  await page.getByLabel("Email").fill("owner@example.com");
+  await nameField.press("Enter");
+  await page
+    .getByRole("heading", { name: "What will your agents help with?" })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  await page.getByRole("button", { name: "Skip" }).click();
+  const claude = page.getByRole("button", { name: CLAUDE_CODE }).first();
+  await claude
+    .getByText("Signed in as e2e@example.com")
+    .waitFor({ timeout: 60_000 });
+  await claude.click();
+  await page.getByRole("button", { name: "Use Claude" }).click();
+  await page.getByRole("button", { name: "Open Handoff" }).click();
+  await page.waitForURL((url) => url.pathname === "/dashboard", {
+    timeout: UI_TIMEOUT_MS,
+  });
+};
+
+const row = (page: Page, providerId: string): Locator =>
+  page.locator(`li[data-account="${providerId}"]`);
+
+const rowSays = async (page: Page, providerId: string, text: string) => {
+  await row(page, providerId)
+    .getByText(text, { exact: true })
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+};
+
+const shot = async (page: Page, name: string) => {
+  await page.waitForTimeout(SETTLE_MS);
+  await page.screenshot({ path: join(SHOTS, `${name}.png`) });
+};
+
+const listChecks = async (page: Page) => {
+  step("Settings lists each AI account once, with one status");
+  await page.goto(`${WEB}/settings/ai-subscription`);
+  await page.waitForURL((url) => url.pathname === ACCOUNTS, {
+    timeout: UI_TIMEOUT_MS,
+  });
+  expect(true, "the old AI subscription address lands on AI accounts");
+  const list = page.getByRole("list", { name: "AI accounts" });
+  await list.waitFor({ timeout: UI_TIMEOUT_MS });
+  await rowSays(page, "anthropic", "Signed in");
+  // Google's rows come with the local runtime's sign-in status.
+  await rowSays(page, "google-gemini-cli", "Signed in");
+  const names = await list
+    .locator("li[data-account] a[data-row]")
+    .allTextContents();
+  expect(
+    JSON.stringify(names) === JSON.stringify(ACCOUNT_NAMES),
+    `each account once, in order (${names.join(", ")})`
+  );
+  const nav = page.getByRole("navigation", { name: "Settings" });
+  expect(
+    (await nav.getByText(OLD_PAGE).count()) === 0,
+    "no AI subscription page in Settings"
+  );
+  expect(
+    (await nav.getByRole("link", { name: "AI accounts" }).count()) === 1,
+    "one AI accounts page in Settings"
+  );
+  await rowSays(page, "anthropic", "Handoff uses this");
+  await row(page, "anthropic")
+    .getByText("Signed in as e2e@example.com", { exact: false })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  await rowSays(page, "google-gemini-cli", "Signed in");
+  expect(true, "Claude and Gemini CLI signed in; Handoff thinks with Claude");
+  await shot(page, "accounts-after-1");
+
+  await page.goto(`${WEB}/settings/connections`);
+  await page
+    .getByRole("heading", { name: "Apps & folders", level: 1 })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  expect(
+    (await page.getByRole("list", { name: "AI accounts" }).count()) === 0,
+    "Apps & folders doesn't list AI accounts again"
+  );
+};
+
+const chooseChecks = async (page: Page, adminKey: string) => {
+  step('"Use for Handoff" on Gemini CLI: the orchestrators think with it');
+  await page.goto(`${WEB}${ACCOUNTS}`);
+  await row(page, "google-gemini-cli")
+    .getByRole("button", { name: "Use for Handoff" })
+    .click();
+  await rowSays(page, "google-gemini-cli", "Handoff uses this");
+  expect(
+    (await row(page, "anthropic").getByText("Handoff uses this").count()) === 0,
+    "only one account is Handoff's"
+  );
+  const orchestrators = await tableRows(adminKey, "orchestrators");
+  expect(
+    orchestrators.length > 0 &&
+      orchestrators.every((doc) => doc.modelId === GEMINI_MODEL),
+    `every orchestrator moved to ${GEMINI_MODEL}`
+  );
+  await shot(page, "accounts-after-2-use-for-handoff");
+
+  await page.goto(`${WEB}/dashboard`);
+  const message = page.getByLabel("Message Handoff");
+  await message.fill(CHAT_ASK);
+  await message.press("Enter");
+  await page
+    .getByText(CHAT_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  expect(
+    models.includes(GEMINI_MODEL) &&
+      models.every((model) => model.startsWith(GEMINI_ACCOUNT)),
+    `the chat's model requests went to Gemini CLI (${[...new Set(models)].join(", ")})`
+  );
+};
+
+const signOutChecks = async (page: Page) => {
+  step("Sign out of Claude: agents and Handoff stop using it, everywhere");
+  await page.goto(`${WEB}${ACCOUNTS}`);
+  await rowSays(page, "anthropic", "Signed in");
+  await row(page, "anthropic")
+    .getByRole("button", { name: "Sign out" })
+    .click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog
+    .getByText("Your own apps stay signed in", { exact: false })
+    .waitFor({
+      timeout: UI_TIMEOUT_MS,
+    });
+  await dialog.getByRole("button", { name: "Sign out" }).click();
+  await rowSays(page, "anthropic", "Not signed in");
+  await shot(page, "accounts-after-3-signed-out");
+  // The agent sheet (what runs see) follows.
+  await page.goto(`${WEB}${ACCOUNTS}?harness=claude-code`);
+  await page
+    .getByText("isn't signed in on this computer", { exact: false })
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  expect(true, "the Claude agent sheet says it isn't signed in");
+  await page.keyboard.press("Escape");
+
+  step("Sign in: the computer's Claude login is used again, no browser");
+  await row(page, "anthropic").getByRole("button", { name: "Sign in" }).click();
+  await rowSays(page, "anthropic", "Signed in");
+  await page.goto(`${WEB}${ACCOUNTS}?harness=claude-code`);
+  await page
+    .getByText("Using the Claude", { exact: false })
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  expect(true, "signed in again for agents and Handoff");
+  await page.keyboard.press("Escape");
+};
+
+const { dataDir, hostEnvironment } = makeFakeComputer(OUT, "path");
+step(`starting the host (data: ${dataDir})`);
+const host = startHost(dataDir, {
+  ...hostEnvironment(),
+  COPILOT_GITHUB_TOKEN: "gho_e2eFakeCopilotTokenNotReal0123456789",
+});
+const browser = await chromium.launch();
+let code = 1;
+try {
+  const openUrl = await host.ready;
+  const adminKey = adminKeyOf(dataDir);
+  await setDeploymentEnv(adminKey, { LLM_GATEWAY_URL: llm.url });
+  step("onboarding");
+  const first = await browser.newPage({
+    viewport: { width: 352, height: 480 },
+  });
+  await onboard(first, openUrl);
+  await first.close();
+  const page = await browser.newPage({
+    viewport: WINDOW,
+    deviceScaleFactor: 2,
+    colorScheme: "dark",
+  });
+  await page.goto(openUrl);
+  await page.waitForURL((url) => url.pathname === "/dashboard", {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  await listChecks(page);
+  await chooseChecks(page, adminKey);
+  await signOutChecks(page);
+  step("AI accounts: all checks passed");
+  code = 0;
+} catch (error) {
+  process.stderr.write(`\n✗ ${error instanceof Error ? error.stack : error}\n`);
+  process.stderr.write(`\nhost log tail:\n${host.log.join("").slice(-4000)}\n`);
+} finally {
+  await browser.close().catch(() => undefined);
+  host.process.kill("SIGTERM");
+  await host.exited.catch(() => undefined);
+  llm.stop();
+}
+process.exit(code);

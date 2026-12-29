@@ -32,6 +32,7 @@ const DOC = fileURLToPath(
 /** Modules that hold workspace administration (their public writes need a tool or a reason). */
 const ADMIN_MODULES = [
   "agentFiles",
+  "agentMemories",
   "askFirstLists",
   "agentRoles",
   "orchestrators",
@@ -92,6 +93,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   workspaceLogo: "Looks up the workspace's own logo on the web.",
   llmGateway:
     "Signing the desktop app's local runtime in to an AI subscription (browser OAuth, API keys); secrets never go through MCP.",
+  aiAccounts:
+    'A person\'s "Use for Handoff" choice in Settings > AI accounts on the desktop app: which signed-in AI account the orchestrators think with; a setting of this computer, not something agents do.',
   preferences: "The signed-in user's own UI preferences.",
   desktopNotify:
     "Claims the signed-in user's own queued desktop notifications (a browser tab).",
