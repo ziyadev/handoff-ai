@@ -270,13 +270,24 @@ const openChanges = async (page: Page) => {
   }
 
   step("the agent filter narrows it to Handoff");
-  await page.getByLabel("Agent").click();
-  await page.getByRole("option", { name: "Handoff" }).click();
+  // The trigger is the combobox labelled "Agent". A bare getByLabel("Agent")
+  // also matches the "All agents" option (substring) while the list is open.
+  const agentFilter = page.getByRole("combobox", {
+    name: "Agent",
+    exact: true,
+  });
+  const pick = async (option: string) => {
+    await agentFilter.click();
+    await page.getByRole("option", { name: option, exact: true }).click();
+    await page
+      .getByRole("listbox")
+      .waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
+  };
+  await pick("Handoff");
   await page.getByTestId("activity-item").nth(2).waitFor({
     timeout: UI_TIMEOUT_MS,
   });
-  await page.getByLabel("Agent").click();
-  await page.getByRole("option", { name: "All agents" }).click();
+  await pick("All agents");
   await shot(page, "timeline");
 };
 
