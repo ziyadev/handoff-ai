@@ -4,6 +4,7 @@ import type { ActionCtx } from "./_generated/server";
 import type { ArtifactActor, ArtifactToolName, Input } from "./artifactCalls";
 import { artifactCalls } from "./artifactCalls";
 import {
+  ARTIFACT_TOOL_ACTIVITY,
   ARTIFACT_TOOL_DESCRIPTIONS,
   artifactToolSchemas,
 } from "./artifactToolKit";
@@ -57,46 +58,55 @@ export const buildArtifactTools = (
   return {
     create_artifact: aiTool({
       description: ARTIFACT_TOOL_DESCRIPTIONS.create_artifact,
+      metadata: { activity: ARTIFACT_TOOL_ACTIVITY.create_artifact },
       inputSchema: artifactToolSchemas.create_artifact,
       execute: run("create_artifact", madeLine("Made")),
     }),
     update_artifact: aiTool({
       description: ARTIFACT_TOOL_DESCRIPTIONS.update_artifact,
+      metadata: { activity: ARTIFACT_TOOL_ACTIVITY.update_artifact },
       inputSchema: artifactToolSchemas.update_artifact,
       execute: run("update_artifact", madeLine("Updated")),
     }),
     read_artifact: aiTool({
       description: ARTIFACT_TOOL_DESCRIPTIONS.read_artifact,
+      metadata: { activity: ARTIFACT_TOOL_ACTIVITY.read_artifact },
       inputSchema: artifactToolSchemas.read_artifact,
       execute: run("read_artifact"),
     }),
     query_artifact_rows: aiTool({
       description: ARTIFACT_TOOL_DESCRIPTIONS.query_artifact_rows,
+      metadata: { activity: ARTIFACT_TOOL_ACTIVITY.query_artifact_rows },
       inputSchema: artifactToolSchemas.query_artifact_rows,
       execute: run("query_artifact_rows"),
     }),
     create_app: aiTool({
       description: ARTIFACT_TOOL_DESCRIPTIONS.create_app,
+      metadata: { activity: ARTIFACT_TOOL_ACTIVITY.create_app },
       inputSchema: artifactToolSchemas.create_app,
       execute: run("create_app", madeLine("Made")),
     }),
     list_app_templates: aiTool({
       description: ARTIFACT_TOOL_DESCRIPTIONS.list_app_templates,
+      metadata: { activity: ARTIFACT_TOOL_ACTIVITY.list_app_templates },
       inputSchema: artifactToolSchemas.list_app_templates,
       execute: run("list_app_templates"),
     }),
     update_app: aiTool({
       description: ARTIFACT_TOOL_DESCRIPTIONS.update_app,
+      metadata: { activity: ARTIFACT_TOOL_ACTIVITY.update_app },
       inputSchema: artifactToolSchemas.update_app,
       execute: run("update_app", madeLine("Updated")),
     }),
     write_app_records: aiTool({
       description: ARTIFACT_TOOL_DESCRIPTIONS.write_app_records,
+      metadata: { activity: ARTIFACT_TOOL_ACTIVITY.write_app_records },
       inputSchema: artifactToolSchemas.write_app_records,
       execute: run("write_app_records"),
     }),
     show_ui: aiTool({
       description: ARTIFACT_TOOL_DESCRIPTIONS.show_ui,
+      metadata: { activity: ARTIFACT_TOOL_ACTIVITY.show_ui },
       inputSchema: artifactToolSchemas.show_ui,
       execute: run("show_ui", () => "Here's what you can do next."),
     }),

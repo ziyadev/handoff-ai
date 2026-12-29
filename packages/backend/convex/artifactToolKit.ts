@@ -259,6 +259,26 @@ export const ARTIFACT_TOOL_DESCRIPTIONS = {
     "Put a few buttons or quick replies under your message so people can do the next step in one click: open an artifact, file, folder or link, run a routine, reply, create a manager for their business (create_manager), or do something on this computer (run_on_computer: a plain sentence for the person plus the command for this computer's shell, e.g. lock the screen, join a Wi-Fi network, open an app). Also a key-value summary, a small table, a checklist, images or a link card. Nothing runs until a person clicks; Handoff asks them to confirm.",
 } as const;
 
+/**
+ * What each tool shows while it runs, in the chat's step list ("Designing
+ * the app", "Saving records ×3"): set on the tool's definition as
+ * `metadata.activity` (orchestratorProgress.ts activityOf reads it).
+ */
+export const ARTIFACT_TOOL_ACTIVITY: Record<
+  keyof typeof ARTIFACT_TOOL_DESCRIPTIONS,
+  string
+> = {
+  create_artifact: "Making a document",
+  update_artifact: "Updating a document",
+  read_artifact: "Reading a document",
+  query_artifact_rows: "Looking through records",
+  create_app: "Designing the app",
+  list_app_templates: "Looking at app templates",
+  update_app: "Updating the app",
+  write_app_records: "Saving records",
+  show_ui: "Adding next steps",
+};
+
 const fail = (message: string): never => {
   throw new ArtifactInputError(message);
 };

@@ -37,6 +37,7 @@ import { useLiveAgents } from "#/components/thread/use-live-agents.ts";
 import { useOpeningEntry } from "#/components/thread/use-opening-rows.ts";
 import { useSteadyParticipants } from "#/components/thread/use-steady-participants.ts";
 import type { ThreadState } from "#/components/thread/use-thread-state.ts";
+import { useTurnSummaries } from "#/components/thread/use-turn-summaries.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { useStickToBottom } from "#/hooks/use-stick-to-bottom.ts";
 import { placeTasks } from "#/lib/chat-home.ts";
@@ -399,6 +400,7 @@ export const ChatConversation = ({
   const { data: living } = useQuery(taskCardsQuery(threadId));
   const summary = useWhereAreWe(activities, living, viewerId);
   const taskCards = useTaskCards(activities, tasks, viewerId, summary.cards);
+  const worked = useTurnSummaries(threadId, activities, viewerId);
   const openId = useOpeningEntry({ activities, ready, threadId, viewerId });
   const live = useLiveAgents(state.agents, threadId);
   const answerers = useMemo(
@@ -554,6 +556,7 @@ export const ChatConversation = ({
                       <ThreadTimeline
                         activities={activities}
                         after={taskCards.after}
+                        before={worked}
                         byId={state.byId}
                         onOpenSession={onOpenSession}
                         openId={openId}

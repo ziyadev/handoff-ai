@@ -54,6 +54,26 @@ export interface HumanParticipant {
 /** What an orchestrator is doing mid-turn, set while it runs and cleared when the turn ends. */
 export type LivePhase = "thinking" | "tool" | "writing";
 
+/** One step of an orchestrator turn (backend orchestratorProgress.ts). */
+export interface WorkStep {
+  /** Back-to-back calls of the same tool folded into this step (> 1 only). */
+  count?: number;
+  /** Absent while it runs. */
+  endedAt?: number;
+  failed?: boolean;
+  /** "Thinking", "Designing the app", "Saving records". */
+  label: string;
+  phase: LivePhase;
+  startedAt: number;
+}
+
+/** A turn's steps: the newest few, and how many there were in all. */
+export interface TurnWork {
+  startedAt: number;
+  steps: readonly WorkStep[];
+  total: number;
+}
+
 export interface LiveState {
   /** When this step started (epoch ms). */
   at: number;
@@ -64,6 +84,8 @@ export interface LiveState {
   phase: LivePhase;
   /** Counts up with each step of the turn. */
   step: number;
+  /** The turn's steps so far (thread view only). */
+  work?: TurnWork;
 }
 
 export interface AgentParticipant {

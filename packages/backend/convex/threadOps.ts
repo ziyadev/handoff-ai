@@ -108,6 +108,7 @@ import {
   threadError,
   threadKey,
   threadStatusValidator,
+  turnWorkValidator,
   withLeadTurn,
   workBranch,
 } from "./threadModel";
@@ -116,6 +117,7 @@ import type { RoleRun } from "./threadRoleOverrides";
 import { roleRunFor } from "./threadRoleOverrides";
 import { clearScheduleOnLeavingBacklog } from "./threadSchedule";
 import { linkTodos, openTodoIds, settleTodosOnClose } from "./threadTodos";
+import { saveTurnWork } from "./turnWork";
 
 // The orchestrator's internal API (docs/threads-runtime-design.md,
 // "Orchestrator tools"): plain helpers plus thin internal mutations, so the
@@ -2796,15 +2798,33 @@ export const setLive = internalMutation({
     threadId: v.id("threads"),
     agentKey: v.optional(v.string()),
     live: v.optional(liveValidator),
+    /**
+     * The turn's steps so far; with no `live` (the turn ended), its final
+     * steps, kept for the chat's "Worked for …" summary (turnWork.ts).
+     */
+    work: v.optional(turnWorkValidator),
+    /** When the turn ended (with the final `work`). */
+    endedAt: v.optional(v.number()),
     /** The turn's first visible step: the agent also shows as working. */
     visible: v.optional(v.boolean()),
     /** The writing turn: a write after it ended creates nothing. */
     turnSeq: v.optional(v.number()),
   },
   returns: v.null(),
-  handler: async (ctx, { threadId, agentKey, live, visible, turnSeq }) => {
+  handler: async (
+    ctx,
+    { threadId, agentKey, live, work, endedAt, visible, turnSeq }
+  ) => {
     // With its key known, an update or the clear touches only the live row.
     if (agentKey !== undefined && !live) {
+      if (work) {
+        await saveTurnWork(ctx, {
+          threadId,
+          agentKey,
+          work,
+          endedAt: endedAt ?? Date.now(),
+        });
+      }
       await clearAgentLive(ctx, threadId, agentKey);
       return null;
     }
@@ -2812,7 +2832,10 @@ export const setLive = internalMutation({
       agentKey !== undefined &&
       live &&
       !visible &&
-      (await patchAgentLive(ctx, threadId, agentKey, { live }))
+      (await patchAgentLive(ctx, threadId, agentKey, {
+        live,
+        ...(work ? { work } : {}),
+      }))
     ) {
       return null;
     }
@@ -2835,7 +2858,7 @@ export const setLive = internalMutation({
       if (visible) {
         await markTurnVisible(ctx, agent);
       }
-      await writeAgentLive(ctx, thread, agent.key, live);
+      await writeAgentLive(ctx, thread, agent.key, live, work);
     } else {
       await clearAgentLive(ctx, threadId, agent.key);
     }

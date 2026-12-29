@@ -43,6 +43,7 @@ import {
   createLiveReporter,
   createSerial,
   createTurnClock,
+  knownLiveLabel,
   LIVE_IDLE_LABEL,
   LIVE_START_LABEL,
   LIVE_THINKING_LABEL,
@@ -65,6 +66,8 @@ import {
 } from "./orchestratorParked";
 import { textInsteadOfToolCall } from "./orchestratorPlainText";
 import { buildPlanningTools } from "./orchestratorPlanning";
+import type { ProgressChunk, ToolActivity } from "./orchestratorProgress";
+import { activityOf, createTurnProgress } from "./orchestratorProgress";
 import type { TurnEvent } from "./orchestratorPrompt";
 import {
   buildInstructions,
@@ -87,7 +90,7 @@ import {
 import { WAKE_TEXT_MAX } from "./orchestratorWake";
 import { buildRoutineAgentTools } from "./routineAgentTools";
 import { buildRoutineFileTools } from "./routineFiles";
-import type { ReasoningEffort, WakePayload } from "./threadModel";
+import type { LivePhase, ReasoningEffort, WakePayload } from "./threadModel";
 import {
   checkOrchestratorMessage,
   clampSummary,
@@ -1252,25 +1255,47 @@ const runTurn = async (
   // conflict with each other.
   const agentKey = setup.context.lead.key;
   const inTurn = createSerial();
+  // The turn's tools, once built: each tool's step label comes from its own
+  // definition (orchestratorProgress.ts activityOf).
+  let toolDefs: Record<string, ToolActivity> = {};
+  // The steps people see, from what really happens in the model's stream:
+  // reasoning, text, a tool call streaming in, a tool starting and ending.
+  const progress = createTurnProgress({
+    quiet: QUIET_TOOLS,
+    labelFor: (name, input) =>
+      activityOf(name, toolDefs[name], knownLiveLabel(name, input)?.label),
+    onChange: () => showProgress(),
+  });
   const live = createLiveReporter({
-    write: async (progress) => {
+    snapshot: () => progress.snapshot(),
+    write: async (step, work) => {
       const mark = markOnWrite;
       markOnWrite = false;
       await inTurn(() =>
         ctx.runMutation(internal.threadOps.setLive, {
           threadId,
           agentKey,
-          live: progress,
+          live: step,
+          ...(work ? { work } : {}),
           ...(mark ? { visible: true } : {}),
           ...(turnSeq === undefined ? {} : { turnSeq }),
         })
       );
     },
   });
-  const showStep = (phase: "thinking" | "tool", line: string) => {
+  const showStep = (phase: LivePhase, line: string) => {
     if (visible) {
       live.report(phase, line);
     }
+  };
+  /** The live line follows the newest step; between steps the model thinks. */
+  const showProgress = () => {
+    const step = progress.latest();
+    if (step?.running) {
+      showStep(step.phase, step.label);
+      return;
+    }
+    showStep("thinking", LIVE_THINKING_LABEL);
   };
   // The reply streaming in (orchestratorLive.ts createDraftCapture), written
   // to the agent's live row so people watch it being written.
@@ -1306,7 +1331,11 @@ const runTurn = async (
       if (!(visible || QUIET_TOOLS.has(name))) {
         visible = true;
       }
-      if (visible) {
+      // The stream already put this call's step up (onToolExecutionStart);
+      // a call made outside the stream (a parked turn's post) shows as is.
+      if (progress.latest()?.running) {
+        showProgress();
+      } else if (visible) {
         live.tool(name, input);
       }
     },
@@ -1333,7 +1362,12 @@ const runTurn = async (
     report: (text: string) => {
       clock.step();
       visible = true;
-      live.report("tool", text);
+      // The running tool says what it does: its step takes that label.
+      if (progress.relabel(text)) {
+        showProgress();
+      } else {
+        live.report("tool", text);
+      }
     },
   };
   const requestedBy = lastRequester(events);
@@ -1355,6 +1389,7 @@ const runTurn = async (
       repoKinds: repoKindsOf(setup.context.repositories),
     }),
   ]);
+  toolDefs = tools;
   const post = replyPoster(ctx, scope, parked);
   // [token cost] history is sanitized and size-bounded before it is sent;
   // the thread state rides in front of the prompt (never stored), so the
@@ -1387,9 +1422,21 @@ const runTurn = async (
     canShow: () => scope.turn.posted === 0 && !scope.turn.reportId,
     onWriting: () => {
       visible = true;
-      live.tool("post_message", {});
+      showProgress();
     },
   });
+  /** The stream's own events, as steps (orchestratorProgress.ts). */
+  const trackChunk = (chunk: ProgressChunk) => {
+    // A tool call starting to stream is a visible move (not a quiet wait).
+    if (
+      chunk.type === "tool-input-start" &&
+      chunk.toolName &&
+      !QUIET_TOOLS.has(chunk.toolName)
+    ) {
+      visible = true;
+    }
+    progress.chunk(chunk);
+  };
   try {
     const generate = async (prompt: string | ModelMessage[]) => {
       // Streamed so the reply can be shown as it's written; the stream's own
@@ -1438,12 +1485,17 @@ const runTurn = async (
           onStepFinish: (step) => {
             doneSteps.push(step);
             clock.step();
-            showStep("thinking", LIVE_THINKING_LABEL);
+            progress.stepDone();
+            showProgress();
           },
           onChunk: ({ chunk }) => {
             clock.alive();
+            trackChunk(chunk);
             captureDraft(chunk);
           },
+          // The tools that really run, as they start and end.
+          onToolExecutionStart: progress.onToolExecutionStart,
+          onToolExecutionEnd: progress.onToolExecutionEnd,
           onError: ({ error }) => {
             streamError ??= { error };
           },
@@ -1534,8 +1586,15 @@ const runTurn = async (
       steps: doneSteps,
       ...(turnError === undefined ? {} : { error: turnError }),
     });
+    const endedAt = progress.finish();
     await live.stop();
-    await ctx.runMutation(internal.threadOps.setLive, { threadId, agentKey });
+    // The final steps go with the clear: the chat folds them into "Worked
+    // for …" above the reply (only for a turn people saw).
+    await ctx.runMutation(internal.threadOps.setLive, {
+      threadId,
+      agentKey,
+      ...(visible ? { work: progress.snapshot(), endedAt } : {}),
+    });
     if (costUsd > 0) {
       await ctx.runMutation(internal.threadOps.recordCost, {
         threadId,
