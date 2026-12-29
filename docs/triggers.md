@@ -32,7 +32,13 @@ tests. People don't think in trigger types. They think "when X happens".
    - no network unless the check needs it (Linux: a network namespace;
      macOS: `sandbox-exec`; everywhere: `fetch` removed);
    - code that reaches past `ctx` is refused before it runs;
-   - commands outside the read-only list (`watcher-policy.ts`) are refused.
+   - commands outside the read-only list (`watcher-policy.ts`) are refused;
+   - the read-only tools a check asks for (`ctx.run`, and the probes built on
+     it) run in the host, outside the sandbox, after the same check again.
+     Inside the network namespace `ip`, `iw` or `iwgetid` would only see an
+     empty network, never the computer's Wi-Fi;
+   - a check's errors read in plain words on the routine page ("A file the
+     check reads isn't there any more: ~/report.txt").
 5. **It starts on the edge, not the level** (`script-watch.ts`). The routine
    starts when the answer turns true. Staying true doesn't start it again.
    A new `key` while true counts as a new thing (each new email). The first
@@ -68,5 +74,14 @@ tests. People don't think in trigger types. They think "when X happens".
 - Checks run only while Handoff is open on that computer.
 - They poll at most every 10 s. Polling costs a little battery but works
   the same on every OS without setup.
+- On Linux the Wi-Fi name comes from `nmcli`, else `iwgetid`, else `iw dev`.
 - The sandbox is defense in depth, not a hard boundary. The person approves
   each check once, and can read it under Details.
+
+## Tested for real
+
+`apps/desktop/e2e/real-triggers.ts` drives the app like a person: a veth
+link really coming up (the Wi-Fi), a real file landing in Downloads and
+really moved, a fake battery sysfs, a looping and a crashing check, a
+"do this on my computer" button that really deletes files after a yes, and a
+9am schedule firing under libfaketime. Only the model is scripted.

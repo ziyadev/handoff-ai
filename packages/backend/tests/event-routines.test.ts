@@ -14,6 +14,7 @@ import {
   cleanTrigger,
   describeTrigger,
   eventBrief,
+  eventRunLabel,
   fileTypeName,
 } from "../convex/routineTriggers";
 import {
@@ -195,6 +196,18 @@ describe("trigger model", () => {
     expect(brief).toContain("- File: /Users/dana/Downloads/invoice.pdf");
     expect(brief).toContain("move_file");
     expect(brief).toContain("Never delete a file");
+  });
+
+  test("a written check's run reads what it saw, once, never 'event'", () => {
+    const seen: RoutineEvent = {
+      kind: "script",
+      summary: "Connected to Cafe-Mocha",
+      details: "Connected to Cafe-Mocha",
+    };
+    expect(eventRunLabel(seen)).toBe("Connected to Cafe-Mocha");
+    const brief = eventBrief("Say hi", seen, { kind: "manual" }, 4000);
+    expect(brief).toContain("What happened: Connected to Cafe-Mocha");
+    expect(brief).not.toContain("- Details:");
   });
 });
 

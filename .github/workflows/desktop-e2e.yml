@@ -118,6 +118,9 @@ jobs:
           - when-routines
           - newcomers
           - personas
+          # Real network changes, a fake battery sysfs and a faked clock:
+          # runs as root in its own namespaces (see the script's header).
+          - real-triggers
     steps:
       - uses: actions/checkout@v4
 
@@ -147,6 +150,10 @@ jobs:
           bun add --no-save playwright@1
           bunx playwright install --with-deps chromium
 
+      - name: Network tools and libfaketime (real-triggers)
+        if: matrix.script == 'real-triggers'
+        run: sudo apt-get update && sudo apt-get install -y iproute2 faketime
+
       - name: Run ${{ matrix.script }}.ts
         env:
           E2E_OUT: ${{ runner.temp }}/handoff-${{ matrix.script }}
@@ -155,7 +162,14 @@ jobs:
           git config --global user.name "Handoff E2E"
           git config --global user.email e2e@example.com
           mkdir -p "$E2E_OUT"
-          bun apps/desktop/e2e/${{ matrix.script }}.ts
+          if [ "${{ matrix.script }}" = real-triggers ]; then
+            # Root for its network namespaces and mounts; same bun, browsers and git config.
+            sudo --preserve-env=E2E_OUT,E2E_SHOTS HOME="$HOME" PATH="$PATH" \
+              GIT_CONFIG_GLOBAL="$HOME/.gitconfig" \
+              "$(command -v bun)" apps/desktop/e2e/real-triggers.ts
+          else
+            bun apps/desktop/e2e/${{ matrix.script }}.ts
+          fi
 
       - name: Upload screenshots and logs
         if: always()

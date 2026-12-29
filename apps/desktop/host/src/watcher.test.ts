@@ -5,7 +5,9 @@
  * state kept over a restart) and the routine supervisor end to end with a
  * stand-in backend and a file flag standing in for "joined the office Wi-Fi".
  */
+
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
@@ -205,6 +207,41 @@ return { fired: name === "Office-WiFi", details: "Connected to " + name, key: na
       expect(outcome.ok).toBe(false);
     }
     expect(existsSync(target)).toBe(false);
+  });
+
+  test("read-only tools run outside the sandbox: they see the computer's network", async () => {
+    const outcome = await runCheck({
+      code: 'const r = await ctx.run("hostname", []); return { fired: r.code === 0, details: r.stdout.trim() };',
+      network: false,
+    });
+    expect(outcome).toMatchObject({ ok: true, fired: true });
+    const ip = spawnSync("ip", ["-o", "link", "show"], { encoding: "utf8" });
+    if (ip.status !== 0) {
+      return;
+    }
+    const names = ip.stdout
+      .split("\n")
+      .map((line) => line.split(": ")[1]?.split("@")[0])
+      .filter(Boolean);
+    const seen = await runCheck({
+      code: 'return { fired: true, details: (await ctx.run("ip", ["link", "show"])).stdout.slice(0, 280) };',
+      network: false,
+    });
+    expect(seen.ok).toBe(true);
+    for (const name of names.slice(0, 2)) {
+      expect(seen.ok && seen.details).toContain(`${name}`);
+    }
+  });
+
+  test("a check's errors read in plain words", async () => {
+    const outcome = await runCheck({
+      code: `return (await ctx.readText(${JSON.stringify(join(dir, "gone.txt"))})).length > 0;`,
+      network: false,
+    });
+    expect(outcome).toMatchObject({ ok: false });
+    expect(!outcome.ok && outcome.error).toStartWith(
+      "A file the check reads isn't there any more:"
+    );
   });
 
   test("the check never sees the host's secrets", () => {
