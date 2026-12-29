@@ -9,9 +9,15 @@ import {
   mutation,
   query,
 } from "./_generated/server";
-import { appOfContent, asStoredContent, isAppKind } from "./appContent";
+import {
+  appOfContent,
+  asStoredContent,
+  isAppKind,
+  storedApp,
+} from "./appContent";
 import { collectionOf, DEFAULT_COLLECTION } from "./appModel";
 import type {
+  AppCard,
   ArtifactContent,
   ArtifactField,
   ChecklistStep,
@@ -183,8 +189,10 @@ export const createForAgent = internalMutation({
     const thread = await loadThread(ctx, args.actor.threadId);
     const author = await authorOf(ctx, thread, args.actor);
     const title = validInput(() => checkTitle(args.title));
-    const stored = validInput(() =>
-      asStoredContent(checkContent(args.content), title)
+    const stored = await withLinkedFields(
+      ctx,
+      thread.organizationId,
+      validInput(() => asStoredContent(checkContent(args.content), title))
     );
     const { content } = stored;
     const now = Date.now();
@@ -274,8 +282,15 @@ export const updateAsAgent = async (
         ? artifact.title
         : validInput(() => checkTitle(args.title ?? ""));
     const stored = args.content
-      ? validInput(() =>
-          asStoredContent(checkContent(args.content as ArtifactContent), title)
+      ? await withLinkedFields(
+          ctx,
+          artifact.organizationId,
+          validInput(() =>
+            asStoredContent(
+              checkContent(args.content as ArtifactContent),
+              title
+            )
+          )
         )
       : { content: await latestContent(ctx, artifact) };
     const { content } = stored;
@@ -436,11 +451,12 @@ const appReadText = async (
   const { app } = read;
   const collections = await Promise.all(
     Object.entries(app.collections ?? {}).map(async ([name, item]) => {
+      const home = await recordHome(ctx, artifact, name);
       const rows = await newestRows(
         ctx,
-        artifact._id,
+        home.artifact._id,
         ROWS_SHOWN_IN_READ,
-        name
+        home.name
       );
       return [
         `Collection "${name}" (${item.label}): the newest ${rows.length} records.`,
@@ -577,7 +593,8 @@ export const queryRowsForAgent = internalQuery({
       Math.min(args.limit ?? AGENT_ROWS_MAX, AGENT_ROWS_MAX)
     );
     // Dates filter after the read: a collection's newest few thousand rows at most.
-    const recent = await newestRows(ctx, artifact._id, 2000, found.name);
+    const home = await recordHome(ctx, artifact, found.name);
+    const recent = await newestRows(ctx, home.artifact._id, 2000, home.name);
     const rows = rowsBetween(fields, recent, args.from, args.to);
     const shown = rows.slice(-limit);
     const totals = totalsOf(
@@ -1053,6 +1070,119 @@ export const appCollection = async (
     : refuse(`This app has no collection "${collection}".`);
 };
 
+/** The app a linked collection's records live in (the same workspace). */
+const linkedApp = async (
+  ctx: QueryCtx | MutationCtx,
+  organizationId: string,
+  rawId: string
+): Promise<Doc<"artifacts">> => {
+  const id = ctx.db.normalizeId("artifacts", rawId);
+  const target = id ? await ctx.db.get("artifacts", id) : null;
+  if (
+    !target ||
+    target.organizationId !== organizationId ||
+    !isAppKind(target.kind)
+  ) {
+    return refuse(`No app "${rawId}" to share records with.`);
+  }
+  return target;
+};
+
+/**
+ * Where a collection's records live: in the app itself, or, for a linked
+ * collection (appModel `link`), in the app it shares them with.
+ */
+export const recordHome = async (
+  ctx: QueryCtx | MutationCtx,
+  artifact: Doc<"artifacts">,
+  collection: string | undefined
+): Promise<{
+  artifact: Doc<"artifacts">;
+  fields: ArtifactField[];
+  name: string;
+}> => {
+  const content = await latestContent(ctx, artifact);
+  const read = appOfContent(content, artifact.title);
+  if (!read.ok) {
+    return refuse("Records are for apps only.");
+  }
+  const found = collectionOf(read.app, collection);
+  if (!found) {
+    return refuse(`This app has no collection "${collection}".`);
+  }
+  const link = read.app.collections?.[found.name]?.link;
+  if (!link) {
+    return { artifact, fields: found.fields, name: found.name };
+  }
+  const target = await linkedApp(ctx, artifact.organizationId, link.app);
+  const home = await appCollection(ctx, target, link.collection);
+  return { artifact: target, fields: home.fields, name: home.name };
+};
+
+/** The apps whose records an app may touch: itself and those it links to. */
+export const recordApps = async (
+  ctx: QueryCtx | MutationCtx,
+  artifact: Doc<"artifacts">
+): Promise<Set<string>> => {
+  const read = appOfContent(await latestContent(ctx, artifact), artifact.title);
+  const linked = read.ok
+    ? Object.values(read.app.collections ?? {}).flatMap((each) =>
+        each.link ? [each.link.app] : []
+      )
+    : [];
+  return new Set([artifact._id, ...linked]);
+};
+
+/**
+ * Copies each linked collection's fields from the app it shares records
+ * with (checked to exist in the workspace, not itself linked), so the
+ * stored definition always says what its records hold.
+ */
+const withLinkedFields = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  stored: { card?: AppCard; content: ArtifactContent }
+): Promise<{ card?: AppCard; content: ArtifactContent }> => {
+  if (stored.content.kind !== "app") {
+    return stored;
+  }
+  const read = appOfContent(stored.content, "App");
+  const collections = read.ok ? (read.app.collections ?? {}) : {};
+  if (!(read.ok && Object.values(collections).some((each) => each.link))) {
+    return stored;
+  }
+  const filled: typeof collections = {};
+  for (const [name, each] of Object.entries(collections)) {
+    if (!each.link) {
+      filled[name] = each;
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: a few links, one read each.
+    const target = await linkedApp(ctx, organizationId, each.link.app);
+    const targetRead = appOfContent(
+      await latestContent(ctx, target),
+      target.title
+    );
+    const source = targetRead.ok
+      ? targetRead.app.collections?.[each.link.collection]
+      : undefined;
+    if (!source || source.link) {
+      return refuse(
+        `"${target.title}" has no collection "${each.link.collection}" of its own to share.`
+      );
+    }
+    filled[name] = {
+      ...each,
+      fields: source.fields,
+      link: { app: target._id, collection: each.link.collection },
+    };
+  }
+  const next = validInput(() =>
+    storedApp({ ...read.app, collections: filled })
+  );
+  return { content: next.content, card: next.card };
+};
+
 const entrySummary = (fields: readonly ArtifactField[], values: RowValues) =>
   fields
     .filter(
@@ -1095,8 +1225,8 @@ export const insertRecord = async (
     values: Record<string, unknown>;
   }
 ): Promise<Id<"artifactRows">> => {
-  const { artifact } = input;
-  const { fields, name } = await appCollection(ctx, artifact, input.collection);
+  const home = await recordHome(ctx, input.artifact, input.collection);
+  const { artifact, fields, name } = home;
   const values = validInput(() => checkRowValues(fields, input.values));
   const now = Date.now();
   const rowId = await ctx.db.insert("artifactRows", {
@@ -1183,9 +1313,13 @@ export const patchRecord = async (
   row: Doc<"artifactRows">,
   changes: Record<string, unknown>
 ): Promise<void> => {
+  const home =
+    row.artifactId === artifact._id
+      ? artifact
+      : ((await ctx.db.get("artifacts", row.artifactId)) ?? artifact);
   const { fields } = await appCollection(
     ctx,
-    artifact,
+    home,
     row.collection ?? DEFAULT_COLLECTION
   );
   const values = validInput(() =>
@@ -1203,9 +1337,13 @@ export const removeRecord = async (
   artifact: Doc<"artifacts">,
   row: Doc<"artifactRows">
 ): Promise<void> => {
+  const home =
+    row.artifactId === artifact._id
+      ? artifact
+      : ((await ctx.db.get("artifacts", row.artifactId)) ?? artifact);
   await ctx.db.delete("artifactRows", row._id);
-  await ctx.db.patch("artifacts", artifact._id, {
-    rowCount: Math.max(0, (artifact.rowCount ?? 1) - 1),
+  await ctx.db.patch("artifacts", home._id, {
+    rowCount: Math.max(0, (home.rowCount ?? 1) - 1),
   });
 };
 

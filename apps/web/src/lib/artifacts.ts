@@ -119,6 +119,8 @@ export const copyText = (content: ArtifactContent): string => {
       return content.steps
         .map((step) => `- ${step.title}${step.hint ? ` (${step.hint})` : ""}`)
         .join("\n");
+    case "app":
+      return content.definition;
     default:
       return content.fields.map((field) => field.label).join("\n");
   }
@@ -178,6 +180,15 @@ export const downloadsFor = (
           name: fileNameOf(title, "html"),
           mime: "text/html",
           data: content.html,
+        },
+      ];
+    case "app":
+      return [
+        {
+          label: "App definition (.json)",
+          name: fileNameOf(title, "json"),
+          mime: "application/json",
+          data: content.definition,
         },
       ];
     default:

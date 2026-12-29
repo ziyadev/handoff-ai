@@ -2,12 +2,13 @@ import type { ArtifactContent } from "@handoff/backend/convex/artifactModel";
 import { File01Icon, Folder01Icon } from "@hugeicons/core-free-icons";
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
+import { AppProblem, AppView } from "#/components/apps/app-view.tsx";
 import { ChecklistView } from "#/components/artifacts/checklist-view.tsx";
-import { FormView } from "#/components/artifacts/form-view.tsx";
 import { TableView } from "#/components/artifacts/table-view.tsx";
 import { Markdown } from "#/components/markdown.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { appOfVersion } from "#/lib/apps.ts";
 import type { ArtifactView } from "#/lib/artifacts.ts";
 import { sandboxedSrcDoc } from "#/lib/artifacts.ts";
 import { openPath, revealLabel, revealPath } from "#/lib/local-files.ts";
@@ -154,6 +155,22 @@ const FileView = ({
   );
 };
 
+/**
+ * An app (a form reads as one): drawn from its definition, or why it
+ * can't be. The page's own header names it, so the app's is hidden.
+ */
+const AppBody = ({ view }: { view: ArtifactView }) => {
+  const { artifact, version } = view;
+  const read = useMemo(
+    () => appOfVersion(version.content, artifact.title),
+    [artifact.title, version.content]
+  );
+  if (!read.ok) {
+    return <AppProblem message={read.error} />;
+  }
+  return <AppView app={read.app} appId={artifact._id} showHeader={false} />;
+};
+
 export const ArtifactBody = ({ view }: { view: ArtifactView }) => {
   const { artifact, version } = view;
   const latest = version.version === artifact.latestVersion;
@@ -191,13 +208,6 @@ export const ArtifactBody = ({ view }: { view: ArtifactView }) => {
         />
       );
     default:
-      return (
-        <FormView
-          artifactId={artifact._id}
-          fields={content.fields}
-          {...(content.note ? { note: content.note } : {})}
-          {...(content.submitLabel ? { submitLabel: content.submitLabel } : {})}
-        />
-      );
+      return <AppBody view={view} />;
   }
 };

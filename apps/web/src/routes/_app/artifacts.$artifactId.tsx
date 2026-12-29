@@ -1,6 +1,8 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import { isAppKind } from "@handoff/backend/convex/appContent";
 import { FileSearchIcon } from "@hugeicons/core-free-icons";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { cn } from "cn";
 import { useCallback } from "react";
 import { ArtifactBody } from "#/components/artifacts/artifact-body.tsx";
 import { ArtifactHeader } from "#/components/artifacts/artifact-panel.tsx";
@@ -51,7 +53,12 @@ function ArtifactRoute() {
     );
   }
   return (
-    <div className="animate-rise-in mx-auto flex max-w-[960px] flex-col gap-5 px-6 pt-6 pb-16 max-sm:px-4">
+    <div
+      className={cn(
+        "animate-rise-in mx-auto flex flex-col gap-5 px-6 pt-6 pb-16 max-sm:px-4",
+        isAppKind(view.artifact.kind) ? "max-w-[1200px]" : "max-w-[960px]"
+      )}
+    >
       <ArtifactHeader fullPage onVersion={onVersion} view={view} />
       <ArtifactBody view={view} />
     </div>

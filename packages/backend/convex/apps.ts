@@ -37,6 +37,8 @@ import {
   latestContent,
   loadThread,
   patchRecord,
+  recordApps,
+  recordHome,
   refuse,
   removeRecord,
   requireViewable,
@@ -87,10 +89,11 @@ export const records = query({
     const out: Record<string, (typeof recordViewValidator.type)[]> = {};
     for (const name of [...new Set(args.collections)].slice(0, 20)) {
       // biome-ignore lint/performance/noAwaitInLoops: a few collections, one index read each.
+      const home = await recordHome(ctx, found.artifact, name);
       const rows = await collectionRecords(
         ctx,
-        found.artifact._id,
-        name,
+        home.artifact._id,
+        home.name,
         SOURCE_ROWS_MAX
       );
       out[name] = rows.map((row) => ({
@@ -130,6 +133,7 @@ const ownRecords = async (
   artifact: Doc<"artifacts">,
   ids: readonly string[]
 ): Promise<Doc<"artifactRows">[]> => {
+  const allowed = await recordApps(ctx, artifact);
   const rows = await Promise.all(
     [...new Set(ids)].slice(0, SOURCE_ROWS_MAX).map(async (raw) => {
       const id = ctx.db.normalizeId("artifactRows", raw);
@@ -137,7 +141,8 @@ const ownRecords = async (
     })
   );
   return rows.filter(
-    (row): row is Doc<"artifactRows"> => row?.artifactId === artifact._id
+    (row): row is Doc<"artifactRows"> =>
+      row !== null && allowed.has(row.artifactId)
   );
 };
 

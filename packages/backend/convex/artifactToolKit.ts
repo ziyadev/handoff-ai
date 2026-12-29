@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { appDefinitionSchema, patchOpSchema } from "./appModel";
 import type {
   ArtifactContent,
   ArtifactKind,
@@ -11,7 +12,6 @@ import {
   FIELD_TYPES,
   normalizeFields,
 } from "./artifactModel";
-import { appDefinitionSchema, patchOpSchema } from "./appModel";
 import { uiBlocksSchema } from "./uiBlockModel";
 
 // Artifact and UI-block tools' inputs and descriptions, shared by the
@@ -178,18 +178,28 @@ export const artifactToolSchemas = {
     patch: z
       .array(patchOpSchema)
       .optional()
-      .describe("JSON-patch operations on the current definition (read_artifact shows it)."),
+      .describe(
+        "JSON-patch operations on the current definition (read_artifact shows it)."
+      ),
     app: z
       .unknown()
       .optional()
-      .describe("Or a whole new definition, same shape as create_app's app (e.g. kind custom)."),
+      .describe(
+        "Or a whole new definition, same shape as create_app's app (e.g. kind custom)."
+      ),
     change: z.string().optional().describe("What changed, in a few words."),
     tell_me_on_new_entry: z.boolean().optional(),
   }),
   write_app_records: z.object({
     app_id: appId,
-    collection: z.string().optional().describe("Default: its first collection."),
-    add: z.array(recordValues).optional().describe("New records: field key -> value."),
+    collection: z
+      .string()
+      .optional()
+      .describe("Default: its first collection."),
+    add: z
+      .array(recordValues)
+      .optional()
+      .describe("New records: field key -> value."),
     update: z
       .array(z.object({ id: z.string(), values: recordValues }))
       .optional()

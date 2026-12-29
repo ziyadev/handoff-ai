@@ -282,6 +282,12 @@ const field = z.object({
 const collection = z.object({
   label,
   fields: z.array(field).min(1).max(COLLECTION_FIELDS_MAX),
+  link: z
+    .object({ app: z.string().min(1).max(64), collection: id })
+    .optional()
+    .describe(
+      "Share another app's records instead of keeping its own: that app's id and collection (its fields are copied in)."
+    ),
 });
 export type AppCollection = z.infer<typeof collection>;
 

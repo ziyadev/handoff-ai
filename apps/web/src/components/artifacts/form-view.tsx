@@ -34,7 +34,7 @@ import { formatClock, threadErrorMessage } from "#/lib/threads.ts";
 // act on them. Built for someone who has never used a spreadsheet: one
 // field per line, big labels, today's date already filled in, one button.
 
-interface FieldInputProps {
+export interface FieldInputProps {
   field: ArtifactField;
   id: string;
   onChange: (key: string, value: string) => void;
@@ -130,7 +130,7 @@ const TextInput = ({ field, id, onChange, value }: FieldInputProps) => {
   );
 };
 
-const FieldControl = (props: FieldInputProps) => {
+export const FieldControl = (props: FieldInputProps) => {
   if (props.field.type === "choice") {
     return <ChoiceInput {...props} />;
   }

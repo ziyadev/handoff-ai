@@ -7,8 +7,9 @@ import {
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useConvex } from "convex/react";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { toast } from "sonner";
+import { AppIconTile } from "#/components/apps/app-icon.tsx";
 import { ArtifactBody } from "#/components/artifacts/artifact-body.tsx";
 import { useArtifactPanel } from "#/components/artifacts/artifact-panel-context.tsx";
 import { ArtifactKindIcon } from "#/components/artifacts/kind-icon.tsx";
@@ -30,6 +31,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "#/components/ui/select.tsx";
+import { appOfVersion } from "#/lib/apps.ts";
 import type { ArtifactView, Download } from "#/lib/artifacts.ts";
 import {
   copyText,
@@ -47,7 +49,7 @@ import { formatClock } from "#/lib/threads.ts";
 // versions, Copy, Download and a full-page view. One for the whole app
 // (AppShell), opened from a chip, Results or Apps.
 
-const ENTRIES_EXPORT_MAX = 1000;
+const RECORDS_EXPORT_MAX = 1000;
 
 const VersionPicker = ({
   onVersion,
@@ -96,31 +98,62 @@ const DownloadItem = ({ download }: { download: Download }) => {
   );
 };
 
+const ExportItem = ({
+  label,
+  name,
+  onExport,
+}: {
+  label: string;
+  name: string;
+  onExport: (name: string, label: string) => Promise<void>;
+}) => {
+  const onSelect = useCallback(
+    () => onExport(name, label),
+    [label, name, onExport]
+  );
+  return (
+    <DropdownMenuItem onSelect={onSelect}>
+      {label} (.csv, opens in Excel)
+    </DropdownMenuItem>
+  );
+};
+
 const DownloadMenu = ({ view }: { view: ArtifactView }) => {
   const convex = useConvex();
   const { artifact, version } = view;
   const downloads = downloadsFor(artifact.title, version.content);
   const { content } = version;
-  const exportEntries = useCallback(async () => {
-    if (content.kind !== "form") {
-      return;
-    }
-    try {
-      const page = await convex.query(api.artifacts.entries, {
-        artifactId: artifact._id,
-        paginationOpts: { numItems: ENTRIES_EXPORT_MAX, cursor: null },
-      });
-      saveDownload({
-        label: "Entries",
-        name: fileNameOf(artifact.title, "csv"),
-        mime: "text/csv",
-        data: `\uFEFF${entriesCsv(content.fields, page.page)}`,
-      });
-    } catch {
-      toast.error("Couldn't export the entries.");
-    }
-  }, [artifact._id, artifact.title, content, convex]);
-  if (downloads.length === 0 && content.kind !== "form") {
+  const app = useMemo(() => {
+    const read = appOfVersion(content, artifact.title);
+    return read.ok ? read.app : null;
+  }, [artifact.title, content]);
+  const collections = Object.entries(app?.collections ?? {});
+  const exportRecords = useCallback(
+    async (name: string, label: string) => {
+      const fields = app?.collections?.[name]?.fields ?? [];
+      try {
+        const records = await convex.query(api.apps.records, {
+          artifactId: artifact._id,
+          collections: [name],
+        });
+        saveDownload({
+          label,
+          name: fileNameOf(
+            collections.length > 1
+              ? `${artifact.title} ${label}`
+              : artifact.title,
+            "csv"
+          ),
+          mime: "text/csv",
+          data: `\uFEFF${entriesCsv(fields, (records[name] ?? []).slice(0, RECORDS_EXPORT_MAX))}`,
+        });
+      } catch {
+        toast.error("Couldn't export the records.");
+      }
+    },
+    [app, artifact._id, artifact.title, collections.length, convex]
+  );
+  if (downloads.length === 0 && collections.length === 0) {
     return null;
   }
   return (
@@ -134,11 +167,14 @@ const DownloadMenu = ({ view }: { view: ArtifactView }) => {
         {downloads.map((download) => (
           <DownloadItem download={download} key={download.name} />
         ))}
-        {content.kind === "form" ? (
-          <DropdownMenuItem onSelect={exportEntries}>
-            Entries (.csv, opens in Excel)
-          </DropdownMenuItem>
-        ) : null}
+        {collections.map(([name, collection]) => (
+          <ExportItem
+            key={name}
+            label={collection.label}
+            name={name}
+            onExport={exportRecords}
+          />
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -160,9 +196,18 @@ export const ArtifactHeader = ({
   return (
     <header className="flex flex-col gap-1">
       <div className="flex items-center gap-1">
-        <span className="bg-surface-2 text-fg-2 mr-1 grid size-7 shrink-0 place-items-center rounded-md">
-          <ArtifactKindIcon className="size-3.5" kind={artifact.kind} />
-        </span>
+        {artifact.app ? (
+          <AppIconTile
+            accent={artifact.app.accent}
+            className="mr-1"
+            icon={artifact.app.icon}
+            size="sm"
+          />
+        ) : (
+          <span className="bg-surface-2 text-fg-2 mr-1 grid size-7 shrink-0 place-items-center rounded-md">
+            <ArtifactKindIcon className="size-3.5" kind={artifact.kind} />
+          </span>
+        )}
         <h2
           className={cn(
             "min-w-0 flex-1 truncate font-semibold tracking-[-0.01em]",
@@ -200,6 +245,9 @@ export const ArtifactHeader = ({
           </Button>
         ) : null}
       </div>
+      {artifact.app?.description ? (
+        <p className="text-fg-2 pl-9 text-sm">{artifact.app.description}</p>
+      ) : null}
       <p className="text-fg-3 pl-9 text-xs">
         {kindLabel(artifact.kind)} · made by {artifact.createdByName}
         {version.version > 1

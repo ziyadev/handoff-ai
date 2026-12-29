@@ -1,0 +1,157 @@
+import type {
+  AppInputs,
+  EvalContext,
+  Row,
+} from "@handoff/backend/convex/appData";
+import { formatValue, resolveValue } from "@handoff/backend/convex/appData";
+import type {
+  AppActionRef,
+  Scalar,
+  SpecApp,
+  Value,
+  ValueFormat,
+} from "@handoff/backend/convex/appModel";
+import type { CellValue } from "@handoff/backend/convex/artifactModel";
+import type { ReactNode } from "react";
+import { createContext, useContext } from "react";
+
+// What every component of a spec app reads while it draws (app-view.tsx
+// SpecAppView provides it): the definition, the sources' rows as they are
+// now, the state, and `run` for actions. Data views never call Convex
+// themselves: the handlers come from the page (or a test).
+
+/** What an app can do outside itself; app-view.tsx wires them to Convex. */
+export interface AppHandlers {
+  addRecord: (
+    collection: string,
+    values: Record<string, CellValue>
+  ) => Promise<void>;
+  /** Runs a named ask_agent action; answers what to tell the person. */
+  ask: (
+    actionId: string,
+    input: { recordIds: string[]; text?: string }
+  ) => Promise<string>;
+  deleteRecords: (recordIds: string[]) => Promise<void>;
+  openUrl: (url: string) => Promise<void>;
+  /** Reads a source again (the computer now; an integration: ask to sync). */
+  refresh: (sourceId: string) => Promise<void>;
+  updateRecord: (
+    recordId: string,
+    values: Record<string, CellValue>
+  ) => Promise<void>;
+}
+
+export interface RunContext {
+  /** The row an action was started from (a table row, a list item). */
+  row?: Row;
+  /** Text typed into a chat input. */
+  text?: string;
+}
+
+export interface AppRuntime {
+  app: SpecApp;
+  /** A note shown where computer data would be (not in the desktop app...). */
+  computerMessage: string | null;
+  handlers: AppHandlers;
+  inputs: AppInputs;
+  /** The component under an id (containers draw their children with it). */
+  render: (id: string) => ReactNode;
+  run: (ref: AppActionRef, context?: RunContext) => Promise<void>;
+  setState: (key: string, value: Scalar) => void;
+  sources: Record<string, Row[]>;
+  state: Record<string, Scalar>;
+  today: string;
+}
+
+const RuntimeContext = createContext<AppRuntime | null>(null);
+
+export const RuntimeProvider = RuntimeContext.Provider;
+
+export const useRuntime = (): AppRuntime => {
+  const runtime = useContext(RuntimeContext);
+  if (!runtime) {
+    throw new Error("An app component was drawn outside its app.");
+  }
+  return runtime;
+};
+
+export const evalContext = (runtime: AppRuntime, row?: Row): EvalContext => ({
+  sources: runtime.sources,
+  state: runtime.state,
+  today: runtime.today,
+  ...(row ? { row } : {}),
+});
+
+/** A value as it is now (state, a total, today, the row). */
+export const useValue = (raw: Value | undefined, row?: Row): Scalar => {
+  const runtime = useRuntime();
+  return resolveValue(raw, evalContext(runtime, row));
+};
+
+/** The collection field a source's column reads, if any (for its format). */
+const fieldOf = (app: SpecApp, sourceId: string, key: string) => {
+  const source = app.sources?.[sourceId];
+  if (!(source && "collection" in source)) {
+    return null;
+  }
+  return (
+    app.collections?.[source.collection]?.fields.find(
+      (each) => each.key === key
+    ) ?? null
+  );
+};
+
+const FIELD_FORMATS: Record<string, ValueFormat> = {
+  money: "money",
+  number: "number",
+  date: "date",
+  yesno: "yesno",
+};
+
+/** How a source's field shows: as written, else from its collection field. */
+export const fieldFormat = (
+  app: SpecApp,
+  sourceId: string,
+  key: string,
+  format: ValueFormat | undefined
+): { currency?: string; format?: ValueFormat } => {
+  if (key === "_created" || key === "_updated") {
+    return { format: format ?? "relative_date" };
+  }
+  const found = fieldOf(app, sourceId, key);
+  const shape = format ?? (found ? FIELD_FORMATS[found.type] : undefined);
+  return {
+    ...(shape ? { format: shape } : {}),
+    ...(found?.currency ? { currency: found.currency } : {}),
+  };
+};
+
+/** A field's label for a column header, from its collection. */
+export const fieldLabel = (
+  app: SpecApp,
+  sourceId: string,
+  key: string
+): string => {
+  if (key === "_created") {
+    return "Added";
+  }
+  if (key === "_updated") {
+    return "Changed";
+  }
+  return fieldOf(app, sourceId, key)?.label ?? key.replaceAll("_", " ");
+};
+
+export const showValue = (
+  runtime: AppRuntime,
+  raw: Scalar | undefined,
+  options: { currency?: string; format?: ValueFormat; unit?: string }
+): string =>
+  formatValue(raw ?? null, options.format, {
+    today: runtime.today,
+    ...(options.currency ? { currency: options.currency } : {}),
+    ...(options.unit ? { unit: options.unit } : {}),
+  });
+
+/** Selected record ids live in state as one comma-separated string. */
+export const selectedIds = (raw: Scalar | undefined): string[] =>
+  typeof raw === "string" && raw ? raw.split(",") : [];
