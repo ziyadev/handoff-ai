@@ -2,8 +2,8 @@
  * Google's harnesses in the desktop e2e test (run.ts), on the stand-in
  * `gemini` / `agy` CLIs (stub-gemini.mjs) and the fake home's Gemini CLI
  * login:
- * - the Gemini CLI login on this computer is found (Agents, AI subscription);
- * - Antigravity in Settings > AI subscription: on PATH mode it isn't
+ * - the Gemini CLI login on this computer is found (Agents, AI accounts);
+ * - Antigravity in Settings > AI accounts: on PATH mode it isn't
  *   installed; Install (confirmed) runs the stand-in installer
  *   (HANDOFF_AGY_INSTALLER, no network), which fails once (the error and
  *   the install guide show), then Try again installs `agy` off PATH and goes
@@ -104,24 +104,17 @@ const checkDetected = async (page: Page, check: GoogleCheck) => {
   await page.getByText("Gemini CLI").first().waitFor({ timeout: 30_000 });
   await page.waitForLoadState("networkidle");
   await shot("g01-agents-google");
-  await page.goto(`${WEB}/settings/ai-subscription`);
+  await page.goto(`${WEB}/settings/ai-accounts`);
   const row = page
-    .locator("div", { has: page.getByText("Gemini CLI", { exact: true }) })
-    .filter({ hasText: "Signed in" })
-    .last();
+    .locator('li[data-account="google-gemini-cli"]')
+    .filter({ hasText: "Signed in" });
   await row.waitFor({ timeout: 60_000 });
   await shot("g02-settings-google-signed-in");
 };
 
-const ANTIGRAVITY_ROW = "Google AI Pro / Ultra (Antigravity CLI)";
-
-/** The Antigravity row of Settings > AI subscription (its SettingsRow). */
+/** The Antigravity row of Settings > AI accounts. */
 const antigravityRow = (page: Page) =>
-  page
-    .getByText(ANTIGRAVITY_ROW, { exact: true })
-    .locator(
-      "xpath=ancestor::div[contains(@class, 'grid-cols-[minmax(0,1fr)_auto]')][1]"
-    );
+  page.locator('li[data-account="google-antigravity"]');
 
 /** Waits until the Antigravity row's badge says `text`. */
 const rowSays = async (page: Page, text: string, timeout = 30_000) => {
@@ -134,7 +127,7 @@ const rowSays = async (page: Page, text: string, timeout = 30_000) => {
 const checkAntigravitySignIn = async (page: Page, check: GoogleCheck) => {
   const shot = (name: string) =>
     dualShot(page, check.out, name, check.shotsDir);
-  await page.goto(`${WEB}/settings/ai-subscription`);
+  await page.goto(`${WEB}/settings/ai-accounts`);
   if (check.cliSource === "pinned") {
     check.step(
       "Google: agy only where its installer puts it, signed in: found and signed in"
@@ -350,7 +343,7 @@ const checkExpiredGoogleSignIn = async (page: Page, check: GoogleCheck) => {
   // Signed in again (as by the Antigravity app) and checked in Settings...
   writeFileSync(join(check.agyDir, "agy-signed-in"), "e2e@example.com\n");
   writeFileSync(join(check.agyDir, "agy-turn-mode"), "ok\n");
-  await page.goto(`${WEB}/settings/ai-subscription`);
+  await page.goto(`${WEB}/settings/ai-accounts`);
   await rowSays(page, "Signed in", 60_000);
   await antigravityRow(page).getByRole("button", { name: "Check" }).click();
   await rowSays(page, "Connected · verified", 60_000);

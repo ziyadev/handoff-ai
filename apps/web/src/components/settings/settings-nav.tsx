@@ -1,5 +1,3 @@
-import { convexQuery } from "@convex-dev/react-query";
-import { api } from "@handoff/backend/convex/_generated/api";
 import {
   Building06Icon,
   CableIcon,
@@ -16,11 +14,10 @@ import {
   UserIcon,
   UserMultipleIcon,
 } from "@hugeicons/core-free-icons";
-import { useQuery } from "@tanstack/react-query";
 import { Link, redirect, useLocation } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import type { SettingsPath } from "#/components/nav-items.ts";
-import { CONNECTIONS_PATH } from "#/components/nav-items.ts";
+import { AI_ACCOUNTS_PATH, CONNECTIONS_PATH } from "#/components/nav-items.ts";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import {
@@ -65,11 +62,6 @@ const webNavGroups: SettingsNavGroup[] = [
     items: [
       { label: "General", icon: Building06Icon, to: "/settings/workspace" },
       { label: "Connections", icon: Plug01Icon, to: CONNECTIONS_PATH },
-      {
-        label: "AI subscription",
-        icon: SparklesIcon,
-        to: "/settings/ai-subscription",
-      },
       { label: "Members", icon: UserMultipleIcon, to: "/settings/members" },
       { label: "Permissions", icon: Shield01Icon, to: "/settings/permissions" },
       { label: "Ask me first", icon: HandIcon, to: "/settings/ask-first" },
@@ -103,13 +95,9 @@ const desktopNavGroups: SettingsNavGroup[] = [
   {
     label: "Agents",
     items: [
-      { label: "Folders & logins", icon: Plug01Icon, to: CONNECTIONS_PATH },
+      { label: "AI accounts", icon: SparklesIcon, to: AI_ACCOUNTS_PATH },
+      { label: "Apps & folders", icon: Plug01Icon, to: CONNECTIONS_PATH },
       { label: "Ask me first", icon: HandIcon, to: "/settings/ask-first" },
-      {
-        label: "AI subscription",
-        icon: SparklesIcon,
-        to: "/settings/ai-subscription",
-      },
     ],
   },
   {
@@ -157,14 +145,6 @@ export const settingsNavItems: SettingsNavItem[] = settingsNavGroups.flatMap(
 export const settingsTitle = (pathname: string) =>
   settingsNavItems.find((item) => item.to === pathname)?.label;
 
-const llmModeQuery = convexQuery(api.llmGateway.mode, {});
-
-/** Pages that only exist in some deployments (AI subscription: desktop app). */
-const useHidden = (to: SettingsPath) => {
-  const { data: mode } = useQuery(llmModeQuery);
-  return to === "/settings/ai-subscription" && mode?.gateway !== true;
-};
-
 /** Same alert the main sidebar's Settings row shows: a dead Claude login. */
 const CLAUDE_ATTENTION = "Claude sign-in needs attention";
 
@@ -174,9 +154,9 @@ const NavEntry = ({ item }: { item: SettingsNavItem }) => {
   const { pathname } = useLocation();
   const active = pathname === item.to;
   const counts = useNavCounts();
-  const isConnections = item.to === CONNECTIONS_PATH;
-  const alert = isConnections && counts?.needsReconnect === true;
-  const hidden = useHidden(item.to);
+  // A dead AI sign-in: the page that lists AI accounts gets the dot.
+  const accountsPage = IS_DESKTOP ? AI_ACCOUNTS_PATH : CONNECTIONS_PATH;
+  const alert = item.to === accountsPage && counts?.needsReconnect === true;
   const linkRef = useRef<HTMLAnchorElement>(null);
   // In the mobile strip the active tab can sit off-screen; bring it in view.
   useEffect(() => {
@@ -184,9 +164,6 @@ const NavEntry = ({ item }: { item: SettingsNavItem }) => {
       linkRef.current?.scrollIntoView({ block: "nearest", inline: "center" });
     }
   }, [active]);
-  if (hidden) {
-    return null;
-  }
   return (
     <SidebarMenuItem className="max-nav:shrink-0">
       <SidebarMenuButton asChild isActive={active}>

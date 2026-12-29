@@ -58,6 +58,8 @@ export interface RuntimeOptions {
 
 export interface LlmGatewayHandler {
   handle: (request: Request) => Promise<Response | undefined>;
+  /** The sign-in made in Handoff, for agents' runs (llm-gateway.ts). */
+  handoffLogin?: (providerId: string) => Promise<string | undefined>;
 }
 
 export interface RunningRuntime {
@@ -159,11 +161,18 @@ export const startRuntime = async (
     VAULT: new LocalNamespace("UserVault", classes.UserVault, nsOptions),
   };
   const hostLogins = options.hostLogins !== false;
+  let handoffLogin:
+    | ((providerId: string) => Promise<string | undefined>)
+    | undefined;
   const hostLoginProvider = hostLogins
     ? createHostLogins({
-        // Gemini CLI's API key saved in Settings > AI subscription.
+        // Gemini CLI's API key saved in Settings > AI accounts.
         storedApiKey: (providerId) =>
           readStoredApiKey(join(dataDir, "llm", "auth.json"), providerId),
+        // A sign-in made in Handoff serves agents too (bound below).
+        handoffLogin: (providerId) =>
+          handoffLogin?.(providerId) ?? Promise.resolve(undefined),
+        offFile: join(dataDir, "llm", "computer-logins-off.json"),
         ...options.hostLoginOptions,
         pathBefore: tools.pathBefore,
         pathAfter: tools.pathAfter,
@@ -206,11 +215,15 @@ export const startRuntime = async (
             hostCredentials: {
               read: hostLoginProvider.gatewayCredential,
               save: hostLoginProvider.saveGatewayCredential,
+              hasLogin: hostLoginProvider.hasComputerLogin,
+              isOff: hostLoginProvider.isOff,
+              setOff: hostLoginProvider.setOff,
             },
             googleCli: hostLoginProvider.googleCli,
           }
         : {}),
     });
+  ({ handoffLogin } = gateway);
   const handler = worker as unknown as {
     fetch: (request: Request, env: unknown) => Promise<Response>;
   };

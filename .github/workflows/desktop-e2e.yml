@@ -115,6 +115,7 @@ jobs:
       matrix:
         script:
           - home-clarity
+          - ai-accounts
           - artifacts
           - apps
           - todo-progress

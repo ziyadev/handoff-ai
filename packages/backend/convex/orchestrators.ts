@@ -3,6 +3,7 @@ import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
+import { isGatewayMode } from "./llmGateway";
 import type { StoredMark } from "./marks/stored";
 import { agentMarkValidator } from "./marks/stored";
 import { checkMcpGrants } from "./mcpGrants";
@@ -215,9 +216,12 @@ export const createOrchestrator = async (
     "orchestrator"
   );
   const now = Date.now();
+  // Desktop app: a new team thinks with the AI account the lead uses
+  // (Settings > AI accounts, "Use for Handoff").
+  const lead = isGatewayMode() ? existing.find((doc) => doc.isLead) : undefined;
   const id = await ctx.db.insert("orchestrators", {
     ...SPECIALIST_DEFAULTS,
-    modelId: defaultOrchestratorModel(),
+    modelId: lead?.modelId ?? defaultOrchestratorModel(),
     organizationId: actor.organizationId,
     createdBy: actor.userId,
     updatedBy: actor.userId,

@@ -92,7 +92,8 @@ const SignInSteps = ({ harness }: { harness: HarnessWithConnection }) => {
           ) : null}
           {command && !google ? (
             <p className="text-fg-2 mt-1 text-sm">
-              Sign in once in a terminal, then press Refresh:{" "}
+              Sign in from Settings &gt; AI accounts, or once in a terminal and
+              press Refresh:{" "}
               <code className="bg-sunken rounded border px-1.5 py-0.5 font-mono text-xs">
                 {command}
               </code>
