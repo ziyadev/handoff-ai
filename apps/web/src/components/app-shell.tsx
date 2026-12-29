@@ -32,6 +32,7 @@ import {
   pageTitle,
   primaryNav,
 } from "#/components/nav-items.ts";
+import { PhoneTabBar } from "#/components/phone/phone-tab-bar.tsx";
 import { QuickActionBridge } from "#/components/quick-prompt/quick-action-bridge.tsx";
 import { RouteProgress } from "#/components/route-progress.tsx";
 import {
@@ -79,6 +80,7 @@ import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
 import { useDateFormatSync } from "#/lib/format-date.ts";
 import { useReconcileConnections } from "#/lib/harnesses.ts";
 import { useNavCounts } from "#/lib/nav-counts.ts";
+import { isPhoneCompanion } from "#/lib/phone.ts";
 import { usePreferences } from "#/lib/preferences.ts";
 import { useRoutineName } from "#/lib/routines.ts";
 import { useSessionDetail } from "#/lib/sessions.ts";
@@ -506,6 +508,15 @@ const MobileTabBar = () => {
   );
 };
 
+/**
+ * On a paired phone (lib/phone.ts): Chat, Approvals and Apps at any width.
+ * Decided after hydration, as the server can't tell the phone from the window.
+ */
+const BottomTabs = () => {
+  const hydrated = useHydrated();
+  return hydrated && isPhoneCompanion() ? <PhoneTabBar /> : <MobileTabBar />;
+};
+
 /** Opened on demand; the code arrives once the page is idle. */
 const loadPalette = () => import("#/components/command-palette-dialog.tsx");
 const loadShortcuts = () =>
@@ -626,7 +637,7 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
                   {/* What an agent made, beside any page (artifact-panel.tsx). */}
                   <ArtifactPanel />
                 </div>
-                <MobileTabBar />
+                <BottomTabs />
               </SidebarInset>
               <AgentPeekHost />
               <Suspense>

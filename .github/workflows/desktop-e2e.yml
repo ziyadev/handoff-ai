@@ -119,6 +119,9 @@ jobs:
           - apps
           - todo-progress
           - when-routines
+          # Handoff on your phone: pairing, chat, approvals and apps from an
+          # emulated iPhone through the HTTPS gateway; unpaired/removed refused.
+          - phone
           - newcomers
           - personas
           # Real network changes, a fake battery sysfs and a faked clock:

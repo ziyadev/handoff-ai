@@ -32,8 +32,41 @@ The Tauri window loads `http://127.0.0.1:14000` once the host prints
 | Convex site (HTTP, /mcp) | 13211 |
 | Web app                  | 14000 |
 | Local runtime + /llm     | 14337 |
+| Phone gateway (HTTPS)    | 14443 |
 
-All bound to `127.0.0.1` only.
+All bound to `127.0.0.1` only, except the phone gateway (below).
+
+## Handoff on your phone
+
+`host/src/phone-gateway.ts` serves the same web app to paired phones over
+the local network: HTTPS on every interface at 14443 (`HANDOFF_PHONE_PORT`),
+with a self-signed certificate made once in `<dataDir>/phone/`
+(`phone-cert.ts`, ECDSA P-256 encoded with node:crypto). It listens only
+while a phone is paired or a pairing code is live, and refuses every request
+without a paired device's cookie (`/pair` with a live code aside).
+
+- Settings > Phone (`routes/_app/settings/phone.tsx`) makes a one-time code
+  (`phone.startPairing`, 10 minutes, only its SHA-256 is stored) shown as a
+  QR code of `https://<address>:14443/pair?t=<code>`. Addresses: the
+  computer's IPv4 LAN addresses, then Tailscale's 100.64/10 ones
+  (`HANDOFF_PHONE_ADDRESS` overrides, for tests).
+- `/pair` redeems the code once (`phone.redeemPairing`, admin key), sets an
+  HttpOnly Secure `handoff-device` cookie (random; Convex keeps its hash in
+  `phoneDevices`) and signs the phone in to this computer's account through
+  `/api/desktop/sign-in`, keeping the desktop key on the host.
+- Every request is checked (`phone.checkDevice`, cached 2 s); `/api/*` except
+  `/api/auth` and `/api/desktop` goes to Convex (:13210, WebSocket sync
+  included), the rest to the web app (:14000). The web app served over https
+  points its Convex client at its own origin (`lib/convex.ts`) and shows the
+  phone's bottom tabs: Chat, Approvals (with the pending count) and Apps.
+- Remove in Settings deletes the device: its next request gets 403 and its
+  open sockets are closed within 3 s.
+- No Web Push: browsers need a trusted certificate and a push service for
+  it. Approvals show as a live count on the tab while Handoff is open.
+- Away from home: Tailscale (or any VPN) on both devices; the gateway's
+  tailnet address is offered when pairing. Nothing is exposed to the internet.
+
+E2E: `apps/desktop/e2e/phone.ts`.
 
 ## Contracts
 

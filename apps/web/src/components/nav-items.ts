@@ -33,7 +33,8 @@ export type SettingsPath =
   | "/settings/ai-subscription"
   | "/settings/orchestrators"
   | "/settings/agent-roles"
-  | "/settings/updates";
+  | "/settings/updates"
+  | "/settings/phone";
 
 /** Routes under the `_app` layout. Keep in sync with `routes/_app/*.tsx`. */
 export type AppPath =
@@ -210,6 +211,7 @@ export const pageTitle: Record<AppPath, string> = {
   "/settings/orchestrators": "Team",
   "/settings/agent-roles": "Team",
   "/settings/updates": "About & updates",
+  "/settings/phone": "Phone",
 };
 
 /** Placeholder action for things that don't exist yet. */

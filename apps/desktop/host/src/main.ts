@@ -45,6 +45,7 @@ import { errorMessage, log, openLog, status } from "./log.ts";
 import { isPortFree } from "./net.ts";
 import { watchNotifications } from "./notifications.ts";
 import { onboardingNeeded } from "./onboarding.ts";
+import { watchPhoneGateway } from "./phone-gateway.ts";
 import { routineFileRoutes } from "./routine-files.ts";
 import { watchRoutines } from "./routine-watch.ts";
 import type { LocalRuntime } from "./runtime.ts";
@@ -65,6 +66,7 @@ let runtime: LocalRuntime | undefined;
 let shuttingDown = false;
 let stopNotifications: (() => void) | undefined;
 let stopRoutines: (() => void) | undefined;
+let stopPhone: (() => void) | undefined;
 
 /** In-process servers (runtime, web) log through console: keep it in host.log. */
 const routeConsoleToLog = (): void => {
@@ -90,6 +92,7 @@ const shutdown = (code: number, reason: string): Promise<never> => {
     shuttingDown = true;
     stopNotifications?.();
     stopRoutines?.();
+    stopPhone?.();
     log("host", `shutting down (${reason})`);
     // Side by side: the backend is the one process that would outlive us.
     const results = await Promise.allSettled([
@@ -337,6 +340,13 @@ const start = async (): Promise<void> => {
   stopNotifications = watchNotifications(backend.adminKey);
   // Folder routines: watch their folders, start a run per new file.
   stopRoutines = watchRoutines(backend.adminKey, paths.dataDir);
+  // Handoff on your phone: listens on the network only while a phone is
+  // paired or a pairing code is live (phone-gateway.ts).
+  stopPhone = watchPhoneGateway({
+    adminKey: backend.adminKey,
+    dataDir: paths.dataDir,
+    signIn,
+  });
 };
 
 start().catch((error: unknown) => {

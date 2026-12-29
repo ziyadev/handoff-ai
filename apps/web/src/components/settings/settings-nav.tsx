@@ -12,6 +12,7 @@ import {
   SecurityCheckIcon,
   Settings01Icon,
   Shield01Icon,
+  SmartPhone01Icon,
   SparklesIcon,
   UserIcon,
   UserMultipleIcon,
@@ -98,6 +99,8 @@ const desktopNavGroups: SettingsNavGroup[] = [
         icon: Download04Icon,
         to: "/settings/updates",
       },
+      // Handoff on your phone: pair it, see and remove phones.
+      { label: "Phone", icon: SmartPhone01Icon, to: "/settings/phone" },
     ],
   },
   {

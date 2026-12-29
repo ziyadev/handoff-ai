@@ -87,6 +87,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   llmGateway:
     "Signing the desktop app's local runtime in to an AI subscription (browser OAuth, API keys); secrets never go through MCP.",
   preferences: "The signed-in user's own UI preferences.",
+  phone:
+    "Pairing and removing the signed-in user's own phones (Handoff on your phone, desktop only); never an agent's to do.",
   desktopNotify:
     "Claims the signed-in user's own queued desktop notifications (a browser tab).",
   nav: "The signed-in user's own read marks and sidebar pins.",
