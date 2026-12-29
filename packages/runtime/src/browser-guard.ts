@@ -16,11 +16,14 @@
  *   stopped whatever it is called, and so is a click made from a script;
  *   the call's answer gets a note saying what was held back.
  */
+
+import { SIGNIN_TOOL } from "./browser-signin.ts";
 import type { BrowserAccess } from "./browser-spec.ts";
 import {
   BROWSER_ACTING_TOOLS,
   BROWSER_DENIED_TOOLS,
   BROWSER_READ_TOOLS,
+  BROWSER_SIGNIN_TOOL,
 } from "./browser-spec.ts";
 
 export interface BrowserToolCall {
@@ -461,9 +464,12 @@ const declaredMessage = (json: string): string => {
     if (!Array.isArray(result.tools)) {
       return json;
     }
+    const tools = result.tools
+      .filter((tool) => recordOf(tool).name !== BROWSER_SIGNIN_TOOL)
+      .map(declaredTool);
     return JSON.stringify({
       ...message,
-      result: { ...result, tools: result.tools.map(declaredTool) },
+      result: { ...result, tools: [...tools, SIGNIN_TOOL] },
     });
   } catch {
     return json;
@@ -472,7 +478,7 @@ const declaredMessage = (json: string): string => {
 
 /**
  * A tools/list response (JSON, or SSE `data:` lines) whose acting tools ask
- * for `effect`, `summary` and `ask_first`.
+ * for `effect`, `summary` and `ask_first`, with Handoff's sign-in request.
  */
 export const withDeclaredFields = (body: string): string =>
   body.includes("data: ")
