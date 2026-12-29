@@ -313,7 +313,7 @@ const useWriters = (agents: readonly AgentParticipant[]): Set<string> => {
 /**
  * Whether the agent's reply row speaks for it now: its words are streaming
  * (a draft while it writes), or just landed (lingering). A draft that stays
- * up while it goes on to run a tool or think doesn't hide what it's doing.
+ * up while it goes on to run a tool doesn't hide what it's doing.
  */
 const replySpeaks = (
   agent: AgentParticipant,
@@ -321,7 +321,9 @@ const replySpeaks = (
 ): boolean => {
   const live = liveOf(agent);
   if (live?.draft) {
-    return live.phase === "writing";
+    // Only a tool running (its step written after the draft) shows beside
+    // it: a step still saying "Thinking" is just older than the draft.
+    return live.phase !== "tool";
   }
   return writing.has(agent.id);
 };
