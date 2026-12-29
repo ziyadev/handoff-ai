@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { WindowControls } from "#/components/desktop/window-controls.tsx";
 import { SettingsWindowHost } from "#/components/settings/settings-window.tsx";
+import { installCrashReporting } from "#/lib/crash-reports.ts";
 import { installDesktopShell } from "#/lib/desktop-shell.ts";
 
 /**
@@ -12,6 +13,8 @@ import { installDesktopShell } from "#/lib/desktop-shell.ts";
  */
 export const DesktopShell = () => {
   useEffect(() => installDesktopShell(), []);
+  // This window's errors, while crash reports are on.
+  useEffect(() => installCrashReporting(), []);
   return (
     <>
       <div aria-hidden className="desktop-drag-strip" data-tauri-drag-region />
