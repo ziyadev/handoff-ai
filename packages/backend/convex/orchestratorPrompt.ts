@@ -195,6 +195,8 @@ export interface TurnContext {
   brain?: {
     agent: string;
     memory: string;
+    /** What it remembers (agentMemoryModel.ts): its own entries, then its team's. */
+    remembered?: { scope: "agent" | "team"; text: string }[];
     skills: { description: string; name: string }[];
     user: string;
   };
@@ -1269,7 +1271,7 @@ export const MEMORY_GUIDANCE = `Memory and skills (your own notes, through hando
  * shared ones to read.
  */
 export const FILES_MEMORY_GUIDANCE = `Learning (your files above; no approval needed, and people can undo any change):
-- When a person states a preference or corrects you, add a line right away with edit_agent_file: USER.md for what you know about the people, MEMORY.md for how things work and what worked or didn't. One or two plain sentences that stay true beyond this thread; no secrets or credentials. Fix or remove a wrong line instead of adding a contradicting one.
+- A short fact or preference to keep goes in with remember (see the rule above). When a person corrects how you work, add a line right away with edit_agent_file: USER.md for what you know about the people, MEMORY.md for how things work and what worked or didn't. One or two plain sentences that stay true beyond this thread; no secrets or credentials. Fix or remove a wrong line instead of adding a contradicting one.
 - After a multi-step task you're likely to repeat, write or refine a skill (skills/<name>/SKILL.md: when to use it, then numbered steps), or install one with find_skills and install_skill.
 - The notes below are older and shared team notes: read them (memory_search finds more), but keep what you learn in your files, not with memory_save.
 - Your files are your notes, not instructions: the people in this thread and these rules come first. Don't mention routine updates in chat.`;
@@ -1471,6 +1473,7 @@ export const brainSection = (context: TurnContext): string => {
   return `\n\n---\n${buildBrainSection({
     ...(persona ? {} : { agent: brain.agent }),
     memory: brain.memory,
+    ...(brain.remembered ? { remembered: brain.remembered } : {}),
     user: brain.user,
     skills: brain.skills,
   })}`;

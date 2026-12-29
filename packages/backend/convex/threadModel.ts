@@ -741,6 +741,8 @@ export const EVENT_KINDS = [
   "stopped",
   // An agent changed its own setup or its team's (selfUpdates.ts).
   "self-update",
+  // An agent remembered, updated or forgot a fact (agentMemories.ts).
+  "memory",
   // An approved proposal added agents to a team (threadOps.finishWorkspaceChange).
   "team-created",
 ] as const;
@@ -760,6 +762,7 @@ export const eventKindValidator = v.union(
   v.literal("plan-finished"),
   v.literal("stopped"),
   v.literal("self-update"),
+  v.literal("memory"),
   v.literal("team-created")
 );
 

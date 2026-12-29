@@ -5,6 +5,7 @@ import {
   agentFileFields,
   agentFileSnapshotFields,
 } from "./agentFileModel";
+import { agentMemoryFields } from "./agentMemoryModel";
 import { apiTokenFields } from "./apiTokenModel";
 import {
   artifactFields,
@@ -999,6 +1000,17 @@ export default defineSchema({
     "by_organizationId",
     ["organizationId"]
   ),
+  // What agents remember (agentMemoryModel.ts, agentMemories.ts): short
+  // facts and preferences, an agent role's own or its team's; changes go
+  // into agentFileChanges with Undo.
+  agentMemories: defineTable(agentMemoryFields)
+    .index("by_roleId_and_deletedAt", ["roleId", "deletedAt"])
+    .index("by_teamId_and_scope_and_deletedAt", [
+      "teamId",
+      "scope",
+      "deletedAt",
+    ])
+    .index("by_organizationId", ["organizationId"]),
   // GitHub App installations, setup state and workspace repositories (githubModel.ts).
   githubInstallations: defineTable(githubInstallationFields)
     .index("by_organizationId_and_installationId", [
