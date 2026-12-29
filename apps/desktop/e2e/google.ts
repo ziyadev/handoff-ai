@@ -405,11 +405,11 @@ const checkExpiredGoogleSignIn = async (page: Page, check: GoogleCheck) => {
   await page.goto(threadUrl);
   await page.getByRole("link", { name: "Reconnect Google" }).first().click();
   const reconnect = page.getByRole("button", {
-    name: "Reconnect",
+    name: "Sign in again",
     exact: true,
   });
   await reconnect.first().waitFor({ timeout: 30_000 });
-  await page.getByText("Needs reconnect").first().waitFor({ timeout: 10_000 });
+  await page.getByText("Needs sign-in").first().waitFor({ timeout: 10_000 });
   await shot("g10-google-needs-reconnect");
 
   // Signed in again: agy answers runs again.

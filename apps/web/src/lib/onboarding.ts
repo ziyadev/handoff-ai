@@ -37,8 +37,7 @@ export type OnboardingHarnessId = (typeof ONBOARDING_HARNESSES)[number];
  * What each agent is called here, in plain words: `label` is the account a
  * person knows ("Your Claude account", "ChatGPT"), `short` goes on buttons
  * ("Use Claude"), `tool` is the technical name for a secondary line only
- * ("Claude Code by Anthropic"). `signIn`: the terminal command that signs
- * it in (none: it installs and signs in right here, google-cli-sign-in.tsx).
+ * ("Claude Code by Anthropic"). Each signs in right in onboarding.
  */
 export const HARNESS_CHOICES: Readonly<
   Record<
@@ -46,7 +45,6 @@ export const HARNESS_CHOICES: Readonly<
     {
       label: string;
       short: string;
-      signIn: readonly string[];
       tool: string;
     }
   >
@@ -55,25 +53,21 @@ export const HARNESS_CHOICES: Readonly<
     label: "Your Claude account",
     short: "Claude",
     tool: "Claude Code by Anthropic",
-    signIn: ["claude", "/login"],
   },
   codex: {
     label: "ChatGPT",
     short: "ChatGPT",
     tool: "Codex by OpenAI",
-    signIn: ["codex login"],
   },
   antigravity: {
     label: "Google",
     short: "Google",
     tool: "Gemini, through Antigravity",
-    signIn: [],
   },
   "github-copilot": {
     label: "GitHub Copilot",
     short: "GitHub Copilot",
     tool: "Copilot by GitHub",
-    signIn: ["gh auth login"],
   },
 };
 

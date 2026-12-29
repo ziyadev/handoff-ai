@@ -1,8 +1,12 @@
-import { Copy01Icon, ReloadIcon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { Tick02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { HarnessTile } from "#/components/harnesses/harness-badges.tsx";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
+import {
+  LoginPanel,
+  useAccountSignIn,
+} from "#/components/settings/gateway-sign-in.tsx";
 import {
   GOOGLE_CLI_PROVIDER_OF,
   GoogleCliSignIn,
@@ -14,7 +18,7 @@ import { useHarnesses, useRefreshHostLogins } from "#/lib/harnesses.ts";
 import type { OnboardingHarnessId } from "#/lib/onboarding.ts";
 import { HARNESS_CHOICES, ONBOARDING_HARNESSES } from "#/lib/onboarding.ts";
 
-/** What the computer says about one agent's login. */
+/** What the runtime says about one agent's sign-in. */
 export type LoginState =
   | { kind: "checking" }
   | { kind: "signed-in"; who: string | null }
@@ -38,7 +42,7 @@ const loginStateOf = (
   return checked ? { kind: "signed-out" } : { kind: "checking" };
 };
 
-/** The login on this computer for each agent onboarding offers. */
+/** The sign-in for each agent onboarding offers. */
 export const useLoginStates = (): {
   recheck: () => Promise<void>;
   rechecking: boolean;
@@ -56,8 +60,8 @@ export const useLoginStates = (): {
       setChecked(true);
     }
   }, [refresh]);
-  // Look at the computer's logins as the step opens, and whenever the window
-  // comes back (they may have just signed in in a terminal).
+  // Look at the sign-ins as the step opens, and whenever the window comes
+  // back (the browser sign-in may have just finished).
   useEffect(() => {
     recheck();
     window.addEventListener("focus", recheck);
@@ -85,13 +89,13 @@ const STATUS_DOT: Record<LoginState["kind"], string> = {
 const statusText = (state: LoginState): string => {
   switch (state.kind) {
     case "checking":
-      return "Looking for a login…";
+      return "Checking the sign-in…";
     case "expired":
-      return "Login expired: sign in again";
+      return "Sign-in expired: sign in again";
     case "signed-in":
       return state.who ? `Signed in as ${state.who}` : "Signed in";
     default:
-      return "Not signed in on this computer";
+      return "Not signed in";
   }
 };
 
@@ -168,46 +172,44 @@ const HarnessChoice = ({
   );
 };
 
-const COPIED_MS = 1600;
-
-/** A terminal command with a copy button. */
-const Command = ({ command }: { command: string }) => {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const copy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), COPIED_MS);
-    } catch {
-      // No clipboard: the command is selectable.
-    }
-  }, [command]);
+/** Claude, ChatGPT, Copilot: the one sign-in, in the browser. */
+const AccountSignIn = ({
+  id,
+  onSignedIn,
+}: {
+  id: Exclude<OnboardingHarnessId, "antigravity">;
+  onSignedIn: () => void;
+}) => {
+  const { cancel, login, signIn, starting } = useAccountSignIn(
+    PROVIDER_OF[id],
+    onSignedIn
+  );
+  const busy = starting || login !== null;
   return (
-    <span className="bg-sunken flex h-7.5 items-center gap-2 rounded-md border pr-1 pl-2.5">
-      <span aria-hidden="true" className="text-fg-4 font-mono text-xs">
-        $
-      </span>
-      <code
-        className="min-w-0 flex-1 truncate font-mono text-sm"
-        data-selectable=""
-      >
-        {command}
-      </code>
+    <>
       <Button
-        aria-label={copied ? "Copied" : `Copy ${command}`}
-        onClick={copy}
-        size="icon-xs"
+        className="mt-2.5"
+        disabled={busy}
+        onClick={signIn}
+        size="sm"
         type="button"
-        variant="ghost"
       >
-        <Icon icon={copied ? Tick02Icon : Copy01Icon} />
+        {busy ? <Spinner /> : null}
+        Sign in to {HARNESS_CHOICES[id].short}
       </Button>
-    </span>
+      {login?.status === "pending" ? (
+        <LoginPanel login={login} onCancel={cancel} />
+      ) : null}
+    </>
   );
 };
+
+/** The pi-ai provider each onboarding choice signs in with. */
+const PROVIDER_OF = {
+  "claude-code": "anthropic",
+  codex: "openai-codex",
+  "github-copilot": "github-copilot",
+} as const;
 
 /** How to sign the picked agent in, when it isn't yet. */
 const SignInHelp = ({
@@ -219,7 +221,7 @@ const SignInHelp = ({
   onRecheck: () => void;
   rechecking: boolean;
 }) => {
-  const { short: label, signIn } = HARNESS_CHOICES[id];
+  const { short: label } = HARNESS_CHOICES[id];
   // It opens under the cards: bring it into view.
   const reveal = useCallback((node: HTMLDivElement | null) => {
     node?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -234,32 +236,22 @@ const SignInHelp = ({
       </div>
     );
   }
-  const [first, ...then] = signIn;
   return (
     <div className="ob-reveal bg-card rounded-xl border p-3" ref={reveal}>
       <p className="text-sm font-medium">Sign in to {label} once</p>
       <p className="text-fg-2 mt-0.5 text-sm">
-        Open a terminal and run this, then come back:
+        Your browser opens {label}'s sign-in. Your agents and Handoff both use
+        it.
       </p>
-      <div className="mt-2 flex flex-col gap-1.5">
-        {first ? <Command command={first} /> : null}
-        {then.map((step) => (
-          <p className="text-fg-2 text-sm" key={step}>
-            then type <code className="font-mono text-xs">{step}</code>
-          </p>
-        ))}
-      </div>
-      <Button
-        className="mt-2.5"
-        disabled={rechecking}
-        onClick={onRecheck}
-        size="sm"
-        type="button"
-        variant="secondary"
-      >
-        {rechecking ? <Spinner /> : <Icon icon={ReloadIcon} />}
-        {rechecking ? "Checking…" : "Re-check"}
-      </Button>
+      {id === "antigravity" ? null : (
+        <AccountSignIn id={id} onSignedIn={onRecheck} />
+      )}
+      {rechecking ? (
+        <p className="text-fg-3 mt-2 flex items-center gap-1.5 text-xs">
+          <Spinner />
+          Checking…
+        </p>
+      ) : null}
     </div>
   );
 };

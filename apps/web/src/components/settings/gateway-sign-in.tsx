@@ -139,6 +139,59 @@ export const useLoginPoll = (
   }, [loginId, poll, provider, setLogin]);
 };
 
+/**
+ * One AI account's sign-in with pi-ai's OAuth (Claude, ChatGPT, Copilot):
+ * opens the provider's page in the browser and polls until it's done. The
+ * same sign-in serves agents and Handoff.
+ */
+export const useAccountSignIn = (
+  provider: ProviderId,
+  onChanged: () => void
+) => {
+  const startLogin = useAction(api.llmGateway.login);
+  const [login, setLogin] = useState<LoginView | null>(null);
+  const [starting, setStarting] = useState(false);
+  useLoginPoll(
+    login,
+    setLogin,
+    {
+      onDone: () => {
+        toast.success("Signed in");
+        onChanged();
+      },
+      onError: (message) => {
+        toast.error(message ?? "Sign-in failed.");
+      },
+    },
+    provider
+  );
+  const signIn = useCallback(async () => {
+    setStarting(true);
+    try {
+      const view = await startLogin({ provider });
+      if (view.status === "error") {
+        toast.error(view.message ?? "Sign-in failed.");
+        return;
+      }
+      if (view.status === "done") {
+        toast.success("Signed in");
+        onChanged();
+        return;
+      }
+      if (view.url) {
+        openExternal(view.url);
+      }
+      setLogin(view);
+    } catch (error) {
+      toast.error(errorMessage(error, "Couldn't start the sign-in."));
+    } finally {
+      setStarting(false);
+    }
+  }, [provider, onChanged, startLogin]);
+  const cancel = useCallback(() => setLogin(null), []);
+  return { cancel, login, signIn, starting };
+};
+
 const CodeForm = ({ loginId }: { loginId: string }) => {
   const submit = useAction(api.llmGateway.submitLoginCode);
   const [code, setCode] = useState("");

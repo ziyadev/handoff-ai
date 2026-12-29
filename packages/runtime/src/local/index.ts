@@ -11,11 +11,13 @@ import { join } from "node:path";
 import { LOCAL_REPOS_ENV } from "../local-repo-spec.ts";
 import type { BrowserServiceOptions } from "./browser.ts";
 import { BrowserService } from "./browser.ts";
+import { importCliLogins } from "./cli-login-import.ts";
 import { handleComputerRoute } from "./computer.ts";
 import { createFileAllowlist, handleFileRoute } from "./files.ts";
 import type { HostLoginOptions } from "./host-logins.ts";
 import { createHostLogins } from "./host-logins.ts";
 import { readStoredApiKey } from "./llm-credentials.ts";
+import type { LlmGateway } from "./llm-gateway.ts";
 import { AgentRegistry } from "./platform/agent-registry.ts";
 import { installPolyfills } from "./platform/polyfills.ts";
 import { sweepTrash } from "./platform/process-tree.ts";
@@ -40,12 +42,15 @@ export interface RuntimeOptions {
   dataDir: string;
   /** Routes served before the runtime's own (the desktop host's pages). */
   extraRoutes?: (request: Request) => Promise<Response | undefined>;
-  /** Where host logins are looked up (tests); the real home otherwise. */
+  /**
+   * Where the one-time import looks for CLI logins, and the Google CLIs'
+   * home (tests); the real home otherwise.
+   */
   hostLoginOptions?: Pick<HostLoginOptions, "env" | "githubAccount" | "home">;
   /**
-   * Run harnesses on the Claude Code / Codex / GitHub Copilot / Google logins
-   * already on this computer (`HOST_LOGINS`, host-logins.ts) instead of
-   * connections stored in the vault. Default true.
+   * Run harnesses on the sign-ins made in Settings > AI accounts (and
+   * Google's CLIs) (`HOST_LOGINS`, host-logins.ts) instead of connections
+   * stored in the vault. Default true.
    */
   hostLogins?: boolean;
   hostname?: string;
@@ -61,8 +66,8 @@ export interface RuntimeOptions {
 
 export interface LlmGatewayHandler {
   handle: (request: Request) => Promise<Response | undefined>;
-  /** The sign-in made in Handoff, for agents' runs (llm-gateway.ts). */
-  handoffLogin?: (providerId: string) => Promise<string | undefined>;
+  /** The one sign-in per AI account, for agents' runs (llm-gateway.ts). */
+  signedIn?: LlmGateway["signedIn"];
 }
 
 export interface RunningRuntime {
@@ -166,22 +171,24 @@ export const startRuntime = async (
     VAULT: new LocalNamespace("UserVault", classes.UserVault, nsOptions),
   };
   const hostLogins = options.hostLogins !== false;
-  let handoffLogin:
-    | ((providerId: string) => Promise<string | undefined>)
-    | undefined;
+  let signedIn: LlmGateway["signedIn"] | undefined;
+  const hostLoginOptions = {
+    ...options.hostLoginOptions,
+    pathBefore: tools.pathBefore,
+    pathAfter: tools.pathAfter,
+    log,
+  };
   const hostLoginProvider = hostLogins
     ? createHostLogins({
         // Gemini CLI's API key saved in Settings > AI accounts.
         storedApiKey: (providerId) =>
           readStoredApiKey(join(dataDir, "llm", "auth.json"), providerId),
-        // A sign-in made in Handoff serves agents too (bound below).
-        handoffLogin: (providerId) =>
-          handoffLogin?.(providerId) ?? Promise.resolve(undefined),
-        offFile: join(dataDir, "llm", "computer-logins-off.json"),
-        ...options.hostLoginOptions,
-        pathBefore: tools.pathBefore,
-        pathAfter: tools.pathAfter,
-        log,
+        // The one sign-in per AI account (Settings > AI accounts, bound
+        // below): agents run on the same credential as the orchestrator.
+        signedIn: (providerId, minValidMs) =>
+          signedIn?.(providerId, minValidMs) ?? Promise.resolve(undefined),
+        codexHome: join(dataDir, "llm", "codex-home"),
+        ...hostLoginOptions,
       })
     : undefined;
   // Agents' web browser (`/browser/*`, docs/browser.md).
@@ -215,20 +222,16 @@ export const startRuntime = async (
     (await import("./llm-gateway.ts")).createLlmGateway({
       dataDir,
       serviceSecret: options.serviceSecret,
+      log,
       ...(hostLoginProvider
         ? {
-            hostCredentials: {
-              read: hostLoginProvider.gatewayCredential,
-              save: hostLoginProvider.saveGatewayCredential,
-              hasLogin: hostLoginProvider.hasComputerLogin,
-              isOff: hostLoginProvider.isOff,
-              setOff: hostLoginProvider.setOff,
-            },
+            // Existing users: the CLIs' logins, carried over once.
+            importLogins: () => importCliLogins(hostLoginOptions),
             googleCli: hostLoginProvider.googleCli,
           }
         : {}),
     });
-  ({ handoffLogin } = gateway);
+  ({ signedIn } = gateway);
   const handler = worker as unknown as {
     fetch: (request: Request, env: unknown) => Promise<Response>;
   };

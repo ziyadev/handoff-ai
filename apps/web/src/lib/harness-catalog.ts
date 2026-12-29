@@ -286,10 +286,10 @@ const allDefinitions: readonly HarnessDefinition[] = [
     authMethods: [
       {
         kind: "cli",
-        label: "Codex login on this computer",
+        label: "ChatGPT sign-in in Handoff",
         provider: "ChatGPT",
         description:
-          "Sign in once with `codex login`; Handoff uses that login.",
+          "Sign in once in Settings > AI accounts; your agents and Handoff use it.",
         recommended: true,
       },
     ],
@@ -449,28 +449,30 @@ const DESKTOP_PERMISSIONS: readonly HarnessPermission[] = [
   },
 ];
 
-/** Desktop: one sign-in method, the CLI login already on this computer. */
+/** Desktop: one sign-in method, the one sign-in made in Settings > AI accounts. */
 const HOST_LOGIN_METHODS: Readonly<Record<string, HarnessAuthMethod>> = {
   "claude-code": {
     kind: "cli",
-    label: "Claude Code login on this computer",
+    label: "Claude sign-in in Handoff",
     provider: "Claude",
-    description: "Sign in once by running `claude`; Handoff uses that login.",
+    description:
+      "Sign in once in Settings > AI accounts; your agents and Handoff use it.",
     recommended: true,
   },
   codex: {
     kind: "cli",
-    label: "Codex login on this computer",
+    label: "ChatGPT sign-in in Handoff",
     provider: "ChatGPT",
-    description: "Sign in once with `codex login`; Handoff uses that login.",
+    description:
+      "Sign in once in Settings > AI accounts; your agents and Handoff use it.",
     recommended: true,
   },
   "github-copilot": {
     kind: "cli",
-    label: "GitHub login on this computer",
+    label: "GitHub Copilot sign-in in Handoff",
     provider: "GitHub",
     description:
-      "Sign in once with `gh auth login` (or /login in `copilot`); Handoff uses that login.",
+      "Sign in once in Settings > AI accounts; your agents and Handoff use it.",
     recommended: true,
   },
   antigravity: {

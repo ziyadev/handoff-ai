@@ -26,8 +26,8 @@ const metaOf = (harness: HarnessWithConnection): string => {
   const { connection } = harness;
   if (IS_DESKTOP && harness.status !== "coming-soon") {
     return connection && !isBroken(harness)
-      ? `Signed in on this computer as ${connection.account.email ?? connection.account.name}`
-      : "Not signed in on this computer";
+      ? `Signed in as ${connection.account.email ?? connection.account.name}`
+      : "Not signed in";
   }
   return connection
     ? `Connected as ${connection.account.email ?? connection.account.name}`
