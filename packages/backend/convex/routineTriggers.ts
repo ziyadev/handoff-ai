@@ -390,7 +390,8 @@ const eventLines = (event: RoutineEvent): string[] => {
   if (event.outcome) {
     lines.push(`- Outcome: ${event.outcome}`);
   }
-  if (event.details) {
+  // A check's summary is its details: "What happened" already says them.
+  if (event.details && event.details !== event.summary) {
     lines.push(`- Details: ${event.details.slice(0, VALUE_MAX)}`);
   }
   if (event.title && !event.file) {
@@ -442,5 +443,6 @@ export const eventRunLabel = (event: RoutineEvent): string => {
   if (event.artifactTitle) {
     return `${event.artifactTitle} entry`;
   }
-  return event.title ?? "event";
+  // A written check: what it saw ("Connected to Cafe-Mocha"), never "event".
+  return event.title ?? event.summary;
 };

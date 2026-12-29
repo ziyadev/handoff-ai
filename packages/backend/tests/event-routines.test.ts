@@ -14,6 +14,7 @@ import {
   cleanTrigger,
   describeTrigger,
   eventBrief,
+  eventRunLabel,
   fileTypeName,
 } from "../convex/routineTriggers";
 import {
@@ -195,6 +196,18 @@ describe("trigger model", () => {
     expect(brief).toContain("- File: /Users/dana/Downloads/invoice.pdf");
     expect(brief).toContain("move_file");
     expect(brief).toContain("Never delete a file");
+  });
+
+  test("a written check's run reads what it saw, once, never 'event'", () => {
+    const seen: RoutineEvent = {
+      kind: "script",
+      summary: "Connected to Cafe-Mocha",
+      details: "Connected to Cafe-Mocha",
+    };
+    expect(eventRunLabel(seen)).toBe("Connected to Cafe-Mocha");
+    const brief = eventBrief("Say hi", seen, { kind: "manual" }, 4000);
+    expect(brief).toContain("What happened: Connected to Cafe-Mocha");
+    expect(brief).not.toContain("- Details:");
   });
 });
 
@@ -598,6 +611,58 @@ describe("file activity", () => {
   });
 });
 
+describe("Ask me first on a folder run's moves", () => {
+  const gate = async (threadId: unknown, askFirst?: string) =>
+    await run<{ ok: boolean; approvalId?: string | null; message?: string }>(
+      routineFiles.moveGate,
+      { threadId, ...(askFirst ? { askFirst } : {}) }
+    );
+
+  test("a move under one of the person's lines waits for a yes, used once", async () => {
+    const id = await create(FOLDER);
+    const { threadId } = await fireEvent(id, pdfEvent(), "file:a");
+    // Under none of the lines: it just moves.
+    expect(await gate(threadId, "none")).toEqual({
+      ok: true,
+      approvalId: null,
+    });
+    // Left out, or under a line: refused until someone says yes.
+    for (const declared of [undefined, "moving or deleting my files"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: two calls, in order.
+      const refused = await gate(threadId, declared);
+      expect(refused.ok).toBe(false);
+      expect(refused.message).toContain('{kind: "file_move"}');
+    }
+    const approvalId = await db.insert("threadActivities", {
+      threadId,
+      organizationId: row("threads", threadId).organizationId,
+      type: "approval",
+      at: NOW,
+      authorId: "lead",
+      question: "I'm about to move receipts.pdf into Documents.",
+      detail: "",
+      state: "pending",
+      purpose: { kind: "file_move" },
+    });
+    const waiting = await gate(threadId, "moving or deleting my files");
+    expect(waiting.ok).toBe(false);
+    expect(waiting.message).toContain("still waiting");
+    await db.patch("threadActivities", approvalId, {
+      state: "approved",
+      resolvedAt: NOW + 1,
+    });
+    expect(await gate(threadId, "moving or deleting my files")).toEqual({
+      ok: true,
+      approvalId,
+    });
+    // A yes is used up by the move it allowed.
+    await db.patch("threadActivities", approvalId, { consumedAt: NOW + 2 });
+    expect((await gate(threadId, "moving or deleting my files")).ok).toBe(
+      false
+    );
+  });
+});
+
 describe("routine names from the two sentences", () => {
   test("what + when, a 'when' that already says what, and long words", () => {
     expect(
@@ -608,7 +673,28 @@ describe("routine names from the two sentences", () => {
         "rename and file it",
         "when a PDF lands in this folder, rename and file it"
       )
-    ).toBe("When a PDF lands in this folder, rename and file it");
+    ).toBe("Rename and file it when a PDF lands in this folder");
+    // Both boxes say what to do: the person's "What should happen?" wins,
+    // the "When…" box gives only its condition.
+    expect(
+      routineNameOf(
+        "Tell me what changed",
+        "When my report file changes, tell me"
+      )
+    ).toBe("Tell me what changed when my report file changes");
+    // Only the "When…" box: its own instruction leads.
+    expect(routineNameOf("", "When I join my Wi-Fi called Cafe, say hi")).toBe(
+      "Say hi when I join my Wi-Fi called Cafe"
+    );
+    expect(
+      routineNameOf(
+        "Send me a summary",
+        "Every morning at 9, send me a summary"
+      )
+    ).toBe("Send me a summary every morning at 9");
+    expect(routineNameOf("", "Tell me when my battery is below 20%")).toBe(
+      "Tell me when my battery is below 20%"
+    );
     expect(routineNameOf("", "every weekday at 9am")).toBe(
       "Every weekday at 9am"
     );

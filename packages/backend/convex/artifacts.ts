@@ -9,7 +9,15 @@ import {
   mutation,
   query,
 } from "./_generated/server";
+import {
+  appOfContent,
+  asStoredContent,
+  isAppKind,
+  storedApp,
+} from "./appContent";
+import { collectionOf, DEFAULT_COLLECTION } from "./appModel";
 import type {
+  AppCard,
   ArtifactContent,
   ArtifactField,
   ChecklistStep,
@@ -19,6 +27,7 @@ import {
   AGENT_ROWS_MAX,
   ARTIFACT_KIND_LABELS,
   ArtifactInputError,
+  appCardValidator,
   artifactContentValidator,
   artifactFieldValidator,
   artifactKindValidator,
@@ -80,12 +89,12 @@ interface AgentActor {
   threadId: Id<"threads">;
 }
 
-const refuse = (message: string): never => {
+export const refuse = (message: string): never => {
   throw new ConvexError({ code: "invalid", message });
 };
 
 /** Runs a model check; its message becomes the error the caller sees. */
-const validInput = <T>(run: () => T): T => {
+export const validInput = <T>(run: () => T): T => {
   try {
     return run();
   } catch (error) {
@@ -96,20 +105,20 @@ const validInput = <T>(run: () => T): T => {
   }
 };
 
-const loadThread = async (
+export const loadThread = async (
   ctx: QueryCtx | MutationCtx,
   threadId: Id<"threads">
 ): Promise<Doc<"threads">> =>
   (await ctx.db.get("threads", threadId)) ?? refuse("The thread is gone.");
 
-const authorOf = async (
+export const authorOf = async (
   ctx: QueryCtx | MutationCtx,
   thread: Doc<"threads">,
   actor: AgentActor
 ): Promise<string> => actor.authorKey ?? (await leadKey(ctx, thread));
 
 /** An artifact an agent of `thread` may read or change: same workspace. */
-const agentArtifact = async (
+export const agentArtifact = async (
   ctx: QueryCtx | MutationCtx,
   thread: Doc<"threads">,
   rawId: string
@@ -136,7 +145,7 @@ const versionOf = async (
     )
     .unique();
 
-const latestContent = async (
+export const latestContent = async (
   ctx: QueryCtx | MutationCtx,
   artifact: Doc<"artifacts">
 ): Promise<ArtifactContent> => {
@@ -144,7 +153,10 @@ const latestContent = async (
   return row?.content ?? refuse("That artifact has no content yet.");
 };
 
-const refOf = (artifact: Doc<"artifacts">, content: ArtifactContent) => ({
+export const refOf = (
+  artifact: Doc<"artifacts">,
+  content: ArtifactContent
+) => ({
   artifactId: artifact._id,
   title: artifact.title,
   kind: artifact.kind,
@@ -177,7 +189,12 @@ export const createForAgent = internalMutation({
     const thread = await loadThread(ctx, args.actor.threadId);
     const author = await authorOf(ctx, thread, args.actor);
     const title = validInput(() => checkTitle(args.title));
-    const content = validInput(() => checkContent(args.content));
+    const stored = await withLinkedFields(
+      ctx,
+      thread.organizationId,
+      validInput(() => asStoredContent(checkContent(args.content), title))
+    );
+    const { content } = stored;
     const now = Date.now();
     const artifactId = await ctx.db.insert("artifacts", {
       organizationId: thread.organizationId,
@@ -188,8 +205,12 @@ export const createForAgent = internalMutation({
       createdAt: now,
       updatedAt: now,
       latestVersion: 1,
-      ...(content.kind === "form"
-        ? { onRowAdded: args.onRowAdded ?? "nothing", rowCount: 0 }
+      ...(content.kind === "app"
+        ? {
+            onRowAdded: args.onRowAdded ?? "nothing",
+            rowCount: 0,
+            ...(stored.card ? { app: stored.card } : {}),
+          }
         : {}),
       ...(content.kind === "checklist" ? { checked: [] } : {}),
     });
@@ -215,26 +236,43 @@ export const createForAgent = internalMutation({
   },
 });
 
+const updateArgs = {
+  actor: agentActorValidator,
+  artifactId: v.string(),
+  title: v.optional(v.string()),
+  content: v.optional(artifactContentValidator),
+  note: v.optional(v.string()),
+  onRowAdded: v.optional(rowAddedActionValidator),
+  afterPost: v.optional(v.boolean()),
+};
+const updateArgsValidator = v.object(updateArgs);
+export type UpdateAsAgentArgs = typeof updateArgsValidator.type;
+const updateResultValidator = v.object({
+  artifactId: v.id("artifacts"),
+  title: v.string(),
+  note: v.string(),
+});
+
 export const updateForAgent = internalMutation({
-  args: {
-    actor: agentActorValidator,
-    artifactId: v.string(),
-    title: v.optional(v.string()),
-    content: v.optional(artifactContentValidator),
-    note: v.optional(v.string()),
-    onRowAdded: v.optional(rowAddedActionValidator),
-    afterPost: v.optional(v.boolean()),
-  },
-  returns: v.object({
-    artifactId: v.id("artifacts"),
-    title: v.string(),
-    note: v.string(),
-  }),
-  handler: async (ctx, args) => {
+  args: updateArgs,
+  returns: updateResultValidator,
+  handler: async (ctx, args) => await updateAsAgent(ctx, args),
+});
+
+/** A new version by an agent (update_artifact, update_app). */
+export const updateAsAgent = async (
+  ctx: MutationCtx,
+  args: UpdateAsAgentArgs
+): Promise<typeof updateResultValidator.type> => {
+  {
     const thread = await loadThread(ctx, args.actor.threadId);
     const author = await authorOf(ctx, thread, args.actor);
     const artifact = await agentArtifact(ctx, thread, args.artifactId);
-    if (args.content && args.content.kind !== artifact.kind) {
+    const bothApps =
+      args.content !== undefined &&
+      isAppKind(args.content.kind) &&
+      isAppKind(artifact.kind);
+    if (args.content && args.content.kind !== artifact.kind && !bothApps) {
       refuse(
         `It's a ${artifact.kind}; content must be kind "${artifact.kind}". Make a new artifact for another kind.`
       );
@@ -243,9 +281,19 @@ export const updateForAgent = internalMutation({
       args.title === undefined
         ? artifact.title
         : validInput(() => checkTitle(args.title ?? ""));
-    const content = args.content
-      ? validInput(() => checkContent(args.content as ArtifactContent))
-      : await latestContent(ctx, artifact);
+    const stored = args.content
+      ? await withLinkedFields(
+          ctx,
+          artifact.organizationId,
+          validInput(() =>
+            asStoredContent(
+              checkContent(args.content as ArtifactContent),
+              title
+            )
+          )
+        )
+      : { content: await latestContent(ctx, artifact) };
+    const { content } = stored;
     const now = Date.now();
     const version = artifact.latestVersion + 1;
     await ctx.db.insert("artifactVersions", {
@@ -261,9 +309,11 @@ export const updateForAgent = internalMutation({
     });
     await ctx.db.patch("artifacts", artifact._id, {
       title,
+      kind: content.kind,
       latestVersion: version,
       updatedAt: now,
-      ...(args.onRowAdded && artifact.kind === "form"
+      ...("card" in stored && stored.card ? { app: stored.card } : {}),
+      ...(args.onRowAdded && isAppKind(artifact.kind)
         ? { onRowAdded: args.onRowAdded }
         : {}),
       // Steps that are still there keep their tick.
@@ -293,8 +343,8 @@ export const updateForAgent = internalMutation({
       title: updated.title,
       note: noteFor("Updated", updated),
     };
-  },
-});
+  }
+};
 
 const ROWS_SHOWN_IN_READ = 50;
 
@@ -319,35 +369,125 @@ const listText = (artifacts: readonly Doc<"artifacts">[]): string =>
     : artifacts
         .map(
           (artifact) =>
-            `- ${artifact.title} [${artifact._id}] ${ARTIFACT_KIND_LABELS[artifact.kind]}, version ${artifact.latestVersion}${artifact.kind === "form" ? `, ${artifact.rowCount ?? 0} entries` : ""}`
+            `- ${artifact.title} [${artifact._id}] ${ARTIFACT_KIND_LABELS[artifact.kind]}, version ${artifact.latestVersion}${isAppKind(artifact.kind) ? `, ${artifact.rowCount ?? 0} records` : ""}`
         )
         .join("\n");
 
+/**
+ * One collection's newest records, newest first. A form's entries saved
+ * before apps have no collection: they are `entries` too.
+ */
+export const collectionRecords = async (
+  ctx: QueryCtx | MutationCtx,
+  artifactId: Id<"artifacts">,
+  collection: string,
+  limit: number
+): Promise<Doc<"artifactRows">[]> => {
+  const read = async (name: string | undefined) =>
+    await ctx.db
+      .query("artifactRows")
+      .withIndex("by_artifactId_and_collection_and_createdAt", (q) =>
+        q.eq("artifactId", artifactId).eq("collection", name)
+      )
+      .order("desc")
+      .take(limit);
+  const named = await read(collection);
+  if (collection !== DEFAULT_COLLECTION) {
+    return named;
+  }
+  const legacy = await read(undefined);
+  if (legacy.length === 0) {
+    return named;
+  }
+  return [...named, ...legacy]
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, limit);
+};
+
+/** A collection's newest records, oldest first (for reading in order). */
 const newestRows = async (
   ctx: QueryCtx | MutationCtx,
   artifactId: Id<"artifacts">,
-  limit: number
+  limit: number,
+  collection: string = DEFAULT_COLLECTION
 ): Promise<Doc<"artifactRows">[]> =>
-  (
-    await ctx.db
-      .query("artifactRows")
-      .withIndex("by_artifactId_and_createdAt", (q) =>
-        q.eq("artifactId", artifactId)
-      )
-      .order("desc")
-      .take(limit)
-  ).reverse();
+  (await collectionRecords(ctx, artifactId, collection, limit)).reverse();
+
+/** The workspace's apps (forms included), the ones used last first. */
+export const workspaceApps = async (
+  ctx: QueryCtx | MutationCtx,
+  organizationId: string,
+  limit: number
+): Promise<Doc<"artifacts">[]> => {
+  const byKind = await Promise.all(
+    (["app", "form"] as const).map(
+      async (kind) =>
+        await ctx.db
+          .query("artifacts")
+          .withIndex("by_organizationId_and_kind_and_updatedAt", (q) =>
+            q.eq("organizationId", organizationId).eq("kind", kind)
+          )
+          .order("desc")
+          .take(limit)
+    )
+  );
+  return byKind
+    .flat()
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, limit);
+};
+
+/** An app version for an agent: its definition and each collection's newest records. */
+const appReadText = async (
+  ctx: QueryCtx,
+  artifact: Doc<"artifacts">,
+  content: ArtifactContent,
+  head: string
+): Promise<string> => {
+  const read = appOfContent(content, artifact.title);
+  if (!read.ok) {
+    return `${head}\n\nIts definition can't be read: ${read.error}`;
+  }
+  const { app } = read;
+  const collections = await Promise.all(
+    Object.entries(app.collections ?? {}).map(async ([name, item]) => {
+      const home = await recordHome(ctx, artifact, name);
+      const rows = await newestRows(
+        ctx,
+        home.artifact._id,
+        ROWS_SHOWN_IN_READ,
+        home.name
+      );
+      return [
+        `Collection "${name}" (${item.label}): the newest ${rows.length} records.`,
+        rowsCsv(item.fields, rows, true),
+      ].join("\n");
+    })
+  );
+  return [
+    `${head} A ${app.kind} app. update_app patches this definition (JSON pointers) or replaces it.`,
+    "Definition:",
+    JSON.stringify(app),
+    ...collections,
+    "query_artifact_rows reads more records; write_app_records adds or changes them.",
+  ].join("\n");
+};
 
 const rowsCsv = (
   fields: readonly ArtifactField[],
-  rows: readonly Doc<"artifactRows">[]
+  rows: readonly Doc<"artifactRows">[],
+  withId = false
 ): string =>
   toCsv(
     [
+      ...(withId
+        ? [{ key: "_id", label: "_id", type: "text" } as ArtifactField]
+        : []),
       ...fields,
       { key: "added_at", label: "Added", type: "text" } as ArtifactField,
     ],
     rows.map((row) => [
+      ...(withId ? [row._id] : []),
       ...entryCells(fields, row.values),
       new Date(row.createdAt).toISOString(),
     ])
@@ -370,21 +510,13 @@ export const readForAgent = internalQuery({
         )
         .order("desc")
         .take(THREAD_LIST_MAX);
-      const forms = (
-        await ctx.db
-          .query("artifacts")
-          .withIndex("by_organizationId_and_kind_and_updatedAt", (q) =>
-            q.eq("organizationId", thread.organizationId).eq("kind", "form")
-          )
-          .order("desc")
-          .take(THREAD_LIST_MAX)
-      ).filter((form) => form.threadId !== thread._id);
+      const apps = (
+        await workspaceApps(ctx, thread.organizationId, THREAD_LIST_MAX)
+      ).filter((app) => app.threadId !== thread._id);
       return [
         "In this thread:",
         listText(own),
-        ...(forms.length > 0
-          ? ["Apps (forms) in the workspace:", listText(forms)]
-          : []),
+        ...(apps.length > 0 ? ["Apps in the workspace:", listText(apps)] : []),
       ].join("\n");
     }
     const artifact = await agentArtifact(ctx, thread, args.artifactId);
@@ -399,17 +531,10 @@ export const readForAgent = internalQuery({
     if (row.content.kind === "checklist") {
       return `${head}\n\n${checklistProgress(row.content.steps, artifact.checked ?? [])}`;
     }
-    if (row.content.kind !== "form") {
-      return `${head}\n\n${contentText(row.content)}`;
+    if (isAppKind(row.content.kind)) {
+      return await appReadText(ctx, artifact, row.content, head);
     }
-    const rows = await newestRows(ctx, artifact._id, ROWS_SHOWN_IN_READ);
-    return [
-      head,
-      "Fields:",
-      contentText(row.content),
-      `Entries: ${artifact.rowCount ?? 0} (the newest ${rows.length} below; query_artifact_rows filters by date).`,
-      rowsCsv(row.content.fields, rows),
-    ].join("\n");
+    return `${head}\n\n${contentText(row.content)}`;
   },
 });
 
@@ -442,6 +567,7 @@ export const queryRowsForAgent = internalQuery({
     from: v.optional(v.string()),
     to: v.optional(v.string()),
     limit: v.optional(v.number()),
+    collection: v.optional(v.string()),
   },
   returns: v.string(),
   handler: async (ctx, args) => {
@@ -451,22 +577,31 @@ export const queryRowsForAgent = internalQuery({
     if (content.kind === "table") {
       return `${artifact.title} is a table (no entries): its rows are in read_artifact.\n${toCsv(content.columns, content.rows)}`;
     }
-    if (content.kind !== "form") {
+    const read = appOfContent(content, artifact.title);
+    if (!read.ok) {
       return refuse(`${artifact.title} has no rows: it's a ${artifact.kind}.`);
     }
+    const found = collectionOf(read.app, args.collection);
+    if (!found) {
+      return refuse(
+        `${artifact.title} has no collection "${args.collection ?? DEFAULT_COLLECTION}" (it has: ${Object.keys(read.app.collections ?? {}).join(", ") || "none"}).`
+      );
+    }
+    const { fields } = found;
     const limit = Math.max(
       1,
       Math.min(args.limit ?? AGENT_ROWS_MAX, AGENT_ROWS_MAX)
     );
-    // Dates filter after the read: a form's newest few thousand rows at most.
-    const recent = await newestRows(ctx, artifact._id, 2000);
-    const rows = rowsBetween(content.fields, recent, args.from, args.to);
+    // Dates filter after the read: a collection's newest few thousand rows at most.
+    const home = await recordHome(ctx, artifact, found.name);
+    const recent = await newestRows(ctx, home.artifact._id, 2000, home.name);
+    const rows = rowsBetween(fields, recent, args.from, args.to);
     const shown = rows.slice(-limit);
     const totals = totalsOf(
-      content.fields,
+      fields,
       rows.map((row) => row.values)
     );
-    const totalLines = content.fields.flatMap((field) => {
+    const totalLines = fields.flatMap((field) => {
       if (field.key in totals.sums) {
         return [
           `${field.label} total: ${cellText(field, totals.sums[field.key] ?? 0)}`,
@@ -482,7 +617,7 @@ export const queryRowsForAgent = internalQuery({
     return [
       `${artifact.title}: ${rows.length} entries${args.from || args.to ? ` from ${args.from ?? "the start"} to ${args.to ?? "today"}` : ""}${shown.length < rows.length ? ` (the newest ${shown.length} listed)` : ""}.`,
       ...totalLines,
-      rowsCsv(content.fields, shown),
+      rowsCsv(fields, shown, true),
     ].join("\n");
   },
 });
@@ -609,7 +744,7 @@ const canSee = (viewer: Viewer, thread: Doc<"threads"> | null): boolean =>
   thread.organizationId === viewer.organizationId &&
   (!isChatThread(thread) || thread.createdBy === viewer.userId);
 
-const viewable = async (
+export const viewable = async (
   ctx: QueryCtx | MutationCtx,
   artifactId: Id<"artifacts">
 ): Promise<{
@@ -629,8 +764,10 @@ const viewable = async (
   return thread && canSee(viewer, thread) ? { artifact, thread, viewer } : null;
 };
 
-const requireViewable = async (ctx: MutationCtx, artifactId: Id<"artifacts">) =>
-  (await viewable(ctx, artifactId)) ?? refuse("That artifact is gone.");
+export const requireViewable = async (
+  ctx: MutationCtx,
+  artifactId: Id<"artifacts">
+) => (await viewable(ctx, artifactId)) ?? refuse("That artifact is gone.");
 
 const summaryValidator = v.object({
   _id: v.id("artifacts"),
@@ -642,6 +779,7 @@ const summaryValidator = v.object({
   rowCount: v.optional(v.number()),
   lastRowAt: v.optional(v.number()),
   checked: v.optional(v.array(v.string())),
+  app: v.optional(appCardValidator),
   createdByName: v.string(),
   thread: v.object({
     _id: v.id("threads"),
@@ -683,6 +821,7 @@ const summarize = async (
     ? {}
     : { lastRowAt: artifact.lastRowAt }),
   ...(artifact.checked === undefined ? {} : { checked: artifact.checked }),
+  ...(artifact.app ? { app: artifact.app } : {}),
   createdByName: await nameOf(ctx, thread._id, artifact.createdBy, viewer),
   thread: {
     _id: thread._id,
@@ -845,7 +984,7 @@ export const results = query({
   },
 });
 
-/** The workspace's forms, the ones used most recently first (Apps). */
+/** The workspace's apps (forms included), the ones used most recently first (Apps). */
 export const apps = query({
   args: {},
   returns: v.array(summaryValidator),
@@ -854,13 +993,7 @@ export const apps = query({
     if (!viewer) {
       return [];
     }
-    const rows = await ctx.db
-      .query("artifacts")
-      .withIndex("by_organizationId_and_kind_and_updatedAt", (q) =>
-        q.eq("organizationId", viewer.organizationId).eq("kind", "form")
-      )
-      .order("desc")
-      .take(LIST_MAX);
+    const rows = await workspaceApps(ctx, viewer.organizationId, LIST_MAX);
     return await listFor(ctx, viewer, rows);
   },
 });
@@ -920,14 +1053,134 @@ export const entries = query({
 
 // ---- People: entries and edits ---------------------------------------------------------
 
-const formFields = async (
-  ctx: MutationCtx,
-  artifact: Doc<"artifacts">
-): Promise<ArtifactField[]> => {
+/** The fields of an app's collection (a form's: `entries`), and its name. */
+export const appCollection = async (
+  ctx: QueryCtx | MutationCtx,
+  artifact: Doc<"artifacts">,
+  collection: string | undefined
+): Promise<{ fields: ArtifactField[]; name: string }> => {
   const content = await latestContent(ctx, artifact);
-  return content.kind === "form"
-    ? content.fields
-    : refuse("Entries are for forms only.");
+  const read = appOfContent(content, artifact.title);
+  if (!read.ok) {
+    return refuse("Records are for apps only.");
+  }
+  const found = collectionOf(read.app, collection);
+  return found
+    ? { fields: found.fields, name: found.name }
+    : refuse(`This app has no collection "${collection}".`);
+};
+
+/** The app a linked collection's records live in (the same workspace). */
+const linkedApp = async (
+  ctx: QueryCtx | MutationCtx,
+  organizationId: string,
+  rawId: string
+): Promise<Doc<"artifacts">> => {
+  const id = ctx.db.normalizeId("artifacts", rawId);
+  const target = id ? await ctx.db.get("artifacts", id) : null;
+  if (
+    !target ||
+    target.organizationId !== organizationId ||
+    !isAppKind(target.kind)
+  ) {
+    return refuse(`No app "${rawId}" to share records with.`);
+  }
+  return target;
+};
+
+/**
+ * Where a collection's records live: in the app itself, or, for a linked
+ * collection (appModel `link`), in the app it shares them with.
+ */
+export const recordHome = async (
+  ctx: QueryCtx | MutationCtx,
+  artifact: Doc<"artifacts">,
+  collection: string | undefined
+): Promise<{
+  artifact: Doc<"artifacts">;
+  fields: ArtifactField[];
+  name: string;
+}> => {
+  const content = await latestContent(ctx, artifact);
+  const read = appOfContent(content, artifact.title);
+  if (!read.ok) {
+    return refuse("Records are for apps only.");
+  }
+  const found = collectionOf(read.app, collection);
+  if (!found) {
+    return refuse(`This app has no collection "${collection}".`);
+  }
+  const link = read.app.collections?.[found.name]?.link;
+  if (!link) {
+    return { artifact, fields: found.fields, name: found.name };
+  }
+  const target = await linkedApp(ctx, artifact.organizationId, link.app);
+  const home = await appCollection(ctx, target, link.collection);
+  return { artifact: target, fields: home.fields, name: home.name };
+};
+
+/** The apps whose records an app may touch: itself and those it links to. */
+export const recordApps = async (
+  ctx: QueryCtx | MutationCtx,
+  artifact: Doc<"artifacts">
+): Promise<Set<string>> => {
+  const read = appOfContent(await latestContent(ctx, artifact), artifact.title);
+  const linked = read.ok
+    ? Object.values(read.app.collections ?? {}).flatMap((each) =>
+        each.link ? [each.link.app] : []
+      )
+    : [];
+  return new Set([artifact._id, ...linked]);
+};
+
+/**
+ * Copies each linked collection's fields from the app it shares records
+ * with (checked to exist in the workspace, not itself linked), so the
+ * stored definition always says what its records hold.
+ */
+const withLinkedFields = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  stored: { card?: AppCard; content: ArtifactContent }
+): Promise<{ card?: AppCard; content: ArtifactContent }> => {
+  if (stored.content.kind !== "app") {
+    return stored;
+  }
+  const read = appOfContent(stored.content, "App");
+  const collections = read.ok ? (read.app.collections ?? {}) : {};
+  if (!(read.ok && Object.values(collections).some((each) => each.link))) {
+    return stored;
+  }
+  const filled: typeof collections = {};
+  for (const [name, each] of Object.entries(collections)) {
+    if (!each.link) {
+      filled[name] = each;
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: a few links, one read each.
+    const target = await linkedApp(ctx, organizationId, each.link.app);
+    const targetRead = appOfContent(
+      await latestContent(ctx, target),
+      target.title
+    );
+    const source = targetRead.ok
+      ? targetRead.app.collections?.[each.link.collection]
+      : undefined;
+    if (!source || source.link) {
+      return refuse(
+        `"${target.title}" has no collection "${each.link.collection}" of its own to share.`
+      );
+    }
+    filled[name] = {
+      ...each,
+      fields: source.fields,
+      link: { app: target._id, collection: each.link.collection },
+    };
+  }
+  const next = validInput(() =>
+    storedApp({ ...read.app, collections: filled })
+  );
+  return { content: next.content, card: next.card };
 };
 
 const entrySummary = (fields: readonly ArtifactField[], values: RowValues) =>
@@ -956,49 +1209,80 @@ const rowTexts = (
   return texts;
 };
 
+/**
+ * Adds a record to an app's collection, as a person (`user:<id>`) or an
+ * agent: checked against the collection's fields, counted, and announced
+ * (routines, and the agent when it asked to be told).
+ */
+export const insertRecord = async (
+  ctx: MutationCtx,
+  input: {
+    artifact: Doc<"artifacts">;
+    collection: string | undefined;
+    createdBy: string;
+    /** The person who added it (routines' `userId`); absent for an agent. */
+    userId?: string;
+    values: Record<string, unknown>;
+  }
+): Promise<Id<"artifactRows">> => {
+  const home = await recordHome(ctx, input.artifact, input.collection);
+  const { artifact, fields, name } = home;
+  const values = validInput(() => checkRowValues(fields, input.values));
+  const now = Date.now();
+  const rowId = await ctx.db.insert("artifactRows", {
+    artifactId: artifact._id,
+    organizationId: artifact.organizationId,
+    collection: name,
+    values,
+    createdBy: input.createdBy,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await ctx.db.patch("artifacts", artifact._id, {
+    rowCount: (artifact.rowCount ?? 0) + 1,
+    lastRowAt: now,
+    updatedAt: now,
+  });
+  if (input.userId === undefined) {
+    return rowId;
+  }
+  const line = entrySummary(fields, values);
+  // `artifact.row_added`: starts the workspace's "When a form gets a new
+  // entry" routines (routineEvents.ts), the one place it goes.
+  await emitArtifactRowAdded(ctx, {
+    organizationId: artifact.organizationId,
+    artifactId: artifact._id,
+    artifactTitle: artifact.title,
+    rowId,
+    userId: input.userId,
+    values: rowTexts(fields, values),
+  });
+  if (artifact.onRowAdded === "tell_agent") {
+    await wakeOrchestrator(ctx, artifact.threadId, {
+      kind: "artifact-row-added",
+      text: `A person added a record to "${artifact.title}" (${artifact._id}, collection ${name}): ${line}. Do what was agreed for new entries; query_artifact_rows reads them all.`,
+    });
+  }
+  return rowId;
+};
+
 export const addRow = mutation({
   args: {
     artifactId: v.id("artifacts"),
     values: v.record(v.string(), cellValueValidator),
+    /** An app's collection (default: its first, a form's `entries`). */
+    collection: v.optional(v.string()),
   },
   returns: v.id("artifactRows"),
   handler: async (ctx, args) => {
     const { artifact, viewer } = await requireViewable(ctx, args.artifactId);
-    const fields = await formFields(ctx, artifact);
-    const values = validInput(() => checkRowValues(fields, args.values));
-    const now = Date.now();
-    const actor = `${USER_PREFIX}${viewer.userId}`;
-    const rowId = await ctx.db.insert("artifactRows", {
-      artifactId: artifact._id,
-      organizationId: artifact.organizationId,
-      values,
-      createdBy: actor,
-      createdAt: now,
-      updatedAt: now,
-    });
-    await ctx.db.patch("artifacts", artifact._id, {
-      rowCount: (artifact.rowCount ?? 0) + 1,
-      lastRowAt: now,
-      updatedAt: now,
-    });
-    const line = entrySummary(fields, values);
-    // `artifact.row_added`: starts the workspace's "When a form gets a new
-    // entry" routines (routineEvents.ts), the one place it goes.
-    await emitArtifactRowAdded(ctx, {
-      organizationId: artifact.organizationId,
-      artifactId: artifact._id,
-      artifactTitle: artifact.title,
-      rowId,
+    return await insertRecord(ctx, {
+      artifact,
+      collection: args.collection,
+      createdBy: `${USER_PREFIX}${viewer.userId}`,
       userId: viewer.userId,
-      values: rowTexts(fields, values),
+      values: args.values,
     });
-    if (artifact.onRowAdded === "tell_agent") {
-      await wakeOrchestrator(ctx, artifact.threadId, {
-        kind: "artifact-row-added",
-        text: `A person added an entry to "${artifact.title}" (${artifact._id}): ${line}. Do what was agreed for new entries; query_artifact_rows reads them all.`,
-      });
-    }
-    return rowId;
   },
 });
 
@@ -1017,27 +1301,58 @@ export const updateRow = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const { row, artifact } = await editableRow(ctx, args.rowId);
-    const fields = await formFields(ctx, artifact);
-    const values = validInput(() =>
-      checkRowValues(fields, { ...row.values, ...args.values })
-    );
-    await ctx.db.patch("artifactRows", row._id, {
-      values: { ...row.values, ...values },
-      updatedAt: Date.now(),
-    });
+    await patchRecord(ctx, artifact, row, args.values);
     return null;
   },
 });
+
+/** Changes some of a record's values (checked against its collection). */
+export const patchRecord = async (
+  ctx: MutationCtx,
+  artifact: Doc<"artifacts">,
+  row: Doc<"artifactRows">,
+  changes: Record<string, unknown>
+): Promise<void> => {
+  const home =
+    row.artifactId === artifact._id
+      ? artifact
+      : ((await ctx.db.get("artifacts", row.artifactId)) ?? artifact);
+  const { fields } = await appCollection(
+    ctx,
+    home,
+    row.collection ?? DEFAULT_COLLECTION
+  );
+  const values = validInput(() =>
+    checkRowValues(fields, { ...row.values, ...changes })
+  );
+  await ctx.db.patch("artifactRows", row._id, {
+    values: { ...row.values, ...values },
+    updatedAt: Date.now(),
+  });
+};
+
+/** Removes a record and counts it out. */
+export const removeRecord = async (
+  ctx: MutationCtx,
+  artifact: Doc<"artifacts">,
+  row: Doc<"artifactRows">
+): Promise<void> => {
+  const home =
+    row.artifactId === artifact._id
+      ? artifact
+      : ((await ctx.db.get("artifacts", row.artifactId)) ?? artifact);
+  await ctx.db.delete("artifactRows", row._id);
+  await ctx.db.patch("artifacts", home._id, {
+    rowCount: Math.max(0, (home.rowCount ?? 1) - 1),
+  });
+};
 
 export const deleteRow = mutation({
   args: { rowId: v.id("artifactRows") },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { row, artifact } = await editableRow(ctx, args.rowId);
-    await ctx.db.delete("artifactRows", row._id);
-    await ctx.db.patch("artifacts", artifact._id, {
-      rowCount: Math.max(0, (artifact.rowCount ?? 1) - 1),
-    });
+    await removeRecord(ctx, artifact, row);
     return null;
   },
 });

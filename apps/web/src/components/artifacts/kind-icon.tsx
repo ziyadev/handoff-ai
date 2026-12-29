@@ -1,6 +1,7 @@
 import type { ArtifactKind } from "@handoff/backend/convex/artifactModel";
 import {
   CheckListIcon,
+  DashboardSquare01Icon,
   File01Icon,
   Globe02Icon,
   Image01Icon,
@@ -19,6 +20,7 @@ export const KIND_ICONS: Record<ArtifactKind, AppIcon> = {
   file: File01Icon,
   form: PencilEdit02Icon,
   checklist: CheckListIcon,
+  app: DashboardSquare01Icon,
 };
 
 export const ArtifactKindIcon = ({

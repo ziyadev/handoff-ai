@@ -6,26 +6,43 @@
  * - an environment with no secrets: only PATH, the home and temp folders;
  * - no network unless the check needs it: the runner removes fetch and
  *   refuses `ctx.fetch`, and where the OS offers it the whole process has
- *   no network (Linux: a user + network namespace via `unshare -rn`;
+ *   no network (Linux: a user + network namespace via `unshare -rn`, or
+ *   just a network namespace when the host runs as root: root inside a new
+ *   user namespace loses access to files of other users, such as a runner
+ *   under a 750 home;
  *   macOS: `sandbox-exec` denying network);
  * - code refused before it runs when it reaches past `ctx`
- *   (watcher-policy.ts), and only read-only system tools through `ctx.run`;
+ *   (watcher-policy.ts), and only read-only system tools through `ctx.run`.
+ *   Those tools run here, outside the sandbox, after the same check again:
+ *   inside it `ip`, `iw` or `iwgetid` would only see the sandbox's empty
+ *   network, never the computer's Wi-Fi;
  * - output capped.
  * Defense in depth, not a hard boundary: the person also approves the check
  * once before it ever runs on a schedule.
  */
 import type { ChildProcess } from "node:child_process";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkCodeProblem, RESULT_PREFIX } from "./watcher-policy.ts";
+import {
+  CALL_PREFIX,
+  checkCodeProblem,
+  commandProblem,
+  platformOf,
+  RESULT_PREFIX,
+} from "./watcher-policy.ts";
 
 /** A check gets this long, then it and everything it started are killed. */
 export const CHECK_TIMEOUT_MS = 10_000;
 const OUTPUT_MAX = 256 * 1024;
 const STATE_MAX = 16 * 1024;
 const KILL_GRACE_MS = 200;
+/** One read-only tool a check asked for gets this long. */
+const TOOL_TIMEOUT_MS = 4000;
+const TOOL_OUTPUT_MAX = 256 * 1024;
+/** Tool calls one check may make (a loop can't keep the host busy). */
+const CALLS_MAX = 32;
 
 export type CheckOutcome =
   | {
@@ -103,10 +120,18 @@ export const checkEnv = (
 
 let unshareWorks: boolean | undefined;
 
-/** Whether this Linux lets an unprivileged process drop its network. */
+/**
+ * unshare's flags for a process without network: root needs no user
+ * namespace (and one would cost it access to other users' files).
+ */
+export const unshareFlags = (root: boolean): string => (root ? "-n" : "-rn");
+
+const runsAsRoot = (): boolean => process.getuid?.() === 0;
+
+/** Whether this Linux lets the host drop a process's network. */
 const canUnshare = (): boolean => {
   if (unshareWorks === undefined) {
-    const probe = spawnSync("unshare", ["-rn", "true"], {
+    const probe = spawnSync("unshare", [unshareFlags(runsAsRoot()), "true"], {
       stdio: "ignore",
       timeout: 3000,
     });
@@ -123,6 +148,7 @@ export const checkCommand = (
   opts: {
     bun?: string;
     platform?: NodeJS.Platform;
+    root?: boolean;
     runner?: string;
     unshare?: boolean;
   } = {}
@@ -138,7 +164,7 @@ export const checkCommand = (
     platform === "linux" &&
     (opts.unshare ?? canUnshare())
   ) {
-    isolated = ["unshare", "-rn", ...base];
+    isolated = ["unshare", unshareFlags(opts.root ?? runsAsRoot()), ...base];
   }
   if (!input.network && platform === "darwin") {
     isolated = ["sandbox-exec", "-p", MAC_NO_NETWORK, ...base];
@@ -208,6 +234,68 @@ const parseOutcome = (stdout: string): CheckOutcome | null => {
   }
 };
 
+interface ToolCall {
+  args: string[];
+  command: string;
+  id: number;
+}
+
+const parseCall = (line: string): ToolCall | null => {
+  try {
+    const call = JSON.parse(
+      line.slice(CALL_PREFIX.length)
+    ) as Partial<ToolCall>;
+    if (
+      typeof call.id !== "number" ||
+      typeof call.command !== "string" ||
+      !Array.isArray(call.args)
+    ) {
+      return null;
+    }
+    return { id: call.id, command: call.command, args: call.args.map(String) };
+  } catch {
+    return null;
+  }
+};
+
+/** Runs one tool a check asked for, after checking it again; never throws. */
+const runTool = (
+  call: ToolCall,
+  started: Set<ChildProcess>
+): Promise<{ code: number; stderr: string; stdout: string }> => {
+  const problem = commandProblem(platformOf(), call.command, call.args);
+  if (problem) {
+    return Promise.resolve({ code: 1, stdout: "", stderr: problem });
+  }
+  return new Promise((resolve) => {
+    const child = execFile(
+      call.command,
+      call.args,
+      {
+        env: checkEnv(),
+        cwd: tmpdir(),
+        timeout: TOOL_TIMEOUT_MS,
+        maxBuffer: TOOL_OUTPUT_MAX,
+        windowsHide: true,
+        encoding: "utf8",
+      },
+      (error, stdout, stderr) => {
+        started.delete(child);
+        const missing =
+          error && "code" in error && error.code === "ENOENT"
+            ? `${call.command} isn't on this computer.`
+            : "";
+        resolve({
+          code: error ? Number(error.code ?? 1) || 1 : 0,
+          stdout: String(stdout).slice(0, TOOL_OUTPUT_MAX),
+          stderr: missing || String(stderr).slice(0, TOOL_OUTPUT_MAX),
+        });
+      }
+    );
+    started.add(child);
+  });
+};
+
 export interface SandboxOptions {
   /** Tests: the bun binary and runner script. */
   bun?: string;
@@ -237,6 +325,7 @@ export const runCheck = async (
     let stdout = "";
     let timedOut = false;
     let settled = false;
+    const tools = new Set<ChildProcess>();
     const child = spawn(command, args, {
       env: checkEnv(),
       cwd: tmpdir(),
@@ -248,6 +337,10 @@ export const runCheck = async (
       if (!settled) {
         settled = true;
         clearTimeout(timer);
+        for (const tool of tools) {
+          tool.kill("SIGKILL");
+        }
+        child.stdin?.end();
         resolve(outcome);
       }
     };
@@ -264,16 +357,50 @@ export const runCheck = async (
         KILL_GRACE_MS
       );
     }, timeoutMs);
+    let calls = 0;
+    let pending = "";
+    const onCall = async (line: string): Promise<void> => {
+      const call = parseCall(line);
+      if (!call) {
+        return;
+      }
+      calls += 1;
+      const answer =
+        calls > CALLS_MAX
+          ? { code: 1, stdout: "", stderr: "The check ran too many tools." }
+          : await runTool(call, tools);
+      if (!settled) {
+        child.stdin?.write(`${JSON.stringify({ id: call.id, ...answer })}\n`);
+      }
+    };
+    const onLine = (line: string): void => {
+      if (line.startsWith(CALL_PREFIX)) {
+        onCall(line).catch(() => undefined);
+      } else if (stdout.length < OUTPUT_MAX) {
+        stdout += `${line.slice(0, OUTPUT_MAX - stdout.length)}\n`;
+      }
+    };
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
-      if (stdout.length < OUTPUT_MAX) {
-        stdout += chunk.slice(0, OUTPUT_MAX - stdout.length);
+      pending += chunk;
+      let end = pending.indexOf("\n");
+      while (end !== -1) {
+        onLine(pending.slice(0, end));
+        pending = pending.slice(end + 1);
+        end = pending.indexOf("\n");
+      }
+      if (pending.length > OUTPUT_MAX) {
+        pending = "";
       }
     });
     child.on("error", (error) =>
       finish({ ok: false, error: `The check couldn't start: ${error.message}` })
     );
     child.on("close", (_code, signal) => {
+      if (pending) {
+        onLine(pending);
+        pending = "";
+      }
       // Killed by the timer, or by the CPU cap (SIGXCPU / SIGKILL).
       const capped = signal !== null && !parseOutcome(stdout);
       if (timedOut || capped) {
@@ -292,12 +419,13 @@ export const runCheck = async (
       );
     });
     child.stdin?.on("error", () => undefined);
-    child.stdin?.end(
-      JSON.stringify({
+    // The input line; stdin stays open for the answers to tool calls.
+    child.stdin?.write(
+      `${JSON.stringify({
         code: input.code,
         network: input.network,
         state: input.state ?? {},
-      })
+      })}\n`
     );
   });
 };

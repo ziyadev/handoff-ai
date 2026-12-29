@@ -1426,6 +1426,8 @@ const normalizePurpose = (purpose: ApprovalPurpose): ApprovalPurpose => {
       }
       return { kind: "mcp_write", tool };
     }
+    case "file_move":
+      return { kind: "file_move" };
     case "merge": {
       const agent = purpose.agent.trim().replace(LEADING_AT_SIGN, "");
       if (!agent) {

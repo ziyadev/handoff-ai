@@ -22,6 +22,10 @@ import {
   SHELL_NAMES,
 } from "../../../backend/convex/computerCommandModel.ts";
 import { errorResponse, isAuthorized, readJson } from "../http.ts";
+import {
+  COMPUTER_METRICS_PATH,
+  handleComputerMetricsRoute,
+} from "./computer-metrics.ts";
 import { resolveCommand } from "./platform/host-env.ts";
 import { killTree } from "./platform/process-tree.ts";
 
@@ -150,12 +154,15 @@ export const runComputerCommand = (input: {
   });
 };
 
-/** `/computer/run`, or undefined for any other path. */
+/** `/computer/run` and `/computer/metrics`, or undefined for any other path. */
 export const handleComputerRoute = async (
   request: Request,
   options: { dataDir: string; serviceSecret: string }
 ): Promise<Response | undefined> => {
   const { pathname } = new URL(request.url);
+  if (pathname === COMPUTER_METRICS_PATH) {
+    return await handleComputerMetricsRoute(request, options.serviceSecret);
+  }
   if (pathname !== COMPUTER_RUN_PATH) {
     return undefined;
   }

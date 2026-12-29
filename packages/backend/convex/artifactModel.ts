@@ -17,6 +17,7 @@ export const ARTIFACT_KINDS = [
   "file",
   "form",
   "checklist",
+  "app",
 ] as const;
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
 
@@ -27,7 +28,8 @@ export const artifactKindValidator = v.union(
   v.literal("page"),
   v.literal("file"),
   v.literal("form"),
-  v.literal("checklist")
+  v.literal("checklist"),
+  v.literal("app")
 );
 
 /** What people call each kind (chips, the panel, Results). */
@@ -39,6 +41,7 @@ export const ARTIFACT_KIND_LABELS: Record<ArtifactKind, string> = {
   file: "File",
   form: "App",
   checklist: "Your steps",
+  app: "App",
 };
 
 // ---- Limits ----------------------------------------------------------------------
@@ -46,6 +49,8 @@ export const ARTIFACT_KIND_LABELS: Record<ArtifactKind, string> = {
 export const ARTIFACT_TITLE_MAX = 120;
 export const DOCUMENT_MAX = 100_000;
 export const PAGE_MAX = 200_000;
+/** An app's definition as JSON (a custom app's HTML is most of it). */
+export const APP_DEFINITION_MAX = 400_000;
 export const TABLE_COLUMNS_MAX = 30;
 export const TABLE_ROWS_MAX = 1000;
 export const CELL_MAX = 2000;
@@ -186,7 +191,13 @@ export const artifactContentValidator = v.union(
     notify: stepNotifyValidator,
     /** One line on top: why these steps, and what happens after. */
     note: v.optional(v.string()),
-  })
+  }),
+  /**
+   * An app (appModel.ts): its whole definition as JSON, checked by
+   * appModel.checkApp on every write. JSON because a definition nests deeper
+   * than Convex values may, and its expressions are data, not field names.
+   */
+  v.object({ kind: v.literal("app"), definition: v.string() })
 );
 export type ArtifactContent = Infer<typeof artifactContentValidator>;
 
@@ -210,6 +221,15 @@ export const rowAddedActionValidator = v.union(
 );
 export type RowAddedAction = Infer<typeof rowAddedActionValidator>;
 
+/** An app's card on the Apps page (from its newest definition). */
+export const appCardValidator = v.object({
+  kind: v.union(v.literal("spec"), v.literal("custom")),
+  description: v.string(),
+  icon: v.string(),
+  accent: v.string(),
+});
+export type AppCard = Infer<typeof appCardValidator>;
+
 // ---- Table fields ------------------------------------------------------------------------
 
 export const artifactFields = {
@@ -231,6 +251,8 @@ export const artifactFields = {
   lastRowAt: v.optional(v.number()),
   /** Checklists: the keys of the steps the person ticked off. */
   checked: v.optional(v.array(v.string())),
+  /** Apps: what the Apps page shows without loading the definition. */
+  app: v.optional(appCardValidator),
 };
 
 export const artifactVersionFields = {
@@ -248,6 +270,8 @@ export const artifactVersionFields = {
 export const artifactRowFields = {
   artifactId: v.id("artifacts"),
   organizationId: v.string(),
+  /** An app's collection (absent: `entries`, a form's own). */
+  collection: v.optional(v.string()),
   values: rowValuesValidator,
   /** `user:<id>` or an agent key. */
   createdBy: v.string(),
@@ -669,6 +693,10 @@ export const checkContent = (content: ArtifactContent): ArtifactContent => {
       return checkImages(content);
     case "file":
       return checkFile(content);
+    case "app":
+      // Its structure is checked by appModel.checkApp where it is written.
+      checkText(content.definition, APP_DEFINITION_MAX, "app definition");
+      return content;
     default:
       return checkForm(content);
   }
@@ -800,6 +828,8 @@ export const contentText = (content: ArtifactContent): string => {
         .join("\n");
     case "file":
       return `${content.name}: ${content.path}${content.note ? `\n${content.note}` : ""}`;
+    case "app":
+      return content.definition;
     default:
       return content.fields
         .map(

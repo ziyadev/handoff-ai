@@ -13,19 +13,18 @@
  * are shadowed, the Function constructors and eval are replaced, and fetch
  * is gone unless allowed. Bundled as resources/watcher-runner.js.
  */
-import { execFile } from "node:child_process";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { WatchPlatform } from "./watcher-policy.ts";
 import {
+  CALL_PREFIX,
   checkCodeProblem,
   commandProblem,
   platformOf,
   RESULT_PREFIX,
 } from "./watcher-policy.ts";
 
-const TOOL_TIMEOUT_MS = 4000;
 const TOOL_OUTPUT_MAX = 256 * 1024;
 const READ_MAX = 1024 * 1024;
 const READ_DEFAULT = 256 * 1024;
@@ -58,6 +57,15 @@ const expand = (path: string): string =>
     ? join(home, path.slice(2))
     : path;
 
+let nextCall = 1;
+const calls = new Map<number, (result: ToolResult) => void>();
+
+/**
+ * Runs a read-only tool through the host (watcher-sandbox.ts): the check's
+ * own process has no network namespace of the computer's (Linux
+ * `unshare -rn`), so `ip`, `iw`, `iwgetid` would only see an empty one. The
+ * host checks the command again and runs it, outside the sandbox.
+ */
 const run = async (
   command: string,
   args: readonly string[] = []
@@ -67,29 +75,33 @@ const run = async (
   if (problem) {
     throw new Error(problem);
   }
+  const id = nextCall;
+  nextCall += 1;
   return await new Promise((resolve) => {
-    execFile(
-      String(command),
-      list,
-      {
-        timeout: TOOL_TIMEOUT_MS,
-        maxBuffer: TOOL_OUTPUT_MAX,
-        windowsHide: true,
-        encoding: "utf8",
-      },
-      (error, stdout, stderr) => {
-        const missing =
-          error && "code" in error && error.code === "ENOENT"
-            ? `${command} isn't on this computer.`
-            : "";
-        resolve({
-          code: error ? Number(error.code ?? 1) || 1 : 0,
-          stdout: String(stdout).slice(0, TOOL_OUTPUT_MAX),
-          stderr: missing || String(stderr).slice(0, TOOL_OUTPUT_MAX),
-        });
-      }
+    calls.set(id, resolve);
+    process.stdout.write(
+      `${CALL_PREFIX}${JSON.stringify({ id, command: String(command), args: list })}\n`
     );
   });
+};
+
+/** The host's answer to a tool call. */
+const answerCall = (line: string): void => {
+  try {
+    const answer = JSON.parse(line) as Partial<ToolResult> & { id?: number };
+    const resolve = calls.get(Number(answer.id));
+    if (!resolve) {
+      return;
+    }
+    calls.delete(Number(answer.id));
+    resolve({
+      code: typeof answer.code === "number" ? answer.code : 1,
+      stdout: String(answer.stdout ?? "").slice(0, TOOL_OUTPUT_MAX),
+      stderr: String(answer.stderr ?? "").slice(0, TOOL_OUTPUT_MAX),
+    });
+  } catch {
+    // Not an answer: ignored.
+  }
 };
 
 /** The tool's output, or "" when it's missing or failed. */
@@ -140,6 +152,7 @@ const MAC_WIFI_DEVICE =
 const MAC_NETWORK = /Current (?:Wi-Fi|AirPort) Network: (?<name>.+)$/mu;
 const MAC_SUMMARY_SSID = /^\s*SSID\s*:\s*(?<name>.+?)\s*$/mu;
 const NMCLI_ACTIVE = /^yes:(?<name>.*)$/mu;
+const IW_SSID = /^\s*ssid (?<name>.+)$/mu;
 const REDACTED = /redacted/iu;
 const PERCENT = /(?<percent>\d{1,3})%/u;
 
@@ -178,7 +191,12 @@ const wifi = async (): Promise<{ name: string | null; note?: string }> => {
   if (active) {
     return { name: active };
   }
-  const iw = (await output("iwgetid", ["-r"])).trim();
+  const iwgetid = (await output("iwgetid", ["-r"])).trim();
+  if (iwgetid) {
+    return { name: iwgetid };
+  }
+  // iwgetid (wireless-tools) is gone from many distros; `iw` replaced it.
+  const iw = IW_SSID.exec(await output("iw", ["dev"]))?.groups?.name?.trim();
   return { name: iw || null };
 };
 
@@ -437,18 +455,85 @@ const resultOf = (
   };
 };
 
+/** What the system said, by its error code, in words a person reads. */
+const PLAIN_CODES: Readonly<Record<string, string>> = {
+  ENOENT: "isn't there any more",
+  ENOTDIR: "isn't there any more",
+  EACCES: "can't be read (no permission)",
+  EPERM: "can't be read (no permission)",
+  EISDIR: "is a folder, not a file",
+};
+
+/**
+ * A check's error as a person reads it on the routine page: "A file the
+ * check reads isn't there any more: ~/report.txt", not
+ * "ENOENT: no such file or directory, open '/home/…/report.txt'".
+ */
+const plainError = (error: unknown): string => {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+  const { code, path } = error as Error & { code?: unknown; path?: unknown };
+  const words = typeof code === "string" ? PLAIN_CODES[code] : undefined;
+  if (!words) {
+    return error.message;
+  }
+  const where =
+    typeof path === "string" && path.startsWith(home)
+      ? `~${path.slice(home.length)}`
+      : path;
+  return typeof where === "string"
+    ? `A file the check reads ${words}: ${where}`
+    : `A file the check reads ${words}.`;
+};
+
 const print = (result: Record<string, unknown>): void => {
   process.stdout.write(`${RESULT_PREFIX}${JSON.stringify(result)}\n`);
 };
 
+/**
+ * stdin: the input as the first line, then the host's answers to tool
+ * calls, one per line (the host keeps it open while the check runs).
+ */
+const readInput = async (): Promise<RunnerInput> =>
+  await new Promise((resolve, reject) => {
+    let buffer = "";
+    let input: RunnerInput | undefined;
+    const onLine = (line: string): void => {
+      if (input) {
+        answerCall(line);
+        return;
+      }
+      try {
+        input = JSON.parse(line) as RunnerInput;
+        resolve(input);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk: string) => {
+      buffer += chunk;
+      let end = buffer.indexOf("\n");
+      while (end !== -1) {
+        onLine(buffer.slice(0, end));
+        buffer = buffer.slice(end + 1);
+        end = buffer.indexOf("\n");
+      }
+    });
+    process.stdin.on("end", () => {
+      if (buffer.trim()) {
+        onLine(buffer);
+      }
+      buffer = "";
+      if (!input) {
+        reject(new Error("No input."));
+      }
+    });
+  });
+
 const main = async (): Promise<void> => {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(chunk as Buffer);
-  }
-  const input = JSON.parse(
-    Buffer.concat(chunks).toString("utf8")
-  ) as RunnerInput;
+  const input = await readInput();
   const problem = checkCodeProblem(input.code);
   if (problem) {
     print({ ok: false, error: problem });
@@ -487,7 +572,7 @@ const main = async (): Promise<void> => {
   } catch (error) {
     print({
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: plainError(error),
     });
   }
 };

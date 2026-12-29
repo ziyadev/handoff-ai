@@ -103,7 +103,7 @@ export const recordCost = internalMutation({
   },
 });
 
-/** A form or table of the workspace whose title matches (case-insensitive). */
+/** An app, form or table of the workspace whose title matches (case-insensitive). */
 export const findForm = internalQuery({
   args: { organizationId: v.string(), title: v.string() },
   returns: v.union(
@@ -112,8 +112,8 @@ export const findForm = internalQuery({
   ),
   handler: async (ctx, { organizationId, title }) => {
     const wanted = title.trim().toLowerCase();
-    for (const kind of ["form", "table"] as const) {
-      // biome-ignore lint/performance/noAwaitInLoops: two kinds.
+    for (const kind of ["app", "form", "table"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: three kinds.
       const rows = await ctx.db
         .query("artifacts")
         .withIndex("by_organizationId_and_kind_and_updatedAt", (q) =>
@@ -316,7 +316,7 @@ const askBuilder = async (
   }
   return unsupported({
     message: failure
-      ? `I couldn't write a check for that which works on this computer (${failure.error}).`
+      ? `I couldn't write a check for that which works on this computer. ${failure.error}`
       : "I couldn't work out how to notice that.",
     suggestion: "When a file lands in Downloads",
   });

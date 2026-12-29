@@ -10,8 +10,9 @@ import {
 import type { ToolScope } from "./orchestratorTools";
 import { postAuthorOf, toolErrorMessage } from "./orchestratorTools";
 
-// The artifact and UI-block tools: create_artifact, update_artifact,
-// read_artifact, query_artifact_rows and show_ui. `artifactCalls` runs them
+// The artifact, app and UI-block tools: create_artifact, update_artifact,
+// read_artifact, query_artifact_rows, create_app, update_app,
+// write_app_records and show_ui. `artifactCalls` runs them
 // for any agent (the orchestrator's tools below; the worker MCP tools in
 // handoffTools/worker.ts call it too); artifactToolKit.ts has the inputs.
 
@@ -73,6 +74,21 @@ export const buildArtifactTools = (
       description: ARTIFACT_TOOL_DESCRIPTIONS.query_artifact_rows,
       inputSchema: artifactToolSchemas.query_artifact_rows,
       execute: run("query_artifact_rows"),
+    }),
+    create_app: aiTool({
+      description: ARTIFACT_TOOL_DESCRIPTIONS.create_app,
+      inputSchema: artifactToolSchemas.create_app,
+      execute: run("create_app", madeLine("Made")),
+    }),
+    update_app: aiTool({
+      description: ARTIFACT_TOOL_DESCRIPTIONS.update_app,
+      inputSchema: artifactToolSchemas.update_app,
+      execute: run("update_app", madeLine("Updated")),
+    }),
+    write_app_records: aiTool({
+      description: ARTIFACT_TOOL_DESCRIPTIONS.write_app_records,
+      inputSchema: artifactToolSchemas.write_app_records,
+      execute: run("write_app_records"),
     }),
     show_ui: aiTool({
       description: ARTIFACT_TOOL_DESCRIPTIONS.show_ui,

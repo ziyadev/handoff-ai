@@ -1,0 +1,106 @@
+# Apps
+
+An app is something an agent builds for people to use again and again: a gym's members and renewals, a bakery's orders, a laptop health dashboard, a front-desk check-in kiosk. Apps open full page from **Apps** (or beside the chat from the agent's message). The agent can change or redesign an app whenever someone asks.
+
+Forms were the first kind of app, and they still work: each form is now an app definition with one `entries` collection, a form and a table.
+
+## Two kinds, one concept
+
+Every app is an artifact with `kind: "app"`. Its versions hold a JSON **definition** (`packages/backend/convex/appModel.ts`). Both kinds of definition share the same identity and data:
+
+- **Identity.** `name`, a one-sentence `description`, an `icon` from Handoff's icon set and an `accent` from the theme's hues. The schema enforces all four. The Apps card, the header and the panel show them.
+- **`collections`.** The app's records, which people and agents add to. Each record is a row in `artifactRows` with its `collection`.
+- **`sources`.** Rows the app reads:
+  - `records`: a collection, filtered, sorted and with derived fields;
+  - `computer`: this computer's battery, CPU, memory, storage and cores, read by the desktop runtime;
+  - `integration`: rows an agent syncs from a connected integration into a collection;
+  - `static`: fixed rows.
+- **`actions`.** Named things a button can do. `ask_agent` wakes the agent that made the app, with records and the person's text. Only actions written into the stored definition can run.
+
+The two kinds differ only in how the app is drawn:
+
+|                       | `spec` (the default)                                                                                                                                                                                                                                                      | `custom`                                                                                                                                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What the agent writes | Pages and components from Handoff's catalog: stack, grid, card, tabs, heading, text, markdown, stat, progress, badge, alert, key_value, table, list, chart, form, input, select, segmented, button, chat_input, image, divider. Also state, and a tabs or sidebar layout. | A whole HTML page with its own CSS and JS.                                                                                                                                                                 |
+| Look                  | Handoff's components and tokens (DESIGN.md), light and dark, in the app's accent. It cannot look off-brand.                                                                                                                                                               | Anything. Handoff's tokens and an `.hx-*` kit are already loaded, so it can still look like Handoff.                                                                                                       |
+| Safety                | No code runs. The web app draws a checked definition.                                                                                                                                                                                                                     | A sandboxed iframe (`allow-scripts`, no same-origin) under a policy with no network at all.                                                                                                                |
+| Data                  | Sources and actions, by id                                                                                                                                                                                                                                                | `window.handoff`: `records.list/add/update/remove`, `source(id)`, `run(actionId, {recordIds, text})`, `onChange(fn)`. The bridge checks every call against the app's own collections, sources and actions. |
+| Changing it           | `update_app` with JSON-patch operations (small, reviewable) or a whole new definition                                                                                                                                                                                     | `update_app` with a new definition                                                                                                                                                                         |
+
+### When the agent chooses each
+
+- **Spec**, almost always. Pick it for trackers, logs, lists, dashboards, forms, multi-page tools and anything with records. It stays on-brand and is safe to patch one component at a time. Most redesign requests can be met with spec too ("make it teal, cards instead of a table, a sidebar").
+- **Custom** when the person asks for a look or interaction the catalog can't give. Examples: a full-screen kiosk, a game-like check-in, a bespoke visual, a layout that isn't a page of cards. The agent can turn a spec app into a custom one with `update_app` and a whole `kind: "custom"` definition. The records stay, because they belong to the app and not to its version.
+
+The create_app tool description says this in one line. Everything else is enforced by the schema and the checks, not by prompt text.
+
+## Enforced in code
+
+`checkApp` (appModel.ts) runs the Zod schema, then the cross-references:
+
+- every component, page, source, action and state key that something names must exist;
+- a component has one parent, and the tree has no cycles;
+- a table column, list title, chart axis or condition must name a field its source really has (collection fields, derived fields, the computer view's fields, `_id`, `_created`, `_updated`);
+- form fields must belong to their collection;
+- `ask_agent` must be a named action, and `chat_input` must point at one;
+- sizes are capped (pages, components, rows, HTML).
+
+A definition that fails is refused with up to six `path: message` lines. The agent sees exactly what to fix. The web app draws only checked definitions, and anything it can't read shows "This app can't be shown" with the reason, never a blank page.
+
+Expressions use an `expr` discriminator, such as `{ "expr": "count", "source": "due" }` or `{ "expr": "today", "days": 7 }`. Convex field names can't start with `$`, so they are stored as JSON text.
+
+## Data and actions
+
+- **People** add, change and remove records with `artifacts.addRow`, `updateRow` and `deleteRow`, plus `apps.deleteRecords` for picked rows. Every value is checked against the collection's fields. Additions fire the workspace's "new entry" routines and, if asked, wake the agent.
+- **Agents** use `write_app_records` (add / update by `_id` / remove), `query_artifact_rows` (with `collection`) and `read_artifact` (the definition plus each collection's newest records as CSV with ids).
+- **Ask the agent.** `apps.runAction` loads the records that the action names (a source's rows, the picked rows or the clicked row) and wakes the agent that made the app with the prompt, the records as CSV and where to write results (`output_collection`). The gym's "Draft Arabic renewal messages" button works this way. Integration sources' Refresh asks the agent to sync.
+- **The computer.** The runtime answers `GET /computer/metrics` (service secret) with one reading:
+  - CPU use per core, measured over a short window;
+  - memory;
+  - disks via `statfs`;
+  - battery from `/sys/class/power_supply` on Linux, `pmset` on macOS and `Win32_Battery` on Windows.
+
+  The backend's `apps.computerSnapshot` action relays it, desktop only. The app polls while it is open, at the fastest `refresh_seconds` its sources ask for, and keeps a short history for charts.
+- **Shared records.** A collection can carry `link: { app, collection }` to use another app's records. The kiosk checks in the gym's own members this way. The fields are copied from the other app when the definition is stored, and reads and writes go to that app's records (same workspace only).
+
+## Versions and migration
+
+`create_app` and `update_app` make artifact versions like every other artifact. People can step back through them in the panel's version picker. Records are never part of a version, so a redesign never loses data.
+
+Forms are migrated for real:
+
+- `migrations.ts` `formsToAppsNow` runs at the desktop host's start and turns form versions into app definitions (`formToApp`) and form artifacts into apps with their Apps card.
+- `formVersionsToApps`, `formsToApps` and `formEntriesCollection` do the same through `migrations:runAll`.
+- Readers accept both shapes meanwhile (`appContent.appOfContent`), so the `form` literals can be dropped from the validators in a later release.
+
+## Research
+
+What we looked at, and what we took from each:
+
+- **OpenUI** (thesys, MIT; [openui.com](https://www.openui.com)). You declare a component library and it generates the model's system prompt. Output streams as a compact "OpenUI Lang". _Taken:_ the catalog is ours and its schema is what the model sees.
+- **json-render** (Vercel; [json-render.dev](https://json-render.dev)). A catalog of components with Zod props is the guardrail. Specs are validated and can stream as JSON patches. _Taken:_ a Zod catalog, validation before drawing, and JSON patches for edits (`update_app`).
+- **A2UI** (Google, Apache 2.0; [a2ui.org](https://a2ui.org), [github.com/google/A2UI](https://github.com/google/A2UI)). A declarative JSON UI with a **flat list of components referenced by id** and a separate data model. The client keeps a catalog of trusted components and the agent never sends code. _Taken:_ flat components by id (easy to patch one), data apart from layout, and trusted client components.
+- **MCP Apps** (the official MCP extension that succeeds MCP-UI and the Apps SDK pattern; [modelcontextprotocol.io](https://modelcontextprotocol.io/extensions/apps)). HTML resources (`ui://`) run in a sandboxed iframe and talk to the host with JSON-RPC over postMessage. _Taken:_ custom apps work this way, with a small bridge that only reaches this app's own data.
+- **Thesys C1 / Crayon** ([thesys.dev](https://www.thesys.dev)). An OpenAI-compatible API that returns UI drawn with their React components. _Not taken:_ a hosted model in the loop for every render. Our definitions are stored and drawn locally.
+- **CopilotKit** ([docs.copilotkit.ai](https://docs.copilotkit.ai)) describes three tiers of generative UI: static/controlled (AG-UI), declarative (A2UI, Open-JSON-UI) and open-ended (MCP Apps, HTML in iframes), which can be combined. _Taken:_ our `spec` is the declarative tier and `custom` the open-ended one, as one concept with one data model.
+- **Pi** (`@earendil-works/pi-*`). Handoff uses `pi-ai` for model providers and sign-in. Pi's own UI packages (`pi-tui`, `pi-web-ui`) render chats and terminals, not stored business apps, so there was nothing to reuse here. Integrations stay where they are: Handoff's MCP integrations, reached by the agent that syncs an `integration` source. No new connector layer was built.
+
+## Files
+
+- Backend:
+  - `packages/backend/convex/appModel.ts`: schema, checks, patches, `formToApp`;
+  - `appData.ts`: sources, expressions, formatting, computer rows;
+  - `appContent.ts`: versions ↔ definitions;
+  - `apps.ts`: records, actions, computer, `update_app`, `write_app_records`;
+  - `artifacts.ts`: create, records and links;
+  - `migrations.ts`.
+- Agent tools: `artifactToolKit.ts`, `artifactCalls.ts`, `artifactTools.ts`, `handoffTools/worker.ts`.
+- Runtime: `packages/runtime/src/local/computer-metrics.ts`.
+- Web:
+  - `apps/web/src/components/apps/`: `app-view.tsx` (shell, pages, actions), `app-blocks.tsx`, `app-data-views.tsx`, `app-chart.tsx`, `app-icon.tsx`, `custom-app-frame.tsx`;
+  - `apps/web/src/lib/apps.ts` and `lib/custom-app.ts`.
+- Tests:
+  - `packages/backend/tests/apps.test.ts`;
+  - `apps/web/tests/apps.test.tsx`;
+  - `packages/runtime/test/computer-metrics.test.ts`;
+  - `apps/desktop/e2e/apps.ts`. The example apps are in `packages/backend/tests/fixtures/apps.ts`.
