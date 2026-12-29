@@ -8,6 +8,7 @@ import { appTemplate, templatesText } from "./appTemplates";
 import { ArtifactInputError } from "./artifactModel";
 import type { artifactToolSchemas } from "./artifactToolKit";
 import { contentFromInput, hasContent, kindOfInput } from "./artifactToolKit";
+import { databaseCalls } from "./databases";
 
 // What the artifact and UI-block tools do, for any agent: the orchestrator's
 // tools (artifactTools.ts) and the worker MCP tools (handoffTools/worker.ts).
@@ -160,6 +161,12 @@ export const artifactCalls = (
       blocks: input.blocks,
       afterPost: afterPost(),
     }),
+  list_databases: async (_input: Input<"list_databases">) =>
+    await databaseCalls(ctx, actor.threadId).list_databases(),
+  read_database_schema: async (input: Input<"read_database_schema">) =>
+    await databaseCalls(ctx, actor.threadId).read_database_schema(input),
+  query_database: async (input: Input<"query_database">) =>
+    await databaseCalls(ctx, actor.threadId).query_database(input),
 });
 
 export type ArtifactToolName = keyof Schemas;

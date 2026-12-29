@@ -138,6 +138,10 @@ jobs:
           # thinking, an API error that ends the turn (make-app).
           - followup
           - make-app
+          # "An analytics page from my other app's database": a real
+          # Postgres shop, the Connect card, an agent that reads the schema
+          # and builds the page; the shop's data unchanged afterwards.
+          - db-analytics
           - when-routines
           # Handoff on your phone: pairing, chat, approvals and apps from an
           # emulated iPhone through the HTTPS gateway; unpaired/removed refused.

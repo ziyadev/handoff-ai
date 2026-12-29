@@ -13,6 +13,10 @@ import type { BrowserServiceOptions } from "./browser.ts";
 import { BrowserService } from "./browser.ts";
 import { importCliLogins } from "./cli-login-import.ts";
 import { handleComputerRoute } from "./computer.ts";
+import { handleDatabaseRoute } from "./databases/routes.ts";
+import type { DatabaseService } from "./databases/service.ts";
+import { createDatabaseService } from "./databases/service.ts";
+import { createConnectionStore } from "./databases/store.ts";
 import type { DesktopServiceOptions, DesktopState } from "./desktop.ts";
 import { DesktopService } from "./desktop.ts";
 import { createFileAllowlist, handleFileRoute } from "./files.ts";
@@ -269,6 +273,14 @@ export const startRuntime = async (
   const handler = worker as unknown as {
     fetch: (request: Request, env: unknown) => Promise<Response>;
   };
+  // App database sources: created on the first read, one connection each.
+  let databases: DatabaseService | null = null;
+  const databaseService = (): DatabaseService => {
+    databases ??= createDatabaseService({
+      store: createConnectionStore(dataDir, options.credKey),
+    });
+    return databases;
+  };
   const server = bun.serve({
     hostname,
     port: options.port,
@@ -281,6 +293,13 @@ export const startRuntime = async (
       const extra = await options.extraRoutes?.(request);
       if (extra) {
         return extra;
+      }
+      const databaseRoute = await handleDatabaseRoute(request, {
+        service: databaseService,
+        serviceSecret: options.serviceSecret,
+      });
+      if (databaseRoute) {
+        return databaseRoute;
       }
       const computer = await handleComputerRoute(request, {
         dataDir,
@@ -353,6 +372,7 @@ export const startRuntime = async (
     browser,
     stop: async () => {
       server.stop(true);
+      await databases?.close();
       await browser.stop();
       desktop.stop();
       for (const namespace of Object.values(namespaces)) {

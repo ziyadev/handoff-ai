@@ -20,6 +20,7 @@ import {
 } from "./attachmentModel";
 import { auditLogFields } from "./auditModel";
 import { memberSpendFields, orchestratorSpendFields } from "./budgetModel";
+import { databaseKindValidator } from "./databaseModel";
 import { desktopNotificationFields } from "./desktopNotifyModel";
 import {
   githubInstallationFields,
@@ -739,6 +740,34 @@ export default defineSchema({
   // connections are shared with every member (one per integration);
   // `personal` ones belong to `ownerUserId` (one per user and integration).
   // Safe to return to clients; secrets live in integrationCredentials.
+  // Databases on the person's computer that apps read (databases.ts,
+  // databaseModel.ts): what the Connect card shows, never a password. The
+  // connection details live on the desktop runtime only, encrypted with its
+  // CRED_KEY (packages/runtime src/local/databases/store.ts), by this id.
+  databaseConnections: defineTable({
+    organizationId: v.string(),
+    /** What apps' database sources name, e.g. "shop". */
+    key: v.string(),
+    label: v.string(),
+    kind: databaseKindValidator,
+    host: v.optional(v.string()),
+    port: v.optional(v.number()),
+    database: v.optional(v.string()),
+    user: v.optional(v.string()),
+    file: v.optional(v.string()),
+    /** Server version, from the last connect. */
+    version: v.optional(v.string()),
+    /** The user could change data (Handoff still only reads): suggest a read-only one. */
+    canWrite: v.optional(v.boolean()),
+    connectedBy: v.string(),
+    connectedAt: v.number(),
+  }).index("by_organizationId_and_key", ["organizationId", "key"]),
+  // How often an app's database sources read again while it's open, as the
+  // person set it (the definition's refresh_seconds otherwise).
+  appDataSettings: defineTable({
+    artifactId: v.id("artifacts"),
+    refreshSeconds: v.number(),
+  }).index("by_artifactId", ["artifactId"]),
   integrationConnections: defineTable({
     organizationId: v.string(),
     integrationId: v.string(),
