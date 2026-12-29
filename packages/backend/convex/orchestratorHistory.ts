@@ -25,7 +25,11 @@ import { DEFAULT_REASONING_EFFORT, TASK_MAX } from "./threadModel";
 //   (buildTurnState) carries the thread's timeline for older context,
 // - that thread state goes in front of the turn's prompt as sent, after the
 //   history: the system prompt stays static (prompt cache) and the state is
-//   never stored, so old states don't pile up in the agent thread.
+//   never stored, so old states don't pile up in the agent thread,
+// - what is sent takes turns (alternateTurns): a past turn that ended on a
+//   tool call (every `wait`) is closed by a short assistant line before the
+//   next prompt, and back-to-back prompts (a failed turn's, stored again by
+//   its retry) are sent as one message.
 // Pure module (no Convex functions); orchestratorAgent.ts wires it in and
 // orchestratorStats.ts uses it for the dry preview and the stored repair.
 
@@ -350,6 +354,89 @@ export const prepareHistory = <Message extends { role: string }>(
 ): Message[] =>
   fitHistoryBudget(sanitizeMessages(messages, { dropReasoning: true }), budget);
 
+/**
+ * The assistant line that closes a past turn which ended on a tool result
+ * (`wait`, `report`, a step cap), before the next turn's prompt.
+ */
+export const TURN_END_TEXT = "(end of turn)";
+
+/**
+ * The model's text without TURN_END_TEXT: a model that copies the line from
+ * its history must not post it as a reply.
+ */
+export const withoutTurnEnd = (text: string): string =>
+  text.includes(TURN_END_TEXT)
+    ? text.replaceAll(TURN_END_TEXT, "").trim()
+    : text;
+
+type Part = Loose;
+
+const partsOf = (content: unknown): Part[] => {
+  if (typeof content === "string") {
+    return content ? [{ type: "text", text: content }] : [];
+  }
+  return Array.isArray(content) ? content.filter(isRecord) : [];
+};
+
+/** `extra` after `parts`, without a part `parts` already has (a re-sent prompt). */
+const mergeParts = (parts: Part[], extra: Part[], dedupe: boolean): Part[] => {
+  const seen = new Set(dedupe ? parts.map((part) => JSON.stringify(part)) : []);
+  const out = [...parts];
+  for (const part of extra) {
+    const key = dedupe ? JSON.stringify(part) : "";
+    if (!(dedupe && seen.has(key))) {
+      seen.add(key);
+      out.push(part);
+    }
+  }
+  return out;
+};
+
+/**
+ * The messages as the model must get them: user and assistant take turns.
+ * Providers refuse anything else, and Claude with thinking on (Sonnet 5.6
+ * can't turn it off) reads a prompt right after a tool result as still
+ * answering that tool call: it then needs the call's thinking block, which
+ * past turns don't keep, and refuses every follow-up with a 400
+ * ("a final `assistant` message must start with a thinking block"). So:
+ * - a tool result followed by a person's prompt gets TURN_END_TEXT from
+ *   the assistant in between: the past turn is over;
+ * - back-to-back user messages become one (identical parts once): a
+ *   failed turn's prompt stays stored and its retry stores it again;
+ * - back-to-back assistant messages become one.
+ */
+export const alternateTurns = <Message extends { role: string }>(
+  messages: readonly Message[]
+): Message[] => {
+  const out: Loose[] = [];
+  for (const message of messages as unknown as readonly Loose[]) {
+    if (message.role === "user" && out.at(-1)?.role === "tool") {
+      out.push({
+        role: "assistant",
+        content: [{ type: "text", text: TURN_END_TEXT }],
+      });
+    }
+    const last = out.at(-1);
+    const sameTurn =
+      last !== undefined &&
+      last.role === message.role &&
+      (message.role === "user" || message.role === "assistant");
+    if (sameTurn) {
+      out[out.length - 1] = {
+        ...last,
+        content: mergeParts(
+          partsOf(last.content),
+          partsOf(message.content),
+          message.role === "user"
+        ),
+      };
+      continue;
+    }
+    out.push(message);
+  }
+  return out as unknown as Message[];
+};
+
 export interface HistoryStats {
   /** Chars of agent-thread history sent with the turn's first step. */
   historyChars: number;
@@ -409,7 +496,7 @@ export const createHistoryContextHandler =
         messagesChars(args.recent) - stats.historyChars
       );
     }
-    return Promise.resolve([...history, ...rest]);
+    return Promise.resolve(alternateTurns([...history, ...rest]));
   };
 
 /**

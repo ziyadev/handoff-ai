@@ -32,6 +32,7 @@ import {
   RECENT_MESSAGES,
   refuseInvalidToolCall,
   turnUsage,
+  withoutTurnEnd,
 } from "./orchestratorHistory";
 import { buildInspectTools } from "./orchestratorInspectTools";
 import type { TurnFailureKind, TurnTimeout } from "./orchestratorLive";
@@ -1468,7 +1469,7 @@ const runTurn = async (
     const opening = await firstPrompt;
     const first = await generate(opening);
     const steps = [...first.steps];
-    let { text } = first;
+    let text = withoutTurnEnd(first.text);
     // A reply cut off by the output cap would be cut off again: no nudge.
     if (
       needsNudge(scope.turn, text, chat) &&
@@ -1480,7 +1481,7 @@ const runTurn = async (
       );
       const retry = await generate(idleNudge(parked));
       steps.push(...retry.steps);
-      ({ text } = retry);
+      text = withoutTurnEnd(retry.text);
     }
     costUsd = stepsCostUsd(steps);
     await noteModelFallback(ctx, threadId, steps);
