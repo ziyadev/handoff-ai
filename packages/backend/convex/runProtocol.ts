@@ -24,6 +24,8 @@ const MAX_ERROR = 4000;
 const MAX_BRANCH = 255;
 const MAX_COUNT = 1_000_000_000;
 const MAX_COST = 10_000;
+/** Tokens one turn may report (a long agentic turn reads millions). */
+const MAX_TOKENS = 1_000_000_000;
 const COMMIT_SHA = /^[0-9a-f]{7,40}$/u;
 const MAX_TURN_COMMITS = 20;
 const MAX_PUSH_ERROR_CODE = 64;
@@ -118,6 +120,9 @@ export const runResultValidator = v.object({
   additions: v.optional(v.number()),
   deletions: v.optional(v.number()),
   costUsd: v.optional(v.number()),
+  /** Tokens the turn used, where the CLI reports them. */
+  inputTokens: v.optional(v.number()),
+  outputTokens: v.optional(v.number()),
   newCommits: v.optional(v.array(turnCommitValidator)),
   turnFilesChanged: v.optional(v.number()),
   turnAdditions: v.optional(v.number()),
@@ -158,8 +163,12 @@ export interface RunResult {
   filesChanged?: number;
   /** The work branch was rewritten (force-pushed) by this turn. */
   historyRewritten?: boolean;
+  /** Input tokens of this turn (incl. cached), where the CLI reports them. */
+  inputTokens?: number;
   /** Commits this turn added, newest first; absent from older runtimes. */
   newCommits?: TurnCommit[];
+  /** Output tokens of this turn, where the CLI reports them. */
+  outputTokens?: number;
   /** `pushState: "failed"` only: a short machine-readable reason. */
   pushErrorCode?: string;
   pushed: boolean;
@@ -356,6 +365,8 @@ const parseResult = (raw: unknown): RunResult | undefined => {
     additions: count(raw.additions, MAX_COUNT),
     deletions: count(raw.deletions, MAX_COUNT),
     costUsd: count(raw.costUsd, MAX_COST),
+    inputTokens: count(raw.inputTokens, MAX_TOKENS),
+    outputTokens: count(raw.outputTokens, MAX_TOKENS),
     newCommits: parseCommits(raw.newCommits),
     turnFilesChanged: count(raw.turnFilesChanged, MAX_COUNT),
     turnAdditions: count(raw.turnAdditions, MAX_COUNT),

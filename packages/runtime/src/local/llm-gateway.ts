@@ -158,8 +158,36 @@ const NOT_SIGNED_IN =
 
 // ---- small helpers -------------------------------------------------------------
 
-const errorJson = (status: number, message: string, type = "error") =>
-  Response.json({ error: { message, type, code: status } }, { status });
+const errorJson = (
+  status: number,
+  message: string,
+  type = "error",
+  headers?: Headers
+) =>
+  Response.json(
+    { error: { message, type, code: status } },
+    { status, ...(headers ? { headers } : {}) }
+  );
+
+/**
+ * Provider plan-limit headers (Claude's `anthropic-ratelimit-unified-*`,
+ * Codex's `x-codex-*`, and `retry-after`), passed through as reported.
+ */
+const LIMIT_HEADER = /^(?:anthropic-ratelimit-unified-|x-codex-|retry-after)/iu;
+
+/** Copies the plan-limit headers of `from` onto `to`. */
+export const copyLimitHeaders = (
+  from: Headers | Record<string, string>,
+  to: Headers
+): void => {
+  const entries =
+    from instanceof Headers ? [...from.entries()] : Object.entries(from);
+  for (const [name, value] of entries) {
+    if (LIMIT_HEADER.test(name) && typeof value === "string") {
+      to.set(name, value);
+    }
+  }
+};
 
 const isAuthorized = (request: Request, secret: string): boolean => {
   const header = request.headers.get("authorization") ?? "";
@@ -658,7 +686,8 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     request: ParsedRequest,
     model: Model<Api>,
     signal: AbortSignal,
-    onFailure: (failure: UpstreamFailure) => void
+    onFailure: (failure: UpstreamFailure) => void,
+    limits: Headers
   ): ModelsSimpleStreamOptions => {
     const alwaysThinks = thinksAlways(model);
     const level =
@@ -679,7 +708,10 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
       signal,
       sessionId,
       ...(maxTokens ? { maxTokens } : {}),
+      // The provider's plan-limit headers ride on the gateway's answer, so
+      // the usage meter sees what the provider really reported.
       onResponse: (response) => {
+        copyLimitHeaders(response.headers, limits);
         if (response.status >= HTTP_ERROR_MIN) {
           onFailure(response);
         }
@@ -761,15 +793,22 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
   const startStream = async (
     model: Model<Api>,
     parsed: ParsedRequest,
-    signal: AbortSignal
+    signal: AbortSignal,
+    limits: Headers
   ) => {
     let upstream: UpstreamFailure | undefined;
     const stream = models.streamSimple(
       model,
       parsed.context,
-      streamOptions(parsed, model, signal, (failure) => {
-        upstream = failure;
-      })
+      streamOptions(
+        parsed,
+        model,
+        signal,
+        (failure) => {
+          upstream = failure;
+        },
+        limits
+      )
     );
     const events = stream[Symbol.asyncIterator]();
     const first = await events.next();
@@ -782,11 +821,14 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
    */
   const upstreamError = (
     message: AssistantMessage,
-    upstream: UpstreamFailure | undefined
+    upstream: UpstreamFailure | undefined,
+    headers?: Headers
   ): Response => {
     const response = errorJson(
       errorStatus(message, upstream),
-      message.errorMessage ?? "Model error"
+      message.errorMessage ?? "Model error",
+      "error",
+      headers
     );
     const after = retryAfterSeconds(upstream?.headers);
     if (after !== undefined) {
@@ -810,10 +852,11 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
   const startWithFallback = async (
     resolved: Resolved,
     body: Record<string, unknown>,
-    signal: AbortSignal
+    signal: AbortSignal,
+    limits: Headers
   ) => {
     const parsed = await parseChatRequest(body, resolved.model, loadImage);
-    const started = await startStream(resolved.model, parsed, signal);
+    const started = await startStream(resolved.model, parsed, signal, limits);
     const notFound =
       started.first.value?.type === "error" &&
       started.upstream?.status === HTTP_NOT_FOUND;
@@ -826,7 +869,7 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
       model: fallback,
       note: `${resolved.model.provider}/${resolved.model.id} isn't available on this subscription; using ${fallback.provider}/${fallback.id}`,
       parsed: retried,
-      started: await startStream(fallback, retried, signal),
+      started: await startStream(fallback, retried, signal, limits),
     };
   };
 
@@ -847,10 +890,12 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     const abort = new AbortController();
     request.signal.addEventListener("abort", () => abort.abort());
     const { auth } = resolved;
+    const limits = new Headers();
     const { model, note, parsed, started } = await startWithFallback(
       resolved,
       body,
-      abort.signal
+      abort.signal,
+      limits
     );
     const { stream, events, first, upstream } = started;
     const meta: ResponseMeta = {
@@ -866,21 +911,24 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     if (note) {
       headers.set("x-handoff-model-fallback", note);
     }
+    copyLimitHeaders(limits, headers);
     if (first.done) {
       return errorJson(HTTP_BAD_GATEWAY, "The model returned nothing");
     }
     // A setup failure (no auth, refresh failed, the provider said no)
-    // answers with its status.
+    // answers with its status and the limit headers.
     if (first.value.type === "error") {
-      return upstreamError(first.value.error, upstream);
+      return upstreamError(first.value.error, upstream, headers);
     }
     if (parsed.stream) {
       return sseResponse(events, first.value, meta, headers, abort);
     }
     const message = await stream.result();
     if (message.stopReason === "error" || message.stopReason === "aborted") {
-      return upstreamError(message, upstream);
+      copyLimitHeaders(limits, headers);
+      return upstreamError(message, upstream, headers);
     }
+    copyLimitHeaders(limits, headers);
     return Response.json(toCompletion(message, meta), { headers });
   };
 
