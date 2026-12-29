@@ -20,19 +20,29 @@ interface UpdateCardProps {
   needsPermission?: boolean;
   /** One line of what's new (the release's first bullet). */
   note: string | null;
+  /**
+   * Why Restart to update hasn't restarted yet, or couldn't ("Checking
+   * whether an agent is working…", "Couldn't restart: …"). A press never
+   * does nothing without a word.
+   */
+  notice?: string | null;
   onCancelWait: () => void;
   onRestart: () => void;
   restarting: boolean;
   version: string;
   /**
    * "Update when they finish": this many agents still working (0: they
-   * are done, waiting for a moment nobody uses the computer).
+   * are done, waiting for a moment nobody uses the computer; `undefined`:
+   * not known yet). `null`: not waiting.
    */
-  waitingFor: number | null;
+  waitingFor: number | null | undefined;
 }
 
 /** "Updates when 2 agents finish", then "Updates when you step away". */
-const waitingLabel = (count: number) => {
+const waitingLabel = (count: number | undefined) => {
+  if (count === undefined) {
+    return "Updates when your agents finish";
+  }
   if (count === 0) {
     return "Updates when you step away";
   }
@@ -45,6 +55,7 @@ const waitingLabel = (count: number) => {
 export const UpdateCard = ({
   needsPermission = false,
   note,
+  notice = null,
   onCancelWait,
   onRestart,
   restarting,
@@ -93,6 +104,15 @@ export const UpdateCard = ({
           {restarting ? "Restarting…" : "Restart to update"}
         </Button>
       )}
+      {notice ? (
+        <p
+          className="text-fg-2 mt-1.5 text-xs leading-snug"
+          data-slot="update-notice"
+          role="status"
+        >
+          {notice}
+        </p>
+      ) : null}
     </section>
   );
 };
