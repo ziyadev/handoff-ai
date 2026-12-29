@@ -78,8 +78,12 @@ MCP server, the routes), `packages/runtime/src/local/browser-network.ts`
     agent does it again with `ask_first: "none"`.
   - **What the page sends (network level).** The runtime keeps one
     DevTools connection to the window (`local/browser-network.ts`) and
-    intercepts every request of every tab and cross-site frame with CDP
-    `Fetch` (request stage). While a call that said `"look"` and commits
+    intercepts the requests of the agents' own tabs, and their cross-site
+    frames, with CDP `Fetch` (request stage). The person's tabs are never
+    intercepted: a tab is an agent's when it opened during an agent's call
+    (the tab Handoff gives each agent, a popup it clicked open), or when it
+    is the only tab on the page the agent is on; when that can't be told,
+    the agent is asked to open the page in a new tab. While a call that said `"look"` and commits
     something runs (a click, a key, a submit, a dialog answer, a script;
     typing into a field without submitting commits nothing), and 1.5 s
     after, a request that changes state is failed before it leaves the
@@ -95,8 +99,8 @@ MCP server, the routes), `packages/runtime/src/local/browser-network.ts`
     OPTIONS go (navigation, GET searches); a beacon to another site goes
     (analytics: the page can't even read its answer); a GraphQL read sent
     as POST goes (a `query` operation, or a persisted one named `…Query`,
-    Relay's rule, as Instagram's pages are). Nothing is held when no agent
-    call is running, so a person signing in themselves is never stopped,
+    Relay's rule, as Instagram's pages are). Nothing is held outside an
+    agent's call, nor in any tab of the person's (signing in, browsing),
     and a call declared as an allowed change isn't watched. Real sites log
     a lot by POST (Google's `/gen_204` and `/log`, Instagram's
     `/ajax/route-definition/`): those are held back with a note and the
@@ -225,7 +229,8 @@ through the MCP plumbing it already has.** Why:
   the shop page's "Continue" (it really POSTs an order) is stopped at the
   network when the agent said it only looks and asked first when it said it
   changes something, with no order reaching the shop, while its GET search
-  and a plain link go through; Try it works, and a cookie survives closing
+  and a plain link go through and a tab the person drives keeps posting
+  (none held) during that click; Try it works, and a cookie survives closing
   and reopening the window. With `E2E_REAL_SITES=1` it also opens Instagram's
   sign-in page and types in it, searches Google and opens BBC News; each
   shows in the thread with its screenshot. Google answered with its "unusual
@@ -252,9 +257,9 @@ through the MCP plumbing it already has.** Why:
   for the page, a tab opened by the page in the instant before the check
   attaches to it, and WebSocket messages (a chat sent over a socket). It
   also trusts the agent's `ask_first: "none"` for a declared change, as
-  every Handoff gate does. While an agent's "look" call runs, the check is
-  window-wide: a person posting in another tab of the Handoff window in
-  that second is held too.
+  every Handoff gate does. A tab the person opens during an agent's call
+  counts as the agent's (it is checked only while that agent's "look"
+  calls run).
 - **The user's own Chrome:** the check connects through its
   `DevToolsActivePort`; when it can't, acting calls that said "look" are
   refused ("the browser's safety check isn't ready").

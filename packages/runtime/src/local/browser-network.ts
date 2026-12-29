@@ -1,12 +1,13 @@
 /**
  * The network half of the browser's Ask me first check (docs/browser.md):
- * one DevTools connection to the Handoff window that intercepts every
- * request its tabs (and their frames) send, with CDP's Fetch domain. While
- * an agent's call that said it only looks is running (and a moment after),
- * a request that would change state (`requestVerdict`) is failed before it
- * leaves the browser and reported to that call; everything else goes on at
- * once. When no agent is acting, nothing is held: a person signing in, or
- * browsing in the window, is never stopped.
+ * one DevTools connection to the Handoff window that intercepts the
+ * requests of the agents' own tabs (and their frames), with CDP's Fetch
+ * domain. While an agent's call that said it only looks is running (and a
+ * moment after), a request that would change state (`requestVerdict`) is
+ * failed before it leaves the browser and reported to that call; everything
+ * else goes on at once. The person's tabs are never intercepted: a tab is
+ * an agent's when it opened during an agent's call (its own tab, a popup it
+ * clicked open), or when it is the one tab on the page the agent is on.
  */
 import type { PageRequest } from "../browser-guard.ts";
 import { requestVerdict } from "../browser-guard.ts";
@@ -65,7 +66,21 @@ export class NetworkGate {
     number,
     { reject: (error: Error) => void; resolve: (result: unknown) => void }
   >();
-  private readonly attached = new Set<string>();
+  /** Page and frame targets seen: their DevTools session. */
+  private readonly sessions = new Map<string, string>();
+  /** A frame's session → the page target it belongs to. */
+  private readonly frameOf = new Map<string, string>();
+  /** Session → its target. */
+  private readonly targetOf = new Map<string, string>();
+  /** Tabs that were open when the check connected (the person's, unless marked). */
+  private readonly existing = new Set<string>();
+  /** The agents' tabs: only these are intercepted. */
+  private readonly agentTabs = new Set<string>();
+  /** Fetch is on for these sessions. */
+  private readonly intercepted = new Set<string>();
+  private agentCalls = 0;
+  /** Tab setups still running (Fetch being turned on). */
+  private readonly settling = new Set<Promise<unknown>>();
   private readonly watches = new Set<NetworkWatch>();
   private armedUntil = 0;
   /** Held after every watch closed: told with the agent's next call. */
@@ -100,6 +115,44 @@ export class NetworkGate {
       this.connecting = undefined;
     });
     await this.connecting;
+  }
+
+  /** An agent's call starts: tabs opened until it ends are the agent's. */
+  beginAgentCall(): () => void {
+    this.agentCalls += 1;
+    let ended = false;
+    return () => {
+      if (!ended) {
+        ended = true;
+        this.agentCalls -= 1;
+      }
+    };
+  }
+
+  /**
+   * Makes sure the tab the agent is on (`pageUrl`) is intercepted. False
+   * when it can't tell which tab that is (two tabs of the person's on the
+   * same page): nothing of the person's is ever held.
+   */
+  async coverAgentTab(pageUrl: string | undefined): Promise<boolean> {
+    await Promise.all(this.settling);
+    const { targetInfos } = (await this.send("Target.getTargets", {})) as {
+      targetInfos?: { targetId: string; type: string; url: string }[];
+    };
+    const pages = (targetInfos ?? []).filter((info) => info.type === "page");
+    const candidates = pageUrl
+      ? pages.filter((info) => info.url === pageUrl)
+      : [];
+    if (candidates.some((info) => this.agentTabs.has(info.targetId))) {
+      return true;
+    }
+    const [only] = candidates;
+    if (candidates.length !== 1 || !only) {
+      // Not on a page yet: its own tab is new, so covered once it opened.
+      return !pageUrl && this.agentTabs.size > 0;
+    }
+    await this.markAgentTab(only.targetId);
+    return true;
   }
 
   /** Starts checking requests for one "look" call. */
@@ -150,7 +203,12 @@ export class NetworkGate {
       });
     });
     this.socket = socket;
-    this.attached.clear();
+    for (const set of [this.existing, this.agentTabs, this.intercepted]) {
+      set.clear();
+    }
+    this.sessions.clear();
+    this.frameOf.clear();
+    this.targetOf.clear();
     socket.addEventListener("message", (event) => {
       this.onMessage(String(event.data));
     });
@@ -163,16 +221,19 @@ export class NetworkGate {
       }
       this.pending.clear();
     });
+    const { targetInfos } = (await this.send("Target.getTargets", {})) as {
+      targetInfos?: { targetId: string; type: string }[];
+    };
+    for (const target of targetInfos ?? []) {
+      this.existing.add(target.targetId);
+    }
     await this.send("Target.setAutoAttach", {
       autoAttach: true,
       waitForDebuggerOnStart: false,
       flatten: true,
     });
-    const { targetInfos } = (await this.send("Target.getTargets", {})) as {
-      targetInfos?: { targetId: string; type: string }[];
-    };
     for (const target of targetInfos ?? []) {
-      if (INTERCEPTED.has(target.type) && !this.attached.has(target.targetId)) {
+      if (INTERCEPTED.has(target.type) && !this.sessions.has(target.targetId)) {
         // biome-ignore lint/performance/noAwaitInLoops: one tab at a time.
         await this.send("Target.attachToTarget", {
           targetId: target.targetId,
@@ -238,23 +299,32 @@ export class NetworkGate {
       return;
     }
     if (message.method === "Target.attachedToTarget") {
-      this.onAttached(message.params ?? {});
+      this.onAttached(message.params ?? {}, message.sessionId);
     } else if (message.method === "Fetch.requestPaused" && message.sessionId) {
       this.onPaused(message.sessionId, (message.params ?? {}) as PausedRequest);
     }
   }
 
-  private onAttached(params: Record<string, unknown>): void {
+  private onAttached(
+    params: Record<string, unknown>,
+    parentSession: string | undefined
+  ): void {
     const sessionId =
       typeof params.sessionId === "string" ? params.sessionId : "";
     const info = (params.targetInfo ?? {}) as {
       targetId?: string;
       type?: string;
     };
-    if (!(sessionId && info.targetId && INTERCEPTED.has(info.type ?? ""))) {
+    const { targetId } = info;
+    if (!(sessionId && targetId && INTERCEPTED.has(info.type ?? ""))) {
       return;
     }
-    this.attached.add(info.targetId);
+    this.sessions.set(targetId, sessionId);
+    this.targetOf.set(sessionId, targetId);
+    const parent = parentSession ? this.pageOf(parentSession) : undefined;
+    if (info.type === "iframe" && parent) {
+      this.frameOf.set(sessionId, parent);
+    }
     const setUp = async () => {
       // Its frames from other sites (a payment form) are targets too.
       await this.send(
@@ -262,17 +332,55 @@ export class NetworkGate {
         { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
         sessionId
       );
-      await this.send(
-        "Fetch.enable",
-        { patterns: [{ urlPattern: "*", requestStage: "Request" }] },
-        sessionId
-      );
+      const page = this.pageOf(sessionId);
+      const opensForAgent =
+        info.type === "page" &&
+        this.agentCalls > 0 &&
+        !this.existing.has(targetId);
+      if (opensForAgent) {
+        await this.markAgentTab(targetId);
+      } else if (page && this.agentTabs.has(page)) {
+        await this.intercept(sessionId);
+      }
     };
-    setUp().catch((error: unknown) => {
-      this.log(
-        `browser: couldn't check a tab's requests: ${error instanceof Error ? error.message : String(error)}`
-      );
-    });
+    const settled = setUp()
+      .catch((error: unknown) => {
+        this.log(
+          `browser: couldn't check a tab's requests: ${error instanceof Error ? error.message : String(error)}`
+        );
+      })
+      .finally(() => {
+        this.settling.delete(settled);
+      });
+    this.settling.add(settled);
+  }
+
+  /** The page target a session belongs to (itself, or a frame's page). */
+  private pageOf(sessionId: string): string | undefined {
+    return this.frameOf.get(sessionId) ?? this.targetOf.get(sessionId);
+  }
+
+  private async markAgentTab(targetId: string): Promise<void> {
+    this.agentTabs.add(targetId);
+    const sessions = [...this.targetOf.keys()].filter(
+      (session) => this.pageOf(session) === targetId
+    );
+    for (const session of sessions) {
+      // biome-ignore lint/performance/noAwaitInLoops: the tab, then its frames.
+      await this.intercept(session);
+    }
+  }
+
+  private async intercept(sessionId: string): Promise<void> {
+    if (this.intercepted.has(sessionId)) {
+      return;
+    }
+    this.intercepted.add(sessionId);
+    await this.send(
+      "Fetch.enable",
+      { patterns: [{ urlPattern: "*", requestStage: "Request" }] },
+      sessionId
+    );
   }
 
   private watching(): boolean {
@@ -284,6 +392,7 @@ export class NetworkGate {
     if (!requestId) {
       return;
     }
+    const page = this.pageOf(sessionId);
     const request: PageRequest = {
       method: paused.request?.method ?? "GET",
       url: paused.request?.url ?? "",
@@ -297,6 +406,8 @@ export class NetworkGate {
     };
     const hold =
       this.watching() &&
+      page !== undefined &&
+      this.agentTabs.has(page) &&
       !this.exempt(request.url) &&
       requestVerdict(request) === "hold";
     if (!hold) {

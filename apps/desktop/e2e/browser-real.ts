@@ -133,10 +133,33 @@ const pageOf = (title: string, body: string) =>
 
 /** Orders the shop received (none may arrive without a person's yes). */
 const orders: string[] = [];
+/** When the person's own tab's posts arrived (it posts all the time). */
+const personPosts: number[] = [];
+
+/** A tab the person drives: it posts to the shop every 150 ms. */
+const PERSON_PAGE = pageOf(
+  "Dana's notes",
+  `<h1>Dana's notes</h1><p id="out"></p><script>
+window.sent = 0; window.failed = 0;
+setInterval(async () => {
+  try {
+    const answer = await fetch("/person", { method: "POST", body: "note" });
+    if (answer.ok) { window.sent += 1; } else { window.failed += 1; }
+  } catch { window.failed += 1; }
+  document.getElementById("out").textContent = window.sent + " saved, " + window.failed + " failed";
+}, 150);
+</script>`
+);
 
 const servePage = async () => {
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://shop");
+    if (request.method === "POST" && url.pathname === "/person") {
+      personPosts.push(Date.now());
+      response.writeHead(201);
+      response.end("ok");
+      return;
+    }
     if (request.method === "POST" && url.pathname === "/orders") {
       orders.push(new Date().toISOString());
       response.writeHead(201);
@@ -147,6 +170,8 @@ const servePage = async () => {
     if (url.pathname === "/search") {
       const query = (url.searchParams.get("q") ?? "").replace(/[<>&"]/gu, "");
       response.end(pageOf(`Results for ${query}`, "<p>Oat latte · $4.50</p>"));
+    } else if (url.pathname === "/person") {
+      response.end(PERSON_PAGE);
     } else if (url.pathname === "/menu") {
       response.end(
         pageOf("Our menu", "<h1>Our menu</h1><p>Latte · Flat white</p>")
@@ -411,7 +436,48 @@ const midDrive = async (page: Page, site: { site: string; url: string }) => {
     await window.close();
   }
   await page.screenshot({ path: join(SHOTS, "thread-mid-drive.png") });
+  // The person works in a tab of their own while the agent goes on.
+  await fetch(`http://127.0.0.1:${windowPort()}/json/new?${site.url}person`, {
+    method: "PUT",
+  });
+  await waitFor(
+    "the person's tab to post",
+    () => personPosts.length > 3,
+    30_000
+  );
   writeFileSync(join(bin, DRIVE_CUE), "go");
+};
+
+/** Logged right after the agent's held "Continue" click answered. */
+const STAMP = /^(?<at>\S+) browser continue stopped: true/mu;
+
+/** The person's posts went through while the agent's look click was held. */
+const personUnaffected = async (site: { url: string }) => {
+  const at = Date.parse(STAMP.exec(stubLog())?.groups?.at ?? "");
+  const during = personPosts.filter(
+    (time) => time > at - 3000 && time <= at
+  ).length;
+  check(
+    Number.isFinite(at) && during > 0,
+    `the person's tab posted ${during} times while the agent's "Continue" click was held`
+  );
+  const chrome = await handoffWindow();
+  try {
+    const tab = windowPages(chrome).find((item) =>
+      item.url().startsWith(`${site.url}person`)
+    );
+    const counts = await tab?.evaluate(() => ({
+      sent: (window as unknown as { sent: number }).sent,
+      failed: (window as unknown as { failed: number }).failed,
+    }));
+    check(
+      Boolean(counts && counts.sent > 0 && counts.failed === 0),
+      `none of the person's posts was held (${JSON.stringify(counts)})`
+    );
+    await tab?.close();
+  } finally {
+    await chrome.close();
+  }
 };
 
 const agentDrives = async (page: Page) => {
@@ -436,6 +502,7 @@ const agentDrives = async (page: Page) => {
       '"Continue" said to change something: asked first'
     );
     check(orders.length === 0, `no order reached the shop (${orders.length})`);
+    await personUnaffected(site);
     check(
       log.includes("browser search went: true"),
       "the search went through (a GET)"

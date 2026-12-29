@@ -691,6 +691,17 @@ const evaluateOn = async (
   });
 };
 
+/** An MCP answer that isn't a tool call's; a tool list asks for `effect`. */
+const passOn = async (
+  upstream: Response,
+  headers: Headers,
+  toolList: boolean
+): Promise<Response> =>
+  new Response(
+    toolList ? withDeclaredFields(await upstream.text()) : upstream.body,
+    { status: upstream.status, headers }
+  );
+
 export class BrowserService {
   readonly profileDir: string;
   private readonly dir: string;
@@ -1350,6 +1361,15 @@ export class BrowserService {
       : undefined;
   }
 
+  /** The request check's DevTools connection (before an agent's tab opens). */
+  private async connectNetwork(): Promise<void> {
+    const url = await this.devToolsSocket();
+    if (!url) {
+      throw new Error("no DevTools socket");
+    }
+    await this.network.ensure(url);
+  }
+
   /** A refusal as the tool's error. */
   private refusal(call: BrowserToolCall, words: string): Response {
     this.log(`browser: refused ${call.name}: ${words}`);
@@ -1387,14 +1407,18 @@ export class BrowserService {
 
   /** Starts watching the page's requests, or a refusal when it can't. */
   private async watchRequests(
-    call: BrowserToolCall
+    call: BrowserToolCall,
+    sessionId: string | undefined
   ): Promise<NetworkWatch | Response> {
     try {
-      const url = await this.devToolsSocket();
-      if (!url) {
-        throw new Error("no DevTools socket");
+      await this.connectNetwork();
+      const page = sessionId ? this.sessions.get(sessionId)?.page : undefined;
+      if (!(await this.network.coverAgentTab(page))) {
+        return this.refusal(
+          call,
+          "Handoff can't tell which tab is yours (another tab is on the same page), so it can't check what this sends. Open the page in a new tab (browser_tabs new, then navigate) and do it there."
+        );
       }
-      await this.network.ensure(url);
       return this.network.open();
     } catch (error) {
       this.log(
@@ -1458,6 +1482,8 @@ export class BrowserService {
     if (!call) {
       return { port };
     }
+    // Connected before the agent's tab opens, so that tab is known as its.
+    await this.connectNetwork().catch(() => undefined);
     if (sessionId) {
       await this.ownTab(port, sessionId);
       if (call.name === "browser_take_screenshot") {
@@ -1470,7 +1496,7 @@ export class BrowserService {
       }
       return { port };
     }
-    const watch = await this.watchRequests(call);
+    const watch = await this.watchRequests(call, sessionId);
     return watch instanceof Response ? watch : { port, watch };
   }
 
@@ -1498,6 +1524,8 @@ export class BrowserService {
       return verdict;
     }
     let watch: NetworkWatch | undefined;
+    // Tabs that open during an agent's call are its own (never the person's).
+    const endAgentCall = call ? this.network.beginAgentCall() : undefined;
     try {
       const ready = await this.readyFor(call, sessionId, verdict.watch);
       if (ready instanceof Response) {
@@ -1518,22 +1546,14 @@ export class BrowserService {
       if (call) {
         return await this.afterCall(call, sessionId, upstream, out, watch);
       }
-      if (asksToolList(text)) {
-        // Acting tools ask for effect, summary and ask_first.
-        return new Response(withDeclaredFields(await upstream.text()), {
-          status: upstream.status,
-          headers: out,
-        });
-      }
-      return new Response(upstream.body, {
-        status: upstream.status,
-        headers: out,
-      });
+      return await passOn(upstream, out, asksToolList(text));
     } catch (error) {
       watch?.close();
       const message = error instanceof Error ? error.message : String(error);
       this.log(`browser: ${message}`);
       return errorResponse(503, "busy", message);
+    } finally {
+      endAgentCall?.();
     }
   }
 
