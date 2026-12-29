@@ -103,11 +103,17 @@ export const useValue = (raw: Value | undefined, row?: Row): Scalar => {
 };
 
 /** The field a source's column reads, if any (for its format and label). */
-const fieldOf = (
+/** A source's field as its collection (or integration) describes it. */
+export const fieldOf = (
   app: SpecApp,
   sourceId: string,
   key: string
-): { currency?: string; label?: string; type?: string } | null => {
+): {
+  currency?: string;
+  label?: string;
+  options?: string[];
+  type?: string;
+} | null => {
   const source = app.sources?.[sourceId];
   if (source?.kind === "integration" && source.fields) {
     return source.fields.find((each) => each.key === key) ?? null;
