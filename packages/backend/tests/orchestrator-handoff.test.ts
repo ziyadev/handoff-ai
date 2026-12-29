@@ -657,6 +657,28 @@ describe("model errors", () => {
     expect(text).toBe(MODEL_ERROR_TEXT.network);
     expect(text).not.toContain("ECONNRESET");
   });
+
+  test("a subscription's model, refusal and request errors aren't retried as provider errors", () => {
+    expect(classifyModelError(apiError(404))).toBe("model_unavailable");
+    expect(classifyModelError(apiError(451))).toBe("refused");
+    expect(classifyModelError(apiError(400))).toBe("rejected");
+    // The gateway's 529 "overloaded" arrives as 503: busy, retried.
+    expect(classifyModelError(apiError(503))).toBe("server");
+  });
+
+  test("a rate limit that lifts in hours is a usage limit", () => {
+    const limited = (retryAfter: string) =>
+      Object.assign(apiError(429), {
+        responseHeaders: { "retry-after": retryAfter },
+      });
+    expect(classifyModelError(limited("30"))).toBe("rate_limit");
+    expect(classifyModelError(limited(String(3 * 60 * 60)))).toBe(
+      "usage_limit"
+    );
+    expect(
+      classifyModelError({ lastError: limited("7200"), message: "retries" })
+    ).toBe("usage_limit");
+  });
 });
 
 describe("MCP live labels", () => {
