@@ -54,12 +54,9 @@ import {
 import type { ChatDetail } from "#/lib/chats-api.ts";
 import { chatQuery, chatsApi } from "#/lib/chats-api.ts";
 import {
-  browserStorage,
   createMessageOutbox,
-  keyLock,
   newClientId,
-  savedOutboxKey,
-  savedQueue,
+  outboxPersistence,
 } from "#/lib/message-outbox.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
 import { folderTail } from "#/lib/repo-label.ts";
@@ -422,11 +419,8 @@ const ChatSurface = ({
     if (!chatId) {
       return;
     }
-    const storage = browserStorage();
-    const key = savedOutboxKey("chat", chatId);
     return createMessageOutbox({
-      lock: storage && keyLock(key),
-      saved: storage && savedQueue(storage, key),
+      ...outboxPersistence<OutboxChatMessage>("chat", chatId),
       send: async (messages: OutboxChatMessage[]) => {
         await sendMany({ chatId, messages });
         return messages.map(() => null);

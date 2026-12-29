@@ -10,12 +10,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useTimeline } from "#/components/thread/use-timeline.ts";
 import {
-  browserStorage,
   createMessageOutbox,
-  keyLock,
   newClientId,
-  savedOutboxKey,
-  savedQueue,
+  outboxPersistence,
 } from "#/lib/message-outbox.ts";
 import { colorFor } from "#/lib/person-color.ts";
 import { useNow } from "#/lib/signals.ts";
@@ -180,11 +177,11 @@ const useThreadWrites = (
     if (!threadId) {
       return;
     }
-    const storage = browserStorage();
-    const key = savedOutboxKey("thread", threadId);
     return createMessageOutbox({
-      lock: storage && keyLock(key),
-      saved: storage && savedQueue(storage, key),
+      ...outboxPersistence<{ body: string; clientId: string }>(
+        "thread",
+        threadId
+      ),
       send: (messages: { body: string; clientId: string }[]) =>
         sendMessages({ threadId, messages }),
     });

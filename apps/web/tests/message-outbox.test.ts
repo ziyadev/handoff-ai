@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { ConvexError } from "convex/values";
-import type { OutboxLocks } from "#/lib/message-outbox.ts";
+import type { OutboxLocks, OutboxWindow } from "#/lib/message-outbox.ts";
 import {
+  claimWindow,
   createMessageOutbox,
-  keyLock,
+  outboxPersistence,
   queuedMessageCount,
   restoreSavedOutboxes,
   savedOutboxes,
@@ -153,71 +154,11 @@ const memoryStorage = () => {
   };
 };
 
-test("a reload mid-queue loses nothing and stores nothing twice", async () => {
-  const storage = memoryStorage();
-  const stored: string[] = [];
-  const store = (batch: readonly Sent[]) => {
-    for (const item of batch) {
-      if (!stored.includes(item.clientId)) {
-        stored.push(item.clientId);
-      }
-    }
-  };
-  // Before the reload: the first call reaches the backend (stored) but its
-  // answer never comes back; the page goes away with the rest still queued.
-  const before = createMessageOutbox<Sent, null>({
-    saved: savedQueue(storage, savedOutboxKey("chat", "c1")),
-    send: (batch) => {
-      store(batch);
-      return new Promise<null[]>(() => undefined);
-    },
-  });
-  for (const index of [0, 1, 2, 3, 4]) {
-    before.push({ clientId: `m${index}`, text: `message ${index}` });
-  }
-  await Promise.resolve();
-  expect(stored).toEqual(["m0"]);
-  expect(savedOutboxes(storage)).toEqual([
-    {
-      kind: "chat",
-      messages: [0, 1, 2, 3, 4].map((index) => ({
-        clientId: `m${index}`,
-        text: `message ${index}`,
-      })),
-      target: "c1",
-    },
-  ]);
-
-  // The next launch sends what was saved; the backend skips m0.
-  const calls: string[] = [];
-  await restoreSavedOutboxes(storage, (kind, target, batch) => {
-    calls.push(`${kind}:${target}`);
-    store(batch as Sent[]);
-    return Promise.resolve();
-  });
-  expect(stored).toEqual(["m0", "m1", "m2", "m3", "m4"]);
-  expect(new Set(calls)).toEqual(new Set(["chat:c1"]));
-  expect(savedOutboxes(storage)).toEqual([]);
-});
-
-test("saved messages the next launch can't send yet stay saved", async () => {
-  const storage = memoryStorage();
-  savedQueue<Sent>(storage, savedOutboxKey("thread", "t1")).add({
-    clientId: "a",
-    text: "hello",
-  });
-  await restoreSavedOutboxes(
-    storage,
-    () => Promise.reject(new Error("offline")),
-    { maxAttempts: 2, sleep: noWait }
-  );
-  expect(savedOutboxes(storage)).toEqual([
-    {
-      kind: "thread",
-      messages: [{ clientId: "a", text: "hello" }],
-      target: "t1",
-    },
-  ]);
+/** A window without Web Locks, with this id. */
+const plainWindow = (id: string): OutboxWindow => ({
+  id,
+  isOwned: () => true,
+  owned: Promise.resolve(),
 });
 
 /**
@@ -253,9 +194,95 @@ const savedIds = (storage: ReturnType<typeof memoryStorage>) =>
     queue.messages.map((message) => message.clientId)
   );
 
+test("a reload mid-queue loses nothing and stores nothing twice", async () => {
+  const storage = memoryStorage();
+  const stored: string[] = [];
+  const store = (batch: readonly Sent[]) => {
+    for (const item of batch) {
+      if (!stored.includes(item.clientId)) {
+        stored.push(item.clientId);
+      }
+    }
+  };
+  // Before the reload: the first call reaches the backend (stored) but its
+  // answer never comes back; the page goes away with the rest still queued.
+  const before = createMessageOutbox<Sent, null>({
+    saved: savedQueue(storage, savedOutboxKey("chat", "c1", "w1")),
+    send: (batch) => {
+      store(batch);
+      return new Promise<null[]>(() => undefined);
+    },
+  });
+  for (const index of [0, 1, 2, 3, 4]) {
+    before.push({ clientId: `m${index}`, text: `message ${index}` });
+  }
+  await Promise.resolve();
+  expect(stored).toEqual(["m0"]);
+  expect(savedIds(storage)).toEqual(["m0", "m1", "m2", "m3", "m4"]);
+
+  // The next launch (a new window) sends what was saved; the backend skips m0.
+  const calls: string[] = [];
+  await restoreSavedOutboxes(
+    storage,
+    (kind, target, batch) => {
+      calls.push(`${kind}:${target}`);
+      store(batch as Sent[]);
+      return Promise.resolve();
+    },
+    { locks: undefined, window: plainWindow("w2") }
+  );
+  expect(stored).toEqual(["m0", "m1", "m2", "m3", "m4"]);
+  expect(new Set(calls)).toEqual(new Set(["chat:c1"]));
+  expect(savedOutboxes(storage)).toEqual([]);
+});
+
+test("saved messages the next launch can't send yet stay saved", async () => {
+  const storage = memoryStorage();
+  const key = savedOutboxKey("thread", "t1", "w1");
+  savedQueue<Sent>(storage, key).add({ clientId: "a", text: "hello" });
+  await restoreSavedOutboxes(
+    storage,
+    () => Promise.reject(new Error("offline")),
+    {
+      locks: undefined,
+      maxAttempts: 2,
+      sleep: noWait,
+      window: plainWindow("w2"),
+    }
+  );
+  expect(savedOutboxes(storage)).toEqual([
+    {
+      key,
+      kind: "thread",
+      messages: [{ clientId: "a", text: "hello" }],
+      target: "t1",
+      windowId: "w1",
+    },
+  ]);
+});
+
+test("a window's own queue is left to its composer", async () => {
+  const storage = memoryStorage();
+  savedQueue<Sent>(storage, savedOutboxKey("chat", "c1", "w1")).add({
+    clientId: "a",
+    text: "mine",
+  });
+  const sent: string[] = [];
+  await restoreSavedOutboxes(
+    storage,
+    (_kind, _target, batch) => {
+      sent.push(...batch.map((message) => message.clientId));
+      return Promise.resolve();
+    },
+    { locks: undefined, window: plainWindow("w1") }
+  );
+  expect(sent).toEqual([]);
+  expect(savedIds(storage)).toEqual(["a"]);
+});
+
 test("the reload journey: stored, then off disk once the answer comes", async () => {
   const storage = memoryStorage();
-  const key = savedOutboxKey("chat", "c1");
+  const key = savedOutboxKey("chat", "c1", "w1");
   // Left on disk by the page before the reload; m1 already got through.
   const before = savedQueue<Sent>(storage, key);
   for (const index of [1, 2, 3, 4, 5]) {
@@ -264,10 +291,12 @@ test("the reload journey: stored, then off disk once the answer comes", async ()
   const backend = lateAckBackend();
   backend.stored.push("m1");
 
-  const restored = restoreSavedOutboxes(storage, (_kind, _target, batch) =>
-    backend.send(batch)
+  const restored = restoreSavedOutboxes(
+    storage,
+    (_kind, _target, batch) => backend.send(batch),
+    { locks: undefined, window: plainWindow("w2") }
   );
-  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
   // m1 is on its way; the backend skips it.
   expect(backend.stored).toEqual(["m1"]);
   await backend.ack();
@@ -284,110 +313,134 @@ test("the reload journey: stored, then off disk once the answer comes", async ()
   expect(storage.getItem(key)).toBeNull();
 });
 
-test("the launch-time sender and the composer share a key without undoing each other", async () => {
-  const storage = memoryStorage();
-  const key = savedOutboxKey("chat", "c1");
-  savedQueue<Sent>(storage, key).add({ clientId: "old1", text: "old 1" });
-  savedQueue<Sent>(storage, key).add({ clientId: "old2", text: "old 2" });
-  const backend = lateAckBackend();
-  const restored = restoreSavedOutboxes(storage, (_kind, _target, batch) =>
-    backend.send(batch)
-  );
-  // The person types in the same chat while the saved ones go out.
-  const composer = createMessageOutbox<Sent, null>({
-    saved: savedQueue(storage, key),
+/**
+ * Web Locks for one origin: each window is a client; closing one drops what
+ * it holds and what it waits for, as the browser does when a page goes.
+ */
+const lockTable = () => {
+  const holders = new Map<string, symbol>();
+  const waiters = new Map<string, { client: symbol; grant: () => void }[]>();
+  const grantNext = (name: string) => {
+    const next = waiters.get(name)?.shift();
+    if (next) {
+      holders.set(name, next.client);
+      next.grant();
+    } else {
+      holders.delete(name);
+    }
+  };
+  const open = (id: string) => {
+    const client = Symbol(id);
+    let closed = false;
+    const locks: OutboxLocks = {
+      request: async (name, options, run) => {
+        if (holders.has(name)) {
+          if (options.ifAvailable) {
+            return await run(null);
+          }
+          await new Promise<void>((grant) => {
+            waiters.set(name, [
+              ...(waiters.get(name) ?? []),
+              { client, grant },
+            ]);
+          });
+        } else {
+          holders.set(name, client);
+        }
+        try {
+          return await run({ name });
+        } finally {
+          if (!closed && holders.get(name) === client) {
+            grantNext(name);
+          }
+        }
+      },
+    };
+    const close = () => {
+      closed = true;
+      for (const [name, list] of waiters) {
+        waiters.set(
+          name,
+          list.filter((waiter) => waiter.client !== client)
+        );
+      }
+      for (const [name, holder] of [...holders]) {
+        if (holder === client) {
+          grantNext(name);
+        }
+      }
+    };
+    return { close, locks, window: claimWindow(locks, id) };
+  };
+  return { open };
+};
+
+type FakeWindow = ReturnType<ReturnType<typeof lockTable>["open"]>;
+
+/** A window's composer on chat c1; once the window is closed, its calls go nowhere. */
+const composerIn = (
+  storage: ReturnType<typeof memoryStorage>,
+  win: FakeWindow,
+  backend: ReturnType<typeof lateAckBackend>,
+  isClosed: () => boolean = () => false
+) =>
+  createMessageOutbox<Sent, null>({
+    ...outboxPersistence<Sent>("chat", "c1", {
+      locks: win.locks,
+      storage,
+      window: win.window,
+    }),
     send: async (batch) => {
+      if (isClosed()) {
+        await new Promise(() => undefined);
+      }
       await backend.send(batch);
       return batch.map(() => null);
     },
   });
-  const typed = [composer.push({ clientId: "new1", text: "new 1" })];
-  await Promise.resolve();
-  expect(savedIds(storage)).toEqual(["old1", "old2", "new1"]);
 
-  // Each side's answer drops only its own messages, in whichever order the
-  // answers come; a message typed meanwhile is never dropped with them.
-  await backend.ack();
-  typed.push(composer.push({ clientId: "new2", text: "new 2" }));
-  expect(savedIds(storage)).toEqual(["old2", "new2"]);
-  await backend.ack();
-  await restored;
-  expect((await Promise.all(typed)).every((result) => result.ok)).toBe(true);
-  expect(backend.stored).toEqual(["old1", "new1", "old2", "new2"]);
-  expect(storage.getItem(key)).toBeNull();
-});
-
-/** Web Locks for one origin (every window shares it): exclusive, in turn. */
-const fakeLocks = () => {
-  const held = new Set<string>();
-  const waiting = new Map<string, (() => void)[]>();
-  const release = (name: string) => {
-    const next = waiting.get(name)?.shift();
-    if (next) {
-      next();
-    } else {
-      held.delete(name);
-    }
-  };
-  const locks: OutboxLocks = {
-    request: async (name, options, run) => {
-      if (held.has(name)) {
-        if (options.ifAvailable) {
-          return await run(null);
-        }
-        await new Promise<void>((granted) => {
-          waiting.set(name, [...(waiting.get(name) ?? []), granted]);
-        });
-      } else {
-        held.add(name);
-      }
-      try {
-        return await run({ name });
-      } finally {
-        release(name);
-      }
-    },
-  };
-  return { held, locks };
-};
-
-/** One window's composer outbox on a chat, sharing disk and locks. */
-const windowOutbox = (
-  storage: ReturnType<typeof memoryStorage>,
-  locks: OutboxLocks,
-  send: (batch: readonly Sent[]) => Promise<void>
+/** Answers until `done` settles (a few rounds at most). */
+const ackUntil = async (
+  backend: ReturnType<typeof lateAckBackend>,
+  done: Promise<unknown>
 ) => {
-  const key = savedOutboxKey("chat", "c1");
-  return createMessageOutbox<Sent, null>({
-    lock: keyLock(key, locks),
-    saved: savedQueue(storage, key),
-    send: async (batch) => {
-      await send(batch);
-      return batch.map(() => null);
+  let settled = false;
+  done.then(
+    () => {
+      settled = true;
     },
-  });
+    () => {
+      settled = true;
+    }
+  );
+  for (let round = 0; round < 10 && !settled; round += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: one answer at a time.
+    await backend.ack();
+  }
+  await done;
 };
 
-test("two windows on one chat take turns: nothing lost, doubled or left on disk", async () => {
+test("two open windows on one chat: each saves at once, they send in turn", async () => {
   const storage = memoryStorage();
-  const { held, locks } = fakeLocks();
+  const table = lockTable();
   const backend = lateAckBackend();
-  const one = windowOutbox(storage, locks, backend.send);
-  const two = windowOutbox(storage, locks, backend.send);
-  const key = savedOutboxKey("chat", "c1");
+  const one = table.open("w1");
+  const two = table.open("w2");
+  await Promise.all([one.window.owned, two.window.owned]);
+  const inOne = composerIn(storage, one, backend);
+  const inTwo = composerIn(storage, two, backend);
 
-  // Window one's first message is on its way (answer pending)…
-  const results = [one.push({ clientId: "a1", text: "one 1" })];
+  const results = [inOne.push({ clientId: "a1", text: "one 1" })];
   await Promise.resolve();
-  expect(held.has(key)).toBe(true);
-  // …while both type. Window two waits its turn; its message isn't on disk
-  // yet, since window one owns the key.
-  results.push(two.push({ clientId: "b1", text: "two 1" }));
-  results.push(one.push({ clientId: "a2", text: "one 2" }));
-  expect(savedIds(storage)).toEqual(["a1", "a2"]);
+  results.push(inTwo.push({ clientId: "b1", text: "two 1" }));
+  results.push(inOne.push({ clientId: "a2", text: "one 2" }));
+  // All on disk the moment they're typed, each window under its own key;
+  // window two's waits for window one's turn to send.
+  expect(savedIds(storage).sort()).toEqual(["a1", "a2", "b1"]);
   expect(backend.stored).toEqual(["a1"]);
 
-  // A window opening now: its launch-time sender leaves window one's key alone.
+  // A third window opening now leaves both open windows' keys alone.
+  const three = table.open("w3");
   const resent: string[] = [];
   await restoreSavedOutboxes(
     storage,
@@ -395,43 +448,107 @@ test("two windows on one chat take turns: nothing lost, doubled or left on disk"
       resent.push(...batch.map((message) => message.clientId));
       return Promise.resolve();
     },
-    { locks }
+    { locks: three.locks, window: three.window }
   );
   expect(resent).toEqual([]);
-  expect(savedIds(storage)).toEqual(["a1", "a2"]);
 
-  for (let round = 0; round < 4; round += 1) {
-    // biome-ignore lint/performance/noAwaitInLoops: one answer at a time.
-    await backend.ack();
-  }
+  await ackUntil(backend, Promise.all(results));
   expect((await Promise.all(results)).every((result) => result.ok)).toBe(true);
   expect(backend.stored).toEqual(["a1", "a2", "b1"]);
-  expect(storage.getItem(key)).toBeNull();
-  expect(held.has(key)).toBe(false);
+  expect(savedOutboxes(storage)).toEqual([]);
 });
 
-test("a closed window's leftovers go out once its lock is gone", async () => {
+test("a window closed while its message waits: the next launch sends it once", async () => {
   const storage = memoryStorage();
-  const { locks } = fakeLocks();
-  const key = savedOutboxKey("chat", "c1");
-  savedQueue<Sent>(storage, key).add({ clientId: "x", text: "left behind" });
+  const table = lockTable();
   const backend = lateAckBackend();
+  const one = table.open("w1");
+  const two = table.open("w2");
+  await Promise.all([one.window.owned, two.window.owned]);
+  let twoClosed = false;
+  const inOne = composerIn(storage, one, backend);
+  const inTwo = composerIn(storage, two, backend, () => twoClosed);
+
+  // Window one's call hangs; window two types, then is closed.
+  const fromOne = [inOne.push({ clientId: "a1", text: "one 1" })];
+  await Promise.resolve();
+  fromOne.push(inOne.push({ clientId: "a2", text: "one 2" }));
+  inTwo.push({ clientId: "b1", text: "two 1" });
+  inTwo.push({ clientId: "b2", text: "two 2" });
+  twoClosed = true;
+  two.close();
+  expect(savedIds(storage).sort()).toEqual(["a1", "a2", "b1", "b2"]);
+
+  // Reopened: it adopts window two's orphaned queue (not window one's, still
+  // open) and sends it after window one's turn.
+  const reopened = table.open("w3");
   const restored = restoreSavedOutboxes(
     storage,
     (_kind, _target, batch) => backend.send(batch),
-    { locks }
+    { locks: reopened.locks, window: reopened.window }
   );
-  // Typed meanwhile in this window: waits for the restore, then follows it.
-  const typed = windowOutbox(storage, locks, backend.send).push({
-    clientId: "y",
-    text: "new",
+  await ackUntil(backend, Promise.all([restored, ...fromOne]));
+  expect(backend.stored).toEqual(["a1", "a2", "b1", "b2"]);
+  expect(savedOutboxes(storage)).toEqual([]);
+});
+
+test("two windows launching together adopt an orphan once", async () => {
+  const storage = memoryStorage();
+  const table = lockTable();
+  savedQueue<Sent>(storage, savedOutboxKey("chat", "c1", "gone")).add({
+    clientId: "x",
+    text: "left behind",
   });
-  await Promise.resolve();
-  expect(backend.stored).toEqual(["x"]);
-  await backend.ack();
-  await restored;
-  await backend.ack();
-  expect((await typed).ok).toBe(true);
-  expect(backend.stored).toEqual(["x", "y"]);
+  const backend = lateAckBackend();
+  const calls: string[][] = [];
+  const send = (
+    _kind: string,
+    _target: string,
+    batch: { clientId: string }[]
+  ) => {
+    calls.push(batch.map((message) => message.clientId));
+    return backend.send(batch);
+  };
+  const one = table.open("w1");
+  const two = table.open("w2");
+  const both = Promise.all([
+    restoreSavedOutboxes(storage, send, {
+      locks: one.locks,
+      window: one.window,
+    }),
+    restoreSavedOutboxes(storage, send, {
+      locks: two.locks,
+      window: two.window,
+    }),
+  ]);
+  await ackUntil(backend, both);
+  expect(calls).toEqual([["x"]]);
+  expect(savedOutboxes(storage)).toEqual([]);
+});
+
+test("writes made before the window holds its lock keep their order", async () => {
+  const storage = memoryStorage();
+  let owned = false;
+  let grant: () => void = () => undefined;
+  const win: OutboxWindow = {
+    id: "w1",
+    isOwned: () => owned,
+    owned: new Promise<void>((resolve) => {
+      grant = resolve;
+    }),
+  };
+  const key = savedOutboxKey("chat", "c1", "w1");
+  const { saved } = outboxPersistence<Sent>("chat", "c1", {
+    locks: undefined,
+    storage,
+    window: win,
+  });
+  saved?.add({ clientId: "a", text: "early" });
+  // Settled right as the lock arrives, before the waiting add has run: the
+  // drop must still come after it.
+  owned = true;
+  saved?.remove(["a"]);
+  grant();
+  await new Promise((resolve) => setTimeout(resolve, 0));
   expect(storage.getItem(key)).toBeNull();
 });
