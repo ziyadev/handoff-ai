@@ -586,6 +586,21 @@ const waitForMain = async () =>
     mainWindow(appPids())
   );
 
+/**
+ * True once the web app answers. Never a bind probe while the host starts:
+ * holding the port for a moment then makes its own bind fail ("Is port
+ * 14000 in use?").
+ */
+const webAnswers = async () => {
+  try {
+    await fetch(WEB_URL, { redirect: "manual" });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Only while no host is starting (see webAnswers). */
 const portFree = async (port: number) =>
   await new Promise<boolean>((done) => {
     const probe = createServer();
@@ -992,7 +1007,7 @@ try {
   );
   // The host is up again (the web app answers) before looking at windows.
   await waitFor("the relaunched host", START_TIMEOUT_MS, async () =>
-    (await portFree(14_000)) ? undefined : true
+    (await webAnswers()) ? true : undefined
   );
   await sleep(10_000);
   shot("c-relaunched-in-tray");

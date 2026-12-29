@@ -67,6 +67,7 @@ import { Route as AppSettingsMcpsRouteImport } from './routes/_app/settings/mcps
 import { Route as AppSettingsMembersRouteImport } from './routes/_app/settings/members'
 import { Route as AppSettingsOrchestratorsRouteImport } from './routes/_app/settings/orchestrators'
 import { Route as AppSettingsPermissionsRouteImport } from './routes/_app/settings/permissions'
+import { Route as AppSettingsPhoneRouteImport } from './routes/_app/settings/phone'
 import { Route as AppSettingsPreferencesRouteImport } from './routes/_app/settings/preferences'
 import { Route as AppSettingsProfileRouteImport } from './routes/_app/settings/profile'
 import { Route as AppSettingsRepositoriesRouteImport } from './routes/_app/settings/repositories'
@@ -374,6 +375,11 @@ const AppSettingsPermissionsRoute = AppSettingsPermissionsRouteImport.update({
   path: '/permissions',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsPhoneRoute = AppSettingsPhoneRouteImport.update({
+  id: '/phone',
+  path: '/phone',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsPreferencesRoute = AppSettingsPreferencesRouteImport.update({
   id: '/preferences',
   path: '/preferences',
@@ -502,6 +508,7 @@ export interface FileRoutesByFullPath {
   '/settings/members': typeof AppSettingsMembersRoute
   '/settings/orchestrators': typeof AppSettingsOrchestratorsRoute
   '/settings/permissions': typeof AppSettingsPermissionsRoute
+  '/settings/phone': typeof AppSettingsPhoneRoute
   '/settings/preferences': typeof AppSettingsPreferencesRoute
   '/settings/profile': typeof AppSettingsProfileRoute
   '/settings/repositories': typeof AppSettingsRepositoriesRoute
@@ -574,6 +581,7 @@ export interface FileRoutesByTo {
   '/settings/members': typeof AppSettingsMembersRoute
   '/settings/orchestrators': typeof AppSettingsOrchestratorsRoute
   '/settings/permissions': typeof AppSettingsPermissionsRoute
+  '/settings/phone': typeof AppSettingsPhoneRoute
   '/settings/preferences': typeof AppSettingsPreferencesRoute
   '/settings/profile': typeof AppSettingsProfileRoute
   '/settings/repositories': typeof AppSettingsRepositoriesRoute
@@ -650,6 +658,7 @@ export interface FileRoutesById {
   '/_app/settings/members': typeof AppSettingsMembersRoute
   '/_app/settings/orchestrators': typeof AppSettingsOrchestratorsRoute
   '/_app/settings/permissions': typeof AppSettingsPermissionsRoute
+  '/_app/settings/phone': typeof AppSettingsPhoneRoute
   '/_app/settings/preferences': typeof AppSettingsPreferencesRoute
   '/_app/settings/profile': typeof AppSettingsProfileRoute
   '/_app/settings/repositories': typeof AppSettingsRepositoriesRoute
@@ -725,6 +734,7 @@ export interface FileRouteTypes {
     | '/settings/members'
     | '/settings/orchestrators'
     | '/settings/permissions'
+    | '/settings/phone'
     | '/settings/preferences'
     | '/settings/profile'
     | '/settings/repositories'
@@ -797,6 +807,7 @@ export interface FileRouteTypes {
     | '/settings/members'
     | '/settings/orchestrators'
     | '/settings/permissions'
+    | '/settings/phone'
     | '/settings/preferences'
     | '/settings/profile'
     | '/settings/repositories'
@@ -872,6 +883,7 @@ export interface FileRouteTypes {
     | '/_app/settings/members'
     | '/_app/settings/orchestrators'
     | '/_app/settings/permissions'
+    | '/_app/settings/phone'
     | '/_app/settings/preferences'
     | '/_app/settings/profile'
     | '/_app/settings/repositories'
@@ -1329,6 +1341,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsPermissionsRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/phone': {
+      id: '/_app/settings/phone'
+      path: '/phone'
+      fullPath: '/settings/phone'
+      preLoaderRoute: typeof AppSettingsPhoneRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/preferences': {
       id: '/_app/settings/preferences'
       path: '/preferences'
@@ -1464,6 +1483,7 @@ interface AppSettingsRouteChildren {
   AppSettingsMembersRoute: typeof AppSettingsMembersRoute
   AppSettingsOrchestratorsRoute: typeof AppSettingsOrchestratorsRoute
   AppSettingsPermissionsRoute: typeof AppSettingsPermissionsRoute
+  AppSettingsPhoneRoute: typeof AppSettingsPhoneRoute
   AppSettingsPreferencesRoute: typeof AppSettingsPreferencesRoute
   AppSettingsProfileRoute: typeof AppSettingsProfileRoute
   AppSettingsRepositoriesRoute: typeof AppSettingsRepositoriesRoute
@@ -1488,6 +1508,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsMembersRoute: AppSettingsMembersRoute,
   AppSettingsOrchestratorsRoute: AppSettingsOrchestratorsRoute,
   AppSettingsPermissionsRoute: AppSettingsPermissionsRoute,
+  AppSettingsPhoneRoute: AppSettingsPhoneRoute,
   AppSettingsPreferencesRoute: AppSettingsPreferencesRoute,
   AppSettingsProfileRoute: AppSettingsProfileRoute,
   AppSettingsRepositoriesRoute: AppSettingsRepositoriesRoute,

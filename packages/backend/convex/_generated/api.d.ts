@@ -205,6 +205,8 @@ import type * as orgChart from "../orgChart.js";
 import type * as orgChartModel from "../orgChartModel.js";
 import type * as permissions from "../permissions.js";
 import type * as personLanguage from "../personLanguage.js";
+import type * as phone from "../phone.js";
+import type * as phoneModel from "../phoneModel.js";
 import type * as prFeedback from "../prFeedback.js";
 import type * as preferenceFields from "../preferenceFields.js";
 import type * as preferences from "../preferences.js";
@@ -524,6 +526,8 @@ declare const fullApi: ApiFromModules<{
   orgChartModel: typeof orgChartModel;
   permissions: typeof permissions;
   personLanguage: typeof personLanguage;
+  phone: typeof phone;
+  phoneModel: typeof phoneModel;
   prFeedback: typeof prFeedback;
   preferenceFields: typeof preferenceFields;
   preferences: typeof preferences;
