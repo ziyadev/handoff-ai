@@ -362,6 +362,8 @@ Set `--sidebar-width: 276px; --sidebar-width-icon: 58px`. Use `collapsible="icon
 
   Examples: "Active projects 5 / 1 at risk", "Overdue 2 / need attention".
 - **Project card:** `bg-card border rounded-xl p-3.5 flex flex-col gap-3 hover:border-border-strong hover:shadow-[0_4px_12px_-6px_rgba(0,0,0,.1)] hover:-translate-y-0.5 transition`. Description is `text-sm text-fg-2 line-clamp-2`. The footer is `pt-2.5 border-t border-divider text-xs text-fg-3 flex gap-2.5`. A `…` button sits top-right and appears on hover.
+- **[Handoff extension] Agent card (Team page):** each team gets one hue, picked once from its slug (`blue green rose violet orange teal`; the lead is `teal`; never `amber` or `red`, which mean working and failed), set as `--c` on the section. The card is `rounded-xl border overflow-hidden min-h-[196px]` with a header `px-4 py-3.5 bg-[color-mix(--c 7%, card)] border-b border-[color-mix(--c 14%, border)]` holding the brush mark on a 48px disc (`--c` 15%), the name (`text-md font-semibold`) over its status line (`text-xs`), and a status pill (Working = `st-progress` tinted with a pulsing dot, Idle, New). Body: purpose `line-clamp-3`, footer with the team's 6px colour square + name and the skill count. A working card's border mixes in `st-progress`. Grid: 1 to 4 columns by container width (`@min-[560px]` 2, `@min-[860px]` 3, `@min-[1160px]` 4), `gap-4`; never 5. The team header's mark sits on the same tinted disc.
+- **[Handoff extension] App card (Apps page):** the whole card is one link to the app's own page (`/artifacts/$id`, Back on top), never a small button inside the card. The side panel is for chats; its header has an obvious "Open full screen" button.
 
 ### 5.7 Kanban board
 
