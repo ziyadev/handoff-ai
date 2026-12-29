@@ -74,7 +74,7 @@ const FILE_LINE = /^- File: (?<path>.+)$/mu;
 const PDF_WHEN = "when a PDF lands in this folder, rename and file it";
 const WIFI_WHEN = "When I join the office Wi-Fi";
 const WIFI_NOTE = "Checked you in at the office.";
-const PDF_NAME = "When a PDF lands in this folder, rename and file it";
+const PDF_NAME = "Rename and file it when a PDF lands in this folder";
 const WIFI_WHAT = "Tell the team I'm in.";
 const WIFI_NAME = "Tell the team I'm in when I join the office Wi-Fi";
 const WIFI_RENAMED = "Office check-in";
@@ -148,7 +148,11 @@ const routineScript = (request: ChatRequest): Step => {
     if (!from) {
       return { text: "I couldn't find the file in the brief." };
     }
-    return toolCall("move_file", { from: from.trim(), to: filed });
+    return toolCall("move_file", {
+      from: from.trim(),
+      to: filed,
+      ask_first: "none",
+    });
   }
   if (!all.includes("post_message")) {
     return toolCall("post_message", { text: FILED_NOTE });

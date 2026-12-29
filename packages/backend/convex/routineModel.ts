@@ -1,6 +1,7 @@
 import type { Infer } from "convex/values";
 import { v } from "convex/values";
 import { routineScheduleValidator } from "./routineSchedule";
+import { splitWhen } from "./routineWhenSplit";
 import {
   permissionModeValidator,
   storedPriorityValidator,
@@ -57,18 +58,20 @@ const cutAtWord = (text: string, max: number): string => {
 };
 
 /**
- * A routine's name from the person's two sentences: what should happen and
- * when ("Tell my team I'm in" + "when I join the office Wi-Fi" -> "Tell my
- * team I'm in when I join the office Wi-Fi"). A "when" that already says
- * what to do ("when a PDF lands here, file it") is the name on its own.
+ * A routine's name from its two parts: what should happen, then when
+ * ("Tell my team I'm in" + "when I join the office Wi-Fi" -> "Tell my team
+ * I'm in when I join the office Wi-Fi"). The "When…" box is split first
+ * (routineWhenSplit.ts): its condition is the "when" part of the name, and
+ * the instruction it may carry ("when my report changes, tell me") is only
+ * used when "What should happen?" is empty. The person's own "What should
+ * happen?" wins, so neither part shows twice.
  */
 export const routineNameOf = (what: string, when: string): string => {
-  const action = cleanLine(what);
-  const moment = cleanLine(when);
-  const contains =
-    action !== "" && moment.toLowerCase().includes(action.toLowerCase());
+  const { condition, instruction } = splitWhen(cleanLine(when));
+  const action = cleanLine(what) || cleanLine(instruction ?? "");
+  const moment = cleanLine(condition);
   let base = `${action} ${moment.charAt(0).toLowerCase()}${moment.slice(1)}`;
-  if (action === "" || contains) {
+  if (action === "") {
     base = moment;
   } else if (moment === "" || base.length > ROUTINE_NAME_SOFT_MAX) {
     base = action;

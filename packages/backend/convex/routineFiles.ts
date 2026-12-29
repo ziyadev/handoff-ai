@@ -4,7 +4,9 @@
  * or renames a file, only inside the routine's watched folder and its
  * destination, through the desktop host (which also keeps the move from
  * re-triggering the routine). Deleting isn't offered: that stays on the
- * "Ask me first" list. Every move is recorded (`routineFileActions`),
+ * "Ask me first" list. A move that falls under one of the person's Ask me
+ * first lines waits for a yes in the thread (moveGate: the call says which
+ * line, or "none"; purpose `file_move`, one yes per move). Every move is recorded (`routineFileActions`),
  * posted on the run's thread ("Sorted 'invoice.pdf' → Invoices/…") and
  * shown in the routine's Activity with Undo.
  */
@@ -21,28 +23,40 @@ import {
   internalQuery,
   query,
 } from "./_generated/server";
+import { askFirstField } from "./approvalAsk";
+import { workspaceAskFirst } from "./askFirstLists";
 import { isDesktop } from "./harnessFallback";
 import {
   moveRoutineFileRequest,
   routinePlacesRequest,
   workerConfigured,
 } from "./harnessWorker";
+import { matchApproval } from "./orchestratorContext";
 import type { McpBridgeOptions } from "./orchestratorMcp";
 import { toolErrorMessage } from "./orchestratorTools";
 import { hasCapability } from "./permissions";
 import type { RoutineFileActionRow } from "./routineModel";
 import { routineFileActionRowValidator, triggerOf } from "./routineModel";
 import { baseName } from "./routineTriggers";
+import { threadPermissionOf } from "./threadCore";
 import { threadKey } from "./threadModel";
+import {
+  askFirstCheck,
+  askFirstRefusal,
+  permissionGate,
+  planModeRefusal,
+} from "./threadPermissions";
 import { resolveActive } from "./workspaces";
 
 const PATH_SEPARATORS = /[\\/]/u;
 const SAME_FOLDER_LIMIT = 2;
 /** Activity rows the routine page shows. */
 const ACTIVITY_SHOWN = 25;
+/** Recent approvals a move's gate looks through. */
+const MAX_APPROVALS = 20;
 
 export const MOVE_FILE_TOOL_DESCRIPTION =
-  "Move or rename a file on the person's computer, in this folder routine's run only. Both paths must be inside the routine's watched folder or its destination (it says which in the brief); missing folders are made. An existing file is never replaced: pick another name. You can't delete files here: ask the person instead.";
+  "Move or rename a file on the person's computer, in this folder routine's run only. Both paths must be inside the routine's watched folder or its destination (it says which in the brief); missing folders are made. An existing file is never replaced: pick another name. You can't delete files here: ask the person instead. Say on each call which of the person's Ask me first lines the move falls under (ask_first), or \"none\".";
 
 export const moveFileToolSchema = z.object({
   from: z.string().min(1).describe("The file's full path now."),
@@ -52,6 +66,7 @@ export const moveFileToolSchema = z.object({
     .describe(
       'Its new full path, e.g. "/Users/me/Downloads/Invoices/2026-12 Acme invoice.pdf". Same folder = a rename.'
     ),
+  ask_first: askFirstField,
 });
 
 /** The folders a folder routine's run may touch: watched + destination. */
@@ -125,6 +140,74 @@ export const runContext = internalQuery({
   },
 });
 
+type ApprovalRow = Extract<Doc<"threadActivities">, { type: "approval" }>;
+
+/**
+ * Whether a move may run now: the thread's permission mode, then the
+ * person's Ask me first lines (threadPermissions.askFirstCheck). A move
+ * that falls under a line needs an approved, unused approval with purpose
+ * `file_move`; the refusal says how to ask.
+ */
+export const moveGate = internalQuery({
+  args: { threadId: v.id("threads"), askFirst: v.optional(v.string()) },
+  returns: v.union(
+    v.object({
+      ok: v.literal(true),
+      approvalId: v.union(v.id("threadActivities"), v.null()),
+    }),
+    v.object({ ok: v.literal(false), message: v.string() })
+  ),
+  handler: async (ctx, { threadId, askFirst }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return { ok: false as const, message: "This run's thread is gone." };
+    }
+    const policy = permissionGate(
+      await threadPermissionOf(ctx, thread),
+      "file_write"
+    );
+    if (policy === "refuse") {
+      return { ok: false as const, message: planModeRefusal("moving files") };
+    }
+    if (policy === "allow") {
+      return { ok: true as const, approvalId: null };
+    }
+    const lines = await workspaceAskFirst(ctx, thread.organizationId);
+    const asks =
+      policy === "approval" || askFirstCheck({ declared: askFirst, lines }).ask;
+    if (!asks) {
+      return { ok: true as const, approvalId: null };
+    }
+    const approvals = (
+      await ctx.db
+        .query("threadActivities")
+        .withIndex("by_threadId_and_type_and_at", (q) =>
+          q.eq("threadId", threadId).eq("type", "approval")
+        )
+        .order("desc")
+        .take(MAX_APPROVALS)
+    ).filter((row): row is ApprovalRow => row.type === "approval");
+    const match = matchApproval(
+      approvals,
+      (row) => row.purpose?.kind === "file_move"
+    );
+    if (match.approvalId) {
+      return { ok: true as const, approvalId: match.approvalId };
+    }
+    if (match.pending) {
+      return {
+        ok: false as const,
+        message:
+          "Your ask for this move is still waiting for an answer. Call wait with on approval.",
+      };
+    }
+    return {
+      ok: false as const,
+      message: `${askFirstRefusal("Moving this file", lines)} Use purpose {kind: "file_move"}; approvals for other things don't count.`,
+    };
+  },
+});
+
 export const recordFileAction = internalMutation({
   args: {
     routineId: v.id("routines"),
@@ -172,6 +255,13 @@ const runMoveFile = async (
           "move_file works only in a run of a folder routine. Delegate file work to a worker instead.",
       };
     }
+    const gate = await ctx.runQuery(internal.routineFiles.moveGate, {
+      threadId: options.threadId,
+      ...(input.ask_first ? { askFirst: input.ask_first } : {}),
+    });
+    if (!gate.ok) {
+      return { ok: false, error: gate.message };
+    }
     const moved = await moveRoutineFileRequest({
       from: input.from.trim(),
       to: input.to.trim(),
@@ -180,6 +270,11 @@ const runMoveFile = async (
     });
     if (!moved.ok) {
       return { ok: false, error: moved.message };
+    }
+    if (gate.approvalId) {
+      await ctx.runMutation(internal.threadOps.consumeApproval, {
+        activityId: gate.approvalId,
+      });
     }
     const summary: string = await ctx.runMutation(
       internal.routineFiles.recordFileAction,

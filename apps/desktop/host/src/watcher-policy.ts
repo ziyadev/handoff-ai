@@ -13,6 +13,9 @@
 /** The runner prints its answer on one line starting with this. */
 export const RESULT_PREFIX = "HANDOFF_WATCH_RESULT ";
 
+/** The runner asks the host to run a read-only tool with a line like this. */
+export const CALL_PREFIX = "HANDOFF_WATCH_CALL ";
+
 /** Words a check may not contain: each one is a way out of `ctx`. */
 const FORBIDDEN_WORDS = [
   "import",

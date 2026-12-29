@@ -154,7 +154,9 @@ export type GatedAction =
   /** An MCP tool call that changes something. */
   | "mcp_write"
   /** A Handoff workspace write (handoff_call, update_role). */
-  | "workspace_write";
+  | "workspace_write"
+  /** A change to the person's own files (a folder routine's move_file). */
+  | "file_write";
 
 /**
  * allow: run now; approval: needs an approved request first; ask_first:
@@ -173,6 +175,7 @@ const POLICY: Record<PermissionMode, Record<GatedAction, GateDecision>> = {
     merge: "approval",
     mcp_write: "approval",
     workspace_write: "approval",
+    file_write: "ask_first",
   },
   acceptEdits: {
     delegate: "allow",
@@ -183,6 +186,7 @@ const POLICY: Record<PermissionMode, Record<GatedAction, GateDecision>> = {
     merge: "approval",
     mcp_write: "ask_first",
     workspace_write: "approval",
+    file_write: "ask_first",
   },
   plan: {
     delegate: "refuse",
@@ -193,6 +197,7 @@ const POLICY: Record<PermissionMode, Record<GatedAction, GateDecision>> = {
     merge: "refuse",
     mcp_write: "refuse",
     workspace_write: "refuse",
+    file_write: "refuse",
   },
   bypassPermissions: {
     delegate: "allow",
@@ -203,6 +208,7 @@ const POLICY: Record<PermissionMode, Record<GatedAction, GateDecision>> = {
     merge: "allow",
     mcp_write: "allow",
     workspace_write: "allow",
+    file_write: "allow",
   },
 };
 

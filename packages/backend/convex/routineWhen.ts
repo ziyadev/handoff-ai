@@ -316,7 +316,7 @@ const askBuilder = async (
   }
   return unsupported({
     message: failure
-      ? `I couldn't write a check for that which works on this computer (${failure.error}).`
+      ? `I couldn't write a check for that which works on this computer. ${failure.error}`
       : "I couldn't work out how to notice that.",
     suggestion: "When a file lands in Downloads",
   });
