@@ -266,6 +266,41 @@ export const artifactToolSchemas = {
     remove: z.array(z.string()).optional().describe("Record _ids to remove."),
   }),
   show_ui: z.object({ blocks: uiBlocksSchema }),
+  list_databases: z.object({}),
+  read_database_schema: z.object({
+    database: z.string().describe("Its key, from list_databases."),
+    tables: z
+      .array(z.string())
+      .max(20)
+      .optional()
+      .describe(
+        "Only these tables (default: all, with a few sample rows each)."
+      ),
+  }),
+  query_database: z.object({
+    database: z.string().describe("Its key, from list_databases."),
+    sql: z
+      .string()
+      .min(1)
+      .max(20_000)
+      .describe(
+        "One SELECT (or WITH ... SELECT) in the database's SQL; values as :name."
+      ),
+    params: z
+      .record(
+        z.string(),
+        z.union([z.string(), z.number(), z.boolean(), z.null()])
+      )
+      .optional()
+      .describe("Values for the :names."),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(50)
+      .optional()
+      .describe("Rows to show (default 20)."),
+  }),
 };
 
 export type CreateArtifactInput = z.output<
@@ -294,6 +329,12 @@ export const ARTIFACT_TOOL_DESCRIPTIONS = {
     "Add, change or remove an app's records, e.g. results of an ask (drafted messages) or rows synced from an integration.",
   show_ui:
     "Put a few buttons or quick replies under your message so people can do the next step in one click: open an artifact, file, folder or link, run a routine, reply, create a manager for their business (create_manager), or do something on this computer (run_on_computer: a plain sentence for the person plus the command for this computer's shell, e.g. lock the screen, join a Wi-Fi network, open an app). Also a key-value summary, a small table, a checklist, images or a link card. Nothing runs until a person clicks; Handoff asks them to confirm.",
+  list_databases:
+    'The databases on this computer people connected for apps (another app\'s Postgres, MySQL/MariaDB, SQLite or SQL Server), read-only. None yet: make an app that names one in "databases" and people connect it from the app (you never see the password).',
+  read_database_schema:
+    "A connected database's tables: columns, types, about how many rows, and a few sample rows. Read-only.",
+  query_database:
+    "Try a read on a connected database and see the rows, before putting it in an app's database source. One SELECT only (WITH is fine); writes, DDL, locks and several statements are refused. Read-only, with a row limit and a timeout.",
 } as const;
 
 const fail = (message: string): never => {

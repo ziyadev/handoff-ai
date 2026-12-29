@@ -28,7 +28,7 @@ import { Alert02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import { useMutation } from "convex/react";
 import type { ComponentType, ReactNode } from "react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -41,6 +41,7 @@ import {
   AlertDialogTitle,
 } from "#/components/ui/alert-dialog.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { useDatabaseSources } from "#/lib/app-databases.ts";
 import type { AppEmpty } from "#/lib/app-empty.ts";
 import { appEmptyState, askAgentPrompt } from "#/lib/app-empty.ts";
 import type { WordOf } from "#/lib/app-words.ts";
@@ -84,6 +85,7 @@ import {
 } from "./app-blocks.tsx";
 import { BoardView, CalendarView, SheetBlock } from "./app-board.tsx";
 import { ChartView, FormView, ListView } from "./app-data-views.tsx";
+import { DatabasePanel } from "./app-database.tsx";
 import { AppEmptyState } from "./app-empty-state.tsx";
 import { AppIconTile } from "./app-icon.tsx";
 import { IntegrationBanner, IntegrationGate } from "./app-integration.tsx";
@@ -398,9 +400,13 @@ export interface SpecAppViewProps {
   linkPages?: boolean;
   /** "Ask an agent to fill it" on the empty state; absent: not offered. */
   onAskAgent?: () => void;
+  /** Its state changed (filters): database sources read with it. */
+  onStateChange?: (state: Record<string, Scalar>) => void;
   /** Show the app's name and icon on top (off where the page has its own header). */
   showHeader?: boolean;
   today?: string;
+  /** Shown under the header, above the pages (the database cards). */
+  top?: ReactNode;
 }
 
 const FIELD_SELECTOR = "input, textarea, select, button[role=combobox]";
@@ -572,8 +578,10 @@ export const SpecAppView = ({
   languageKey,
   linkPages = false,
   onAskAgent,
+  onStateChange,
   showHeader = true,
   today = todayIso(),
+  top = null,
 }: SpecAppViewProps) => {
   const locale = useAppLanguage(app, languageKey, initialLanguage);
   const { language, shown, word } = locale;
@@ -611,6 +619,18 @@ export const SpecAppView = ({
     () => evaluateSources(app, inputs, state, today),
     [app, inputs, state, today]
   );
+  // A new version may add state keys (a filter): give them their first values.
+  useEffect(() => {
+    setStateMap((before) => {
+      const missing = Object.keys(app.state ?? {}).some(
+        (key) => !(key in before)
+      );
+      return missing ? { ...app.state, ...before } : before;
+    });
+  }, [app.state]);
+  useEffect(() => {
+    onStateChange?.(state);
+  }, [onStateChange, state]);
   const retrySource = useCallback(
     (sourceId: string) => {
       handlers.refresh(sourceId).catch(() => undefined);
@@ -733,6 +753,7 @@ export const SpecAppView = ({
       >
         <AppTop locale={locale} showHeader={showHeader} />
         <IntegrationBanner onRetry={retrySource} states={integrations} />
+        {top}
         {shownEmpty ? (
           <EmptyNotice
             app={shown}
@@ -801,11 +822,15 @@ const useAppHandlers = (
   refreshers: {
     computer: () => Promise<void>;
     integration: (sourceId: string) => Promise<void>;
+    database: (sourceId: string, force?: boolean) => Promise<void>;
   },
   app: AppDefinition
 ): AppHandlers => {
-  const { computer: refreshComputer, integration: refreshIntegration } =
-    refreshers;
+  const {
+    computer: refreshComputer,
+    database: refreshDatabase,
+    integration: refreshIntegration,
+  } = refreshers;
   const addRow = useMutation(api.artifacts.addRow);
   const updateRow = useMutation(api.artifacts.updateRow);
   const deleteRecords = useMutation(api.apps.deleteRecords);
@@ -834,6 +859,8 @@ const useAppHandlers = (
         const source = app.sources?.[sourceId];
         if (source?.kind === "computer") {
           await refreshComputer();
+        } else if (source?.kind === "database") {
+          await refreshDatabase(sourceId, true);
         } else if (isLiveIntegration(source)) {
           await refreshIntegration(sourceId);
         } else if (source?.kind === "integration") {
@@ -854,6 +881,7 @@ const useAppHandlers = (
       appId,
       deleteRecords,
       refreshComputer,
+      refreshDatabase,
       refreshIntegration,
       runAction,
       updateRow,
@@ -896,18 +924,38 @@ export const AppView = ({
   const { records, isPending } = useAppRecords(appId, collections);
   const computer = useComputerReadings(appId, computerRefreshSeconds(app));
   const live = useIntegrationSources(appId, app);
-  const refreshers = useMemo(
-    () => ({ computer: computer.refresh, integration: live.refresh }),
-    [computer.refresh, live.refresh]
+  const today = todayIso();
+  const [viewState, setViewState] = useState<Record<string, Scalar>>(() =>
+    app.kind === "spec" ? (app.state ?? {}) : {}
   );
+  const db = useDatabaseSources(appId, app, viewState, today);
+  const refreshers = useMemo(
+    () => ({
+      computer: computer.refresh,
+      database: db.refresh,
+      integration: live.refresh,
+    }),
+    [computer.refresh, db.refresh, live.refresh]
+  );
+  const liveStates = useMemo(
+    () => (db.any ? { ...live.states, ...db.states } : live.states),
+    [db.any, db.states, live.states]
+  );
+  const liveRows = useMemo(
+    () => (db.any ? { ...live.rows, ...db.rows } : live.rows),
+    [db.any, db.rows, live.rows]
+  );
+  const databasePanel = db.any ? (
+    <DatabasePanel app={app} appId={appId} live={db} />
+  ) : null;
   const handlers = useAppHandlers(appId, refreshers, app);
   const inputs = useMemo<AppInputs>(
     () => ({
       collections: records,
       computer: computer.snapshots,
-      integrations: live.rows,
+      integrations: liveRows,
     }),
-    [computer.snapshots, live.rows, records]
+    [computer.snapshots, liveRows, records]
   );
   const retry = useCallback(
     (sourceId: string) => {
@@ -952,7 +1000,6 @@ export const AppView = ({
       title={ASK_COPY[askMode].title}
     />
   );
-  const today = todayIso();
   if (app.kind === "custom") {
     return (
       <div
@@ -971,6 +1018,7 @@ export const AppView = ({
           </header>
         ) : null}
         <IntegrationBanner onRetry={retry} states={live.states} />
+        {databasePanel}
         {empty ? (
           <EmptyNotice
             app={app}
@@ -983,7 +1031,7 @@ export const AppView = ({
           app={app}
           handlers={handlers}
           inputs={inputs}
-          integrations={live.states}
+          integrations={liveStates}
           today={today}
         />
         {dialog}
@@ -1001,12 +1049,14 @@ export const AppView = ({
         empty={empty}
         handlers={handlers}
         inputs={inputs}
-        integrations={live.states}
+        integrations={liveStates}
         languageKey={appId}
         linkPages={linkPages}
         onAskAgent={onAskAgent}
+        onStateChange={setViewState}
         showHeader={showHeader}
         today={today}
+        top={databasePanel}
       />
       {dialog}
     </>

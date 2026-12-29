@@ -132,6 +132,30 @@ Apps read integrations through the MCP integrations Handoff already has (Connect
 - **Refresh.** Each source is re-read at its `refresh_seconds` (15 s to a day, default 5 minutes) while the app is open, and when a Refresh button or action names it.
 - **Tests and staging.** `HANDOFF_INTEGRATION_URLS` (JSON, `{"stripe": "http://…/mcp"}`) points a provider at another server. The e2e uses it with a fake OAuth + MCP Stripe.
 
+## Local databases
+
+An app can read another app's SQL database on the same computer (Postgres, MySQL/MariaDB, SQLite, SQL Server), e.g. an analytics page over a shop's orders. The app names the database in `databases` (a label and what's known: kind, host, port, database or file) and reads it through `database` sources:
+
+```json
+"databases": { "shop": { "label": "Shop database", "kind": "postgres" } },
+"sources": {
+  "by_day": {
+    "kind": "database", "database": "shop",
+    "query": "select to_char(o.created_at, 'YYYY-MM-DD') as day, sum(o.total) as revenue from orders o where o.status <> 'refunded' and o.created_at >= current_date - cast(:days as integer) group by 1 order by 1",
+    "params": { "days": { "expr": "state", "key": "days" } },
+    "fields": [{ "key": "day", "type": "date" }, { "key": "revenue", "type": "money", "currency": "USD" }]
+  }
+}
+```
+
+- **The person connects it.** Each declared database shows a Connect card on top of the app: type, host and port (or a file), database, user, password, **Find databases** (a TCP probe of the usual local ports; nothing is read) and the SQL for a read-only user to create. Connect tries the details on this computer and the desktop runtime keeps them encrypted with its `CRED_KEY` (`databases/connections.json`, AES-GCM bound to the connection and workspace). Convex keeps only the label, kind, host and server version (`databaseConnections`). No agent tool ever sees the password. Connecting from an app that doesn't read the database yet wakes the agent that made it.
+- **Read-only at every layer, in code.** (1) A real SQL parser (`node-sql-parser`, per dialect) allows exactly one `SELECT`/`WITH` statement: writes, DDL, `SELECT … INTO`, `FOR UPDATE`/`SHARE` and lock hints, data-modifying CTEs, several statements and side-effect functions (`pg_sleep`, `set_config`, `nextval`, `sleep`, `load_file`, `xp_…`) are refused, and anything it can't parse is refused. Values are bound parameters (`:name`), never pasted in. (2) The session is read-only as well. Postgres: `default_transaction_read_only=on` at connect, each query in `BEGIN TRANSACTION READ ONLY` with a snapshot taken first, `statement_timeout`, `lock_timeout` and the extended protocol (no multi-statements). MySQL: `SET SESSION TRANSACTION READ ONLY`, `START TRANSACTION READ ONLY`, `max_execution_time` (or MariaDB's `max_statement_time`) and lock wait limits. SQLite: opened `readonly` in a separate process with `query_only` on, killed on timeout. SQL Server: `ApplicationIntent=ReadOnly`, `READ UNCOMMITTED` (takes no shared locks), `LOCK_TIMEOUT` and a transaction that is always rolled back. A read-only database user, which the card recommends, is a third layer.
+- **Gentle on the other app.** One connection per database, closed after 5 idle minutes. Rows are capped (1,000 by default, 5,000 at most) and so is each query's time (10 s by default, 30 s at most). Answers are cached and shared for the refresh interval. Nothing is read while nobody has the app open in a visible window.
+- **Refresh.** While the app is open it reads every `refresh_seconds` (30 s to a day, 2 minutes by default). The person can change that per app on the card (`appDataSettings`), press **Refresh**, and see "Updated 1m ago". Changing a filter that a query's `params` read re-reads it.
+- **Failures.** The card says what's wrong: the database is down or unreachable, the sign-in was refused, the tables changed (a missing table or column, or a column the query no longer gives), the query was refused or took too long. **Edit connection** reopens the form. Views of that source show "Couldn't read …" and the rest of the app keeps working.
+- **Agent tools.** `list_databases`, `read_database_schema` (tables, columns, row estimates, three sample rows each) and `query_database` (try a read and see up to 50 rows). All three go through the same guard and read-only session.
+- **Tests.** `packages/runtime/test/database-guard.test.ts` (the parser), `databases.test.ts` (real SQLite, Postgres and MySQL/MariaDB with a seeded shop: refusals at the parser and session layers, timeouts, one connection, data unchanged), and `apps/desktop/e2e/db-analytics.ts` (real Postgres: the agent builds the page, a DELETE is refused, the data is unchanged, a schema change shows on the card). CI runs MySQL as a service and Postgres from the runner's binaries.
+
 ## Templates
 
 Starting apps for common businesses live in `appTemplates.ts`: **Gym members** (members, plans, check-ins, renewals), **Shop orders** (orders and stock), **Leads** (a simple CRM) and **Bookings** (appointments). Each is a normal spec definition with its icon, accent, description and empty collections (no sample records), and `checkApp` must accept every one (`tests/app-templates.test.ts`).
@@ -182,14 +206,15 @@ What we looked at, and what we took from each:
   - `apps.ts`: records, actions, computer, `update_app`, `write_app_records`;
   - `appIntegrations.ts` (live integration reads) and `appIntegrationChecks.ts` (connection lookup, read-only checks);
   - `integrationEndpoints.ts`: provider server URLs and `HANDOFF_INTEGRATION_URLS`;
+  - `databases.ts` and `databaseModel.ts`: local databases (Connect, reads, agent tools);
   - `artifacts.ts`: create, records and links;
   - `migrations.ts`.
 - Agent tools: `artifactToolKit.ts`, `artifactCalls.ts`, `artifactTools.ts`, `handoffTools/worker.ts`.
-- Runtime: `packages/runtime/src/local/computer-metrics.ts`.
+- Runtime: `packages/runtime/src/local/computer-metrics.ts`; `src/local/databases/` (SQL guard, drivers, encrypted store, service, routes).
 - Web:
-  - `apps/web/src/components/apps/`: `app-view.tsx` (shell, pages, actions), `app-blocks.tsx`, `app-data-views.tsx`, `app-chart.tsx`, `app-icon.tsx`, `app-integration.tsx` (Connect banner and gates), `custom-app-frame.tsx`;
+  - `apps/web/src/components/apps/`: `app-view.tsx` (shell, pages, actions), `app-blocks.tsx`, `app-data-views.tsx`, `app-chart.tsx`, `app-icon.tsx`, `app-integration.tsx` (Connect banner and gates), `app-database.tsx` (database Connect card and status), `custom-app-frame.tsx`;
   - `app-empty-state.tsx`, `ask-agent-dialog.tsx`, `app-template-gallery.tsx`;
-  - `apps/web/src/lib/apps.ts`, `lib/app-empty.ts`, `lib/custom-app.ts` and `lib/custom-app-files.ts` (multi-file pages).
+  - `apps/web/src/lib/apps.ts`, `lib/app-databases.ts`, `lib/app-empty.ts`, `lib/custom-app.ts` and `lib/custom-app-files.ts` (multi-file pages).
 - Tests:
   - `packages/backend/tests/apps.test.ts`, `app-files.test.ts`, `app-templates.test.ts` and `app-integrations.test.ts`;
   - `apps/web/tests/apps.test.tsx`, `app-empty.test.tsx` and `app-integrations.test.tsx`;
