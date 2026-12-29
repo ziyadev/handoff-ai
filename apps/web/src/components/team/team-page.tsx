@@ -13,6 +13,7 @@ import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import type { AgentStatus } from "#/components/team/agent-card.tsx";
 import {
+  AGENT_GRID,
   AgentCardSkeleton,
   agentStatus,
 } from "#/components/team/agent-card.tsx";
@@ -87,7 +88,7 @@ const TeamSkeleton = () => (
   <div aria-busy="true">
     <span className="sr-only">Loading the team</span>
     {[3, 2].map((count) => (
-      <div className="mb-8" key={count}>
+      <div className="@container mb-10" key={count}>
         <div className="mb-3 flex items-center gap-3">
           <Skeleton className="size-8 rounded-lg" />
           <div className="flex flex-col gap-1.5">
@@ -95,7 +96,7 @@ const TeamSkeleton = () => (
             <Skeleton className="rounded-pill h-3 w-64" />
           </div>
         </div>
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(260px,100%),1fr))] gap-3">
+        <ul className={AGENT_GRID}>
           {Array.from({ length: count }, (_, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: static placeholders
             <AgentCardSkeleton key={index} />

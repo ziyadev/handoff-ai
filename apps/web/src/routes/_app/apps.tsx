@@ -1,21 +1,20 @@
-import { Task01Icon } from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, Task01Icon } from "@hugeicons/core-free-icons";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback } from "react";
 import { AppPage } from "#/components/app-page.tsx";
-import { useArtifactPanel } from "#/components/artifacts/artifact-panel-context.tsx";
-import { ArtifactKindIcon } from "#/components/artifacts/kind-icon.tsx";
+import { AppIconTile } from "#/components/apps/app-icon.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { ArtifactSummary } from "#/lib/artifacts.ts";
 import { useApps } from "#/lib/artifacts.ts";
 import { seo } from "#/lib/seo.ts";
 import { formatAgoAt } from "#/lib/threads.ts";
 
-// Apps: the forms agents made for you to fill in again and again ("Daily
-// sales", "Stock count"). One click from the sidebar, because using them is
-// a daily habit, not something you go looking for in a task. Each card says
-// how much is in it and opens the form beside the page.
+// Apps: what agents built for you to use again and again (a members list,
+// a sales log, a laptop dashboard). One click from the sidebar, because
+// using them is a daily habit. Each card shows the app's icon, name and
+// what it's for, and how much is in it.
 
 export const Route = createFileRoute("/_app/apps")({
   head: () => ({ meta: seo({ title: "Apps" }) }),
@@ -33,45 +32,53 @@ const entriesLine = (app: ArtifactSummary, now: number): string => {
   return `${count} ${count === 1 ? "entry" : "entries"}${last}`;
 };
 
-const AppCard = ({ app, now }: { app: ArtifactSummary; now: number }) => {
-  const panel = useArtifactPanel();
-  const onOpen = useCallback(
-    () => panel?.open({ artifactId: app._id }),
-    [app._id, panel]
-  );
-  return (
-    <article className="bg-card hover:border-border-strong flex flex-col gap-3 rounded-xl border p-3.5 transition-colors">
+const AppCard = ({ app, now }: { app: ArtifactSummary; now: number }) => (
+  <li className="flex">
+    {/* The whole card is one link: click, Enter or a new tab open the app. */}
+    <Link
+      className="group/app bg-card hover:border-border-strong flex flex-1 flex-col gap-3 rounded-xl border p-3.5 transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:shadow-[0_4px_12px_-6px_rgba(0,0,0,.1)] focus-visible:shadow-[0_0_0_2px_var(--ring)] focus-visible:outline-none motion-reduce:hover:translate-y-0"
+      data-app-card
+      params={{ artifactId: app._id }}
+      to="/artifacts/$artifactId"
+    >
       <div className="flex items-start gap-2.5">
-        <span className="bg-surface-2 text-fg-2 grid size-9 shrink-0 place-items-center rounded-md">
-          <ArtifactKindIcon className="size-4" kind="form" />
-        </span>
-        <div className="flex min-w-0 flex-col">
+        <AppIconTile accent={app.app?.accent} icon={app.app?.icon} />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h2 className="truncate text-base font-semibold">{app.title}</h2>
-          <p className="text-fg-2 text-sm">{entriesLine(app, now)}</p>
+          {app.app?.description ? (
+            <p className="text-fg-2 line-clamp-2 text-sm">
+              {app.app.description}
+            </p>
+          ) : null}
+          <p className="text-fg-3 text-xs">{entriesLine(app, now)}</p>
         </div>
       </div>
-      <div className="border-divider text-fg-3 flex items-center gap-2 border-t pt-2.5 text-xs">
+      <div className="border-divider text-fg-3 mt-auto flex items-center gap-2 border-t pt-2.5 text-xs">
         <span className="min-w-0 flex-1 truncate">
           Made by {app.createdByName}
           {app.thread.chat ? "" : ` for ${app.thread.key}`}
         </span>
-        <Button data-open-app onClick={onOpen} size="sm">
-          Add entry
-        </Button>
+        <span
+          aria-hidden="true"
+          className="text-fg-2 group-hover/app:text-foreground inline-flex items-center gap-0.5 font-medium transition-colors"
+        >
+          Open
+          <Icon className="size-3.5" icon={ArrowRight01Icon} />
+        </span>
       </div>
-    </article>
-  );
-};
+    </Link>
+  </li>
+);
 
 function AppsRoute() {
   const { apps, isPending } = useApps();
   const now = Date.now();
   let body = (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3">
+    <ul className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3">
       {apps.map((app) => (
         <AppCard app={app} key={app._id} now={now} />
       ))}
-    </div>
+    </ul>
   );
   if (isPending) {
     body = (
@@ -97,7 +104,7 @@ function AppsRoute() {
   }
   return (
     <AppPage
-      subtitle="Simple forms your agents made for you to fill in. They read what you add."
+      subtitle="Apps your agents built for you. Ask for a change or a new one any time."
       title="Apps"
     >
       {body}

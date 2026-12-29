@@ -2979,6 +2979,30 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
     expect(sessionRow(first.sessionId).driverCommits).toEqual([]);
   });
 
+  test("messages typed in a burst are stored once each, in order, across a retried call", async () => {
+    const { threadId } = await setup();
+    const sent = await run<{ activityId: string }[]>(threads.sendMessages, {
+      threadId,
+      messages: [
+        { body: "one", clientId: "c1" },
+        { body: "two", clientId: "c2" },
+      ],
+    });
+    const again = await run<{ activityId: string }[]>(threads.sendMessages, {
+      threadId,
+      messages: [
+        { body: "two", clientId: "c2" },
+        { body: "three", clientId: "c3" },
+      ],
+    });
+    expect(again[0]?.activityId).toBe(sent[1]?.activityId);
+    const bodies = db
+      .rows("threadActivities")
+      .filter((row) => row.type === "message" && row.threadId === threadId)
+      .map((row) => row.body);
+    expect(bodies.slice(-3)).toEqual(["one", "two", "three"]);
+  });
+
   test("humans who take part are recorded for My threads", async () => {
     const { threadId } = await setup();
     expect(thread(threadId).humanUserIds).toEqual([USER]);

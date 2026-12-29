@@ -1069,6 +1069,22 @@ export const computerRequest = async (input: {
   return json;
 };
 
+/** Reading this computer's battery, CPU and disks takes about a second. */
+const COMPUTER_METRICS_TIMEOUT_MS = 15_000;
+
+/**
+ * One reading of the person's computer (desktop app: the runtime's
+ * `/computer/metrics`, packages/runtime src/local/computer.ts): battery,
+ * CPU per core, memory, disks. For apps' computer sources (apps.ts).
+ */
+export const computerMetricsRequest = async (): Promise<unknown> =>
+  await callWorker(
+    "GET",
+    "/computer/metrics",
+    undefined,
+    COMPUTER_METRICS_TIMEOUT_MS
+  );
+
 /** A file move on the computer can wait on a slow disk, never long. */
 const MOVE_FILE_TIMEOUT_MS = 30_000;
 

@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { env, internalMutation } from "./_generated/server";
+import { env, internalMutation, internalQuery } from "./_generated/server";
 import { clearAgentLive } from "./agentLive";
 import { notifyEscalation } from "./inboxNotify";
 import { isResearchThread, reportTaskToChat } from "./orchestratorChat";
@@ -226,7 +226,7 @@ export const isSpecialistAgent = (
  * the lead (no key, the lead's own key, or a key that isn't a specialist).
  */
 const loadOwner = async (
-  ctx: MutationCtx,
+  ctx: QueryCtx | MutationCtx,
   threadId: Id<"threads">,
   agentKey: string | undefined
 ): Promise<TurnOwner | null> => {
@@ -1430,6 +1430,26 @@ export const holdValidator = {
   heldSeq: v.number(),
   agentKey: v.optional(v.string()),
 };
+
+/**
+ * Whether `hold` is still the one waiting (no newer message replaced it, no
+ * turn took it). Each held message schedules a `heldTurn`; on a busy
+ * computer they start late, after the messages that replaced them, and each
+ * would load a whole turn for nothing: they check this first.
+ */
+export const holdIsCurrent = internalQuery({
+  args: holdValidator,
+  returns: v.boolean(),
+  handler: async (ctx, hold) => {
+    const owner = await loadOwner(ctx, hold.threadId, hold.agentKey);
+    return (
+      owner !== null &&
+      !owner.state.running &&
+      owner.state.heldSeq === hold.heldSeq &&
+      owner.state.heldSince !== undefined
+    );
+  },
+});
 
 /** `endHold` for a hold whose action died, or a limiter's retry time. */
 export const releaseHold = internalMutation({

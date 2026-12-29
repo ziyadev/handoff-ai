@@ -200,9 +200,11 @@ export const orchestratorToolSchemas = {
             // [orchestrator MCP] orchestratorMcp.ts / orchestratorMerge.ts
             "mcp_write",
             "merge",
+            // A folder routine's move_file (routineFiles.ts).
+            "file_move",
           ])
           .describe(
-            "The gated action a yes unlocks: open_pr = open_pull_request, mark_ready = mark_pr_ready, merge = merge_pull_request, mcp_write = one MCP write call, delegate = delegating in Ask first mode. Workspace changes and update_role ask for their own approval."
+            "The gated action a yes unlocks: open_pr = open_pull_request, mark_ready = mark_pr_ready, merge = merge_pull_request, mcp_write = one MCP write call, file_move = one move_file in a folder routine's run, delegate = delegating in Ask first mode. Workspace changes and update_role ask for their own approval."
           ),
         agent: z
           .string()
@@ -951,6 +953,8 @@ const toPurpose = (input: PurposeInput): ApprovalPurpose => {
         );
       }
       return { kind: "mcp_write", tool: input.tool.trim() };
+    case "file_move":
+      return { kind: "file_move" };
     case "merge":
       if (!input.agent?.trim()) {
         return refuse(

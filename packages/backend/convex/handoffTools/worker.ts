@@ -550,6 +550,21 @@ export const queryArtifactRowsTool = artifactTool(
   "Read a form's entries",
   "read"
 );
+export const createAppTool = artifactTool(
+  "create_app",
+  "Build an app (records, pages, forms, charts)",
+  "write"
+);
+export const updateAppTool = artifactTool(
+  "update_app",
+  "Change or redesign an app (a new version)",
+  "write"
+);
+export const writeAppRecordsTool = artifactTool(
+  "write_app_records",
+  "Add, change or remove an app's records",
+  "write"
+);
 export const showUiTool = artifactTool(
   "show_ui",
   "Show buttons or a summary under your update",
@@ -575,6 +590,9 @@ export const WORKER_TOOLS: readonly AnyHandoffTool[] = [
   updateArtifactTool,
   readArtifactTool,
   queryArtifactRowsTool,
+  createAppTool,
+  updateAppTool,
+  writeAppRecordsTool,
   showUiTool,
 ];
 

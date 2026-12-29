@@ -262,6 +262,8 @@ export default defineSchema({
   threadActivities: defineTable(threadActivityValidator)
     .index("by_threadId_and_at", ["threadId", "at"])
     .index("by_threadId_and_type_and_at", ["threadId", "type", "at"])
+    // A person's message by the composer's id (threads.postHumanMessage).
+    .index("by_threadId_and_clientId", ["threadId", "clientId"])
     // Full-text search over what was said and found (threadSearch.ts
     // findActivityHits): messages by `body`; updates, reports and hand-offs
     // by `summary`. Only rows with the field are indexed.
@@ -286,8 +288,8 @@ export default defineSchema({
     .index("by_organizationId_and_path", ["organizationId", "path"])
     .index("by_organizationId", ["organizationId"]),
   // What agents make beside the chat: documents, tables, images, pages,
-  // files and forms (artifactModel.ts, artifacts.ts). A task's or chat's
-  // artifacts, a workspace's newest (Results) and its forms (Apps).
+  // files, forms and apps (artifactModel.ts, artifacts.ts, apps.ts). A task's
+  // or chat's artifacts, a workspace's newest (Results) and its apps (Apps).
   artifacts: defineTable(artifactFields)
     .index("by_threadId_and_updatedAt", ["threadId", "updatedAt"])
     .index("by_organizationId_and_updatedAt", ["organizationId", "updatedAt"])
@@ -301,11 +303,15 @@ export default defineSchema({
     "by_artifactId_and_version",
     ["artifactId", "version"]
   ),
-  // A form's entries ("Daily sales": one row a day), newest last.
-  artifactRows: defineTable(artifactRowFields).index(
-    "by_artifactId_and_createdAt",
-    ["artifactId", "createdAt"]
-  ),
+  // An app's records, by collection (a form's entries: "Daily sales", one
+  // row a day; `collection` absent = "entries"), newest last.
+  artifactRows: defineTable(artifactRowFields)
+    .index("by_artifactId_and_createdAt", ["artifactId", "createdAt"])
+    .index("by_artifactId_and_collection_and_createdAt", [
+      "artifactId",
+      "collection",
+      "createdAt",
+    ]),
   // Artifacts and UI blocks an agent made this turn, waiting for its next
   // message, update or report to carry them (threadCore.insertActivity).
   pendingMessageParts: defineTable(pendingMessagePartFields).index(

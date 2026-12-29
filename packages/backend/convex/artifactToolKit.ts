@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { appDefinitionSchema, patchOpSchema } from "./appModel";
 import type {
   ArtifactContent,
   ArtifactKind,
@@ -116,11 +117,23 @@ const contentFields = {
 };
 
 const artifactId = z.string().min(1).describe("The artifact's id.");
+const appId = z.string().min(1).describe("The app's id (its artifact id).");
+
+/** What create_artifact makes (apps have their own tools). */
+const CREATABLE_KINDS = ARTIFACT_KINDS.filter((kind) => kind !== "app") as [
+  Exclude<ArtifactKind, "app">,
+  ...Exclude<ArtifactKind, "app">[],
+];
+
+const recordValues = z.record(
+  z.string(),
+  z.union([z.string(), z.number(), z.boolean(), z.null()])
+);
 
 export const artifactToolSchemas = {
   create_artifact: z.object({
     title: z.string().min(1).describe('Short and plain, e.g. "Launch plan".'),
-    kind: z.enum(ARTIFACT_KINDS),
+    kind: z.enum(CREATABLE_KINDS),
     ...contentFields,
     tell_me_on_new_entry: z
       .boolean()
@@ -148,6 +161,50 @@ export const artifactToolSchemas = {
     from: z.string().optional().describe("First day, YYYY-MM-DD."),
     to: z.string().optional().describe("Last day, YYYY-MM-DD."),
     limit: z.number().int().min(1).max(200).optional(),
+    collection: z
+      .string()
+      .optional()
+      .describe("An app's collection (default: its first)."),
+  }),
+  create_app: z.object({
+    app: appDefinitionSchema,
+    tell_me_on_new_entry: z
+      .boolean()
+      .optional()
+      .describe("Wake you each time a person adds a record."),
+  }),
+  update_app: z.object({
+    app_id: appId,
+    patch: z
+      .array(patchOpSchema)
+      .optional()
+      .describe(
+        "JSON-patch operations on the current definition (read_artifact shows it)."
+      ),
+    app: z
+      .unknown()
+      .optional()
+      .describe(
+        "Or a whole new definition, same shape as create_app's app (e.g. kind custom)."
+      ),
+    change: z.string().optional().describe("What changed, in a few words."),
+    tell_me_on_new_entry: z.boolean().optional(),
+  }),
+  write_app_records: z.object({
+    app_id: appId,
+    collection: z
+      .string()
+      .optional()
+      .describe("Default: its first collection."),
+    add: z
+      .array(recordValues)
+      .optional()
+      .describe("New records: field key -> value."),
+    update: z
+      .array(z.object({ id: z.string(), values: recordValues }))
+      .optional()
+      .describe("Changes to records by _id (only the fields given)."),
+    remove: z.array(z.string()).optional().describe("Record _ids to remove."),
   }),
   show_ui: z.object({ blocks: uiBlocksSchema }),
 };
@@ -161,13 +218,19 @@ export type UpdateArtifactInput = z.output<
 
 export const ARTIFACT_TOOL_DESCRIPTIONS = {
   create_artifact:
-    "Make something people open beside the chat instead of reading it in a message: a document (plans, reports, drafts, anything over ~5 lines; give it a one-sentence summary), a table, images, a page (sandboxed HTML), a file you made (path), a form people fill in again and again (a daily sales log, a stock count: one entry at a time inside Handoff; prefer it to a spreadsheet file), or a checklist of the few steps only the person can do (sign up, sign in, pay, verify) with a button each. Do everything else yourself: never hand people a how-to guide to follow. Your next message shows it as a chip: then say in one line what it is.",
+    "Make something people open beside the chat instead of reading it in a message: a document (plans, reports, drafts, anything over ~5 lines; give it a one-sentence summary), a table, images, a page (sandboxed HTML), a file you made (path), a simple form people fill in again and again (for anything more, create_app), or a checklist of the few steps only the person can do (sign up, sign in, pay, verify) with a button each. Do everything else yourself: never hand people a how-to guide to follow. Your next message shows it as a chip: then say in one line what it is.",
   update_artifact:
     "Change one of your artifacts: a new version people can step back through. Pass the whole new content for its kind (a form keeps its entries).",
   read_artifact:
     "Read an artifact (its newest version, or one version), or list this thread's artifacts and the workspace's forms. A form shows its fields and newest entries.",
   query_artifact_rows:
-    "A form's entries between two dates, with totals of its number, money and yes/no fields: for summaries of what people filled in.",
+    "An app's records (a form's entries) between two dates, with totals of its number, money and yes/no fields and each record's _id.",
+  create_app:
+    "Build an app people use from Apps, full page: records they keep (members, orders, stock), forms, tables, lists, charts, stats, pages with navigation and state, buttons that ask you to do work with the records, and data from this computer or an integration. Default kind spec: it is drawn with Handoff's own components and colours, light and dark; pick its icon and accent. Use kind custom (your own HTML/CSS/JS, sandboxed) only when the person wants a look or interaction the components can't give.",
+  update_app:
+    "Change or redesign an app: patch its definition (layout, colours, components, pages, actions) or replace it whole, including turning it into a custom app. Its records stay. A new version people can step back through.",
+  write_app_records:
+    "Add, change or remove an app's records, e.g. results of an ask (drafted messages) or rows synced from an integration.",
   show_ui:
     "Put a few buttons or quick replies under your message so people can do the next step in one click: open an artifact, file, folder or link, run a routine, reply, create a manager for their business (create_manager), or do something on this computer (run_on_computer: a plain sentence for the person plus the command for this computer's shell, e.g. lock the screen, join a Wi-Fi network, open an app). Also a key-value summary, a small table, a checklist, images or a link card. Nothing runs until a person clicks; Handoff asks them to confirm.",
 } as const;

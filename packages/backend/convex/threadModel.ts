@@ -867,6 +867,11 @@ export const messageActivityValidator = v.object({
   blocks: uiBlocksField,
   /** A person's message that answered this form (threads.answerAsk). */
   answersAskId: v.optional(v.id("threadActivities")),
+  /**
+   * The composer's own id for a person's message: a send retried after a
+   * dropped connection finds it and stores nothing again.
+   */
+  clientId: v.optional(v.string()),
 });
 export const delegationActivityValidator = v.object({
   ...activityBase,
@@ -913,6 +918,9 @@ export const approvalPurposeValidator = v.union(
   // [orchestrator MCP] one MCP write tool call (orchestratorMcp.ts) and a
   // worker's PR merge (orchestratorMerge.ts; `overrideCi` = merge despite CI).
   v.object({ kind: v.literal("mcp_write"), tool: v.string() }),
+  // A folder routine's move_file that falls under an Ask me first line
+  // (routineFiles.ts moveGate): one yes, one move.
+  v.object({ kind: v.literal("file_move") }),
   v.object({
     kind: v.literal("merge"),
     agent: v.string(),
@@ -1861,7 +1869,7 @@ const gitRuleFor = (input: {
 
 /** How a worker hands over what it made: artifacts and next-step buttons. */
 export const HARNESS_ARTIFACT_RULE =
-  "Do the work yourself; never hand people a how-to guide to follow. Deliverables people read or reuse (a plan, a report, a draft, a table; anything over ~5 lines) go in the handoff create_artifact tool (documents with a one-sentence summary) so they open beside the chat; files you made stay files, linked by path. When people should log things again and again, make a form artifact. For steps only the person can do (sign up, sign in, pay, verify), make a checklist artifact, then end your turn: you're woken when they're done. show_ui adds next-step buttons under your report.";
+  "Do the work yourself; never hand people a how-to guide to follow. Deliverables people read or reuse (a plan, a report, a draft, a table; anything over ~5 lines) go in the handoff create_artifact tool (documents with a one-sentence summary) so they open beside the chat; files you made stay files, linked by path. When people should keep using something (a log, a tracker, a dashboard), build an app with create_app; redesign it with update_app when asked. For steps only the person can do (sign up, sign in, pay, verify), make a checklist artifact, then end your turn: you're woken when they're done. show_ui adds next-step buttons under your report.";
 
 export const buildHarnessPrompt = (input: {
   /** The role's ask-first list, when it applies on this thread. */

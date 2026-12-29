@@ -9,6 +9,13 @@ import { useMutation } from "convex/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useTimeline } from "#/components/thread/use-timeline.ts";
+import {
+  browserStorage,
+  createMessageOutbox,
+  newClientId,
+  savedOutboxKey,
+  savedQueue,
+} from "#/lib/message-outbox.ts";
 import { colorFor } from "#/lib/person-color.ts";
 import { useNow } from "#/lib/signals.ts";
 import { orchestratorsQuery } from "#/lib/team.ts";
@@ -140,7 +147,7 @@ const useThreadWrites = (
   sessionOf: (agentId: string) => Id<"sessions"> | undefined,
   parked: boolean
 ) => {
-  const send = useMutation(api.threads.sendMessage);
+  const sendMessages = useMutation(api.threads.sendMessages);
   const setThreadStatus = useMutation(api.threads.setStatus);
   const addLinkMutation = useMutation(api.threads.addLink);
   const removeLink = useMutation(api.threads.removeLink);
@@ -165,23 +172,38 @@ const useThreadWrites = (
     }
   });
 
+  // In the order typed; a burst typed while one is on its way goes in one
+  // call, and a dropped call is retried (message-outbox.ts). Saved on disk
+  // until stored, so closing the app mid-queue loses nothing.
+  const outbox = useMemo(() => {
+    if (!threadId) {
+      return;
+    }
+    const storage = browserStorage();
+    return createMessageOutbox({
+      saved: storage && savedQueue(storage, savedOutboxKey("thread", threadId)),
+      send: (messages: { body: string; clientId: string }[]) =>
+        sendMessages({ threadId, messages }),
+    });
+  }, [sendMessages, threadId]);
   /** Posts a message; the new activity's id, or undefined after toasting a failure. */
   const postMessage = useCallback(
     async (body: string): Promise<string | undefined> => {
-      if (!threadId) {
+      if (!outbox) {
         return;
       }
-      try {
-        const { activityId, wokeOrchestrator } = await send({ threadId, body });
-        if (parked && !wokeOrchestrator) {
-          toast(QUEUED_IN_BACKLOG);
-        }
-        return activityId;
-      } catch (error) {
-        reportError(error, "Couldn't send the message. Try again.");
+      const result = await outbox.push({ body, clientId: newClientId() });
+      if (!result.ok) {
+        reportError(result.error, "Couldn't send the message. Try again.");
+        return;
       }
+      const { activityId, wokeOrchestrator } = result.value;
+      if (parked && !wokeOrchestrator) {
+        toast(QUEUED_IN_BACKLOG);
+      }
+      return activityId;
     },
-    [parked, send, threadId]
+    [outbox, parked]
   );
   const setStatus = useCallback(
     (status: ThreadStatus) => {

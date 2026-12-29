@@ -1128,7 +1128,9 @@ export const postHumanMessage = async (
   body: string,
   attachmentIds: readonly Id<"threadAttachments">[] = [],
   /** The message answers this form (askForms.answerAsk). */
-  form?: { askId: Id<"threadActivities">; answers: AskAnswer[]; json: string }
+  form?: { askId: Id<"threadActivities">; answers: AskAnswer[]; json: string },
+  /** The composer's id for it: a retried send stores it once (message-outbox.ts). */
+  clientId?: string
 ): Promise<{
   activityId: Id<"threadActivities">;
   forwardedTo: string[];
@@ -1143,12 +1145,25 @@ export const postHumanMessage = async (
     throw threadError("invalid", "Write a message first.");
   }
   const author = userKey(actor.userId);
+  const stored = clientId
+    ? await ctx.db
+        .query("threadActivities")
+        .withIndex("by_threadId_and_clientId", (q) =>
+          q.eq("threadId", thread._id).eq("clientId", clientId)
+        )
+        .first()
+    : null;
+  if (stored) {
+    // Already taken on an earlier try whose answer was lost: once only.
+    return { activityId: stored._id, forwardedTo: [], wokeOrchestrator: false };
+  }
   const activityId = await insertActivity(ctx, thread, {
     type: "message",
     authorKey: author,
     authorId: author,
     body: text,
     ...(form ? { answersAskId: form.askId } : {}),
+    ...(clientId ? { clientId } : {}),
   });
   const attached = await linkAttachments(
     ctx,
@@ -1230,21 +1245,79 @@ export const postHumanMessage = async (
  * only specialists were addressed). `forwardedTo` stays empty (kept for
  * older clients).
  */
+const sentValidator = v.object({
+  activityId: v.id("threadActivities"),
+  forwardedTo: v.array(v.string()),
+  wokeOrchestrator: v.boolean(),
+});
+
 export const sendMessage = mutation({
   args: {
     threadId: v.id("threads"),
     body: v.string(),
     attachmentIds: v.optional(v.array(v.id("threadAttachments"))),
+    /** The composer's id for it: a retried send stores it once. */
+    clientId: v.optional(v.string()),
   },
-  returns: v.object({
-    activityId: v.id("threadActivities"),
-    forwardedTo: v.array(v.string()),
-    wokeOrchestrator: v.boolean(),
-  }),
-  handler: async (ctx, { threadId, body, attachmentIds = [] }) => {
+  returns: sentValidator,
+  handler: async (ctx, { threadId, body, attachmentIds = [], clientId }) => {
     const actor = await requireThreadWriter(ctx);
     const thread = await requireThread(ctx, threadId, actor.organizationId);
-    return await postHumanMessage(ctx, actor, thread, body, attachmentIds);
+    return await postHumanMessage(
+      ctx,
+      actor,
+      thread,
+      body,
+      attachmentIds,
+      undefined,
+      clientId
+    );
+  },
+});
+
+/** Most messages one `sendMessages` call takes (message-outbox.ts sends 20). */
+const SEND_MESSAGES_MAX = 20;
+
+/**
+ * Several messages typed in a row, stored in order in one transaction (the
+ * composer's outbox sends what was typed while the last call was on its
+ * way). Each `clientId` is stored once, so a retried call is safe.
+ */
+export const sendMessages = mutation({
+  args: {
+    threadId: v.id("threads"),
+    messages: v.array(v.object({ body: v.string(), clientId: v.string() })),
+  },
+  returns: v.array(sentValidator),
+  handler: async (ctx, { threadId, messages }) => {
+    if (messages.length === 0) {
+      throw threadError("invalid", "Write a message first.");
+    }
+    if (messages.length > SEND_MESSAGES_MAX) {
+      throw threadError(
+        "invalid",
+        `Send at most ${SEND_MESSAGES_MAX} messages at once.`
+      );
+    }
+    const actor = await requireThreadWriter(ctx);
+    const results: Awaited<ReturnType<typeof postHumanMessage>>[] = [];
+    for (const { body, clientId } of messages) {
+      // Read again each time: the message before may have changed it.
+      // biome-ignore lint/performance/noAwaitInLoops: in the order typed.
+      const thread = await requireThread(ctx, threadId, actor.organizationId);
+      results.push(
+        await postHumanMessage(
+          ctx,
+          actor,
+          thread,
+          body,
+          [],
+          undefined,
+          clientId
+        )
+      );
+    }
+    return results;
   },
 });
 

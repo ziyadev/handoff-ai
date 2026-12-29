@@ -169,6 +169,7 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
     "Seeds the default team on first visit; no agent use case.",
   "threads:resolveApproval": HUMAN_LOOP,
   "threads:sendMessage": HUMAN_LOOP,
+  "threads:sendMessages": HUMAN_LOOP,
   "askFirstLists:set":
     "The Ask me first list is what people make agents ask them about; an agent must never change it.",
   "threads:setPermissionMode":
