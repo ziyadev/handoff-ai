@@ -2,7 +2,7 @@ import { PAGE_CSP } from "#/lib/artifacts.ts";
 
 /**
  * Custom apps (appModel kind "custom"): the agent's own HTML/CSS/JS, run in
- * a sandboxed iframe (`sandbox="allow-scripts"`, no same-origin) under the
+ * a sandboxed iframe (`sandbox="allow-scripts allow-forms"`, no same-origin; form-action 'none' sends nothing) under the
  * page policy (no network at all). What it gets from Handoff:
  * - the theme's tokens as CSS variables (light or dark, the app's accent),
  *   kept in step when the theme changes;
