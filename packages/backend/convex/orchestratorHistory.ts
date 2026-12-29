@@ -6,9 +6,10 @@ import type {
   ToolCallRepairFunction,
   ToolSet,
 } from "ai";
+import { asSchema } from "ai";
 import { v } from "convex/values";
 import type { ReasoningEffort } from "./threadModel";
-import { DEFAULT_REASONING_EFFORT, TASK_MAX } from "./threadModel";
+import { DEFAULT_REASONING_EFFORT } from "./threadModel";
 
 // What the orchestrator model sees of its own past (docs/threads-runtime-design.md,
 // "Runtime choice"). The agent thread keeps every message as stored; this
@@ -64,18 +65,12 @@ export const historyPartMax = (toolName: string | undefined): number =>
 export const turnPartMax = (toolName: string | undefined): number =>
   (toolName === undefined ? undefined : TURN_PART_MAX_BY_TOOL[toolName]) ??
   historyPartMax(toolName);
-/** Longest string the model may pass in a tool input field. */
-export const TOOL_INPUT_STRING_MAX = 4000;
 /**
- * Fields whose schema allows long text (a worker's brief, a PR body). They
- * are capped at TASK_MAX instead of TOOL_INPUT_STRING_MAX.
+ * Longest string the model may pass in a tool input field whose schema
+ * declares no max length. A field with a declared max (zod `.max()`, JSON
+ * Schema `maxLength`) gets that one instead (guardToolInputs).
  */
-export const LONG_TOOL_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  delegate: ["task"],
-  hand_off: ["task"],
-  message_worker: ["text"],
-  open_pull_request: ["body"],
-};
+export const TOOL_INPUT_STRING_MAX = 4000;
 
 const KB = 1024;
 const CLIP_MARK = "…[clipped";
@@ -554,50 +549,205 @@ const childEntries = (value: unknown): [string, unknown][] => {
   return isRecord(value) ? Object.entries(value) : [];
 };
 
-/** The first string field over its limit, as "path (N KB)", or null. */
+export interface OversizedField {
+  chars: number;
+  max: number;
+  path: string;
+}
+
+const SCHEMA_COMBINERS = ["anyOf", "oneOf", "allOf"] as const;
+
+/** A local `$ref` ("#/definitions/x", "#/$defs/x") within `root`. */
+const resolveRef = (ref: string, root: Loose): unknown => {
+  if (!ref.startsWith("#")) {
+    return;
+  }
+  let node: unknown = root;
+  for (const part of ref.slice(1).split("/")) {
+    if (part === "") {
+      continue;
+    }
+    const key = decodeURIComponent(part)
+      .replaceAll("~1", "/")
+      .replaceAll("~0", "~");
+    node = isRecord(node) ? node[key] : undefined;
+  }
+  return node;
+};
+
+/**
+ * The JSON Schema nodes a value at one spot may match: the node itself, the
+ * node its `$ref` points to, and every anyOf / oneOf / allOf branch.
+ */
+const alternatives = (
+  node: unknown,
+  root: Loose,
+  seen: Set<unknown> = new Set()
+): Loose[] => {
+  if (!isRecord(node) || seen.has(node)) {
+    return [];
+  }
+  seen.add(node);
+  const found: Loose[] = [node];
+  const target =
+    typeof node.$ref === "string" ? resolveRef(node.$ref, root) : undefined;
+  found.push(...alternatives(target, root, seen));
+  for (const combiner of SCHEMA_COMBINERS) {
+    const branches = node[combiner];
+    if (Array.isArray(branches)) {
+      for (const branch of branches) {
+        found.push(...alternatives(branch, root, seen));
+      }
+    }
+  }
+  return found;
+};
+
+/** The schema of an array item / object property, from each alternative. */
+const childSchemas = (
+  nodes: readonly Loose[],
+  key: string,
+  inArray: boolean
+): unknown[] =>
+  nodes.map((node) => {
+    if (inArray) {
+      const { items, additionalItems } = node;
+      return Array.isArray(items)
+        ? (items[Number(key)] ?? additionalItems)
+        : items;
+    }
+    const { properties, additionalProperties } = node;
+    if (isRecord(properties) && key in properties) {
+      return properties[key];
+    }
+    return isRecord(additionalProperties) ? additionalProperties : undefined;
+  });
+
+const describesString = (node: Loose): boolean => {
+  const { type } = node;
+  return (
+    type === "string" ||
+    (Array.isArray(type) && type.includes("string")) ||
+    typeof node.maxLength === "number"
+  );
+};
+
+/**
+ * A string's limit at one spot: the largest `maxLength` the matching schema
+ * nodes declare (a string node without one counts TOOL_INPUT_STRING_MAX),
+ * or TOOL_INPUT_STRING_MAX where the schema says nothing about strings.
+ */
+const stringLimit = (nodes: readonly Loose[]): number => {
+  let limit: number | undefined;
+  for (const node of nodes) {
+    if (describesString(node)) {
+      const max =
+        typeof node.maxLength === "number"
+          ? node.maxLength
+          : TOOL_INPUT_STRING_MAX;
+      limit = Math.max(limit ?? 0, max);
+    }
+  }
+  return limit ?? TOOL_INPUT_STRING_MAX;
+};
+
+/**
+ * The first string in a tool input over its limit, or null. Each field's
+ * limit comes from the tool's input JSON Schema (`maxLength` at that path,
+ * inside arrays, records, unions and refs too); fields it declares no max
+ * for are held to TOOL_INPUT_STRING_MAX.
+ */
 export const oversizedField = (
-  toolName: string,
-  input: unknown
-): { path: string; chars: number; max: number } | null => {
-  const longFields = new Set(LONG_TOOL_FIELDS[toolName] ?? []);
+  input: unknown,
+  schema?: unknown
+): OversizedField | null => {
+  const root: Loose = isRecord(schema) ? schema : {};
   const walk = (
     value: unknown,
-    path: string,
-    max: number
-  ): { path: string; chars: number; max: number } | null => {
+    nodes: readonly Loose[],
+    path: string
+  ): OversizedField | null => {
     if (typeof value === "string") {
+      const max = stringLimit(nodes);
       return value.length > max ? { path, chars: value.length, max } : null;
     }
-    const entries = childEntries(value);
-    for (const [key, item] of entries) {
-      const found = walk(item, path ? `${path}.${key}` : key, max);
+    const inArray = Array.isArray(value);
+    for (const [key, item] of childEntries(value)) {
+      const next = childSchemas(nodes, key, inArray).flatMap((node) =>
+        alternatives(node, root)
+      );
+      const found = walk(item, next, path ? `${path}.${key}` : key);
       if (found) {
         return found;
       }
     }
     return null;
   };
-  if (isRecord(input)) {
-    for (const [key, value] of Object.entries(input)) {
-      const max = longFields.has(key) ? TASK_MAX : TOOL_INPUT_STRING_MAX;
-      const found = walk(value, key, max);
-      if (found) {
-        return found;
-      }
-    }
-    return null;
-  }
-  return walk(input, "input", TOOL_INPUT_STRING_MAX);
+  return walk(
+    input,
+    alternatives(schema, root),
+    isRecord(input) ? "" : "input"
+  );
 };
 
-export const oversizedFieldText = (
-  toolName: string,
-  field: { path: string; chars: number; max: number }
-) =>
+const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as { then?: unknown }).then === "function";
+
+/** Each tool input schema's JSON Schema, converted once (the schemas are module constants). */
+const jsonSchemas = new WeakMap<object, unknown>();
+
+/**
+ * A tool's input schema as JSON Schema, the AI SDK's way (`asSchema`: zod 3
+ * and 4, Standard Schema, `jsonSchema()` as MCP tools use). Undefined when it
+ * can't be converted: every field then gets TOOL_INPUT_STRING_MAX.
+ */
+export const toolInputJsonSchema = (
+  inputSchema: unknown
+): unknown | PromiseLike<unknown> => {
+  if (
+    !(
+      (typeof inputSchema === "object" && inputSchema !== null) ||
+      typeof inputSchema === "function"
+    )
+  ) {
+    return;
+  }
+  if (jsonSchemas.has(inputSchema)) {
+    return jsonSchemas.get(inputSchema);
+  }
+  let converted: unknown;
+  try {
+    converted = asSchema(
+      inputSchema as Parameters<typeof asSchema>[0]
+    ).jsonSchema;
+  } catch {
+    converted = undefined;
+  }
+  if (isPromiseLike(converted)) {
+    const pending = Promise.resolve(converted).then(
+      (resolved) => {
+        jsonSchemas.set(inputSchema, resolved);
+        return resolved;
+      },
+      () => {
+        jsonSchemas.set(inputSchema, undefined);
+      }
+    );
+    jsonSchemas.set(inputSchema, pending);
+    return pending;
+  }
+  jsonSchemas.set(inputSchema, converted);
+  return converted;
+};
+
+export const oversizedFieldText = (toolName: string, field: OversizedField) =>
   `${field.path} is too long (${kbOf(field.chars)} KB; max ${kbOf(field.max)} KB). Shorten it and call ${toolName} again.`;
 
 /**
- * Wraps every tool's `execute` so an input with an oversized string field
+ * Wraps every tool's `execute` so an input with a string over its limit
+ * (oversizedField: the tool schema's own max, else TOOL_INPUT_STRING_MAX)
  * is refused with one short line (`{ ok: false, error }`) instead of running.
  */
 export const guardToolInputs = (tools: ToolSet): ToolSet => {
@@ -612,15 +762,19 @@ export const guardToolInputs = (tools: ToolSet): ToolSet => {
       ...tool,
       // A method, not an arrow: @convex-dev/agent tools read `this.ctx`.
       execute(this: unknown, input: unknown, options: unknown) {
-        const field = oversizedField(name, input);
-        if (field) {
-          return { ok: false, error: oversizedFieldText(name, field) };
-        }
-        return (execute as (this: unknown, ...args: unknown[]) => unknown).call(
-          this,
-          input,
-          options
-        );
+        const run = (resolved: unknown): unknown => {
+          const field = oversizedField(input, resolved);
+          if (field) {
+            return { ok: false, error: oversizedFieldText(name, field) };
+          }
+          return (
+            execute as (this: unknown, ...args: unknown[]) => unknown
+          ).call(this, input, options);
+        };
+        const schema = toolInputJsonSchema(tool.inputSchema);
+        return isPromiseLike(schema)
+          ? Promise.resolve(schema).then(run)
+          : run(schema);
       },
     } as typeof tool;
   }
