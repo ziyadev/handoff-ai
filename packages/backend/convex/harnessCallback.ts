@@ -9,8 +9,10 @@ import {
 import { isRepoPrepCallback, parseRepoPrepEvent } from "./repoPrepProtocol";
 import {
   isRunCallback,
+  isRunTodosCallback,
   MAX_RUN_CALLBACK_BYTES,
   parseRunEvent,
+  parseRunTodos,
 } from "./runProtocol";
 
 // POST /harness/callback: the runtime Worker reports every login status change
@@ -18,9 +20,12 @@ import {
 // `{ userId, organizationId, ...Attempt }` (docs/harness-auth-plan.md, "Interfaces").
 // Repository sandbox prep progress arrives on the same route with
 // `kind: "repo-prep"` (repoPrepProtocol.ts), harness session runs with
-// `kind: "run"` (runProtocol.ts, up to 64KB; everything else stays at 16KB).
-
-export const HARNESS_CALLBACK_PATH = "/harness/callback";
+// `kind: "run"` (runProtocol.ts, up to 64KB; everything else stays at 16KB),
+// and a run's to-do list sent ahead of its callback with `kind: "run-todos"`.
+//
+// Imported by http.ts for every HTTP request: keep this module's imports
+// small (no auth, no thread model), it is on the path of every agent's
+// live progress.
 
 const errorResponse = (status: number, code: string, message: string) =>
   Response.json({ error: { code, message } }, { status });
@@ -36,11 +41,11 @@ const handleRun = async (
   const { todos, ...rest } = event;
   let result: "ignored" | "not_found" | "ok";
   try {
-    // The to-do list first, in its own small transaction (sessionTodos.ts):
+    // The to-do list first, in its own small transaction (sessionTodoWrites.ts):
     // it shows even while the thread is too busy for the rest, and a retry
     // of this callback (same seq) doesn't write it twice.
     if (todos) {
-      await ctx.runMutation(internal.sessionTodos.apply, {
+      await ctx.runMutation(internal.sessionTodoWrites.apply, {
         organizationId: event.organizationId,
         sessionId: event.sessionId,
         seq: event.seq,
@@ -56,6 +61,22 @@ const handleRun = async (
     );
     return errorResponse(500, "apply_failed", "The run event wasn't applied.");
   }
+  if (result === "not_found") {
+    return errorResponse(404, "not_found", "Unknown session.");
+  }
+  return Response.json({ ok: true, result });
+};
+
+/** A to-do list ahead of its run callback: only the list, never the event. */
+const handleRunTodos = async (
+  ctx: Pick<ActionCtx, "runMutation">,
+  json: unknown
+) => {
+  const event = parseRunTodos(json);
+  if (!event) {
+    return errorResponse(400, "invalid_body", "Invalid run-todos payload.");
+  }
+  const result = await ctx.runMutation(internal.sessionTodoWrites.apply, event);
   if (result === "not_found") {
     return errorResponse(404, "not_found", "Unknown session.");
   }
@@ -110,6 +131,9 @@ export const handleHarnessCallback = async (
   }
   if (isRunCallback(json)) {
     return await handleRun(ctx, json);
+  }
+  if (isRunTodosCallback(json)) {
+    return await handleRunTodos(ctx, json);
   }
   if (text.length > MAX_CALLBACK_BYTES) {
     return errorResponse(413, "too_large", "Body too large.");

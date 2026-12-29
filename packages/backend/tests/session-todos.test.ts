@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { getFunctionName } from "convex/server";
 import { FakeDb } from "./fake-db";
 
-// Agents' own to-do lists (sessionTodos.ts): the run callback's `todos` is
+// Agents' own to-do lists (sessionTodoWrites.ts, sessionTodos.ts): the run callback's `todos` is
 // written on its own, newest `seq` wins, an unchanged list writes nothing,
 // and nothing but the session's own row is read or written once it exists
 // (no thread doc: a busy thread can't hold progress back). The web reads
@@ -29,7 +29,8 @@ mock.module("../convex/workspaces", () => ({
   requirePermission: () => Promise.resolve(active()),
 }));
 
-const { apply, listForThread } = await import("../convex/sessionTodos");
+const { listForThread } = await import("../convex/sessionTodos");
+const { apply } = await import("../convex/sessionTodoWrites");
 const { handleHarnessCallback } = await import("../convex/harnessCallback");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
@@ -251,7 +252,7 @@ describe("POST /harness/callback", () => {
     const { calls, status } = await post({ ...callback, todos });
     expect(status).toBe(200);
     expect(calls.map((call) => call.name)).toEqual([
-      "sessionTodos:apply",
+      "sessionTodoWrites:apply",
       "sessions:applyRunEvent",
     ]);
     expect(calls[0]?.args).toEqual({
@@ -279,6 +280,40 @@ describe("POST /harness/callback", () => {
     expect(calls[0]?.args.todos).toEqual([
       { id: "1", title: "Fine", status: "done" },
     ]);
+  });
+
+  test("a list sent ahead of its callback writes only the list", async () => {
+    const todos = plan(["done", "in_progress"]);
+    const ahead = {
+      kind: "run-todos",
+      organizationId: ORG,
+      userId: "user_1",
+      sessionId: "sessions:1",
+      seq: 4,
+      turn: 1,
+      todos,
+    };
+    const { calls, status } = await post(ahead);
+    expect(status).toBe(200);
+    expect(calls).toEqual([
+      {
+        name: "sessionTodoWrites:apply",
+        args: {
+          organizationId: ORG,
+          sessionId: "sessions:1",
+          seq: 4,
+          turn: 1,
+          todos,
+        },
+      },
+    ]);
+    // Unnumbered, it could undo a newer list: refused.
+    const { seq: _seq, ...unnumbered } = ahead;
+    expect(await post(unnumbered)).toEqual({ calls: [], status: 400 });
+    expect(await post({ ...ahead, todos: "x" })).toEqual({
+      calls: [],
+      status: 400,
+    });
   });
 
   test("todos only ride on items events", async () => {

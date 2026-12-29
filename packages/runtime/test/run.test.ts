@@ -1424,6 +1424,99 @@ describe("run session status", () => {
   });
 });
 
+describe("to-do lists ahead of their callbacks", () => {
+  type Post = (state: unknown, body: Record<string, unknown>) => void;
+  const postOf = (session: RunSession): Post => {
+    const post = Reflect.get(session, "post") as Post;
+    return post.bind(session);
+  };
+  const todos = [{ id: "1", title: "Fix it", status: "in_progress" }];
+
+  /** Holds every callback until `release`, recording the bodies. */
+  const holdFetch = () => {
+    const bodies: Record<string, unknown>[] = [];
+    const waiting: (() => void)[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = ((_url: URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      bodies.push(body);
+      const reply = () => new Response("{}", { status: 200 });
+      if (body.kind === "run-todos") {
+        return Promise.resolve(reply());
+      }
+      return new Promise<Response>((resolve) => {
+        waiting.push(() => resolve(reply()));
+      });
+    }) as unknown as typeof fetch;
+    const release = async () => {
+      while (waiting.length > 0) {
+        waiting.shift()?.();
+        // biome-ignore lint/performance/noAwaitInLoops: one delivery at a time, like the outbox.
+        await tickMicrotasks();
+      }
+    };
+    const restore = (): void => {
+      globalThis.fetch = realFetch;
+    };
+    return { bodies, release, restore };
+  };
+
+  test("a list behind a slow callback goes ahead; its callback still follows", async () => {
+    const object = fakeObject();
+    seedSession(object, { status: "running" });
+    const held = holdFetch();
+    try {
+      const session = new RunSession(object.ctx, ENV);
+      const state = object.kv.get("session");
+      const post = postOf(session);
+      post(state, { event: "started" });
+      post(state, { event: "items", items: [], todos });
+      await tickMicrotasks();
+      expect(held.bodies.map((body) => [body.kind, body.seq])).toEqual([
+        ["run", 1],
+        ["run-todos", 2],
+      ]);
+      expect(held.bodies[1]).toEqual({
+        kind: "run-todos",
+        organizationId: OWNER.organizationId,
+        userId: OWNER.userId,
+        sessionId: "sess1",
+        seq: 2,
+        turn: 2,
+        todos,
+      });
+      await held.release();
+      expect(held.bodies.map((body) => [body.kind, body.seq])).toEqual([
+        ["run", 1],
+        ["run-todos", 2],
+        ["run", 2],
+      ]);
+      expect(held.bodies[2]?.todos).toEqual(todos);
+    } finally {
+      held.restore();
+    }
+  });
+
+  test("nothing ahead: the list rides on its callback only", async () => {
+    const object = fakeObject();
+    seedSession(object, { status: "running" });
+    const held = holdFetch();
+    try {
+      const session = new RunSession(object.ctx, ENV);
+      postOf(session)(object.kv.get("session"), {
+        event: "items",
+        items: [],
+        todos,
+      });
+      await tickMicrotasks();
+      await held.release();
+      expect(held.bodies.map((body) => body.kind)).toEqual(["run"]);
+    } finally {
+      held.restore();
+    }
+  });
+});
+
 describe("run session heartbeat", () => {
   const T0 = 1_800_000_000_000;
 

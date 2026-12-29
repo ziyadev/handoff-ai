@@ -237,7 +237,7 @@ export interface RunEvent {
   snapshotSavedAt?: number;
   /**
    * `items` only: the agent's whole to-do list, when it changed. Applied on
-   * its own (sessionTodos.apply), never with the rest of the event.
+   * its own (sessionTodoWrites.apply), never with the rest of the event.
    */
   todos?: SessionTodo[];
   /** Turn number within the run the event belongs to. */
@@ -270,6 +270,24 @@ const oneOf = <T extends string>(values: readonly T[], value: unknown) =>
 
 export const isRunCallback = (value: unknown) =>
   isRecord(value) && value.kind === "run";
+
+/**
+ * `kind: "run-todos"`: an agent's to-do list sent ahead of the run callback
+ * that carries it, while that callback waits behind slower ones in the
+ * runtime's outbox (packages/runtime/src/session.ts). Only the list, with
+ * that callback's `seq`: it never stands in for the callback itself.
+ */
+export interface RunTodosEvent {
+  organizationId: string;
+  /** The `seq` of the run callback carrying the same list. */
+  seq: number;
+  sessionId: string;
+  todos: SessionTodo[];
+  turn?: number;
+}
+
+export const isRunTodosCallback = (value: unknown) =>
+  isRecord(value) && value.kind === "run-todos";
 
 const parseItem = (raw: unknown): RunItem | null => {
   if (!isRecord(raw)) {
@@ -446,6 +464,27 @@ const parseTodosField = (
 ): Pick<RunEvent, "todos"> => {
   const todos = event === "items" ? parseSessionTodos(value.todos) : undefined;
   return todos ? { todos } : {};
+};
+
+/** Validates a `kind: "run-todos"` body; null if malformed or unnumbered. */
+export const parseRunTodos = (value: unknown): RunTodosEvent | null => {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const organizationId = id(value.organizationId);
+  const sessionId = id(value.sessionId);
+  const { seq, turn } = parseSequence(value);
+  const todos = parseSessionTodos(value.todos);
+  if (!(organizationId && sessionId && seq !== undefined && todos)) {
+    return null;
+  }
+  return {
+    organizationId,
+    sessionId,
+    seq,
+    todos,
+    ...(turn === undefined ? {} : { turn }),
+  };
 };
 
 /** Validates a run callback body; null if malformed. */

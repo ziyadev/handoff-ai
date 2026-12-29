@@ -12,6 +12,7 @@ import {
   mutation,
   query,
 } from "./_generated/server";
+import { SIGNALS_IN_PREFIX } from "./httpPaths";
 import {
   decryptSecret,
   encryptSecret,
@@ -29,7 +30,7 @@ import {
 } from "./signalAccess";
 import { removeSource } from "./signalCleanup";
 import type { IngestResult } from "./signalIngest";
-import { ingestUrl, SIGNALS_IN_PREFIX, TEST_HEADER } from "./signalIngest";
+import { ingestUrl, TEST_HEADER } from "./signalIngest";
 import type {
   CreatedSource,
   SignalSourceKind,

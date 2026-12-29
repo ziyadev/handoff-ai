@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
 import { env, internalMutation, internalQuery } from "./_generated/server";
+import { SIGNALS_IN_PREFIX } from "./httpPaths";
 import { decryptSecret, randomToken } from "./integrationCrypto";
 import { routeFeedback } from "./prFeedback";
 import { rateLimiter } from "./ratelimits";
@@ -41,8 +42,6 @@ import { parseCiEvent } from "./threadCi";
 // 3. `process`: group by source + fingerprint, match the lead's rules, record
 //    the decision.
 
-export const SIGNALS_IN_PREFIX = "/signals/in/";
-export const SIGNALS_GITHUB_PATH = "/signals/github";
 /** Set by `signalSources.sendTest`: verify + normalize as a generic webhook. */
 export const TEST_HEADER = "x-handoff-test";
 const PUBLIC_ID = /^[A-Za-z0-9_-]{8,64}$/u;

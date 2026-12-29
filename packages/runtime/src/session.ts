@@ -30,7 +30,8 @@
  */
 
 import { browserAccessOf } from "./browser-spec.ts";
-import { sendRunCallback } from "./callback.ts";
+import type { CallbackConfig } from "./callback.ts";
+import { sendRunCallback, sendRunTodos } from "./callback.ts";
 import {
   ACCESS_FLOOR_MS,
   claudeRefreshCommand,
@@ -965,6 +966,7 @@ export class RunSession {
   private beatAt = 0;
   /** Every run callback goes through it (durable, numbered, in order). */
   private readonly outbox: Outbox<RunCallback>;
+  private readonly callbacks: CallbackConfig;
   /** A stop's background half (snapshot, teardown) in progress. */
   private stopping?: Promise<void>;
   /** Remote Control launching / winding down (in memory). */
@@ -983,6 +985,7 @@ export class RunSession {
       siteUrl: env.CONVEX_SITE_URL,
       secret: env.SERVICE_SECRET,
     };
+    this.callbacks = config;
     this.outbox = createOutbox<RunCallback>({
       storage: ctx.storage.kv,
       send: (payload) => sendRunCallback(config, payload),
@@ -3694,12 +3697,29 @@ export class RunSession {
         : {}),
       ...body,
     });
-    this.outbox.enqueue(payload, {
+    const seq = this.outbox.enqueue(payload, {
       terminal: isTerminalRunEvent(body.event),
       turn: state.turns,
     });
     // The delivery `enqueue` started keeps the DO up until it settles.
     this.ctx.waitUntil(this.outbox.drain());
+    // A changed to-do list behind other callbacks (the run's `started`,
+    // which takes longest, or a slow batch): the list goes ahead on its
+    // own, so the agent's progress shows now, not when those are through.
+    // Its callback still goes in order and still carries it.
+    if (payload.todos && this.outbox.status().pending > 1) {
+      this.ctx.waitUntil(
+        sendRunTodos(this.callbacks, {
+          kind: "run-todos",
+          organizationId: payload.organizationId,
+          userId: payload.userId,
+          sessionId: payload.sessionId,
+          seq,
+          todos: payload.todos,
+          ...(payload.turn === undefined ? {} : { turn: payload.turn }),
+        })
+      );
+    }
   }
 
   /** While a turn runs: an empty `items` batch every 5 minutes. */
