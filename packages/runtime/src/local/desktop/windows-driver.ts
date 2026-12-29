@@ -139,6 +139,12 @@ function Get-Value($element) {
   }
   $range = Get-Pattern $element ([System.Windows.Automation.RangeValuePattern]::Pattern)
   if ($range) { return "" + $range.Current.Value }
+  # Rich text areas (Notepad, WordPad, Word) have no value, only text.
+  $type = $element.Current.ControlType
+  if ($type -eq [System.Windows.Automation.ControlType]::Document -or $type -eq [System.Windows.Automation.ControlType]::Edit) {
+    $text = Get-Pattern $element ([System.Windows.Automation.TextPattern]::Pattern)
+    if ($text) { return "" + $text.DocumentRange.GetText($MaxText) }
+  }
   return $null
 }
 
