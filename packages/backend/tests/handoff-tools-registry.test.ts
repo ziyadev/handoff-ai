@@ -95,6 +95,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   orchestratorStop:
     "The composer's Stop button: a person ends the orchestrator's reply in progress (an agent stops its own turn by ending it).",
   threadPresence: "Typing indicator heartbeats (ephemeral UI state).",
+  usage:
+    "A person's click on the usage meter's limit alert: moves the leads off a login that hit its plan limit to another one they signed in to.",
   threadNumbers:
     "Reserves the number of the task the member is about to start (threads.create takes it).",
 };

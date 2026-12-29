@@ -95,6 +95,7 @@ import {
   REPORT_SUMMARY_MAX,
 } from "./threadModel";
 import { permissionGate } from "./threadPermissions";
+import { recordTurnUsage } from "./usageTurn";
 
 // One orchestrator turn (docs/threads-runtime-design.md, "Runtime choice"):
 // load the thread's context, add the pending events as a user message to the
@@ -1242,6 +1243,8 @@ const runTurn = async (
     contextHandler: createHistoryContextHandler(history, () => state),
   });
   let costUsd = 0;
+  // Why the turn failed (its limit headers go to the usage meter).
+  let turnError: unknown;
   // Every finished step, also of a turn that fails later (cost + usage).
   const doneSteps: StepResult<ToolSet>[] = [];
   let finished = false;
@@ -1366,6 +1369,7 @@ const runTurn = async (
       `orchestrator turn${label}: ${steps.length} steps, tools [${scope.turn.toolCalls.join(", ")}], ${scope.turn.waited ? `waiting: ${scope.turn.waitReason ?? ""}` : "no wait"}, $${costUsd.toFixed(4)}, ${formatTurnUsage(turnUsage(steps))}, history ${history.historyMessages} msgs / ${history.historyChars} chars (trimmed ${history.trimmedChars})`
     );
   } catch (error) {
+    turnError = error;
     // A person pressed Stop: not a failure. Keep what was written.
     finished = clock.stopped();
     outcome = finished
@@ -1384,6 +1388,15 @@ const runTurn = async (
       steps: doneSteps,
       history,
       failed: !finished,
+    });
+    await recordTurnUsage(ctx, {
+      costUsd,
+      gateway: endpoint.mode === "gateway",
+      orchestratorId: setup.orchestratorId,
+      organizationId: setup.organizationId,
+      slug,
+      steps: doneSteps,
+      ...(turnError === undefined ? {} : { error: turnError }),
     });
     await live.stop();
     await ctx.runMutation(internal.threadOps.setLive, { threadId, agentKey });

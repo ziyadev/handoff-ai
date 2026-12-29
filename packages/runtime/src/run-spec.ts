@@ -257,8 +257,12 @@ export interface RunResult {
   filesChanged?: number;
   /** The work branch was rewritten (force-pushed) by this turn. */
   historyRewritten?: boolean;
+  /** Input tokens of this turn (incl. cached), where the CLI reports them. */
+  inputTokens?: number;
   /** Commits this turn added (newest first, <= 20); [] = none. */
   newCommits?: TurnCommit[];
+  /** Output tokens of this turn, where the CLI reports them. */
+  outputTokens?: number;
   /** `pushState: "failed"` only: a short machine-readable reason (<= 64). */
   pushErrorCode?: string;
   pushed: boolean;
