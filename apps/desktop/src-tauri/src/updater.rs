@@ -460,6 +460,13 @@ fn install_and_restart(app: &AppHandle) -> Result<(), String> {
     // The host and the Convex backend must be gone before their files are
     // replaced (Windows locks running executables).
     crate::stop_host(app);
+    // Before installing: on Windows `install` starts the installer and
+    // exits this process at once, and the installer starts the new version,
+    // so a marker written after it (in `relaunch`) would never exist and
+    // the new version would open its window over whatever is in front.
+    if in_background {
+        mark_background(app);
+    }
     if let Err(error) = update.install(bytes) {
         log(app, &format!("update install failed: {error}"));
         message(

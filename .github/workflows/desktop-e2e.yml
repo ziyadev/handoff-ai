@@ -102,8 +102,9 @@ jobs:
   # The other end-to-end scripts in apps/desktop/e2e, each with its own
   # host and scripted model, one Linux runner per script so they run side by
   # side (a script alone takes 1-15 minutes). Every e2e script runs on some
-  # workflow: these, run.ts above, window-smoke.ts, update-real.ts (its own
-  # job: it builds two release AppImages) and the nightly stress.ts.
+  # workflow: these, run.ts above, window-smoke.ts, update-real.ts and
+  # update-real-windows.ts (their own jobs: each builds two release apps),
+  # and the nightly stress.ts.
   scripts:
     name: Linux ${{ matrix.script }}
     if: github.event_name != 'schedule' && inputs.suite != 'stress'
@@ -306,6 +307,76 @@ jobs:
             ${{ runner.temp }}/handoff-update-real/*.log
             ${{ runner.temp }}/handoff-update-real/*.txt
             ${{ runner.temp }}/handoff-update-real/home/.local/share/ai.handoff.desktop/logs/**
+          if-no-files-found: ignore
+
+  # The same real update on Windows (apps/desktop/e2e/update-real-windows.ts),
+  # where a game interrupted by an update was the original bug: two real
+  # NSIS installers, X installed per user and quietly, and the runner's real
+  # desktop (GitHub's Windows runners have a signed-in session): a real
+  # borderless, maximized, topmost window in front, input from SendInput,
+  # Windows' own idle time. It never installs over the fullscreen window or
+  # while there is input, installs quietly once away (no installer window,
+  # the window in front unchanged), comes back in the tray as X+1; Restart
+  # to update and Quit from the tray icon install it too.
+  update-real-windows:
+    name: Windows real update (NSIS)
+    if: github.event_name != 'schedule' && inputs.suite != 'stress'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          key: update-real-windows
+
+      - run: bun install --frozen-lockfile
+
+      - name: Cache downloaded binaries (convex-local-backend, bun)
+        uses: actions/cache@v4
+        with:
+          path: apps/desktop/.cache/*.zip
+          key: desktop-downloads-x86_64-pc-windows-msvc-${{ hashFiles('apps/desktop/scripts/build-resources.ts') }}
+
+      - name: Build resources
+        working-directory: apps/desktop
+        run: bun run build:resources --target x86_64-pc-windows-msvc
+
+      # The runner's screen is 1024x768, smaller than Handoff's window.
+      - name: A 1920x1080 screen
+        shell: pwsh
+        continue-on-error: true
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+
+      - name: Build X and X+1, run the real update
+        shell: bash
+        env:
+          E2E_OUT: ${{ runner.temp }}/handoff-update-real
+        run: |
+          mkdir -p "$E2E_OUT"
+          bun apps/desktop/e2e/update-real-windows.ts
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-update-real-windows
+          path: |
+            ${{ runner.temp }}/handoff-update-real/shots/*.png
+            ${{ runner.temp }}/handoff-update-real/*.log
+            ${{ runner.temp }}/handoff-update-real/*.txt
+            ${{ runner.temp }}/handoff-update-real/app-logs/**
           if-no-files-found: ignore
 
   # Many chats at once, five parallel tasks in two folders, the host killed
