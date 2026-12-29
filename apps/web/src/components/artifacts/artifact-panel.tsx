@@ -46,8 +46,8 @@ import { formatClock } from "#/lib/threads.ts";
 
 // The artifact panel (DESIGN.md 5.16 drawer recipe, resizable like the
 // thread's side panel): what an agent made, beside the chat, with its
-// versions, Copy, Download and a full-page view. One for the whole app
-// (AppShell), opened from a chip, Results or Apps.
+// versions, Copy, Download and "Open full screen". One for the whole app
+// (AppShell), opened from a chip in a chat or Results; Apps opens full page.
 
 const RECORDS_EXPORT_MAX = 1000;
 
@@ -220,17 +220,16 @@ export const ArtifactHeader = ({
         <CopyButton label="Copy" text={copyText(version.content)} />
         <DownloadMenu view={view} />
         {fullPage ? null : (
-          <Button
-            aria-label="Open full page"
-            asChild
-            size="icon-sm"
-            variant="ghost"
-          >
+          <Button asChild className="ml-1" size="sm" variant="secondary">
+            {/* The page takes over from the panel, so the panel closes. */}
             <Link
+              data-open-full-screen
+              onClick={onClose}
               params={{ artifactId: artifact._id }}
               to="/artifacts/$artifactId"
             >
               <Icon icon={MaximizeScreenIcon} />
+              Open full screen
             </Link>
           </Button>
         )}

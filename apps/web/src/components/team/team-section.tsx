@@ -3,8 +3,13 @@ import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import type { AgentStatus } from "#/components/team/agent-card.tsx";
-import { AgentCard, usePeekOnSpace } from "#/components/team/agent-card.tsx";
+import {
+  AGENT_GRID,
+  AgentCard,
+  usePeekOnSpace,
+} from "#/components/team/agent-card.tsx";
 import { PeekLink } from "#/components/team/peek/peek-link.tsx";
+import { hueStyle, teamHue } from "#/components/team/team-hue.ts";
 import { NewAgentButton } from "#/components/team-create/new-agent-button.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -14,9 +19,9 @@ import { samePeek } from "#/lib/peek.ts";
 import type { AgentRoleView, OrchestratorView } from "#/lib/team-types.ts";
 import { useCan } from "#/lib/workspace.ts";
 
-// One team on the Team page: a header for its lead (avatar, name, what it
-// owns in one line, live status, Chat and Add agent) over a grid of its
-// agents' cards. The header peeks the team; a card peeks the agent.
+// One team on the Team page: a header for its lead (avatar on its team
+// colour, name, what it owns in one line, live status, Chat and Add agent)
+// over a grid of its agents' cards (1 to 4 across, by the section's width). The header peeks the team; a card peeks the agent.
 
 /** The first line of what a team owns. */
 const ownsLine = (team: OrchestratorView): string => {
@@ -52,22 +57,29 @@ export const TeamSection = ({
   const onKeyDown = usePeekOnSpace(target);
   const headingId = `team-${team.slug}`;
   const peeked = samePeek(peek, target);
+  const hue = teamHue(team);
   return (
-    <section aria-labelledby={headingId} className="mb-8 last:mb-0">
+    <section
+      aria-labelledby={headingId}
+      className="@container mb-10 last:mb-0"
+      style={hueStyle(hue)}
+    >
       <div
         className={cn(
           "group/team hover:bg-surface-2 relative -mx-2.5 mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-2.5 py-2 transition-colors",
           peeked && "bg-surface-2"
         )}
       >
-        <OrchestratorAvatar
-          icon={team.icon}
-          isLead={team.isLead}
-          mark={team.mark}
-          name={team.name}
-          size={32}
-          state={workingCount > 0 ? "working" : undefined}
-        />
+        <span className="grid size-11 shrink-0 place-items-center rounded-full bg-[color-mix(in_srgb,var(--c)_15%,var(--background))]">
+          <OrchestratorAvatar
+            icon={team.icon}
+            isLead={team.isLead}
+            mark={team.mark}
+            name={team.name}
+            size={30}
+            state={workingCount > 0 ? "working" : undefined}
+          />
+        </span>
         <div className="min-w-0 flex-1 basis-[240px]">
           <h2
             className="text-md flex flex-wrap items-center gap-2 font-semibold tracking-[-0.01em]"
@@ -128,9 +140,10 @@ export const TeamSection = ({
           No agents yet: {team.name} does the work itself until you add one.
         </p>
       ) : (
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(260px,100%),1fr))] gap-3">
+        <ul className={AGENT_GRID}>
           {roles.map((role) => (
             <AgentCard
+              hue={hue}
               key={role._id}
               peeked={samePeek(peek, { kind: "role", slug: role.slug })}
               role={role}
@@ -141,6 +154,7 @@ export const TeamSection = ({
                   line: "Never used yet",
                 }
               }
+              teamName={team.name}
             />
           ))}
         </ul>
