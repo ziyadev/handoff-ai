@@ -338,24 +338,60 @@ describe("normalizing", () => {
 });
 
 describe("batcher nudge", () => {
-  test("a nudge sends soon, with no items; a burst is one send", async () => {
-    const sent: number[] = [];
+  test("a nudge sends at once, with the buffered items, not on a timer", async () => {
+    const sent: { at: number; items: number }[] = [];
     const batcher = createItemBatcher({
       intervalMs: 10_000,
-      nudgeMs: 20,
       send: (items) => {
-        sent.push(items.length);
+        sent.push({ at: performance.now(), items: items.length });
         return Promise.resolve();
       },
     });
     batcher.add([{ type: "thought", id: "1", text: "hm" }]);
+    const nudgedAt = performance.now();
     batcher.nudge();
+    // Handed to `send` within the same tick's microtasks: no timer between
+    // the agent's to-do change and its callback (todo-progress.ts).
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sent.map((send) => send.items)).toEqual([1]);
+    expect((sent[0]?.at ?? Number.POSITIVE_INFINITY) - nudgedAt).toBeLessThan(
+      5
+    );
     batcher.nudge();
-    await sleep(60);
-    batcher.nudge();
-    await sleep(60);
-    expect(sent).toEqual([1, 0]);
+    await sleep(0);
+    expect(sent.map((send) => send.items)).toEqual([1, 0]);
     await batcher.flush();
-    expect(sent).toEqual([1, 0]);
+    expect(sent).toHaveLength(2);
+  });
+
+  test("nudges while a send is in flight share one send right after it", async () => {
+    const sent: number[] = [];
+    let release = (): void => undefined;
+    const batcher = createItemBatcher({
+      intervalMs: 10_000,
+      send: (items) => {
+        sent.push(items.length);
+        if (sent.length > 1) {
+          return Promise.resolve();
+        }
+        return new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    batcher.nudge();
+    await sleep(0);
+    expect(sent).toEqual([0]);
+    batcher.nudge();
+    batcher.add([{ type: "thought", id: "1", text: "hm" }]);
+    batcher.nudge();
+    await sleep(20);
+    expect(sent).toEqual([0]);
+    release();
+    await sleep(0);
+    expect(sent).toEqual([0, 1]);
+    await batcher.flush();
+    expect(sent).toEqual([0, 1]);
   });
 });
