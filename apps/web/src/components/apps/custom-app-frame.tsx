@@ -447,7 +447,9 @@ export const CustomAppFrame = ({
           data-custom-app
           data-custom-app-page={path}
           ref={frame}
-          sandbox="allow-scripts"
+          // allow-forms: a <form>'s submit event reaches the app's own
+          // handler; the policy's form-action 'none' still sends nothing.
+          sandbox="allow-scripts allow-forms"
           srcDoc={srcDoc}
           style={contentHeight ? { height: contentHeight } : undefined}
           title={app.name}
