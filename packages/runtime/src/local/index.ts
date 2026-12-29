@@ -75,6 +75,8 @@ export interface LlmGatewayHandler {
 }
 
 export interface RunningRuntime {
+  /** The agents' browser (tests watch its sign-in requests). */
+  browser: BrowserService;
   /** Stop: no agent acts in an app until the person turns it back on. */
   desktopStop: () => DesktopState;
   stop: () => Promise<void>;
@@ -319,6 +321,7 @@ export const startRuntime = async (
       desktop.stopNow();
       return desktop.getState();
     },
+    browser,
     stop: async () => {
       server.stop(true);
       await browser.stop();

@@ -1,3 +1,4 @@
+import type { SigninEvent } from "./browser-signin.ts";
 import type { BrowserAccess, BrowserTurn } from "./browser-spec.ts";
 import type { DesktopAccess, DesktopTurn } from "./desktop-spec.ts";
 import type { LoginSession } from "./login-session.ts";
@@ -14,7 +15,15 @@ import type { UserVault } from "./vault.ts";
 /** The local runtime's browser (local/browser.ts BrowserService). */
 export interface BrowserBinding {
   /** The turn's server; its `token` is redacted from transcripts. */
-  turn: (access: BrowserAccess) => BrowserTurn;
+  turn: (access: BrowserAccess, sessionId?: string) => BrowserTurn;
+  /**
+   * A run hears about its session's sign-in requests until the returned
+   * stop (which ends one still waiting).
+   */
+  watchSignins?: (
+    sessionId: string,
+    listener: (event: SigninEvent) => void
+  ) => () => void;
 }
 
 /** The local runtime's desktop apps (local/desktop.ts DesktopService). */

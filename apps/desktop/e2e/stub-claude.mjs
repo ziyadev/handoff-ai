@@ -82,6 +82,10 @@ const DESKTOP_TEXT = /DESKTOP-TEXT:(?<text>[^\n"\\]+)/u;
 const SHOT_LINK = /\]\((?<path>[^)]+\.png)\)/u;
 const DESKTOP_TEXT_AREA =
   /- (?:text|document|edit) "[^"]*"[^\n]*\[ref=(?<ref>d\d+)\]/u;
+const SIGNIN_NEEDED = "### Sign-in needed";
+const PASSWORD_FIELD = /password/iu;
+const SIGNED_IN_PAGE = "Fern orders: 7 waiting";
+
 /** A snapshot line's name and ref (`- button "Post" [ref=e5]`). */
 const SNAPSHOT_REF = /"(?<name>[^"]*)"[^\n]*?\[ref=(?<ref>\w+)\]/gu;
 const NAME_FIELD = /^Your name$/u;
@@ -692,14 +696,19 @@ const driveReal = async (step) => {
   });
   await step("browser_wait_for", { time: 3 });
   const login = await step("browser_snapshot", {});
+  note(`browser instagram signin needed: ${login.includes(SIGNIN_NEEDED)}`);
   const user = refIn(login, LOGIN_FIELD);
   if (user) {
-    await step("browser_type", {
+    // A sign-in page: typing is the person's (the agent asks instead).
+    const typed = await step("browser_type", {
       element: user.name,
       target: user.ref,
       text: "fern.coffee.shop",
       ...LOOK,
     });
+    note(
+      `browser instagram typing refused: ${typed.includes("nothing was typed")}`
+    );
   }
   parts.push(
     shotLink(
@@ -811,9 +820,48 @@ const driveDesktop = async (app, text) => {
   return ` ${wrote} in ${app}; ${asked}.${link ? ` [${app}.png](${link})` : ""}`;
 };
 
+/**
+ * `signin`: a page behind a sign-in. The agent can't type the password; it
+ * asks for a sign-in (browser_request_signin), the call waits while the
+ * person signs in, then it reads the page in the same tab. Already signed
+ * in (a later run): it just reads it.
+ */
+const driveSignin = async (step, url) => {
+  const opened = await step("browser_navigate", { url });
+  const wall = opened.includes(SIGNIN_NEEDED);
+  note(`browser signin needed: ${wall}`);
+  if (wall) {
+    const login = await step("browser_snapshot", {});
+    const password = refIn(login, PASSWORD_FIELD);
+    const typed = await step("browser_type", {
+      element: password?.name ?? "Password",
+      target: password?.ref ?? "",
+      text: "hunter2",
+      ...LOOK,
+    });
+    note(
+      `browser signin typing refused: ${typed.includes("nothing was typed")}`
+    );
+    const answer = await step("browser_request_signin", {
+      site: new URL(url).host,
+      reason: "to read today's orders",
+    });
+    note(`browser signin answer: ${answer.replaceAll("\n", " ")}`);
+  }
+  const page = await step("browser_snapshot", {});
+  const read = page.includes(SIGNED_IN_PAGE);
+  note(`browser signin read: ${read}`);
+  return read
+    ? ` Read the orders page: ${SIGNED_IN_PAGE}.`
+    : " Couldn't read the orders page: it needs a sign-in.";
+};
+
 /** BROWSER-DRIVE:<plan>:<url>: the plan, through one browser session. */
 const driveBrowser = async (plan, url) => {
   const step = await browserSession();
+  if (plan === "signin") {
+    return await driveSignin(step, url);
+  }
   return plan === "real" ? await driveReal(step) : await driveLocal(step, url);
 };
 

@@ -1031,7 +1031,7 @@ const BROWSER_TIMEOUT_MS = 10 * 60_000;
  * Answers the runtime's JSON (`ok`, the status fields or `message`).
  */
 export const browserRequest = async (
-  route: "install" | "open" | "status",
+  route: "install" | "open" | "signin" | "status",
   body: Record<string, unknown> = {}
 ): Promise<Record<string, unknown>> => {
   const json = await callWorker(

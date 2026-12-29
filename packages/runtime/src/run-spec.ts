@@ -5,6 +5,7 @@
  * Contract: docs/threads-runtime-design.md, "Runtime Worker: run sessions".
  */
 
+import type { SigninEvent } from "./browser-signin.ts";
 import type { ContainerSize } from "./container-sizes.ts";
 import {
   CONTAINER_SIZES,
@@ -309,6 +310,11 @@ export interface RunCallback {
   /** Per-run callback sequence number (orders and dedupes events). */
   seq?: number;
   sessionId: string;
+  /**
+   * `items` only: where one of the agent's browser sign-in requests is
+   * (browser-signin.ts), for its card in the thread.
+   */
+  signin?: SigninEvent;
   /**
    * `suspended` only: when the workspace snapshot it resumes from was
    * written (an older one when this suspend saved none); absent = none.

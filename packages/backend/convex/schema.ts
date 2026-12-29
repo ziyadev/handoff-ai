@@ -5,6 +5,7 @@ import {
   agentFileFields,
   agentFileSnapshotFields,
 } from "./agentFileModel";
+import { agentHandoffFields } from "./agentHandoffModel";
 import { apiTokenFields } from "./apiTokenModel";
 import {
   artifactFields,
@@ -219,6 +220,12 @@ export default defineSchema({
     ])
     // Agents working right now in a workspace (teamActivity.workingNow).
     .index("by_organizationId_and_status", ["organizationId", "status"]),
+  // Work one team's agent handed to another (agentHandoffModel.ts): the
+  // task it came from, the task opened for the target, and the result.
+  agentHandoffs: defineTable(agentHandoffFields)
+    .index("by_fromThreadId_and_createdAt", ["fromThreadId", "createdAt"])
+    .index("by_toThreadId", ["toThreadId"])
+    .index("by_organizationId", ["organizationId"]),
   // Orchestrators' live progress during a turn (agentLive.ts).
   agentLive: defineTable(agentLiveFields)
     .index("by_threadId_and_agentKey", ["threadId", "agentKey"])
