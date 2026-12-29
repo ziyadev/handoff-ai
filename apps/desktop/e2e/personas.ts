@@ -845,6 +845,79 @@ const spam: JourneySpec = {
   },
 };
 
+const RELOAD_COUNT = 5;
+const ANY_SOCKET = /./u;
+
+const reload: JourneySpec = {
+  id: "reload",
+  persona: "Types a few messages while the connection hangs, then reloads",
+  expectation:
+    "Every message typed before the reload is stored exactly once, in order, after the app opens again.",
+  owner: "none",
+  run: async ({ page }) => {
+    // The backend connection, with a switch: while `deaf`, the page's
+    // messages still reach the backend but nothing comes back, so the first
+    // send is stored without the page ever hearing it and the rest wait in
+    // the queue (a hung connection).
+    const link: { deaf: boolean } = { deaf: false };
+    await page.routeWebSocket(ANY_SOCKET, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (!link.deaf) {
+          socket.send(message);
+        }
+      });
+    });
+    const url = await startChat(page, "reload 0");
+    check(await waitForText(page, "Got it"), "the chat answers");
+    await page.reload();
+    await composer(page).waitFor({ timeout: UI_TIMEOUT_MS });
+    link.deaf = true;
+    for (let index = 1; index <= RELOAD_COUNT; index += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: typed one after the other.
+      await send(page, `reload ${index}`);
+      await page.waitForTimeout(300);
+    }
+    const saved = await page.evaluate((chatId) => {
+      const raw = localStorage.getItem(`handoff:outbox:chat:${chatId}`);
+      return raw ? (JSON.parse(raw) as unknown[]).length : 0;
+    }, chatIdOf(url));
+    observe(`messages saved on disk before the reload: ${saved}`);
+    check(saved === RELOAD_COUNT, "the queued messages are saved on disk");
+    await shot(page, "before-reload");
+    link.deaf = false;
+    await page.reload();
+    await composer(page).waitFor({ timeout: UI_TIMEOUT_MS });
+    const expected = Array.from(
+      { length: RELOAD_COUNT + 1 },
+      (_, index) => `reload ${index}`
+    );
+    let stored: string[] = [];
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      // biome-ignore lint/performance/noAwaitInLoops: polling the backend.
+      stored = (await peopleBodies(chatIdOf(url))).filter((body) =>
+        body.startsWith("reload ")
+      );
+      if (stored.length >= expected.length) {
+        break;
+      }
+      await page.waitForTimeout(1000);
+    }
+    check(
+      JSON.stringify(stored) === JSON.stringify(expected),
+      `every message is stored exactly once, in order (${stored.join(", ")})`
+    );
+    const left = await page.evaluate(
+      (chatId) => localStorage.getItem(`handoff:outbox:chat:${chatId}`),
+      chatIdOf(url)
+    );
+    check(left === null, "nothing is left queued on disk");
+    await page.unrouteAll();
+    await shot(page, "after-reload");
+  },
+};
+
 const restart: JourneySpec = {
   id: "restart",
   persona: "Closes the app mid-run and opens it again later",
@@ -1200,6 +1273,7 @@ const ALL: JourneySpec[] = [
   impossible,
   twoWindows,
   spam,
+  reload,
   questions,
   neverAnswers,
   everything,

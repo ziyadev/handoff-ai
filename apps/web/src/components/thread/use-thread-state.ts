@@ -9,7 +9,13 @@ import { useMutation } from "convex/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useTimeline } from "#/components/thread/use-timeline.ts";
-import { createMessageOutbox, newClientId } from "#/lib/message-outbox.ts";
+import {
+  browserStorage,
+  createMessageOutbox,
+  newClientId,
+  savedOutboxKey,
+  savedQueue,
+} from "#/lib/message-outbox.ts";
 import { colorFor } from "#/lib/person-color.ts";
 import { useNow } from "#/lib/signals.ts";
 import { orchestratorsQuery } from "#/lib/team.ts";
@@ -167,17 +173,19 @@ const useThreadWrites = (
   });
 
   // In the order typed; a burst typed while one is on its way goes in one
-  // call, and a dropped call is retried (message-outbox.ts).
-  const outbox = useMemo(
-    () =>
-      threadId
-        ? createMessageOutbox({
-            send: (messages: { body: string; clientId: string }[]) =>
-              sendMessages({ threadId, messages }),
-          })
-        : undefined,
-    [sendMessages, threadId]
-  );
+  // call, and a dropped call is retried (message-outbox.ts). Saved on disk
+  // until stored, so closing the app mid-queue loses nothing.
+  const outbox = useMemo(() => {
+    if (!threadId) {
+      return;
+    }
+    const storage = browserStorage();
+    return createMessageOutbox({
+      saved: storage && savedQueue(storage, savedOutboxKey("thread", threadId)),
+      send: (messages: { body: string; clientId: string }[]) =>
+        sendMessages({ threadId, messages }),
+    });
+  }, [sendMessages, threadId]);
   /** Posts a message; the new activity's id, or undefined after toasting a failure. */
   const postMessage = useCallback(
     async (body: string): Promise<string | undefined> => {

@@ -3,6 +3,10 @@ import { ConvexError } from "convex/values";
 import {
   createMessageOutbox,
   queuedMessageCount,
+  restoreSavedOutboxes,
+  savedOutboxes,
+  savedOutboxKey,
+  savedQueue,
 } from "#/lib/message-outbox.ts";
 
 interface Sent {
@@ -127,4 +131,89 @@ describe("message outbox", () => {
     expect((await sent).ok).toBe(true);
     expect(queuedMessageCount()).toBe(before);
   });
+});
+
+/** An in-memory stand-in for localStorage. */
+const memoryStorage = () => {
+  const items = new Map<string, string>();
+  return {
+    getItem: (key: string) => items.get(key) ?? null,
+    key: (index: number) => [...items.keys()][index] ?? null,
+    get length() {
+      return items.size;
+    },
+    removeItem: (key: string) => {
+      items.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      items.set(key, value);
+    },
+  };
+};
+
+test("a reload mid-queue loses nothing and stores nothing twice", async () => {
+  const storage = memoryStorage();
+  const stored: string[] = [];
+  const store = (batch: readonly Sent[]) => {
+    for (const item of batch) {
+      if (!stored.includes(item.clientId)) {
+        stored.push(item.clientId);
+      }
+    }
+  };
+  // Before the reload: the first call reaches the backend (stored) but its
+  // answer never comes back; the page goes away with the rest still queued.
+  const before = createMessageOutbox<Sent, null>({
+    saved: savedQueue(storage, savedOutboxKey("chat", "c1")),
+    send: (batch) => {
+      store(batch);
+      return new Promise<null[]>(() => undefined);
+    },
+  });
+  for (const index of [0, 1, 2, 3, 4]) {
+    before.push({ clientId: `m${index}`, text: `message ${index}` });
+  }
+  await Promise.resolve();
+  expect(stored).toEqual(["m0"]);
+  expect(savedOutboxes(storage)).toEqual([
+    {
+      kind: "chat",
+      messages: [0, 1, 2, 3, 4].map((index) => ({
+        clientId: `m${index}`,
+        text: `message ${index}`,
+      })),
+      target: "c1",
+    },
+  ]);
+
+  // The next launch sends what was saved; the backend skips m0.
+  const calls: string[] = [];
+  await restoreSavedOutboxes(storage, (kind, target, batch) => {
+    calls.push(`${kind}:${target}`);
+    store(batch as Sent[]);
+    return Promise.resolve();
+  });
+  expect(stored).toEqual(["m0", "m1", "m2", "m3", "m4"]);
+  expect(new Set(calls)).toEqual(new Set(["chat:c1"]));
+  expect(savedOutboxes(storage)).toEqual([]);
+});
+
+test("saved messages the next launch can't send yet stay saved", async () => {
+  const storage = memoryStorage();
+  savedQueue<Sent>(storage, savedOutboxKey("thread", "t1")).add({
+    clientId: "a",
+    text: "hello",
+  });
+  await restoreSavedOutboxes(
+    storage,
+    () => Promise.reject(new Error("offline")),
+    { maxAttempts: 2, sleep: noWait }
+  );
+  expect(savedOutboxes(storage)).toEqual([
+    {
+      kind: "thread",
+      messages: [{ clientId: "a", text: "hello" }],
+      target: "t1",
+    },
+  ]);
 });

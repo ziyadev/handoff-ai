@@ -53,7 +53,13 @@ import {
 } from "#/lib/chat-phase.ts";
 import type { ChatDetail } from "#/lib/chats-api.ts";
 import { chatQuery, chatsApi } from "#/lib/chats-api.ts";
-import { createMessageOutbox, newClientId } from "#/lib/message-outbox.ts";
+import {
+  browserStorage,
+  createMessageOutbox,
+  newClientId,
+  savedOutboxKey,
+  savedQueue,
+} from "#/lib/message-outbox.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
 import { folderTail } from "#/lib/repo-label.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
@@ -410,18 +416,20 @@ const ChatSurface = ({
   );
   // Messages go out in the order typed; a burst typed while one is on its
   // way goes in one call, and a dropped call is retried (message-outbox.ts).
-  const outbox = useMemo(
-    () =>
-      chatId
-        ? createMessageOutbox({
-            send: async (messages: OutboxChatMessage[]) => {
-              await sendMany({ chatId, messages });
-              return messages.map(() => null);
-            },
-          })
-        : undefined,
-    [chatId, sendMany]
-  );
+  // Saved on disk until stored, so closing the app mid-queue loses nothing.
+  const outbox = useMemo(() => {
+    if (!chatId) {
+      return;
+    }
+    const storage = browserStorage();
+    return createMessageOutbox({
+      saved: storage && savedQueue(storage, savedOutboxKey("chat", chatId)),
+      send: async (messages: OutboxChatMessage[]) => {
+        await sendMany({ chatId, messages });
+        return messages.map(() => null);
+      },
+    });
+  }, [chatId, sendMany]);
   const post = useCallback(
     async (body: string): Promise<boolean> => {
       if (!outbox) {
