@@ -8,6 +8,7 @@
 //! docs/desktop-local-design.md.
 
 mod actions;
+mod desktop;
 mod files;
 mod low_priority;
 mod notify;
@@ -206,6 +207,10 @@ fn handle_stdout(app: &AppHandle, line: &str) {
         startup::on_ready(app, &url);
     } else if let Some(url) = line.strip_prefix(ONBOARDING_PREFIX) {
         *host.onboarding_next.lock().unwrap() = Url::parse(url.trim()).ok();
+    } else if line.starts_with(desktop::DESKTOP_PREFIX) {
+        if let Some(payload) = desktop::parse(line) {
+            desktop::apply(app, payload);
+        }
     } else if line.starts_with(notify::NOTIFY_PREFIX) {
         if let Some(payload) = notify::parse(line) {
             notify::show(app, payload);
@@ -304,6 +309,13 @@ fn spawn_host(app: &AppHandle) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+/// Writes a command line to the host's stdin (`desktop-stop`, desktop.rs).
+pub(crate) fn write_to_host(app: &AppHandle, line: &[u8]) {
+    if let Some(child) = app.state::<Host>().child.lock().unwrap().as_mut() {
+        let _ = child.write(line);
+    }
 }
 
 /// Asks the host to stop (it stops the Convex backend cleanly), then kills
@@ -424,6 +436,7 @@ pub fn run() {
         .manage(quick::Quick::default())
         .manage(tray::Tray::default())
         .manage(notify::Notifications::default())
+        .manage(desktop::Desktop::default())
         .invoke_handler(tauri::generate_handler![
             host_state,
             restart_host,

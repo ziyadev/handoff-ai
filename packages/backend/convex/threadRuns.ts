@@ -18,6 +18,7 @@ import {
   largerContainerSize,
   resolveContainerSize,
 } from "./containerSizes";
+import { DESKTOP_PROMPT_LINE, roleUsesDesktopApps } from "./desktopModel";
 import {
   createPullRequest,
   getBranchHead,
@@ -201,6 +202,8 @@ const runTargetValidator = v.object({
   secretsWithheld: v.boolean(),
   /** The agent gets the web browser (desktop app: every agent). */
   browser: v.boolean(),
+  /** A person let this agent use apps on their computer (desktopModel.ts). */
+  desktop: v.optional(v.boolean()),
   permission: v.union(
     v.literal("read-only"),
     v.literal("edit-code"),
@@ -355,6 +358,7 @@ const loadTarget = async (
     secretsWithheld: false,
     workerPermissionMode: workerPermissionMode(threadPermission),
     browser: agentsHaveBrowser(),
+    desktop: roleUsesDesktopApps(role, isDesktop()),
   };
   const askFirst = await askFirstFor(ctx, role, threadPermission);
   if (!repository) {
@@ -722,12 +726,12 @@ export const startSessionRun = internalAction({
       // Skills from the marketplace (skillTables.ts), written into the agent's home.
       const { skills } = target;
       const skillsLine = skillsPromptLine(target.harnessId, skills);
-      const browserLine = target.browser ? BROWSER_PROMPT_LINE : "";
+      const tools = computerTools(target);
       // A task never starts approved: only a person's yes to a step does.
       const prompt = [
         withoutApprovalMark(target.prompt),
         mcpLine,
-        browserLine,
+        ...tools.lines,
         skillsLine,
       ]
         .filter(Boolean)
@@ -753,7 +757,7 @@ export const startSessionRun = internalAction({
         permissionMode: target.workerPermissionMode,
         // A read-only role's turns are never committed or pushed.
         readOnly: target.permission === "read-only",
-        ...(target.browser ? { browser: true } : {}),
+        ...tools.flags,
         instance: target.instance,
       });
       await ctx.runMutation(internal.threadRuns.markStarted, {
@@ -802,6 +806,8 @@ const runHandleValidator = v.union(
     workerPermissionMode: workerPermissionModeValidator,
     /** The role may use the web browser now (desktop, browserModel.ts). */
     browser: v.boolean(),
+    /** A person lets the role use apps on the computer now (desktopModel.ts). */
+    desktop: v.optional(v.boolean()),
     /** What a fresh git token is minted for (null: no repo access left). */
     git: v.union(
       v.null(),
@@ -868,6 +874,29 @@ const gitTargetOf = async (
   };
 };
 
+/** The browser and the person's apps a start gets: run flags and prompt lines. */
+const computerTools = (
+  target: Pick<RunTarget, "browser" | "desktop">
+): { flags: { browser?: true; desktop?: true }; lines: string[] } => ({
+  flags: {
+    ...(target.browser ? { browser: true } : {}),
+    ...(target.desktop ? { desktop: true } : {}),
+  },
+  lines: [
+    target.browser ? BROWSER_PROMPT_LINE : "",
+    target.desktop ? DESKTOP_PROMPT_LINE : "",
+  ],
+});
+
+/** Whether the session's role may use apps on the computer now (read fresh each turn). */
+const sessionUsesDesktopApps = async (
+  ctx: QueryCtx,
+  roleId: Id<"agentRoles"> | undefined
+): Promise<boolean> => {
+  const role = roleId ? await ctx.db.get("agentRoles", roleId) : null;
+  return role ? roleUsesDesktopApps(role, isDesktop()) : false;
+};
+
 export const runHandle = internalQuery({
   args: { sessionId: v.id("sessions") },
   returns: runHandleValidator,
@@ -892,6 +921,7 @@ export const runHandle = internalQuery({
         : "plan",
       git: await gitTargetOf(ctx, session),
       browser: agentsHaveBrowser(),
+      desktop: await sessionUsesDesktopApps(ctx, session.roleId),
       ...(fetchRefs ? { fetchRefs } : {}),
     };
   },
@@ -1132,6 +1162,7 @@ const prepareMessageRun = async (
     mcpServers,
     permissionMode: handle.workerPermissionMode,
     browser: handle.browser,
+    desktop: handle.desktop === true,
     ...(handle.git ? { readOnly: handle.git.permission === "read-only" } : {}),
     ...(messageId ? { messageId } : {}),
     ...(gitToken ? { gitToken } : {}),

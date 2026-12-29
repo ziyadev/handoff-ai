@@ -12,6 +12,8 @@ import { LOCAL_REPOS_ENV } from "../local-repo-spec.ts";
 import type { BrowserServiceOptions } from "./browser.ts";
 import { BrowserService } from "./browser.ts";
 import { handleComputerRoute } from "./computer.ts";
+import type { DesktopServiceOptions, DesktopState } from "./desktop.ts";
+import { DesktopService } from "./desktop.ts";
 import { createFileAllowlist, handleFileRoute } from "./files.ts";
 import type { HostLoginOptions } from "./host-logins.ts";
 import { createHostLogins } from "./host-logins.ts";
@@ -35,6 +37,15 @@ export interface RuntimeOptions {
   convexSiteUrl: string;
   credKey: string;
   dataDir: string;
+  /**
+   * Agents using apps on this computer (desktop.ts): `onState` tells the
+   * desktop shell to show, change or hide the "Agent is using <app>" bar;
+   * tests replace the helper (`driver`) and the waits.
+   */
+  desktop?: Pick<
+    DesktopServiceOptions,
+    "driver" | "onState" | "pauseMaxMs" | "pollMs"
+  >;
   /** Routes served before the runtime's own (the desktop host's pages). */
   extraRoutes?: (request: Request) => Promise<Response | undefined>;
   /** Where host logins are looked up (tests); the real home otherwise. */
@@ -61,6 +72,8 @@ export interface LlmGatewayHandler {
 }
 
 export interface RunningRuntime {
+  /** Stop: no agent acts in an app until the person turns it back on. */
+  desktopStop: () => DesktopState;
   stop: () => Promise<void>;
   url: string;
 }
@@ -177,9 +190,17 @@ export const startRuntime = async (
     log,
     ...options.browser,
   });
+  // Agents' use of apps on this computer (`/desktop/*`, docs/desktop.md).
+  const desktop = new DesktopService({
+    dataDir,
+    serviceSecret: options.serviceSecret,
+    log,
+    ...options.desktop,
+  });
   const env = {
     ...namespaces,
     BROWSER: browser,
+    DESKTOP: desktop,
     ...(hostLogins
       ? {
           HOST_LOGINS: "1",
@@ -238,6 +259,10 @@ export const startRuntime = async (
       if (browserRoute) {
         return browserRoute;
       }
+      const desktopRoute = await desktop.handle(request);
+      if (desktopRoute) {
+        return desktopRoute;
+      }
       const file = await handleFileRoute(request, {
         allowlist: files,
         serviceSecret: options.serviceSecret,
@@ -278,6 +303,7 @@ export const startRuntime = async (
   }
   const url = `http://${hostname}:${server.port}`;
   browser.setRuntimeUrl(url);
+  desktop.setRuntimeUrl(url);
   log(`listening on ${url} (${woken} objects resumed)`);
   appendFileSync(
     join(dataDir, "logs", "runtime.log"),
@@ -286,9 +312,14 @@ export const startRuntime = async (
 
   return {
     url,
+    desktopStop: () => {
+      desktop.stopNow();
+      return desktop.getState();
+    },
     stop: async () => {
       server.stop(true);
       await browser.stop();
+      desktop.stop();
       for (const namespace of Object.values(namespaces)) {
         namespace.shutdown();
       }

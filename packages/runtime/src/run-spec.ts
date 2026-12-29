@@ -100,6 +100,11 @@ export interface RunRepo {
 export interface RunStartInput extends Owner {
   /** The role may use the web browser (desktop runtime, docs/browser.md). */
   browser?: boolean;
+  /**
+   * The person let this agent use apps on their computer (desktop runtime,
+   * docs/desktop.md). Off unless turned on.
+   */
+  desktop?: boolean;
   /** Repo secrets for the agent's commands (never the git token). */
   env: Record<string, string>;
   /** GitHub installation token (write scope); "" = public clone, no push. */
@@ -130,6 +135,8 @@ export interface RunStartInput extends Owner {
 export interface RunMessageInput extends Owner {
   /** Replaces the stored browser flag (`RunStartInput.browser`); absent keeps it. */
   browser?: boolean;
+  /** Replaces the stored desktop flag (`RunStartInput.desktop`); absent keeps it. */
+  desktop?: boolean;
   /** Extra refs to fetch before the turn (e.g. another session's branch). */
   fetchRefs?: string[];
   /** Optional fresh installation token (they expire after an hour). */
@@ -558,7 +565,9 @@ const parseContainerSize = (value: unknown): Parsed<ContainerSize> => {
 /** The optional extras of a start: the role's skills and the session's thread. */
 const parseStartExtras = (
   record: Record<string, unknown>
-): Parsed<Pick<RunStartInput, "browser" | "skills" | "threadId">> => {
+): Parsed<
+  Pick<RunStartInput, "browser" | "desktop" | "skills" | "threadId">
+> => {
   const skills = parseRunSkills(record.skills);
   if (!skills.ok) {
     return skills;
@@ -566,6 +575,10 @@ const parseStartExtras = (
   const browser = parseOptionalFlag(record.browser, "browser");
   if (!browser.ok) {
     return browser;
+  }
+  const desktop = parseOptionalFlag(record.desktop, "desktop");
+  if (!desktop.ok) {
+    return desktop;
   }
   const { threadId } = record;
   const validThread =
@@ -581,6 +594,7 @@ const parseStartExtras = (
     value: {
       ...(skills.value.length > 0 ? { skills: skills.value } : {}),
       ...(browser.value ? { browser: true } : {}),
+      ...(desktop.value ? { desktop: true } : {}),
       // An id, never a path: files the agent presents are kept under it.
       ...(typeof threadId === "string" ? { threadId } : {}),
     },
@@ -679,11 +693,12 @@ export const parseRunnerRef = (
   return { ok: true, value: { ...ref.value, runnerName } };
 };
 
-/** A message's `readOnly` / `browser` (absent = keep the stored one). */
+/** A message's `readOnly` / `browser` / `desktop` (absent = keep the stored one). */
 const parseMessageFlags = (
   readOnly: unknown,
-  browser: unknown
-): Parsed<Pick<RunMessageInput, "browser" | "readOnly">> => {
+  browser: unknown,
+  desktop: unknown
+): Parsed<Pick<RunMessageInput, "browser" | "desktop" | "readOnly">> => {
   const readOnlyFlag = parseOptionalFlag(readOnly, "readOnly");
   if (!readOnlyFlag.ok) {
     return readOnlyFlag;
@@ -691,6 +706,10 @@ const parseMessageFlags = (
   const browserFlag = parseOptionalFlag(browser, "browser");
   if (!browserFlag.ok) {
     return browserFlag;
+  }
+  const desktopFlag = parseOptionalFlag(desktop, "desktop");
+  if (!desktopFlag.ok) {
+    return desktopFlag;
   }
   return {
     ok: true,
@@ -701,6 +720,9 @@ const parseMessageFlags = (
       ...(browserFlag.value === undefined
         ? {}
         : { browser: browserFlag.value }),
+      ...(desktopFlag.value === undefined
+        ? {}
+        : { desktop: desktopFlag.value }),
     },
   };
 };
@@ -721,13 +743,14 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
     fetchRefs,
     readOnly,
     browser,
+    desktop,
   } = body as Record<string, unknown>;
   const seed = parseHistorySeed(historySeed);
   const mode = parsePermissionMode(permissionMode);
   if (!mode.ok) {
     return mode;
   }
-  const flags = parseMessageFlags(readOnly, browser);
+  const flags = parseMessageFlags(readOnly, browser, desktop);
   if (!flags.ok) {
     return flags;
   }

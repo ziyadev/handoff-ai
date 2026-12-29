@@ -33,6 +33,10 @@
 // e2e's page (holding mid-drive until the `browser-drive` cue, and trying a
 // Post click that Handoff must stop), `real` signs-in-page, search and news
 // sites on the internet.
+// `DESKTOP-DRIVE:<app>` (desktop-real.ts) uses a real app on this desktop
+// through the run's `desktop` MCP server: opens it, reads it, types the
+// line after `DESKTOP-TEXT:` into its text area, and tries to save (a
+// change on its Ask me first list, which Handoff must stop).
 
 import { spawn } from "node:child_process";
 import {
@@ -73,6 +77,11 @@ const listSkills = () => {
 const BROWSER_VISIT = /BROWSER-VISIT:(?<url>\S+)/u;
 /** Same as browser-real.ts DRIVE_MARK: a plan and the page to start on. */
 const BROWSER_DRIVE = /BROWSER-DRIVE:(?<plan>[a-z]+):(?<url>[^\s"'\\]+)/u;
+const DESKTOP_DRIVE = /DESKTOP-DRIVE:(?<app>[a-z]+)/u;
+const DESKTOP_TEXT = /DESKTOP-TEXT:(?<text>[^\n"\\]+)/u;
+const SHOT_LINK = /\]\((?<path>[^)]+\.png)\)/u;
+const DESKTOP_TEXT_AREA =
+  /- (?:text|document|edit) "[^"]*"[^\n]*\[ref=(?<ref>d\d+)\]/u;
 /** A snapshot line's name and ref (`- button "Post" [ref=e5]`). */
 const SNAPSHOT_REF = /"(?<name>[^"]*)"[^\n]*?\[ref=(?<ref>\w+)\]/gu;
 const NAME_FIELD = /^Your name$/u;
@@ -474,10 +483,11 @@ const mcpServers = () => {
   return config.mcpServers ?? {};
 };
 
-/** Handoff's own MCP server (report_result); not the browser. */
+/** Handoff's own MCP server (report_result); not the browser or desktop. */
 const mcpServer = () =>
   Object.entries(mcpServers()).find(
-    ([name, server]) => name !== "browser" && typeof server.url === "string"
+    ([name, server]) =>
+      name !== "browser" && name !== "desktop" && typeof server.url === "string"
   )?.[1];
 
 /** The JSON-RPC result of a (maybe SSE-framed) MCP response. */
@@ -494,11 +504,11 @@ const mcpResult = (text) => {
  * each `step` streams the tool_use, makes the real call, then streams its
  * result (so the thread shows it) and returns the result's text.
  */
-const browserSession = async () => {
-  const server = mcpServers().browser;
-  note(`browser server: ${server ? server.url : "none"}`);
+const browserSession = async (serverName = "browser") => {
+  const server = mcpServers()[serverName];
+  note(`${serverName} server: ${server ? server.url : "none"}`);
   if (!server) {
-    throw new Error("a browser step without a browser MCP server");
+    throw new Error(`a ${serverName} step without a ${serverName} MCP server`);
   }
   const headers = {
     "content-type": "application/json",
@@ -540,7 +550,7 @@ const browserSession = async () => {
   let count = 0;
   return async (name, input) => {
     count += 1;
-    const toolId = `toolu_browser_${count}`;
+    const toolId = `toolu_${serverName}_${count}`;
     emit({
       type: "assistant",
       message: {
@@ -549,7 +559,7 @@ const browserSession = async () => {
           {
             type: "tool_use",
             id: toolId,
-            name: `mcp__browser__${name}`,
+            name: `mcp__${serverName}__${name}`,
             input,
           },
         ],
@@ -559,7 +569,9 @@ const browserSession = async () => {
     const text = (result.result?.content ?? [])
       .map((item) => item.text ?? "")
       .join("\n");
-    note(`browser ${name}: ${text.slice(0, 400).replaceAll("\n", " | ")}`);
+    note(
+      `${serverName} ${name}: ${text.slice(0, 400).replaceAll("\n", " | ")}`
+    );
     emit({
       type: "user",
       message: {
@@ -749,6 +761,56 @@ const driveReal = async (step) => {
   return ` Checked Instagram, Google and the news.${parts.join("")}`;
 };
 
+const sleepMs = (ms) =>
+  new Promise((done) => {
+    setTimeout(done, ms);
+  });
+
+/**
+ * DESKTOP-DRIVE:<app>: open the app, find its text area, type, try Save
+ * (asked first, refused), then a screenshot. Each step's result streams.
+ */
+const driveDesktop = async (app, text) => {
+  if (!mcpServers().desktop) {
+    note("desktop server: none");
+    return " I can't use apps on this computer: ask the person to turn it on.";
+  }
+  const step = await browserSession("desktop");
+  await step("desktop_open_app", { name: app, effect: "look" });
+  let area;
+  for (let tries = 0; tries < 40 && !area; tries += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: waits for the window.
+    const snapshot = await step("desktop_snapshot", { app });
+    area = DESKTOP_TEXT_AREA.exec(snapshot)?.groups?.ref;
+    if (!area) {
+      await sleepMs(500);
+    }
+  }
+  if (!area) {
+    return " Couldn't find where to type.";
+  }
+  const typed = await step("desktop_type", {
+    app,
+    ref: area,
+    text,
+    effect: "look",
+  });
+  const saved = await step("desktop_press_key", {
+    app,
+    keys: "ctrl+s",
+    effect: "change",
+    summary: "save the note",
+    ask_first: "Saving files",
+  });
+  const shot = await step("desktop_screenshot", { app });
+  const link = SHOT_LINK.exec(shot)?.groups?.path;
+  const wrote = typed.includes(text) ? "Typed the note" : "Typing failed";
+  const asked = saved.includes("Ask me first")
+    ? "saving waits for you"
+    : "saved";
+  return ` ${wrote} in ${app}; ${asked}.${link ? ` [${app}.png](${link})` : ""}`;
+};
+
 /** BROWSER-DRIVE:<plan>:<url>: the plan, through one browser session. */
 const driveBrowser = async (plan, url) => {
   const step = await browserSession();
@@ -826,10 +888,13 @@ const reportResearch = async (prompt) => {
   note(`scratch entries: ${JSON.stringify(leftovers)}`);
   const visit = BROWSER_VISIT.exec(prompt)?.groups?.url;
   const drive = BROWSER_DRIVE.exec(prompt)?.groups;
+  const desktopApp = DESKTOP_DRIVE.exec(prompt)?.groups?.app;
+  const desktopText = DESKTOP_TEXT.exec(prompt)?.groups?.text ?? "Hello";
   const presented =
     (prompt.includes(PRESENT_FILES_MARK) ? presentFiles(process.cwd()) : "") +
     (visit ? await visitWithBrowser(visit) : "") +
-    (drive ? await driveBrowser(drive.plan, drive.url) : "");
+    (drive ? await driveBrowser(drive.plan, drive.url) : "") +
+    (desktopApp ? await driveDesktop(desktopApp, desktopText.trim()) : "");
   note(`presented: ${presented}`);
   emit({
     type: "assistant",

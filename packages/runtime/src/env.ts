@@ -1,4 +1,5 @@
 import type { BrowserAccess, BrowserTurn } from "./browser-spec.ts";
+import type { DesktopAccess, DesktopTurn } from "./desktop-spec.ts";
 import type { LoginSession } from "./login-session.ts";
 import type { RepoPrep } from "./repo-prep.ts";
 import type { TaskRunner } from "./runner.ts";
@@ -16,12 +17,23 @@ export interface BrowserBinding {
   turn: (access: BrowserAccess) => BrowserTurn;
 }
 
+/** The local runtime's desktop apps (local/desktop.ts DesktopService). */
+export interface DesktopBinding {
+  /** The turn's server; its `token` is redacted from transcripts. */
+  turn: (access: DesktopAccess) => DesktopTurn;
+}
+
 export interface Env {
   /**
    * Local runtime only: the web browser every agent's runs
    * get (docs/browser.md). The Cloudflare Worker has none.
    */
   BROWSER?: BrowserBinding;
+  /**
+   * Local runtime only: apps on the person's computer, for the agents they
+   * turned it on for (docs/desktop.md). The Cloudflare Worker has none.
+   */
+  DESKTOP?: DesktopBinding;
   /** Legacy Claude home archives; only ever deleted (`legacy-home.ts`). */
   CLAUDE_HOMES: R2Bucket;
   CONVEX_SITE_URL: string;
