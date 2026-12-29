@@ -1234,6 +1234,24 @@ export const runOrchestratorTurn = async (
   }
 };
 
+/** The live line: the newest running step; between steps the model thinks. */
+const liveLineOf = (
+  progress: Pick<ReturnType<typeof createTurnProgress>, "latest">
+): { label: string; phase: LivePhase } => {
+  const step = progress.latest();
+  if (step?.running) {
+    return step;
+  }
+  return { label: LIVE_THINKING_LABEL, phase: "thinking" };
+};
+
+/** A tool call starting to stream is a visible move (not a quiet wait). */
+const opensVisibleTool = (chunk: ProgressChunk): boolean =>
+  chunk.type === "tool-input-start" &&
+  chunk.toolName !== undefined &&
+  chunk.toolName !== "" &&
+  !QUIET_TOOLS.has(chunk.toolName);
+
 const runTurn = async (
   ctx: ActionCtx,
   args: {
@@ -1308,12 +1326,8 @@ const runTurn = async (
   };
   /** The live line follows the newest step; between steps the model thinks. */
   const showProgress = () => {
-    const step = progress.latest();
-    if (step?.running) {
-      showStep(step.phase, step.label);
-      return;
-    }
-    showStep("thinking", LIVE_THINKING_LABEL);
+    const line = liveLineOf(progress);
+    showStep(line.phase, line.label);
   };
   // The reply streaming in (orchestratorLive.ts createDraftCapture), written
   // to the agent's live row so people watch it being written.
@@ -1458,14 +1472,7 @@ const runTurn = async (
   });
   /** The stream's own events, as steps (orchestratorProgress.ts). */
   const trackChunk = (chunk: ProgressChunk) => {
-    // A tool call starting to stream is a visible move (not a quiet wait).
-    if (
-      chunk.type === "tool-input-start" &&
-      chunk.toolName &&
-      !QUIET_TOOLS.has(chunk.toolName)
-    ) {
-      visible = true;
-    }
+    visible ||= opensVisibleTool(chunk);
     progress.chunk(chunk);
   };
   try {
