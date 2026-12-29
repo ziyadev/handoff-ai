@@ -491,14 +491,18 @@ const contactsDesk = async (page: Page) => {
   await statusFilter.click();
   await page.getByRole("menuitemcheckbox", { name: "New" }).click();
   await page.keyboard.press("Escape");
+  // While the menu is open the page behind it is hidden from the a11y tree.
+  await page.getByRole("menu").waitFor({ state: "detached" });
   await table.getByText("Karim Mansour").waitFor({ state: "detached" });
+  await table.getByText("Omar Fayez").waitFor();
   expect(
-    (await table.getByText("Omar Fayez").count()) === 1,
-    "the Status filter shows only new contacts"
+    (await table.getByRole("row").count()) === 4,
+    "the Status filter shows only the two new contacts (plus header and totals)"
   );
   await statusFilter.click();
   await page.getByRole("menuitemcheckbox", { name: "New" }).click();
   await page.keyboard.press("Escape");
+  await page.getByRole("menu").waitFor({ state: "detached" });
   await table.getByText("Karim Mansour").waitFor({ timeout: UI_TIMEOUT_MS });
 
   const omarRow = table.getByRole("row", { name: OMAR_ROW });
