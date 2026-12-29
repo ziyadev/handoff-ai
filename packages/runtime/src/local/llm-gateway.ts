@@ -414,21 +414,28 @@ const DEFAULT_EFFORT: ThinkingLevel = "medium";
 /**
  * Output tokens set aside for thinking on a model that always thinks:
  * Anthropic counts thinking against `max_tokens`, so the orchestrator's
- * 4096-token cap (meant for its reply) was spent thinking at effort "high"
- * and the turn ended with no reply and no tool call.
+ * per-step cap (meant for its reply and tool calls) was spent thinking at
+ * effort "high" and the turn ended with no reply and no tool call.
  */
 export const THINKING_HEADROOM_TOKENS = 16_000;
 
-/** The `max_tokens` to send: the request's, plus thinking room when needed. */
+/**
+ * The `max_tokens` to send: the request's, plus thinking room when needed,
+ * never above the served model's own max (the orchestrator sizes its cap
+ * for the model it asked for; a fallback model may write less).
+ */
 export const outputCap = (
   model: Model<Api>,
   requested: number | undefined,
   alwaysThinks: boolean
 ): number | undefined => {
-  if (!(requested && alwaysThinks)) {
+  if (!requested) {
     return requested;
   }
-  return Math.min(model.maxTokens, requested + THINKING_HEADROOM_TOKENS);
+  const wanted = alwaysThinks
+    ? requested + THINKING_HEADROOM_TOKENS
+    : requested;
+  return model.maxTokens > 0 ? Math.min(model.maxTokens, wanted) : wanted;
 };
 
 // ---- OAuth login sessions ------------------------------------------------------
