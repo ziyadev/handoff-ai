@@ -18,6 +18,7 @@
 // windesk exists CLASS               whether a top-level window of CLASS exists
 // windesk client HWND                the client area's screen origin and size
 // windesk shot PATH                  a screenshot of the whole screen (PNG)
+// windesk pixel X Y                  the color on the screen there: r,g,b
 // windesk tray PID                   the rectangle of PID's tray icon
 // windesk procs NAME                 pid, start time and path of NAME.exe processes
 // windesk version PATH               the file's product version
@@ -205,6 +206,17 @@ static class WinDesk
                     Console.WriteLine(origin.X + "\t" + origin.Y + "\t" + rect.Right + "\t" + rect.Bottom);
                     return 0;
                 }
+            case "pixel":
+                using (Bitmap one = new Bitmap(1, 1))
+                {
+                    using (Graphics graphics = Graphics.FromImage(one))
+                    {
+                        graphics.CopyFromScreen(int.Parse(args[1]), int.Parse(args[2]), 0, 0, new Size(1, 1));
+                    }
+                    Color color = one.GetPixel(0, 0);
+                    Console.WriteLine(color.R + "," + color.G + "," + color.B);
+                }
+                return 0;
             case "shot":
                 Shot(args[1]);
                 return 0;

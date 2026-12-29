@@ -4,6 +4,7 @@ import {
   baseLanguage,
   isRtlLanguage,
   languageLabel,
+  toLanguageTag,
 } from "../src/lib/language.ts";
 
 const OCT_1_2PM = new Date(2026, 9, 1, 14, 30).getTime();
@@ -37,4 +38,16 @@ test("English keeps the picked style; other languages get their own words", () =
   expect(
     formatDateValue(OCT_1_2PM, {}, { ...spanish, dateFormat: "yyyy-MM-dd" })
   ).toBe("2026-10-01");
+});
+
+test("the computer's language as the backend takes it, even from a POSIX locale", () => {
+  expect(toLanguageTag("en-US")).toBe("en-US");
+  expect(toLanguageTag("pt_BR.UTF-8")).toBe("pt-BR");
+  expect(toLanguageTag("de_DE@euro")).toBe("de-DE");
+  // WebKitGTK under LANG=C.UTF-8 (a CI machine) says "c": no language.
+  expect(toLanguageTag("c")).toBe("en");
+  expect(toLanguageTag("C")).toBe("en");
+  expect(toLanguageTag("POSIX")).toBe("en");
+  expect(toLanguageTag("")).toBe("en");
+  expect(toLanguageTag(undefined)).toBe("en");
 });

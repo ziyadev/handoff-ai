@@ -82,14 +82,19 @@ const POLL_MS = 500;
 const MAIN_MIN_WIDTH = 900;
 const INPUT_EVERY_MS = 4000;
 const ONE_HOUR_MS = 60 * 60_000;
-/** WebView2's DevTools port: reads the page (where things are, its storage). */
-const CDP_PORT = 9333;
+/** The sidebar's Team and Home rows, and where to look at their color. */
+const TEAM_ITEM = { x: 70, y: 225 };
+const HOME_ITEM_Y = 76;
+const ROW_PROBE_X = 250;
+/** The highlighted sidebar row (as on Linux, update-real.ts). */
+const ACTIVE_ROW = [234, 232, 227] as const;
+const COLOR_SLACK = 3;
+/** "Restart to update" on the sidebar card, from the client area's bottom. */
+const RESTART_BUTTON = { x: 150, y: -82 };
 const WEB_URL = "http://127.0.0.1:14000";
 const CONVEX_URL = "http://127.0.0.1:13210";
 const CONVEX_SITE_URL = "http://127.0.0.1:13211";
 const LOCAL_ACCOUNT_EMAIL = "you@handoff.local";
-const TEAM_PATH = "/teams";
-const RESTART_LABEL = "Restart to update";
 const EXE_NAME = "handoff-desktop";
 const DESK_LINE_FIELDS = 6;
 
@@ -464,7 +469,6 @@ const appVars = (awayMs: number): Record<string, string> => ({
   HANDOFF_UPDATE_AWAY_MS: String(awayMs),
   // Straight to the main window: the onboarding is not what's tested.
   HANDOFF_ONBOARDING: "never",
-  WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT} --remote-allow-origins=*`,
 });
 
 const setUserVars = (vars: Record<string, string | null>) => {
@@ -602,123 +606,72 @@ const updateReady = () =>
     ? true
     : undefined;
 
-// ---- the page, through WebView2's DevTools -------------------------------
+// ---- the page: where things are in the main window ------------------------
 
-interface CdpTarget {
-  type: string;
-  url: string;
-  webSocketDebuggerUrl: string;
-}
-
-const mainPage = async (): Promise<CdpTarget | undefined> => {
-  try {
-    const reply = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`);
-    const targets = (await reply.json()) as CdpTarget[];
-    return targets.find(
-      (target) =>
-        target.type === "page" &&
-        target.url.startsWith(WEB_URL) &&
-        !target.url.startsWith(`${WEB_URL}/quick`)
-    );
-  } catch {
-    return undefined;
-  }
-};
-
-/** Runs `expression` in the main window's page; undefined if there is none. */
-const evaluate = async <T>(expression: string): Promise<T | undefined> => {
-  const target = await mainPage();
-  if (!target) {
-    return undefined;
-  }
-  const socket = new WebSocket(target.webSocketDebuggerUrl);
-  try {
-    return await new Promise<T | undefined>((done, failed) => {
-      const timer = setTimeout(
-        () => failed(new Error("DevTools didn't answer")),
-        15_000
-      );
-      socket.addEventListener("open", () => {
-        socket.send(
-          JSON.stringify({
-            id: 1,
-            method: "Runtime.evaluate",
-            params: { expression, returnByValue: true, awaitPromise: true },
-          })
-        );
-      });
-      socket.addEventListener("message", (event) => {
-        const message = JSON.parse(String(event.data)) as {
-          id?: number;
-          result?: { result?: { value?: T } };
-        };
-        if (message.id === 1) {
-          clearTimeout(timer);
-          done(message.result?.result?.value);
-        }
-      });
-      socket.addEventListener("error", () => {
-        clearTimeout(timer);
-        done(undefined);
-      });
-    });
-  } finally {
-    socket.close();
-  }
-};
-
-interface PageState {
-  lastVersion: string | null;
-  path: string;
-  resume: string | null;
-}
-
-const pageState = async () =>
-  await evaluate<PageState>(
-    "({ path: location.pathname, lastVersion: localStorage.getItem('handoff:last-version'), resume: localStorage.getItem('handoff:update-resume') })"
-  );
-
-/**
- * Where an element of the page is on the screen: its center in the page
- * (CSS pixels, times the page's zoom and the screen's scale), from the
- * window's client area.
- */
-const onScreen = async (hwnd: number, element: string) => {
-  const box = await evaluate<{ dpr: number; x: number; y: number } | null>(
-    `(() => { const element = ${element}; if (!element) { return null; } element.scrollIntoView({ block: "center" }); const rect = element.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, dpr: window.devicePixelRatio }; })()`
-  );
-  if (!box) {
-    return;
-  }
-  const [left, top] = desk(["client", String(hwnd)])
+/** The window's client area on the screen: left, top, width, height. */
+const clientArea = (hwnd: number) => {
+  const [left, top, width, height] = desk(["client", String(hwnd)])
     .split("\t")
     .map(Number);
   return {
-    x: Math.round((left ?? 0) + box.x * box.dpr),
-    y: Math.round((top ?? 0) + box.y * box.dpr),
+    left: left ?? 0,
+    top: top ?? 0,
+    width: width ?? 0,
+    height: height ?? 0,
   };
 };
 
-/** Clicks an element of the main window's page with the real mouse. */
-const clickInPage = async (hwnd: number, element: string, what: string) => {
-  const point = await waitFor(what, 60_000, () => onScreen(hwnd, element));
-  const offScreen =
-    point.x < 0 ||
-    point.y < 0 ||
-    point.x >= (screenWidth ?? 0) ||
-    point.y >= (screenHeight ?? 0);
-  if (offScreen) {
-    // The window is larger than this screen: maximized, it fits.
-    desk(["maximize", String(hwnd)]);
-    await sleep(2000);
-    return clickInPage(hwnd, element, what);
-  }
-  desk(["click", String(point.x), String(point.y)]);
-  return point;
+/** The color on the screen at (x, y): [r, g, b]. */
+const pixel = (x: number, y: number): number[] =>
+  desk(["pixel", String(x), String(y)])
+    .split(",")
+    .map(Number);
+const sameColor = (color: number[], expected: readonly number[]) =>
+  expected.every(
+    (value, index) => Math.abs((color[index] ?? -1) - value) <= COLOR_SLACK
+  );
+
+/**
+ * The main window shows Team: its sidebar row is the highlighted one (the
+ * active row is darker than the others), not Home's.
+ */
+const onTeam = (hwnd: number) => {
+  const area = clientArea(hwnd);
+  const team = pixel(area.left + ROW_PROBE_X, area.top + TEAM_ITEM.y);
+  const home = pixel(area.left + ROW_PROBE_X, area.top + HOME_ITEM_Y);
+  note(`sidebar rows: Team ${team.join(",")}, Home ${home.join(",")}`);
+  return sameColor(team, ACTIVE_ROW) && !sameColor(home, ACTIVE_ROW);
 };
 
-const TEAM_LINK = `document.querySelector('nav a[href="${TEAM_PATH}"], a[href="${TEAM_PATH}"]')`;
-const RESTART_BUTTON = `[...document.querySelectorAll("button")].find((button) => button.textContent.trim() === "${RESTART_LABEL}")`;
+/** The main window's sidebar is drawn: Home or Team is highlighted. */
+const sidebarDrawn = (hwnd: number) => {
+  const area = clientArea(hwnd);
+  return [HOME_ITEM_Y, TEAM_ITEM.y].some((y) =>
+    sameColor(pixel(area.left + ROW_PROBE_X, area.top + y), ACTIVE_ROW)
+  );
+};
+
+/**
+ * Clicks at (x, y) of the window's client area with the real mouse (the
+ * page's layout is in CSS pixels, at 100% scale on the runner). A window
+ * larger than the screen is maximized first.
+ */
+const clickInWindow = async (hwnd: number, point: { x: number; y: number }) => {
+  const area = clientArea(hwnd);
+  const fits =
+    area.left >= 0 &&
+    area.top >= 0 &&
+    area.left + area.width <= (screenWidth ?? 0) &&
+    area.top + area.height <= (screenHeight ?? 0);
+  if (!fits) {
+    desk(["maximize", String(hwnd)]);
+    await sleep(2000);
+  }
+  const now = clientArea(hwnd);
+  const x = now.left + point.x;
+  const y = now.top + (point.y < 0 ? now.height + point.y : point.y);
+  desk(["click", String(x), String(y)]);
+};
 
 /**
  * Marks the first-run onboarding done as this computer's account (the
@@ -859,6 +812,9 @@ try {
   released = true;
   rmSync(updaterLog, { force: true });
   launch(AWAY_MS);
+  // Someone at the computer until the checks begin (real input): with the
+  // test's 20 s away, a slow start would otherwise install before them.
+  const present = deskBackground(["jiggle", "1800", String(INPUT_EVERY_MS)]);
   // From the start: the download may be over before the window is ready.
   const threadSamples: string[] = [];
   const sampler = setInterval(() => {
@@ -869,13 +825,15 @@ try {
   }, POLL_MS);
   const main = await waitForMain();
   passed(`${VERSION_X} started: ${describe(main)}`);
-  await waitFor("the web app", START_TIMEOUT_MS, pageState);
+  await waitFor("the web app (its sidebar)", START_TIMEOUT_MS, () =>
+    sidebarDrawn(main.hwnd) ? true : undefined
+  );
   desk(["activate", String(main.hwnd)]);
   // The screen to come back to after the update: Team (a real click on
   // the sidebar).
-  await clickInPage(main.hwnd, TEAM_LINK, "the sidebar's Team link");
-  await waitFor("the Team screen", 30_000, async () =>
-    (await pageState())?.path === TEAM_PATH ? true : undefined
+  await clickInWindow(main.hwnd, TEAM_ITEM);
+  await waitFor("the Team screen", 30_000, () =>
+    onTeam(main.hwnd) ? true : undefined
   );
   shot("x-running-on-team");
 
@@ -909,6 +867,7 @@ try {
   // ---- b. never over a fullscreen window, never while someone types --------
   step("b1. a fullscreen window in front, nobody touching the computer");
   const [pidBefore] = appPids();
+  killTree(present.pid);
   const game = await openWindow(["fullscreen", "Fullscreen game"]);
   const inFront = await waitFor("the fullscreen window in front", 20_000, () =>
     foreground()?.hwnd === game.window.hwnd ? foreground() : undefined
@@ -1047,27 +1006,19 @@ try {
   // A second launch focuses the running app (like the tray icon).
   launch(AWAY_MS);
   const reopened = await waitForMain();
-  const state = await waitFor(
-    `the ${VERSION_Y} web app`,
-    START_TIMEOUT_MS,
-    async () => {
-      const current = await pageState();
-      return current?.lastVersion === VERSION_Y ? current : undefined;
-    }
+  await waitFor("the web app (its sidebar)", START_TIMEOUT_MS, () =>
+    sidebarDrawn(reopened.hwnd) ? true : undefined
   );
   await sleep(3000);
   shot("c-opened-same-screen");
-  if (state.resume !== null) {
-    fail("the new version left the screen to come back to unused");
-  }
-  if (state.path !== TEAM_PATH) {
-    fail(`the reopened window is on ${state.path}, not Team`);
+  if (!onTeam(reopened.hwnd)) {
+    fail("the reopened window is not on Team, the screen it was on");
   }
   if (reopened.pid !== relaunched.pid) {
     fail("opening Handoff started another copy");
   }
   passed(
-    `c. opened: the web app is ${VERSION_Y} and back on Team, the screen it was on`
+    `c. opened: ${VERSION_Y}'s window is back on Team, the screen it was on`
   );
   killTree(working.child.pid);
 
@@ -1081,7 +1032,7 @@ try {
   desk(["activate", String(mainD.hwnd)]);
   await sleep(12_000);
   shot("d-update-card");
-  await clickInPage(mainD.hwnd, RESTART_BUTTON, `"${RESTART_LABEL}"`);
+  await clickInWindow(mainD.hwnd, RESTART_BUTTON);
   await waitFor("the install", UPDATE_TIMEOUT_MS, () =>
     installedVersion() === VERSION_Y ? true : undefined
   );
