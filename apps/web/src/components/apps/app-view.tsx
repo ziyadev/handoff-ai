@@ -33,6 +33,8 @@ import {
   AlertDialogTitle,
 } from "#/components/ui/alert-dialog.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import type { AppEmpty } from "#/lib/app-empty.ts";
+import { appEmptyState, askAgentPrompt } from "#/lib/app-empty.ts";
 import type { AppId } from "#/lib/apps.ts";
 import {
   accentStyle,
@@ -65,9 +67,11 @@ import {
   TextBlock,
 } from "./app-blocks.tsx";
 import { ChartView, FormView, ListView, TableView } from "./app-data-views.tsx";
+import { AppEmptyState } from "./app-empty-state.tsx";
 import { AppIconTile, glyphOf } from "./app-icon.tsx";
 import type { AppHandlers, AppRuntime, RunContext } from "./app-runtime.tsx";
 import { evalContext, RuntimeProvider, selectedIds } from "./app-runtime.tsx";
+import { AskAgentDialog } from "./ask-agent-dialog.tsx";
 import { CustomAppFrame } from "./custom-app-frame.tsx";
 
 // An app, drawn: a spec app's pages and components over Handoff's own
@@ -333,22 +337,82 @@ const PageButton = ({
 export interface SpecAppViewProps {
   app: SpecApp;
   computerMessage?: string | null;
+  /** Why it has nothing to show yet (AppEmptyState on top), if so. */
+  empty?: AppEmpty | null;
   handlers: AppHandlers;
   /** The page shown first (tests). */
   initialPage?: string;
   inputs: AppInputs;
+  /** "Ask an agent to fill it" on the empty state; absent: not offered. */
+  onAskAgent?: () => void;
   /** Show the app's name and icon on top (off where the page has its own header). */
   showHeader?: boolean;
   today?: string;
 }
 
+const FIELD_SELECTOR = "input, textarea, select, button[role=combobox]";
+
+/** The source an empty state's Try again / Sync now refreshes. */
+const refreshSourceOf = (
+  app: AppDefinition,
+  empty: AppEmpty
+): string | null => {
+  if (empty.kind === "integration") {
+    return empty.sourceId;
+  }
+  if (empty.kind === "computer") {
+    const found = Object.entries(app.sources ?? {}).find(
+      ([, source]) => source.kind === "computer"
+    );
+    return found?.[0] ?? null;
+  }
+  return null;
+};
+
+/** The empty state with its actions wired to the app. */
+const EmptyNotice = ({
+  app,
+  empty,
+  handlers,
+  onAddFirst,
+  onAskAgent,
+}: {
+  app: AppDefinition;
+  empty: AppEmpty;
+  handlers: AppHandlers;
+  onAddFirst?: () => void;
+  onAskAgent?: () => void;
+}) => {
+  const sourceId = refreshSourceOf(app, empty);
+  const onRefresh = useCallback(() => {
+    if (sourceId) {
+      handlers
+        .refresh(sourceId)
+        .catch((error: unknown) =>
+          toast.error(threadErrorMessage(error, "That didn't work. Try again."))
+        );
+    }
+  }, [handlers, sourceId]);
+  return (
+    <AppEmptyState
+      app={app}
+      empty={empty}
+      onAddFirst={onAddFirst}
+      onAsk={onAskAgent}
+      onRefresh={sourceId ? onRefresh : undefined}
+    />
+  );
+};
+
 /** A spec app: pages, navigation, state and actions over its sources. */
 export const SpecAppView = ({
   app,
   computerMessage = null,
+  empty = null,
   handlers,
   initialPage,
   inputs,
+  onAskAgent,
   showHeader = true,
   today = todayIso(),
 }: SpecAppViewProps) => {
@@ -438,6 +502,21 @@ export const SpecAppView = ({
     [onCancel]
   );
   const onOk = useCallback(() => onConfirm(true), [onConfirm]);
+  const form = empty?.kind === "records" ? empty.form : null;
+  const onAddFirst = useCallback(() => {
+    if (!form) {
+      return;
+    }
+    setPage(form.pageId);
+    // Once the form's page is drawn, put the cursor in its first field.
+    window.requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLElement>(
+          `[data-component="${form.componentId}"] :is(${FIELD_SELECTOR})`
+        )
+        ?.focus();
+    });
+  }, [form]);
   return (
     <RuntimeProvider value={runtime}>
       <div
@@ -456,6 +535,15 @@ export const SpecAppView = ({
               <p className="text-fg-2 text-sm">{app.description}</p>
             </div>
           </header>
+        ) : null}
+        {empty ? (
+          <EmptyNotice
+            app={app}
+            empty={empty}
+            handlers={handlers}
+            onAddFirst={form ? onAddFirst : undefined}
+            onAskAgent={onAskAgent}
+          />
         ) : null}
         <div
           className={cn(
@@ -556,23 +644,78 @@ const useAppHandlers = (
   );
 };
 
+type AskMode = "adapt" | "fill";
+
+const ASK_COPY: Record<AskMode, { description: string; title: string }> = {
+  adapt: {
+    title: "Ask an agent to adapt it",
+    description:
+      "An agent changes this app to fit how your business works. Your records stay.",
+  },
+  fill: {
+    title: "Ask an agent to fill it",
+    description:
+      "Send the agent what you have, like a list, a spreadsheet or a photo, and it adds the records.",
+  },
+};
+
 /** An app with its live records, computer readings and actions. */
 export const AppView = ({
+  adapt = false,
   app,
   appId,
   showHeader = true,
 }: {
+  /** Offer "Ask an agent to adapt it" right away (just made from a template). */
+  adapt?: boolean;
   app: AppDefinition;
   appId: AppId;
   showHeader?: boolean;
 }) => {
   const collections = useMemo(() => collectionsRead(app), [app]);
-  const { records } = useAppRecords(appId, collections);
+  const { records, isPending } = useAppRecords(appId, collections);
   const computer = useComputerReadings(appId, computerRefreshSeconds(app));
   const handlers = useAppHandlers(appId, computer.refresh, app);
   const inputs = useMemo<AppInputs>(
     () => ({ collections: records, computer: computer.snapshots }),
     [computer.snapshots, records]
+  );
+  const empty = useMemo(
+    () =>
+      appEmptyState(app, {
+        records,
+        recordsPending: isPending,
+        computer: {
+          readings: computer.snapshots.length,
+          problem: computer.reason,
+          message: computer.message,
+        },
+      }),
+    [
+      app,
+      computer.message,
+      computer.reason,
+      computer.snapshots,
+      isPending,
+      records,
+    ]
+  );
+  const [ask, setAsk] = useState<AskMode | null>(adapt ? "adapt" : null);
+  const onAskAgent = useCallback(() => setAsk("fill"), []);
+  const onAskOpenChange = useCallback((open: boolean) => {
+    if (!open) {
+      setAsk(null);
+    }
+  }, []);
+  const askMode = ask ?? "fill";
+  const dialog = (
+    <AskAgentDialog
+      description={ASK_COPY[askMode].description}
+      onOpenChange={onAskOpenChange}
+      open={ask !== null}
+      prompt={askAgentPrompt(app, appId, askMode)}
+      title={ASK_COPY[askMode].title}
+    />
   );
   const today = todayIso();
   if (app.kind === "custom") {
@@ -592,23 +735,40 @@ export const AppView = ({
             </div>
           </header>
         ) : null}
+        {empty ? (
+          <EmptyNotice
+            app={app}
+            empty={empty}
+            handlers={handlers}
+            onAskAgent={onAskAgent}
+          />
+        ) : null}
         <CustomAppFrame
           app={app}
           handlers={handlers}
           inputs={inputs}
           today={today}
         />
+        {dialog}
       </div>
     );
   }
+  // The empty state says why a computer app is blank: no note per chart too.
+  const showComputerNote =
+    computer.snapshots.length === 0 && empty?.kind !== "computer";
   return (
-    <SpecAppView
-      app={app}
-      computerMessage={computer.snapshots.length > 0 ? null : computer.message}
-      handlers={handlers}
-      inputs={inputs}
-      showHeader={showHeader}
-      today={today}
-    />
+    <>
+      <SpecAppView
+        app={app}
+        computerMessage={showComputerNote ? computer.message : null}
+        empty={empty}
+        handlers={handlers}
+        inputs={inputs}
+        onAskAgent={onAskAgent}
+        showHeader={showHeader}
+        today={today}
+      />
+      {dialog}
+    </>
   );
 };
