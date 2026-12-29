@@ -89,6 +89,7 @@ import {
 } from "./threadModel";
 import { threadRoleOverrideFields } from "./threadRoleOverrides";
 import { threadPlanFields, threadTodoFields } from "./threadTodoModel";
+import { agentUsageDayFields, planLimitFields } from "./usageModel";
 import { workerReportFields } from "./workerReportModel";
 
 // App tables. Better Auth's tables (user, session, organization, member,
@@ -478,6 +479,19 @@ export default defineSchema({
   memberSpend: defineTable(memberSpendFields).index(
     "by_organizationId_and_month_and_userId",
     ["organizationId", "month", "userId"]
+  ),
+  // Tokens and runs per agent per UTC day, and each AI login's plan limits
+  // as its provider last reported them (usageModel.ts, Settings > Usage).
+  agentUsageDays: defineTable(agentUsageDayFields)
+    .index("by_organizationId_and_day", ["organizationId", "day"])
+    .index("by_organizationId_and_agentKey_and_day", [
+      "organizationId",
+      "agentKey",
+      "day",
+    ]),
+  planLimits: defineTable(planLimitFields).index(
+    "by_organizationId_and_login",
+    ["organizationId", "login"]
   ),
   // What each member owns, their skills, capacity and availability, for
   // routing (memberProfileModel.ts, routingModel.ts). Absent row = empty

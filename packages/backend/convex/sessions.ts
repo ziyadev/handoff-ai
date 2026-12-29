@@ -90,6 +90,7 @@ import {
 } from "./threadModel";
 import { afterCost, stopSession } from "./threadOps";
 import { notPushedSummary, WRAPPING_UP } from "./threadSummaries";
+import { recordAgentRun } from "./usage";
 import {
   clearPendingReports,
   mergeReportFacts,
@@ -1704,6 +1705,15 @@ const finishTurn = async (
   const deltaUsd = result.costUsd ?? 0;
   const sessionCostBefore = session.costUsd;
   await addCost(ctx, thread, deltaUsd, { agent, session });
+  if (session.roleId) {
+    await recordAgentRun(ctx, {
+      organizationId: session.organizationId,
+      agentKey: `role:${session.roleId}`,
+      inputTokens: result.inputTokens,
+      outputTokens: result.outputTokens,
+      costUsd: deltaUsd,
+    });
+  }
   const spend = {
     thread,
     agent,

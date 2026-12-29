@@ -32,6 +32,7 @@ export type SettingsPath =
   | "/settings/mcp-server"
   | "/settings/ai-subscription"
   | "/settings/ai-accounts"
+  | "/settings/usage"
   | "/settings/orchestrators"
   | "/settings/agent-roles"
   | "/settings/updates";
@@ -212,6 +213,7 @@ export const pageTitle: Record<AppPath, string> = {
   "/settings/connections": "Connections",
   "/settings/ai-subscription": "AI accounts",
   "/settings/ai-accounts": "AI accounts",
+  "/settings/usage": "Usage",
   "/settings/orchestrators": "Team",
   "/settings/agent-roles": "Team",
   "/settings/updates": "About & updates",

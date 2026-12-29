@@ -357,3 +357,7 @@ export const toolChoiceFor = (
   gateway: boolean = isGatewayMode()
 ): "required" | "auto" =>
   toModelSlug(modelId, gateway).startsWith("z-ai/") ? "required" : "auto";
+
+/** The first subscription model a gateway login serves (switching logins). */
+export const subscriptionModelOf = (login: string): string | undefined =>
+  SUBSCRIPTION_MODELS.find((model) => model.id.startsWith(`${login}/`))?.id;

@@ -1,6 +1,7 @@
 import {
   Building06Icon,
   CableIcon,
+  ChartBarLineIcon,
   Download04Icon,
   FilterHorizontalIcon,
   HandIcon,
@@ -62,6 +63,7 @@ const webNavGroups: SettingsNavGroup[] = [
     items: [
       { label: "General", icon: Building06Icon, to: "/settings/workspace" },
       { label: "Connections", icon: Plug01Icon, to: CONNECTIONS_PATH },
+      { label: "Usage", icon: ChartBarLineIcon, to: "/settings/usage" },
       { label: "Members", icon: UserMultipleIcon, to: "/settings/members" },
       { label: "Permissions", icon: Shield01Icon, to: "/settings/permissions" },
       { label: "Ask me first", icon: HandIcon, to: "/settings/ask-first" },
@@ -98,6 +100,7 @@ const desktopNavGroups: SettingsNavGroup[] = [
       { label: "AI accounts", icon: SparklesIcon, to: AI_ACCOUNTS_PATH },
       { label: "Apps & folders", icon: Plug01Icon, to: CONNECTIONS_PATH },
       { label: "Ask me first", icon: HandIcon, to: "/settings/ask-first" },
+      { label: "Usage", icon: ChartBarLineIcon, to: "/settings/usage" },
     ],
   },
   {
