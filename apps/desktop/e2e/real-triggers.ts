@@ -739,6 +739,10 @@ const batteryScenario = async (page: Page) => {
   await shot(page, "07-battery-warning");
 };
 
+/** How long a check may take to exit after the 10 s stop. */
+const CHECK_EXIT_GRACE_MS = 5000;
+const CHECK_POLL_MS = 250;
+
 const containedScenario = async (page: Page, wifiRoutineId: string) => {
   step(`4a. "${LOOP_WHEN}": the builder's check loops forever`);
   await openNewRoutine(page);
@@ -753,9 +757,19 @@ const containedScenario = async (page: Page, wifiRoutineId: string) => {
   }
   await sorry.scrollIntoViewIfNeeded();
   await shot(page, "08-loop-contained");
-  const spinning = spawnSync("pgrep", ["-f", "watcher-runner"], {
-    encoding: "utf8",
-  }).stdout.trim();
+  // Other routines' checks run briefly on their own schedule, so a check
+  // still alive after the grace is the stopped one leaking.
+  const runningChecks = () =>
+    spawnSync("pgrep", ["-f", "watcher-runner"], {
+      encoding: "utf8",
+    }).stdout.trim();
+  const graceEnds = Date.now() + CHECK_EXIT_GRACE_MS;
+  let spinning = runningChecks();
+  while (spinning && Date.now() < graceEnds) {
+    // biome-ignore lint/performance/noAwaitInLoops: polling, one at a time.
+    await Bun.sleep(CHECK_POLL_MS);
+    spinning = runningChecks();
+  }
   if (spinning) {
     throw new Error(`a check is still running: ${spinning}`);
   }
