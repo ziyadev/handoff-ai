@@ -110,5 +110,23 @@ export const buildArtifactTools = (
       inputSchema: artifactToolSchemas.show_ui,
       execute: run("show_ui", () => "Here's what you can do next."),
     }),
+    list_databases: aiTool({
+      description: ARTIFACT_TOOL_DESCRIPTIONS.list_databases,
+      inputSchema: artifactToolSchemas.list_databases,
+      metadata: { activity: ARTIFACT_TOOL_ACTIVITY.list_databases },
+      execute: run("list_databases"),
+    }),
+    read_database_schema: aiTool({
+      description: ARTIFACT_TOOL_DESCRIPTIONS.read_database_schema,
+      inputSchema: artifactToolSchemas.read_database_schema,
+      metadata: { activity: ARTIFACT_TOOL_ACTIVITY.read_database_schema },
+      execute: run("read_database_schema"),
+    }),
+    query_database: aiTool({
+      description: ARTIFACT_TOOL_DESCRIPTIONS.query_database,
+      inputSchema: artifactToolSchemas.query_database,
+      metadata: { activity: ARTIFACT_TOOL_ACTIVITY.query_database },
+      execute: run("query_database"),
+    }),
   };
 };

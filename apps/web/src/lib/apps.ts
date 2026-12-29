@@ -21,6 +21,7 @@ import {
   isLiveIntegration,
 } from "@handoff/backend/convex/appModel";
 import type { ArtifactContent } from "@handoff/backend/convex/artifactModel";
+import type { DatabaseSourceResult } from "@handoff/backend/convex/databases";
 import { useQuery } from "@tanstack/react-query";
 import { useAction } from "convex/react";
 import type { CSSProperties } from "react";
@@ -181,7 +182,9 @@ export const useComputerReadings = (appId: AppId, seconds: number | null) => {
 /** A live integration source as the app shows it now. */
 export type IntegrationSourceState =
   | { status: "loading" }
-  | IntegrationSourceResult;
+  | IntegrationSourceResult
+  // A database source (lib/app-databases.ts) reads the same way.
+  | DatabaseSourceResult;
 
 const NO_ROWS: Record<string, readonly Row[]> = {};
 

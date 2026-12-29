@@ -620,6 +620,21 @@ export const showUiTool = artifactTool(
   "Show buttons or a summary under your update",
   "write"
 );
+export const listDatabasesTool = artifactTool(
+  "list_databases",
+  "List the databases connected for apps",
+  "read"
+);
+export const readDatabaseSchemaTool = artifactTool(
+  "read_database_schema",
+  "Read a connected database's tables",
+  "read"
+);
+export const queryDatabaseTool = artifactTool(
+  "query_database",
+  "Try a read-only query on a connected database",
+  "read"
+);
 
 export const WORKER_TOOLS: readonly AnyHandoffTool[] = [
   reportResult,
@@ -647,6 +662,9 @@ export const WORKER_TOOLS: readonly AnyHandoffTool[] = [
   updateAppTool,
   writeAppRecordsTool,
   showUiTool,
+  listDatabasesTool,
+  readDatabaseSchemaTool,
+  queryDatabaseTool,
 ];
 
 export const WORKER_TOOL_NAMES = WORKER_TOOLS.map((tool) => tool.name);
