@@ -1,7 +1,7 @@
 import { Agent, createThread } from "@convex-dev/agent";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import type { ModelMessage, StepResult, ToolSet } from "ai";
-import { isStepCount } from "ai";
+import { isStepCount, wrapLanguageModel } from "ai";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
@@ -26,11 +26,10 @@ import {
   createHistoryContextHandler,
   formatTurnUsage,
   guardToolInputs,
-  MAX_OUTPUT_TOKENS,
   openRouterModelSettings,
   orchestratorTemperature,
   RECENT_MESSAGES,
-  refuseInvalidToolCall,
+  refuseInvalidToolCallWith,
   turnUsage,
   withoutTurnEnd,
 } from "./orchestratorHistory";
@@ -55,6 +54,7 @@ import { buildMcpTools } from "./orchestratorMcp";
 import type { MergeToolKinds } from "./orchestratorMerge";
 import { buildMergeTools } from "./orchestratorMerge";
 import { toModelSlug, toolChoiceFor } from "./orchestratorModels";
+import { orchestratorMaxOutputTokens } from "./orchestratorOutputCap";
 import {
   lastRequester,
   PARKED_IDLE_NUDGE,
@@ -97,6 +97,12 @@ import {
   REPORT_SUMMARY_MAX,
 } from "./threadModel";
 import { permissionGate } from "./threadPermissions";
+import type { ToolCallCutOffs } from "./toolCallCutOff";
+import {
+  createToolCallCutOffs,
+  MAX_CUT_OFF_CALLS,
+  toolCallCutOffMiddleware,
+} from "./toolCallCutOff";
 import { recordTurnUsage } from "./usageTurn";
 
 // One orchestrator turn (docs/threads-runtime-design.md, "Runtime choice"):
@@ -429,7 +435,7 @@ export const turnFailureKind = (
  * (llmGateway.ts), which speaks the same OpenAI-compatible protocol (incl.
  * `usage.cost`) and ignores the OpenRouter-only settings.
  */
-const languageModel = (
+const openRouterModel = (
   endpoint: ModelEndpoint,
   slug: string,
   effort: ReasoningEffort | undefined
@@ -447,6 +453,18 @@ const languageModel = (
     ...openRouterModelSettings(slug, effort),
     // Only route to providers that support every parameter we send (tools).
     provider: { require_parameters: true },
+  });
+
+const languageModel = (
+  endpoint: ModelEndpoint,
+  slug: string,
+  effort: ReasoningEffort | undefined,
+  cutOffs: ToolCallCutOffs
+) =>
+  wrapLanguageModel({
+    model: openRouterModel(endpoint, slug, effort),
+    // A tool call cut off by the output cap becomes a tool error.
+    middleware: toolCallCutOffMiddleware(cutOffs),
   });
 
 /** OpenRouter's billed cost for the steps (usage accounting), in USD. */
@@ -1365,9 +1383,22 @@ const runTurn = async (
     historyMessages: 0,
     trimmedChars: 0,
   };
+  // Tool calls of this turn the output cap cut off (toolCallCutOff.ts).
+  const cutOffs = createToolCallCutOffs();
+  const tooManyCutOffs = () => cutOffs.count >= MAX_CUT_OFF_CALLS;
+  // Each step may write as much as the model can, within bounds.
+  const maxOutputTokens = orchestratorMaxOutputTokens(
+    slug,
+    endpoint.mode === "gateway"
+  );
   const agent = new Agent<object, ToolSet>(components.agent, {
     name: setup.context.lead.name,
-    languageModel: languageModel(endpoint, slug, setup.reasoningEffort),
+    languageModel: languageModel(
+      endpoint,
+      slug,
+      setup.reasoningEffort,
+      cutOffs
+    ),
     contextOptions: { recentMessages: RECENT_MESSAGES },
     contextHandler: createHistoryContextHandler(history, () => state),
   });
@@ -1407,11 +1438,13 @@ const runTurn = async (
           prompt,
           tools,
           toolChoice: toolChoiceFor(setup.modelId, endpoint.mode === "gateway"),
-          // [token cost] bounded output; malformed calls get a short error
-          // instead of their raw input; this turn's own steps are clipped.
-          maxOutputTokens: MAX_OUTPUT_TOKENS,
+          // [token cost] bounded output (the model's own max, within
+          // orchestratorOutputCap's bounds); malformed or cut-off calls get
+          // a short error instead of their raw input; this turn's own steps
+          // are clipped.
+          maxOutputTokens,
           temperature: orchestratorTemperature(slug),
-          repairToolCall: refuseInvalidToolCall,
+          repairToolCall: refuseInvalidToolCallWith(cutOffs),
           prepareStep: ({ messages, initialMessages, stepNumber }) => {
             const clipped = clipTurnMessages(messages, initialMessages.length);
             // The last step may only wait (or report): every turn ends
@@ -1432,8 +1465,13 @@ const runTurn = async (
               ...(final ?? {}),
             });
           },
-          // A refused wait (nothing would wake it) doesn't end the turn.
-          stopWhen: [() => scope.turn.waited, isStepCount(MAX_STEPS)],
+          // A refused wait (nothing would wake it) doesn't end the turn; a
+          // second call cut off by the output cap does (no retry loop).
+          stopWhen: [
+            () => scope.turn.waited,
+            tooManyCutOffs,
+            isStepCount(MAX_STEPS),
+          ],
           abortSignal: clock.signal,
           onStepFinish: (step) => {
             doneSteps.push(step);
@@ -1478,7 +1516,8 @@ const runTurn = async (
     // A reply cut off by the output cap would be cut off again: no nudge.
     if (
       needsNudge(scope.turn, text, chat) &&
-      !(text.trim() === "" && lastFinish(first.steps) === "length")
+      !(text.trim() === "" && lastFinish(first.steps) === "length") &&
+      !tooManyCutOffs()
     ) {
       // No tool call at all ("1 steps, tools []"): nudge once in this turn.
       console.info(
@@ -1493,7 +1532,8 @@ const runTurn = async (
     outcome = await finishWithText(ctx, scope, text, {
       chat,
       eventKinds: events.map((event) => event.kind),
-      finish: lastFinish(steps),
+      // Calls cut off again and again: the output cap, said so.
+      finish: tooManyCutOffs() ? "length" : lastFinish(steps),
       label,
       post,
     });
@@ -1502,7 +1542,7 @@ const runTurn = async (
     }
     finished = true;
     console.info(
-      `orchestrator turn${label}: ${steps.length} steps, tools [${scope.turn.toolCalls.join(", ")}], ${scope.turn.waited ? `waiting: ${scope.turn.waitReason ?? ""}` : "no wait"}, $${costUsd.toFixed(4)}, ${formatTurnUsage(turnUsage(steps))}, history ${history.historyMessages} msgs / ${history.historyChars} chars (trimmed ${history.trimmedChars})`
+      `orchestrator turn${label}: ${steps.length} steps, tools [${scope.turn.toolCalls.join(", ")}], ${scope.turn.waited ? `waiting: ${scope.turn.waitReason ?? ""}` : "no wait"}, $${costUsd.toFixed(4)}, ${formatTurnUsage(turnUsage(steps))}, cap ${maxOutputTokens} tokens${cutOffs.count > 0 ? ` (${cutOffs.count} calls cut off)` : ""}, history ${history.historyMessages} msgs / ${history.historyChars} chars (trimmed ${history.trimmedChars})`
     );
   } catch (error) {
     turnError = error;
