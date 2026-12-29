@@ -33,7 +33,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::{Update, Updater, UpdaterBuilder, UpdaterExt};
 
 use crate::low_priority;
-use crate::presence::{self, Presence};
+use crate::presence::{self, PresenceReply};
 use crate::update_schedule::{self, Schedule};
 
 /// How often the background loop looks at the schedule.
@@ -45,13 +45,15 @@ const LAUNCH_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 /// release on GitHub must not start a download mid-test). The page and the
 /// tray menu still check.
 const BACKGROUND_CHECKS_ENV: &str = "HANDOFF_BACKGROUND_UPDATE_CHECKS";
-/// Debug builds only (the updater e2e): another `latest.json`, the key its
-/// packages are signed with, and a file that "Restart to update" writes the
-/// version to instead of installing anything.
-#[cfg(debug_assertions)]
+/// Debug builds and `e2e-updates` test builds only (the updater e2e
+/// scripts): another `latest.json` and the key its packages are signed
+/// with. Release builds ignore both.
+#[cfg(any(debug_assertions, feature = "e2e-updates"))]
 const TEST_ENDPOINT_ENV: &str = "HANDOFF_UPDATE_ENDPOINT";
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "e2e-updates"))]
 const TEST_PUBKEY_ENV: &str = "HANDOFF_UPDATE_PUBKEY";
+/// Debug builds only: a file that "Restart to update" writes the version to
+/// instead of installing anything.
 #[cfg(debug_assertions)]
 const TEST_INSTALL_ENV: &str = "HANDOFF_UPDATE_FAKE_INSTALL";
 /// `<app data>/updates/`: the downloaded package and its version.
@@ -313,7 +315,7 @@ fn message(app: &AppHandle, title: &str, text: &str, kind: MessageDialogKind) {
         .show(|_| {});
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "e2e-updates"))]
 fn test_overrides(builder: UpdaterBuilder) -> Result<UpdaterBuilder, String> {
     let mut builder = builder;
     if let Ok(endpoint) = std::env::var(TEST_ENDPOINT_ENV) {
@@ -328,7 +330,7 @@ fn test_overrides(builder: UpdaterBuilder) -> Result<UpdaterBuilder, String> {
     Ok(builder)
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(not(any(debug_assertions, feature = "e2e-updates")))]
 #[allow(clippy::unnecessary_wraps)]
 fn test_overrides(builder: UpdaterBuilder) -> Result<UpdaterBuilder, String> {
     Ok(builder)
@@ -458,6 +460,13 @@ fn install_and_restart(app: &AppHandle) -> Result<(), String> {
     // The host and the Convex backend must be gone before their files are
     // replaced (Windows locks running executables).
     crate::stop_host(app);
+    // Before installing: on Windows `install` starts the installer and
+    // exits this process at once, and the installer starts the new version,
+    // so a marker written after it (in `relaunch`) would never exist and
+    // the new version would open its window over whatever is in front.
+    if in_background {
+        mark_background(app);
+    }
     if let Err(error) = update.install(bytes) {
         log(app, &format!("update install failed: {error}"));
         message(
@@ -742,10 +751,14 @@ pub fn restart_to_update(app: AppHandle) -> Result<(), String> {
 /// Is the person at the computer, and is a game or fullscreen app in front
 /// (presence.rs)? Polled by the web app while an update waits.
 #[tauri::command]
-pub async fn update_presence() -> Presence {
-    tauri::async_runtime::spawn_blocking(presence::current)
+pub async fn update_presence() -> PresenceReply {
+    let presence = tauri::async_runtime::spawn_blocking(presence::current)
         .await
-        .unwrap_or_default()
+        .unwrap_or_default();
+    PresenceReply {
+        presence,
+        away_ms: presence::away_ms(),
+    }
 }
 
 /// Nobody asked: the web app found no agent working and nothing unsent.
@@ -757,8 +770,13 @@ pub async fn install_update_while_away(app: AppHandle) -> Result<(), String> {
     let now = tauri::async_runtime::spawn_blocking(presence::current)
         .await
         .unwrap_or_default();
-    if let Err(hold) = presence::may_install_unattended(now, needs_permission(&app)) {
-        log(&app, &format!("not installing on its own: {}", hold.reason()));
+    if let Err(hold) =
+        presence::may_install_unattended(now, presence::away_ms(), needs_permission(&app))
+    {
+        log(
+            &app,
+            &format!("not installing on its own: {}", hold.reason()),
+        );
         return Err(format!("Not now: {}.", hold.reason()));
     }
     install_and_restart(&app)

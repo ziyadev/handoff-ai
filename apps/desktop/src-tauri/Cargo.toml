@@ -13,6 +13,13 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2.8", features = [] }
 
+[features]
+# Test builds only, never the release (apps/desktop/e2e/update-real.ts builds
+# real AppImages with it): the updater reads HANDOFF_UPDATE_ENDPOINT,
+# HANDOFF_UPDATE_PUBKEY and HANDOFF_UPDATE_AWAY_MS (src/updater.rs,
+# src/presence.rs), as debug builds always do.
+e2e-updates = []
+
 [dependencies]
 tauri = { version = "2.13", features = ["tray-icon", "macos-private-api"] }
 tauri-plugin-shell = "2.6"

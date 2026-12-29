@@ -1,5 +1,6 @@
+import { LANGUAGE_TAG } from "@handoff/backend/convex/preferenceFields";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import {
   storedPreferencesQuery,
   useUpdatePreferences,
@@ -13,6 +14,8 @@ import {
 // (dir="auto"), so Arabic or Hebrew lines read right to left.
 
 const FALLBACK = "en";
+/** What follows the language in a POSIX locale: ".UTF-8", "@euro". */
+const POSIX_SUFFIX = /[.@]/u;
 
 /** Right-to-left scripts, by primary language subtag. */
 const RTL_LANGUAGES = new Set([
@@ -62,10 +65,29 @@ export const baseLanguage = (tag: string): string =>
 export const isRtlLanguage = (tag: string): boolean =>
   RTL_LANGUAGES.has(baseLanguage(tag));
 
+/**
+ * A language tag the backend takes ("en-US"), from what a webview reports.
+ * WebKitGTK passes the POSIX locale through: "en_US.UTF-8" is en-US, and
+ * the "C" or "POSIX" locale (a bare system, a CI machine) names no
+ * language at all, so it is the fallback, never sent as "c".
+ */
+export const toLanguageTag = (reported: string | undefined): string => {
+  const name =
+    (reported ?? "").split(POSIX_SUFFIX)[0]?.replaceAll("_", "-") ?? "";
+  try {
+    const [tag] = Intl.getCanonicalLocales(name);
+    return tag && LANGUAGE_TAG.test(tag) ? tag : FALLBACK;
+  } catch {
+    // Not a language tag at all ("c", "posix", "").
+    return FALLBACK;
+  }
+};
+
 /** The computer's language (the browser's first one). */
 export const systemLanguage = (): string =>
-  (typeof navigator === "undefined" ? undefined : navigator.language) ??
-  FALLBACK;
+  toLanguageTag(
+    typeof navigator === "undefined" ? undefined : navigator.language
+  );
 
 /** The language the app is in: the picked one, else the computer's. */
 export const effectiveLanguage = (picked: string | undefined): string =>
@@ -98,8 +120,13 @@ export const useLanguageSync = (): string => {
   const update = useUpdatePreferences();
   const computer = systemLanguage();
   const language = effectiveLanguage(data?.language);
+  // Once per value: `update` is a new function on every render, and a save
+  // in flight on each render would also keep the app from ever counting
+  // "nothing on its way" (pending-sends.ts).
+  const sent = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (data && data.systemLanguage !== computer) {
+    if (data && data.systemLanguage !== computer && sent.current !== computer) {
+      sent.current = computer;
       update({ systemLanguage: computer }).catch(() => undefined);
     }
   }, [computer, data, update]);

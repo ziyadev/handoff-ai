@@ -14,7 +14,9 @@
 //!   its whole monitor (borderless games), and an app keeping the display
 //!   on (games and video players do, since gamepads don't count as input).
 //!   macOS: an app keeping the display on (`pmset -g assertions`). Linux:
-//!   the session's idle inhibitor (GNOME `IsInhibited`).
+//!   the session's idle inhibitor (GNOME `IsInhibited`), and on X11 the
+//!   active window's `_NET_WM_STATE_FULLSCREEN` (`xprop`), which every
+//!   desktop sets for a fullscreen game, video or slideshow.
 //!
 //! The probes sit behind [`Probe`] so the rules are tested with fakes.
 
@@ -26,6 +28,10 @@ use serde::Serialize;
 /// Away from the computer at least this long before an update installs on
 /// its own.
 pub const AWAY_MS: u64 = 10 * 60_000;
+/// Debug builds and `e2e-updates` test builds only: a shorter time away, in
+/// milliseconds, so the real-update e2e doesn't wait 10 minutes.
+#[cfg(any(debug_assertions, feature = "e2e-updates"))]
+const AWAY_MS_ENV: &str = "HANDOFF_UPDATE_AWAY_MS";
 /// "Update when they finish" (the person asked earlier) goes ahead only
 /// once nobody has touched the computer for this long.
 pub const QUIET_MS: u64 = 2 * 60_000;
@@ -55,6 +61,29 @@ pub fn read(probe: &dyn Probe) -> Presence {
     }
 }
 
+/// How long the person must be away before an update installs on its own:
+/// [`AWAY_MS`], or the test builds' `HANDOFF_UPDATE_AWAY_MS`.
+pub fn away_ms() -> u64 {
+    #[cfg(any(debug_assertions, feature = "e2e-updates"))]
+    if let Some(ms) = std::env::var(AWAY_MS_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+    {
+        return ms;
+    }
+    AWAY_MS
+}
+
+/// What the web app polls (`update_presence`): the presence and the time
+/// away it waits for, so both sides use the same threshold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceReply {
+    #[serde(flatten)]
+    pub presence: Presence,
+    pub away_ms: u64,
+}
+
 /// Why an update must not install on its own right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hold {
@@ -80,17 +109,21 @@ impl Hold {
 }
 
 /// An update may install without anyone asking for it: nobody touched the
-/// computer for 10 minutes, nothing fullscreen is in front, and no
-/// permission prompt would pop up. Agents and unsent messages are the web
-/// app's to check (apps/web/src/lib/desktop-updates.ts).
-pub fn may_install_unattended(presence: Presence, needs_permission: bool) -> Result<(), Hold> {
+/// computer for `away_ms` (10 minutes, [`away_ms`]), nothing fullscreen is
+/// in front, and no permission prompt would pop up. Agents and unsent
+/// messages are the web app's to check (apps/web/src/lib/desktop-updates.ts).
+pub fn may_install_unattended(
+    presence: Presence,
+    away_ms: u64,
+    needs_permission: bool,
+) -> Result<(), Hold> {
     if needs_permission {
         return Err(Hold::NeedsPermission);
     }
     let Some(idle) = presence.user_idle_ms else {
         return Err(Hold::Unknown);
     };
-    if idle < AWAY_MS {
+    if idle < away_ms {
         return Err(Hold::InUse);
     }
     if presence.fullscreen == Some(true) {
@@ -119,7 +152,7 @@ pub fn may_install_requested(presence: Presence, needs_permission: bool) -> Resu
 
 /// Several "something is in front" signals: busy when any says so, unknown
 /// when none answered.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn any_busy(signals: &[Option<bool>]) -> Option<bool> {
     let mut answered = false;
     for signal in signals.iter().flatten() {
@@ -209,6 +242,33 @@ pub fn parse_gdbus_bool(output: &str) -> Option<bool> {
         "(false,)" => Some(false),
         _ => None,
     }
+}
+
+/// `xprop -root _NET_ACTIVE_WINDOW`:
+/// `_NET_ACTIVE_WINDOW(WINDOW): window id # 0x1a00003`. `Some(0)`: no
+/// window is active (the desktop).
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+pub fn parse_xprop_window(output: &str) -> Option<u64> {
+    let (_, id) = output.trim().split_once("window id # ")?;
+    let id = id.split([',', ' ']).next()?;
+    u64::from_str_radix(id.trim_start_matches("0x"), 16).ok()
+}
+
+/// `xprop -id <window> _NET_WM_STATE`: whether the states include
+/// `_NET_WM_STATE_FULLSCREEN`. A window without any state is not
+/// fullscreen.
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+pub fn parse_xprop_fullscreen(output: &str) -> Option<bool> {
+    let text = output.trim();
+    if text.starts_with("_NET_WM_STATE:") && text.ends_with("not found.") {
+        return Some(false);
+    }
+    let (_, states) = text.split_once('=')?;
+    Some(
+        states
+            .split(',')
+            .any(|state| state.trim() == "_NET_WM_STATE_FULLSCREEN"),
+    )
 }
 
 /// `loginctl show-session` with `-p IdleHint -p IdleSinceHint`: how long
@@ -466,15 +526,33 @@ impl Probe for SystemProbe {
 
     fn fullscreen(&self) -> Option<bool> {
         // GNOME: 8 = "idle" inhibited (video players, games, presentations).
-        gdbus(
+        let inhibited = gdbus(
             "org.gnome.SessionManager",
             "/org/gnome/SessionManager",
             "org.gnome.SessionManager.IsInhibited",
             &["8"],
         )
         .as_deref()
-        .and_then(parse_gdbus_bool)
+        .and_then(parse_gdbus_bool);
+        any_busy(&[inhibited, x11_active_fullscreen()])
     }
+}
+
+/// X11 (any desktop, and XWayland games): the active window is fullscreen.
+/// `None` without an X display, `xprop` or a window manager that names the
+/// active window.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn x11_active_fullscreen() -> Option<bool> {
+    std::env::var_os("DISPLAY")?;
+    let window = command_output("xprop", &["-root", "_NET_ACTIVE_WINDOW"])
+        .as_deref()
+        .and_then(parse_xprop_window)?;
+    if window == 0 {
+        return Some(false);
+    }
+    command_output("xprop", &["-id", &format!("{window:#x}"), "_NET_WM_STATE"])
+        .as_deref()
+        .and_then(parse_xprop_fullscreen)
 }
 
 /// Debug builds only (the e2e): `HANDOFF_FAKE_PRESENCE` names a JSON file
@@ -533,11 +611,11 @@ mod tests {
     #[test]
     fn away_with_nothing_in_front_installs() {
         assert_eq!(
-            may_install_unattended(presence(Some(AWAY_MS), Some(false)), false),
+            may_install_unattended(presence(Some(AWAY_MS), Some(false)), AWAY_MS, false),
             Ok(())
         );
         assert_eq!(
-            may_install_unattended(presence(Some(3 * 60 * MINUTE), Some(false)), false),
+            may_install_unattended(presence(Some(3 * 60 * MINUTE), Some(false)), AWAY_MS, false),
             Ok(())
         );
     }
@@ -545,11 +623,11 @@ mod tests {
     #[test]
     fn someone_at_the_computer_holds_it() {
         assert_eq!(
-            may_install_unattended(presence(Some(0), Some(false)), false),
+            may_install_unattended(presence(Some(0), Some(false)), AWAY_MS, false),
             Err(Hold::InUse)
         );
         assert_eq!(
-            may_install_unattended(presence(Some(AWAY_MS - 1), Some(false)), false),
+            may_install_unattended(presence(Some(AWAY_MS - 1), Some(false)), AWAY_MS, false),
             Err(Hold::InUse)
         );
     }
@@ -558,7 +636,7 @@ mod tests {
     fn a_game_or_video_in_front_holds_it_even_without_input() {
         // A gamepad or a film: no keyboard or mouse for an hour.
         assert_eq!(
-            may_install_unattended(presence(Some(60 * MINUTE), Some(true)), false),
+            may_install_unattended(presence(Some(60 * MINUTE), Some(true)), AWAY_MS, false),
             Err(Hold::Fullscreen)
         );
     }
@@ -566,11 +644,11 @@ mod tests {
     #[test]
     fn unknown_idle_never_installs() {
         assert_eq!(
-            may_install_unattended(presence(None, Some(false)), false),
+            may_install_unattended(presence(None, Some(false)), AWAY_MS, false),
             Err(Hold::Unknown)
         );
         assert_eq!(
-            may_install_unattended(presence(None, None), false),
+            may_install_unattended(presence(None, None), AWAY_MS, false),
             Err(Hold::Unknown)
         );
     }
@@ -578,7 +656,7 @@ mod tests {
     #[test]
     fn unknown_fullscreen_goes_by_idle_alone() {
         assert_eq!(
-            may_install_unattended(presence(Some(AWAY_MS), None), false),
+            may_install_unattended(presence(Some(AWAY_MS), None), AWAY_MS, false),
             Ok(())
         );
     }
@@ -586,7 +664,7 @@ mod tests {
     #[test]
     fn a_permission_prompt_never_pops_up_unattended() {
         assert_eq!(
-            may_install_unattended(presence(Some(60 * MINUTE), Some(false)), true),
+            may_install_unattended(presence(Some(60 * MINUTE), Some(false)), AWAY_MS, true),
             Err(Hold::NeedsPermission)
         );
     }
@@ -653,6 +731,43 @@ mod tests {
         assert_eq!(parse_gdbus_bool("(true,)\n"), Some(true));
         assert_eq!(parse_gdbus_bool("(false,)"), Some(false));
         assert_eq!(parse_gdbus_bool("Error: no such name"), None);
+    }
+
+    #[test]
+    fn reads_the_x11_active_window_and_its_fullscreen_state() {
+        assert_eq!(
+            parse_xprop_window("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x1a00003\n"),
+            Some(0x1a0_0003)
+        );
+        // Some window managers list a second id.
+        assert_eq!(
+            parse_xprop_window("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x400007, 0x0"),
+            Some(0x40_0007)
+        );
+        assert_eq!(
+            parse_xprop_window("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x0"),
+            Some(0)
+        );
+        assert_eq!(parse_xprop_window("_NET_ACTIVE_WINDOW:  not found."), None);
+        assert_eq!(
+            parse_xprop_fullscreen(
+                "_NET_WM_STATE(ATOM) = _NET_WM_STATE_FULLSCREEN, _NET_WM_STATE_FOCUSED\n"
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            parse_xprop_fullscreen("_NET_WM_STATE(ATOM) = _NET_WM_STATE_MAXIMIZED_VERT"),
+            Some(false)
+        );
+        assert_eq!(
+            parse_xprop_fullscreen("_NET_WM_STATE(ATOM) = "),
+            Some(false)
+        );
+        assert_eq!(
+            parse_xprop_fullscreen("_NET_WM_STATE:  not found.\n"),
+            Some(false)
+        );
+        assert_eq!(parse_xprop_fullscreen("X Error: BadWindow"), None);
     }
 
     #[test]
