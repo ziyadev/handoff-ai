@@ -1,4 +1,5 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import { isAppKind } from "@handoff/backend/convex/appContent";
 import { ArrowLeft01Icon, FileSearchIcon } from "@hugeicons/core-free-icons";
 import {
   createFileRoute,
@@ -90,14 +91,15 @@ function ArtifactRoute() {
   return (
     <div
       className={cn(
-        "animate-rise-in mx-auto flex max-w-[960px] flex-col gap-5 px-6 pb-16 max-sm:px-4",
-        IS_DESKTOP ? "pt-6" : "pt-4"
+        "animate-rise-in mx-auto flex flex-col gap-5 px-6 pb-16 max-sm:px-4",
+        IS_DESKTOP ? "pt-6" : "pt-4",
+        isAppKind(view.artifact.kind) ? "max-w-[1200px]" : "max-w-[960px]"
       )}
       data-artifact-page
     >
       <div className="flex flex-col gap-2">
         {IS_DESKTOP ? null : (
-          <BackButton isApp={view.artifact.kind === "form"} />
+          <BackButton isApp={isAppKind(view.artifact.kind)} />
         )}
         <ArtifactHeader fullPage onVersion={onVersion} view={view} />
       </div>
