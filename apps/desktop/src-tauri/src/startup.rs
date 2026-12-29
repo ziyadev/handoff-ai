@@ -308,6 +308,12 @@ pub fn build_main_window(
         .min_inner_size(MAIN_MIN_SIZE.0, MAIN_MIN_SIZE.1)
         .center()
         .visible(false)
+        // Hidden (started in the tray, after an update while away): never
+        // focused. On Windows a focused webview takes the keyboard focus at
+        // creation (WebView2 MoveFocus), which made the hidden window the
+        // foreground one: the game in front lost its keyboard. A shown
+        // window gets the focus when it appears (`bring_up`).
+        .focused(show)
         // Windows: no browser shortcuts (F5 / Ctrl+R reload, Ctrl+P print,
         // Ctrl+F find, Ctrl+U source). The web app handles zoom itself and
         // keeps the level (apps/web/src/lib/desktop-shell.ts).
