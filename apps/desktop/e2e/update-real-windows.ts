@@ -964,12 +964,14 @@ try {
     (await portFree(14_000)) ? undefined : true
   );
   await sleep(10_000);
-  killTree(monitor.pid);
   shot("c-relaunched-in-tray");
+  note(`in front: ${describe(foreground())}`);
   const watched = readFileSync(monitorLog, "utf8").split("\n");
   const afterStart = watched.slice(
     watched.findIndex((line) => line.endsWith("\tstarted")) + 1
   );
+  const gone = afterStart.filter((line) => line.split("\t")[1] === "gone");
+  note(`windows gone during the install: ${gone.length}`);
   const appeared = afterStart.filter((line) => line.split("\t")[1] === "new");
   const focusChanges = afterStart.filter(
     (line) => line.split("\t")[1] === "front"
@@ -998,6 +1000,7 @@ try {
   if (!readLog().includes(`installing ${VERSION_Y} and restarting`)) {
     fail("the updater log doesn't show the unattended install");
   }
+  killTree(monitor.pid);
   passed(
     `c. installed while away: no installer or Handoff window appeared and "Working" kept the front (watched every 100 ms); ${VERSION_Y} runs (pid ${relaunched.pid}) in the tray with no window`
   );

@@ -24,7 +24,7 @@
 // windesk version PATH               the file's product version
 // windesk threads PID PREFIX         priorities of PID's threads named PREFIX*
 // windesk monitor PATH SECONDS       logs every change of the window in front and
-//                                    every new visible window, for SECONDS
+//                                    every window that appears or goes, for SECONDS
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -546,7 +546,8 @@ static class WinDesk
     {
         DateTime started = DateTime.UtcNow;
         DateTime until = started.AddSeconds(seconds);
-        HashSet<IntPtr> seen = new HashSet<IntPtr>(VisibleWindows());
+        List<IntPtr> shown = VisibleWindows();
+        HashSet<IntPtr> seen = new HashSet<IntPtr>(shown);
         IntPtr front = GetForegroundWindow();
         using (StreamWriter log = new StreamWriter(path, false, new UTF8Encoding(false)))
         {
@@ -566,13 +567,22 @@ static class WinDesk
                     front = now;
                     log.WriteLine(ms + "\tfront\t" + Describe(now));
                 }
-                foreach (IntPtr hwnd in VisibleWindows())
+                List<IntPtr> visible = VisibleWindows();
+                foreach (IntPtr hwnd in visible)
                 {
                     if (seen.Add(hwnd))
                     {
                         log.WriteLine(ms + "\tnew\t" + Describe(hwnd));
                     }
                 }
+                foreach (IntPtr hwnd in shown)
+                {
+                    if (!visible.Contains(hwnd))
+                    {
+                        log.WriteLine(ms + "\tgone\t" + hwnd.ToInt64());
+                    }
+                }
+                shown = visible;
                 Thread.Sleep(100);
             }
             log.WriteLine((long)(DateTime.UtcNow - started).TotalMilliseconds + "\tdone");
