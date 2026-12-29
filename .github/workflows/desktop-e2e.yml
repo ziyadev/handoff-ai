@@ -330,6 +330,9 @@ jobs:
             ${{ runner.temp }}/handoff-update-real/*.log
             ${{ runner.temp }}/handoff-update-real/*.txt
             ${{ runner.temp }}/handoff-update-real/home/.local/share/ai.handoff.desktop/logs/**
+          # The app's logs are under ~/.local: without this, upload-artifact
+          # leaves out everything in a hidden folder.
+          include-hidden-files: true
           if-no-files-found: ignore
 
   # The same real update on Windows (apps/desktop/e2e/update-real-windows.ts),
