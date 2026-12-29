@@ -217,3 +217,100 @@ test("saved messages the next launch can't send yet stay saved", async () => {
     },
   ]);
 });
+
+/**
+ * A backend whose answers come late, as Convex's do: a mutation is committed
+ * (stored) when the call arrives, but the page hears back only when `ack`
+ * runs, once its queries have caught up.
+ */
+const lateAckBackend = () => {
+  const stored: string[] = [];
+  const unanswered: (() => void)[] = [];
+  const send = (batch: readonly { clientId: string }[]) => {
+    for (const item of batch) {
+      if (!stored.includes(item.clientId)) {
+        stored.push(item.clientId);
+      }
+    }
+    return new Promise<void>((resolve) => {
+      unanswered.push(resolve);
+    });
+  };
+  /** Delivers every answer so far, then lets the page act on them. */
+  const ack = async () => {
+    for (const answer of unanswered.splice(0)) {
+      answer();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  return { ack, send, stored };
+};
+
+const savedIds = (storage: ReturnType<typeof memoryStorage>) =>
+  savedOutboxes(storage).flatMap((queue) =>
+    queue.messages.map((message) => message.clientId)
+  );
+
+test("the reload journey: stored, then off disk once the answer comes", async () => {
+  const storage = memoryStorage();
+  const key = savedOutboxKey("chat", "c1");
+  // Left on disk by the page before the reload; m1 already got through.
+  const before = savedQueue<Sent>(storage, key);
+  for (const index of [1, 2, 3, 4, 5]) {
+    before.add({ clientId: `m${index}`, text: `reload ${index}` });
+  }
+  const backend = lateAckBackend();
+  backend.stored.push("m1");
+
+  const restored = restoreSavedOutboxes(storage, (_kind, _target, batch) =>
+    backend.send(batch)
+  );
+  await Promise.resolve();
+  // m1 is on its way; the backend skips it.
+  expect(backend.stored).toEqual(["m1"]);
+  await backend.ack();
+  expect(savedIds(storage)).toEqual(["m2", "m3", "m4", "m5"]);
+  // The rest are stored: a check reading the backend now sees all of them,
+  // but the page hasn't heard yet, so they are still on disk (a close now
+  // sends them again next launch, and the backend skips them).
+  expect(backend.stored).toEqual(["m1", "m2", "m3", "m4", "m5"]);
+  expect(savedIds(storage)).toEqual(["m2", "m3", "m4", "m5"]);
+  // The answer: nothing is left, and nothing comes back later.
+  await backend.ack();
+  await restored;
+  expect(savedIds(storage)).toEqual([]);
+  expect(storage.getItem(key)).toBeNull();
+});
+
+test("the launch-time sender and the composer share a key without undoing each other", async () => {
+  const storage = memoryStorage();
+  const key = savedOutboxKey("chat", "c1");
+  savedQueue<Sent>(storage, key).add({ clientId: "old1", text: "old 1" });
+  savedQueue<Sent>(storage, key).add({ clientId: "old2", text: "old 2" });
+  const backend = lateAckBackend();
+  const restored = restoreSavedOutboxes(storage, (_kind, _target, batch) =>
+    backend.send(batch)
+  );
+  // The person types in the same chat while the saved ones go out.
+  const composer = createMessageOutbox<Sent, null>({
+    saved: savedQueue(storage, key),
+    send: async (batch) => {
+      await backend.send(batch);
+      return batch.map(() => null);
+    },
+  });
+  const typed = [composer.push({ clientId: "new1", text: "new 1" })];
+  await Promise.resolve();
+  expect(savedIds(storage)).toEqual(["old1", "old2", "new1"]);
+
+  // Each side's answer drops only its own messages, in whichever order the
+  // answers come; a message typed meanwhile is never dropped with them.
+  await backend.ack();
+  typed.push(composer.push({ clientId: "new2", text: "new 2" }));
+  expect(savedIds(storage)).toEqual(["old2", "new2"]);
+  await backend.ack();
+  await restored;
+  expect((await Promise.all(typed)).every((result) => result.ok)).toBe(true);
+  expect(backend.stored).toEqual(["old1", "new1", "old2", "new2"]);
+  expect(storage.getItem(key)).toBeNull();
+});

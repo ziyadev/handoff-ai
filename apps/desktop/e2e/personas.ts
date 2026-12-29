@@ -908,6 +908,12 @@ const reload: JourneySpec = {
       JSON.stringify(stored) === JSON.stringify(expected),
       `every message is stored exactly once, in order (${stored.join(", ")})`
     );
+    // The backend has them (read above through the admin API) a moment
+    // before the page hears so: Convex answers a mutation only once the
+    // page's queries have caught up with it, often a second or two later on
+    // a busy machine. The page drops a message from disk when it hears, and
+    // shows it from the same update, so read the disk once it shows the last.
+    await waitForText(page, expected.at(-1) ?? "", UI_TIMEOUT_MS);
     const left = await page.evaluate(
       (chatId) => localStorage.getItem(`handoff:outbox:chat:${chatId}`),
       chatIdOf(url)
