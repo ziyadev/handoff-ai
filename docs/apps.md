@@ -21,11 +21,11 @@ The two kinds differ only in how the app is drawn:
 
 |                       | `spec` (the default)                                                                                                                                                                                                                                                      | `custom`                                                                                                                                                                                                   |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What the agent writes | Pages and components from Handoff's catalog: stack, grid, card, tabs, heading, text, markdown, stat, progress, badge, alert, key_value, table, list, chart, form, input, select, segmented, button, chat_input, image, divider. Also state, and a tabs or sidebar layout. | A whole HTML page with its own CSS and JS.                                                                                                                                                                 |
+| What the agent writes | Pages and components from Handoff's catalog: stack, grid, card, tabs, heading, text, markdown, stat, progress, badge, alert, key_value, table, list, chart, form, input, select, segmented, button, chat_input, image, divider. Also state, and a tabs or sidebar layout. | One HTML page with its own CSS and JS (`html`), or several files: pages, CSS, JS modules and images (`files`, see below).                                                                                  |
 | Look                  | Handoff's components and tokens (DESIGN.md), light and dark, in the app's accent. It cannot look off-brand.                                                                                                                                                               | Anything. Handoff's tokens and an `.hx-*` kit are already loaded, so it can still look like Handoff.                                                                                                       |
 | Safety                | No code runs. The web app draws a checked definition.                                                                                                                                                                                                                     | A sandboxed iframe (`allow-scripts`, no same-origin) under a policy with no network at all.                                                                                                                |
 | Data                  | Sources and actions, by id                                                                                                                                                                                                                                                | `window.handoff`: `records.list/add/update/remove`, `source(id)`, `run(actionId, {recordIds, text})`, `onChange(fn)`. The bridge checks every call against the app's own collections, sources and actions. |
-| Changing it           | `update_app` with JSON-patch operations (small, reviewable) or a whole new definition                                                                                                                                                                                     | `update_app` with a new definition                                                                                                                                                                         |
+| Changing it           | `update_app` with JSON-patch operations (small, reviewable) or a whole new definition                                                                                                                                                                                     | `update_app` with file edits (one file at a time), JSON-patch operations or a new definition                                                                                                               |
 
 ### When the agent chooses each
 
@@ -33,6 +33,49 @@ The two kinds differ only in how the app is drawn:
 - **Custom** when the person asks for a look or interaction the catalog can't give. Examples: a full-screen kiosk, a game-like check-in, a bespoke visual, a layout that isn't a page of cards. The agent can turn a spec app into a custom one with `update_app` and a whole `kind: "custom"` definition. The records stay, because they belong to the app and not to its version.
 
 The create_app tool description says this in one line. Everything else is enforced by the schema and the checks, not by prompt text.
+
+## Multi-file custom apps
+
+A custom app can be a small site instead of one page. Its definition has `files`, a map from relative paths to their text, and an `entry` page (default `index.html`), in place of `html`:
+
+```json
+{
+  "kind": "custom",
+  "name": "Pulse Studio",
+  "files": {
+    "index.html": "<link rel=\"stylesheet\" href=\"css/app.css\"> … <a href=\"classes.html\">Classes</a>",
+    "classes.html": "… <script type=\"module\">import { classes } from \"./js/data.js\"; …</script>",
+    "pages/about.html": "… <img src=\"../img/logo.svg\" alt=\"\"> …",
+    "css/app.css": "@import \"./tokens.css\"; …",
+    "js/data.js": "import { BRAND } from \"./nav.js\"; …",
+    "img/logo.svg": "<svg …>"
+  }
+}
+```
+
+- **Files.** Paths are relative, with plain parts (`[A-Za-z0-9._-]`, no `.` or `..`), at most 6 folders deep. The allowed types are `.html`, `.css`, `.js`/`.mjs`, `.json`, `.svg`, `.txt`, `.md` and `.csv`. `.png`, `.jpg`, `.gif`, `.webp`, `.ico`, `.woff` and `.woff2` files are base64.
+- **Limits** (`appFiles.ts`, checked by `checkApp` like everything else): at most 40 files, 200,000 characters in one file and 400,000 in all. The whole definition is capped at 600,000. A file over a limit is refused with its path and the numbers, e.g. `files.js/big.js: 200,001 characters; at most 200,000 in one file (split it)`.
+- **Serving.** Nothing is fetched. The web app draws one page at a time as the sandboxed frame's document (`lib/custom-app-files.ts`) and resolves every reference against the file map, relative to the file it's in:
+  - `<link rel="stylesheet">` becomes a `<style>`, with its `@import`s inlined and its `url()`s as data URLs;
+  - a classic `<script src>` is inlined;
+  - JS modules go through an import map of data URLs. Relative specifiers (`./nav.js`, `../js/data.js`, `/js/x.js`) are rewritten to `@app/<path>` ids, so modules can import each other, cycles included. JSON imports work the same way;
+  - `<img>`, `<source>`, `<video>`, `<audio>` and icon links become data URLs;
+  - a reference outside the app (another site, `..` above the root) is left as written, and the policy blocks it.
+- **Navigation.** A click on a link to another page (`classes.html`, `../index.html`, `/pages/about.html#team`, `member.html?id=3`) asks Handoff over the bridge. Handoff draws that page as a new document in the same frame, so each page starts fresh, as on a real site. Inside the app, `window.handoff` also has:
+  - `page`: `{ path, search, hash, params }`;
+  - `files`: every path;
+  - `asset(path)`: a data URL for an image or another file that isn't code, by its path from the app's root;
+  - `navigate(href)` and `back()`.
+- **Policy.** The same as one-page apps (`sandbox="allow-scripts"`, no same-origin, `connect-src 'none'`), plus `data:` in `script-src` for the import map's modules. Those are written from the app's own files, so there is still no network at all. Data goes through the bridge.
+- **Editing.** `update_app`'s `files` takes edits, applied in order, without resending the rest:
+  - `{ op: "write", path, content }` adds or replaces a file;
+  - `{ op: "edit", path, find, replace }` replaces exact text that must be found once. If it's missing or found several times, the error says so;
+  - `{ op: "delete", path }`;
+  - `{ op: "rename", path, to }`. Renaming the entry moves it.
+
+  A one-page app that gets file edits becomes a multi-file app, with its page as `index.html`. File edits can follow JSON-patch operations in the same call. `read_artifact` lists the files and their sizes before the definition.
+- **Versions.** Every `update_app` stores the whole definition as a new version, so the version picker steps back through file edits too. If the open page was deleted, the frame shows the entry.
+- **One-page apps** (`html`) are drawn exactly as before (`customAppSrcDoc`).
 
 ## Enforced in code
 
@@ -43,7 +86,8 @@ The create_app tool description says this in one line. Everything else is enforc
 - a table column, list title, chart axis or condition must name a field its source really has (collection fields, derived fields, the computer view's fields, `_id`, `_created`, `_updated`);
 - form fields must belong to their collection;
 - `ask_agent` must be a named action, and `chat_input` must point at one;
-- sizes are capped (pages, components, rows, HTML).
+- sizes are capped (pages, components, rows, HTML, a custom app's files);
+- a custom app has `html` or `files`, not both, with valid paths and an `entry` page that exists.
 
 A definition that fails is refused with up to six `path: message` lines. The agent sees exactly what to fix. The web app draws only checked definitions, and anything it can't read shows "This app can't be shown" with the reason, never a blank page.
 
@@ -131,6 +175,7 @@ What we looked at, and what we took from each:
 
 - Backend:
   - `packages/backend/convex/appModel.ts`: schema, checks, patches, `formToApp`;
+  - `appFiles.ts`: a custom app's files: limits, paths, resolution, file edits;
   - `appData.ts`: sources, expressions, formatting, computer rows;
   - `appContent.ts`: versions ↔ definitions;
   - `appTemplates.ts` and `appGallery.ts`: templates and "Start from a template";
@@ -144,9 +189,9 @@ What we looked at, and what we took from each:
 - Web:
   - `apps/web/src/components/apps/`: `app-view.tsx` (shell, pages, actions), `app-blocks.tsx`, `app-data-views.tsx`, `app-chart.tsx`, `app-icon.tsx`, `app-integration.tsx` (Connect banner and gates), `custom-app-frame.tsx`;
   - `app-empty-state.tsx`, `ask-agent-dialog.tsx`, `app-template-gallery.tsx`;
-  - `apps/web/src/lib/apps.ts`, `lib/app-empty.ts` and `lib/custom-app.ts`.
+  - `apps/web/src/lib/apps.ts`, `lib/app-empty.ts`, `lib/custom-app.ts` and `lib/custom-app-files.ts` (multi-file pages).
 - Tests:
-  - `packages/backend/tests/apps.test.ts`, `app-templates.test.ts` and `app-integrations.test.ts`;
+  - `packages/backend/tests/apps.test.ts`, `app-files.test.ts`, `app-templates.test.ts` and `app-integrations.test.ts`;
   - `apps/web/tests/apps.test.tsx`, `app-empty.test.tsx` and `app-integrations.test.tsx`;
   - `packages/runtime/test/computer-metrics.test.ts`;
-  - `apps/desktop/e2e/apps.ts`, and `apps-integrations.ts` with a fake Stripe (`e2e/lib/fake-integration.ts`). The example apps are in `packages/backend/tests/fixtures/apps.ts` and `integration-apps.ts`.
+  - `apps/desktop/e2e/apps.ts`, and `apps-integrations.ts` with a fake Stripe (`e2e/lib/fake-integration.ts`). The example apps are in `packages/backend/tests/fixtures/apps.ts` (including the multi-file `studioApp`) and `integration-apps.ts`.
