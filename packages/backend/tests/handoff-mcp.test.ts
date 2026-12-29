@@ -444,6 +444,9 @@ describe("/mcp endpoint", () => {
       "update_app",
       "write_app_records",
       "show_ui",
+      "list_databases",
+      "read_database_schema",
+      "query_database",
       "threads_search",
       "threads_read",
     ]);

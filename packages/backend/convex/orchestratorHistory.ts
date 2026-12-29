@@ -10,6 +10,8 @@ import { asSchema } from "ai";
 import { v } from "convex/values";
 import type { ReasoningEffort } from "./threadModel";
 import { DEFAULT_REASONING_EFFORT } from "./threadModel";
+import type { ToolCallCutOffs } from "./toolCallCutOff";
+import { cutOffToolCallText } from "./toolCallCutOff";
 
 // What the orchestrator model sees of its own past (docs/threads-runtime-design.md,
 // "Runtime choice"). The agent thread keeps every message as stored; this
@@ -542,6 +544,22 @@ export const refuseInvalidToolCall: ToolCallRepairFunction<ToolSet> = ({
   );
 };
 
+/**
+ * `refuseInvalidToolCall` that also knows this turn's cut-off calls: one the
+ * output cap cut off (toolCallCutOff.ts) says so, with what to do instead.
+ */
+export const refuseInvalidToolCallWith =
+  (cutOffs: ToolCallCutOffs): ToolCallRepairFunction<ToolSet> =>
+  (options) => {
+    const cutOff = cutOffs.byId.get(options.toolCall.toolCallId);
+    if (cutOff) {
+      return Promise.reject(
+        new Error(cutOffToolCallText(cutOff.toolName, cutOff.outputTokens))
+      );
+    }
+    return refuseInvalidToolCall(options);
+  };
+
 const childEntries = (value: unknown): [string, unknown][] => {
   if (Array.isArray(value)) {
     return value.map((item, index) => [String(index), item]);
@@ -843,8 +861,6 @@ export const orchestratorTurnStatFields = {
   failed: v.optional(v.boolean()),
 };
 
-/** Per-step output cap (text + reasoning + tool-call JSON). */
-export const MAX_OUTPUT_TOKENS = 4096;
 export const ORCHESTRATOR_TEMPERATURE = 0.3;
 
 const isAnthropic = (slug: string) => slug.startsWith("anthropic/");
