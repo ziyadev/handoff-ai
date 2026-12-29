@@ -100,7 +100,7 @@ h1,h2,h3,h4,p{margin:0}
 :where(a){color:var(--brand);text-underline-offset:3px}
 :where(hr){border:0;border-top:1px solid var(--border);margin:12px 0}
 :where(code,kbd){font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;background:var(--surface-2);border-radius:4px;padding:1px 4px}
-button,input,select,textarea{font:inherit;color:inherit}
+:where(button,input,select,textarea){font:inherit;color:inherit}
 :where(button,input[type=button],input[type=reset]){display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:7px;border:1px solid var(--border-strong,var(--border));background:var(--background);color:var(--foreground);font-weight:500;cursor:pointer;transition:background .12s,transform .12s}
 :where(button:hover,input[type=button]:hover,input[type=reset]:hover){background:var(--surface-2)}
 :where(button:active){transform:scale(.97)}
