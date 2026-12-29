@@ -10,12 +10,12 @@
 
 /** The one harness prompt line for the browser. */
 export const BROWSER_PROMPT_LINE =
-  "Web browser: the browser_* tools drive a real browser on the user's computer, with their logins, in your own tab; a password or CAPTCHA is the user's to do. Paying or posting there waits for request_approval.";
+  "Web browser: the browser_* tools drive a real browser on the user's computer, with their logins; a password or CAPTCHA is the user's to do. Say each action's effect honestly.";
 
 /**
  * The line a worker's next turn carries when a person said yes to its own
- * step (request_approval). The runtime then lets that turn click Pay, Post
- * or Send in the browser (packages/runtime/src/browser-spec.ts, same text).
+ * step (request_approval). The runtime then lets that turn do the change it
+ * declared in the browser (packages/runtime/src/browser-spec.ts, same text).
  * Only `followUpText` adds it, for a person's yes; it is stripped from every
  * other text bound for a worker, so no agent can approve itself.
  */

@@ -43,7 +43,10 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import type { BrowserToolCall, ListedTab } from "../browser-guard.ts";
 import {
+  asksToolList,
+  declarationOf,
   gateToolCall,
+  heldWords,
   pageUrlOf,
   refNames,
   responseText,
@@ -51,17 +54,22 @@ import {
   tabsOf,
   toolCallsOf,
   toolError,
-  typedInto,
+  withDeclaredFields,
+  withNote,
+  withoutDeclaredFields,
 } from "../browser-guard.ts";
 import type { BrowserAccess, BrowserTurn } from "../browser-spec.ts";
 import {
   BROWSER_ACCESS,
+  BROWSER_ACTING_TOOLS,
   BROWSER_MCP_PATH,
   BROWSER_TOKEN_LABEL,
   browserTurn,
   siteOf,
 } from "../browser-spec.ts";
 import { errorResponse, isAuthorized, readJson } from "../http.ts";
+import type { NetworkWatch } from "./browser-network.ts";
+import { NetworkGate } from "./browser-network.ts";
 import {
   activityWords,
   agentBannerScript,
@@ -412,6 +420,15 @@ export const devToolsActivePort = (content: string): number | undefined => {
 
 const LINE_BREAK = /\r?\n/u;
 
+/** The browser's DevTools socket from a `DevToolsActivePort` file. */
+export const devToolsSocketUrl = (content: string): string | undefined => {
+  const port = devToolsActivePort(content);
+  const path = content.split(LINE_BREAK)[1]?.trim();
+  return port && path?.startsWith("/devtools/browser/")
+    ? `ws://127.0.0.1:${port}${path}`
+    : undefined;
+};
+
 const LOCAL_APP_DATA = /^(?<profile>.+?)[\\/]AppData[\\/]Local[\\/]*$/iu;
 
 /**
@@ -683,15 +700,14 @@ export class BrowserService {
   private readonly log: (message: string) => void;
   /** Guards "Try it" on the start page (a fresh value per runtime). */
   private readonly startNonce = randomBytes(16).toString("hex");
-  /** Accessible names by snapshot ref (`e12` → "Post"). */
+  /** Accessible names by snapshot ref (`e12` → "Post"), for the banner. */
   private readonly names = new Map<string, string>();
-  /** Agent MCP sessions that have their own tab; the field each last typed in. */
+  /** Holds what a page sends while an agent's "look" call runs. */
+  private readonly network: NetworkGate;
   /** Settles once the window this service last started has exited (capped). */
   private closing: Promise<unknown> = Promise.resolve();
-  private readonly sessions = new Map<
-    string,
-    { lastTyped?: string; page?: string }
-  >();
+  /** Agent MCP sessions that have their own tab, and the page each is on. */
+  private readonly sessions = new Map<string, { page?: string }>();
   /** Pages agents were on, and when (an idle one is reused, not stacked). */
   private readonly agentPages = new Map<string, number>();
   /** The last agent action, for the start page and the tab banner. */
@@ -724,6 +740,11 @@ export class BrowserService {
       ])
     );
     this.log = options.log ?? (() => undefined);
+    this.network = new NetworkGate({
+      log: this.log,
+      exempt: (url) =>
+        this.runtimeUrl !== undefined && url.startsWith(this.runtimeUrl),
+    });
     mkdirSync(this.profileDir, { recursive: true });
     // Retired: "Agents use" (handoff / my-chrome / claude-chrome). Handoff
     // picks the browser itself now.
@@ -1159,6 +1180,7 @@ export class BrowserService {
   }
 
   async stop(): Promise<void> {
+    this.network.close();
     await this.stopMcp();
   }
 
@@ -1309,53 +1331,147 @@ export class BrowserService {
     }
   }
 
-  /** The refusal for a tool call the turn may not make, if any. */
-  private refuse(
-    call: BrowserToolCall,
-    access: BrowserAccess,
-    sessionId: string | undefined
-  ): Response | undefined {
-    const refusal = gateToolCall(call, {
-      access,
-      names: this.names,
-      lastTyped: sessionId
-        ? this.sessions.get(sessionId)?.lastTyped
-        : undefined,
-    });
-    if (!refusal) {
+  /** The DevTools socket of the browser the MCP server drives. */
+  private async devToolsSocket(): Promise<string | undefined> {
+    const own = await this.ownBrowser();
+    if (own) {
+      return devToolsSocketUrl(readText(join(own.dir, "DevToolsActivePort")));
+    }
+    if (!this.cdpPort) {
       return undefined;
     }
-    this.log(`browser: refused ${call.name} (${access}): ${refusal}`);
-    return new Response(toolError(call.id, refusal), {
+    const version = (await fetch(`${cdpUrl(this.cdpPort)}/json/version`, {
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    })
+      .then((response) => response.json())
+      .catch(() => ({}))) as { webSocketDebuggerUrl?: unknown };
+    return typeof version.webSocketDebuggerUrl === "string"
+      ? version.webSocketDebuggerUrl
+      : undefined;
+  }
+
+  /** A refusal as the tool's error. */
+  private refusal(call: BrowserToolCall, words: string): Response {
+    this.log(`browser: refused ${call.name}: ${words}`);
+    return new Response(toolError(call.id, words), {
       headers: { "content-type": "application/json" },
     });
   }
 
   /**
+   * The proxy's verdict on a call: a refusal, or whether to watch the
+   * page's requests while it runs (it said it only looks).
+   */
+  private gate(
+    call: BrowserToolCall,
+    access: BrowserAccess,
+    sessionId: string | undefined
+  ): Response | { watch: boolean } {
+    const page = sessionId ? this.sessions.get(sessionId)?.page : undefined;
+    const verdict = gateToolCall(call, {
+      access,
+      site: siteOf(page ?? "") ?? "this site",
+    });
+    if ("refusal" in verdict) {
+      const declaration = declarationOf(call);
+      if (declaration.effect === "change" && declaration.summary) {
+        this.activity = {
+          at: Date.now(),
+          words: `waiting for your OK: ${declaration.summary}`,
+        };
+      }
+      return this.refusal(call, verdict.refusal);
+    }
+    return verdict;
+  }
+
+  /** Starts watching the page's requests, or a refusal when it can't. */
+  private async watchRequests(
+    call: BrowserToolCall
+  ): Promise<NetworkWatch | Response> {
+    try {
+      const url = await this.devToolsSocket();
+      if (!url) {
+        throw new Error("no DevTools socket");
+      }
+      await this.network.ensure(url);
+      return this.network.open();
+    } catch (error) {
+      this.log(
+        `browser: can't check requests: ${error instanceof Error ? error.message : String(error)}`
+      );
+      return this.refusal(
+        call,
+        "The browser's safety check isn't ready (it watches what a page sends). Try again in a moment."
+      );
+    }
+  }
+
+  /**
    * A tool result is one message: read it to learn the page's element
-   * names, what the agent did and where.
+   * names (for the banner), what the agent did and where. A "look" call
+   * whose page tried to send something gets a note on what was held back.
    */
   private async afterCall(
     call: BrowserToolCall,
     sessionId: string | undefined,
     upstream: Response,
-    headers: Headers
+    headers: Headers,
+    watch: NetworkWatch | undefined
   ): Promise<Response> {
     const raw = await upstream.text();
+    watch?.close();
     const text = responseText(raw);
     this.learnNames(text);
-    const typed = typedInto(call, this.names);
     const page = pageUrlOf(text);
-    if (sessionId && (typed || page)) {
-      const known = this.sessions.get(sessionId) ?? {};
-      this.sessions.set(sessionId, {
-        ...known,
-        ...(typed ? { lastTyped: typed } : {}),
-        ...(page ? { page } : {}),
-      });
+    if (sessionId && page) {
+      this.sessions.set(sessionId, { page });
     }
     this.noteActivity(call, text);
-    return new Response(raw, { status: upstream.status, headers });
+    // Held while it ran, or after the agent's last call answered.
+    const held = [...this.network.takeLate(), ...(watch?.held ?? [])];
+    if (held.length > 0) {
+      this.activity = {
+        at: Date.now(),
+        words: `held back what the page tried to send to ${siteOf(held[0]?.url ?? "") ?? "a site"}`,
+      };
+    }
+    const answer =
+      held.length > 0 ? withNote(raw, heldWords(call.name, held)) : raw;
+    return new Response(answer, { status: upstream.status, headers });
+  }
+
+  /**
+   * Before a call goes to the MCP server: the window and server up, the
+   * session's own tab, and the request watch when the call said it looks.
+   */
+  private async readyFor(
+    call: BrowserToolCall | undefined,
+    sessionId: string | undefined,
+    watching: boolean
+  ): Promise<Response | { port: number; watch?: NetworkWatch }> {
+    if (call && !(await this.ownBrowser())) {
+      // The first tool call opens the window (visible: the user sees it).
+      await this.ensureWindow();
+    }
+    const port = await this.ensureMcp();
+    if (!call) {
+      return { port };
+    }
+    if (sessionId) {
+      await this.ownTab(port, sessionId);
+      if (call.name === "browser_take_screenshot") {
+        await this.readyForScreenshot(port, sessionId);
+      }
+    }
+    if (!watching) {
+      if (BROWSER_ACTING_TOOLS.includes(call.name)) {
+        this.network.disarm();
+      }
+      return { port };
+    }
+    const watch = await this.watchRequests(call);
+    return watch instanceof Response ? watch : { port, watch };
   }
 
   /** `/browser/mcp`: forwards an agent's MCP request to the server. */
@@ -1368,46 +1484,53 @@ export class BrowserService {
       request.method === "GET" || request.method === "HEAD"
         ? undefined
         : await request.arrayBuffer();
-    const calls = body
-      ? (toolCallsOf(new TextDecoder().decode(body)) ?? [])
-      : [];
+    const text = body ? new TextDecoder().decode(body) : "";
+    const calls = body ? (toolCallsOf(text) ?? []) : [];
     if (calls.length > 1) {
       return errorResponse(400, "bad_request", "One tool call at a time.");
     }
     const [call] = calls;
     const sessionId = request.headers.get("mcp-session-id") ?? undefined;
-    const refused = call ? this.refuse(call, access, sessionId) : undefined;
-    if (refused) {
-      return refused;
+    const verdict = call
+      ? this.gate(call, access, sessionId)
+      : { watch: false };
+    if (verdict instanceof Response) {
+      return verdict;
     }
+    let watch: NetworkWatch | undefined;
     try {
-      if (call && !(await this.ownBrowser())) {
-        // The first tool call opens the window (visible: the user sees it).
-        await this.ensureWindow();
+      const ready = await this.readyFor(call, sessionId, verdict.watch);
+      if (ready instanceof Response) {
+        return ready;
       }
-      const port = await this.ensureMcp();
-      if (call && sessionId) {
-        await this.ownTab(port, sessionId);
-        if (call.name === "browser_take_screenshot") {
-          await this.readyForScreenshot(port, sessionId);
-        }
-      }
+      const { port } = ready;
+      ({ watch } = ready);
       const upstream = await fetch(`http://127.0.0.1:${port}/mcp`, {
         method: request.method,
         headers: forwardHeaders(request.headers),
-        ...(body ? { body } : {}),
+        // The declared fields are Handoff's, not Playwright's.
+        ...(body ? { body: call ? withoutDeclaredFields(text) : body } : {}),
         signal: request.signal,
       });
       const out = new Headers(upstream.headers);
       out.delete("content-length");
       out.delete("content-encoding");
-      return call
-        ? await this.afterCall(call, sessionId, upstream, out)
-        : new Response(upstream.body, {
-            status: upstream.status,
-            headers: out,
-          });
+      if (call) {
+        return await this.afterCall(call, sessionId, upstream, out, watch);
+      }
+      if (asksToolList(text)) {
+        // Acting tools ask for effect, summary and ask_first.
+        return new Response(withDeclaredFields(await upstream.text()), {
+          status: upstream.status,
+          headers: out,
+        });
+      }
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: out,
+      });
     } catch (error) {
+      watch?.close();
       const message = error instanceof Error ? error.message : String(error);
       this.log(`browser: ${message}`);
       return errorResponse(503, "busy", message);

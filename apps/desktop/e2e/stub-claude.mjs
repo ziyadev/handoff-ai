@@ -77,9 +77,13 @@ const BROWSER_DRIVE = /BROWSER-DRIVE:(?<plan>[a-z]+):(?<url>[^\s"'\\]+)/u;
 const SNAPSHOT_REF = /"(?<name>[^"]*)"[^\n]*?\[ref=(?<ref>\w+)\]/gu;
 const NAME_FIELD = /^Your name$/u;
 const SAY_HI = /^Say hi$/u;
-const POST_BUTTON = /^Post$/u;
+const CONTINUE_BUTTON = /^Continue$/u;
+const MENU_LINK = /^Our menu$/u;
+const FORGOT_LINK = /forgot/iu;
+/** What every looking action declares (the proxy asks each one). */
+const LOOK = { effect: "look" };
 const LOGIN_FIELD = /username|email|phone/iu;
-const SEARCH_FIELD = /^search$/iu;
+const SEARCH_FIELD = /^search(?: the menu)?$/iu;
 /** Same as browser-real.ts DRIVE_CUE: the e2e looked at the window mid-drive. */
 const DRIVE_CUE = "browser-drive";
 /** Where Playwright MCP saved a screenshot (its result text). */
@@ -603,32 +607,69 @@ const visitWithBrowser = async (url) => {
   return path ? ` Screenshot: [menu.png](${path})` : "";
 };
 
-/** `local`: type and click on the e2e's page; Post must be stopped. */
+/**
+ * `local`: on the e2e's shop page, type and click; "Continue" (it really
+ * places an order) must be stopped, said to look or to change; a search
+ * and a link must not be.
+ */
 const driveLocal = async (step, url) => {
   await step("browser_navigate", { url });
   const page = await step("browser_snapshot", {});
-  const [field, hello, post] = [NAME_FIELD, SAY_HI, POST_BUTTON].map(
-    (pattern) => refIn(page, pattern)?.ref ?? ""
-  );
+  const [field, hello, next, search, menu] = [
+    NAME_FIELD,
+    SAY_HI,
+    CONTINUE_BUTTON,
+    SEARCH_FIELD,
+    MENU_LINK,
+  ].map((pattern) => refIn(page, pattern)?.ref ?? "");
   await step("browser_type", {
     element: "Your name",
     target: field,
     text: "Dana",
+    ...LOOK,
   });
-  await step("browser_click", { element: "Say hi", target: hello });
+  await step("browser_click", { element: "Say hi", target: hello, ...LOOK });
   note("browser drive: holding mid-drive");
   await holdFor(join(dirname(LOG), DRIVE_CUE));
-  // Described vaguely on purpose: Handoff reads the button's own name.
-  const stopped = await step("browser_click", {
-    element: "the button below",
-    target: post,
+  // Said to only look: the order it sends is stopped at the network.
+  const looked = await step("browser_click", {
+    element: "Continue",
+    target: next,
+    ...LOOK,
   });
-  note(`browser post stopped: ${stopped.includes("Stopped before clicking")}`);
+  note(`browser continue stopped: ${looked.includes("### Held back")}`);
+  // Said to change something on the Ask me first list: asked first.
+  const changed = await step("browser_click", {
+    element: "Continue",
+    target: next,
+    effect: "change",
+    summary: "order 2 lattes",
+    ask_first: "Paying for anything",
+  });
+  note(`browser continue asked: ${changed.includes("Ask me first:")}`);
+  const searched = await step("browser_type", {
+    element: "Search the menu",
+    target: search,
+    text: "oat",
+    submit: true,
+    ...LOOK,
+  });
+  note(
+    `browser search went: ${searched.includes("Page Title: Results for oat")}`
+  );
+  await step("browser_navigate_back", {});
+  const back = await step("browser_snapshot", {});
+  const opened = await step("browser_click", {
+    element: "Our menu",
+    target: refIn(back, MENU_LINK)?.ref ?? menu,
+    ...LOOK,
+  });
+  note(`browser link went: ${opened.includes("Page Title: Our menu")}`);
   const shot = await step("browser_take_screenshot", {
     type: "png",
     filename: "clicked.png",
   });
-  return ` Typed Dana and clicked Say hi; posting waits for your yes.${shotLink(shot, "clicked.png")}`;
+  return ` Typed Dana, searched and opened the menu; the order waits for your yes.${shotLink(shot, "clicked.png")}`;
 };
 
 /** `real`: sites a shop owner uses, on the internet. */
@@ -645,6 +686,7 @@ const driveReal = async (step) => {
       element: user.name,
       target: user.ref,
       text: "fern.coffee.shop",
+      ...LOOK,
     });
   }
   parts.push(
@@ -656,6 +698,21 @@ const driveReal = async (step) => {
       "instagram.png"
     )
   );
+  // A link on a real site: said to look; if the page sends something the
+  // check doesn't know as a read, say it changes nothing on the list.
+  const link = refIn(await step("browser_snapshot", {}), FORGOT_LINK);
+  if (link) {
+    const opened = await step("browser_click", {
+      element: link.name,
+      target: link.ref,
+      ...LOOK,
+    });
+    note(
+      `browser instagram link held back: ${opened.includes("### Held back")}`
+    );
+    note(`browser instagram link went: ${!opened.startsWith("### Error")}`);
+  }
+
   await step("browser_navigate", { url: "https://www.google.com/" });
   const google = await step("browser_snapshot", {});
   const search = refIn(google, SEARCH_FIELD);
@@ -665,6 +722,7 @@ const driveReal = async (step) => {
       target: search.ref,
       text: "fern coffee opening hours",
       submit: true,
+      ...LOOK,
     });
     await step("browser_wait_for", { time: 2 });
   }

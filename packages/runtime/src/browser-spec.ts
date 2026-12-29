@@ -71,6 +71,25 @@ export const BROWSER_ALL_TOOLS: readonly string[] = [
   "browser_select_option",
 ];
 
+/** Tools that don't act on a page: closing the window, emulating media. */
+const BROWSER_PASSIVE_TOOLS: readonly string[] = [
+  "browser_close",
+  "browser_emulate_media",
+];
+
+/**
+ * Tools that act on a page (click, type, keys, forms, script, a request of
+ * its own): each call declares its `effect` (browser-guard.ts).
+ */
+export const BROWSER_ACTING_TOOLS: readonly string[] = BROWSER_ALL_TOOLS.filter(
+  (tool) =>
+    !(
+      BROWSER_READ_TOOLS.includes(tool) ||
+      BROWSER_DENIED_TOOLS.includes(tool) ||
+      BROWSER_PASSIVE_TOOLS.includes(tool)
+    )
+);
+
 /** The bearer secret's HMAC label (`browserToken`). */
 export const BROWSER_TOKEN_LABEL = "handoff-browser";
 
@@ -78,10 +97,12 @@ export const BROWSER_TOKEN_LABEL = "handoff-browser";
  * What a turn may do in the browser, enforced by the runtime's proxy (not
  * only by each CLI's tool lists, which differ per harness):
  * - `look`: a plan turn or a read-only role, only `BROWSER_READ_TOOLS`;
- * - `act`: everything but `BROWSER_DENIED_TOOLS`, and a click that pays,
- *   posts, sends or deletes is refused until a person says yes;
+ * - `act`: everything but `BROWSER_DENIED_TOOLS`; a call declared as a
+ *   change under an Ask me first line is refused until a person says yes,
+ *   and a call declared as a look may not make the page send anything that
+ *   changes state (browser-guard.ts);
  * - `approved`: a turn a person's yes started (`PERSON_APPROVED_MARK`):
- *   that click goes through.
+ *   the declared change goes through.
  */
 export type BrowserAccess = "look" | "act" | "approved";
 

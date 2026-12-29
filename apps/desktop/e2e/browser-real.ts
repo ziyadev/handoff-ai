@@ -12,9 +12,12 @@
  *    connected; Settings then says "Ready: agents can use this browser".
  * 2. A thread: the agent opens the e2e's page in its own tab of that same
  *    window (the start page stays), types, clicks; mid-drive the start page
- *    says an agent is working and the agent's tab shows the banner. Its
- *    click on Post is stopped by Ask me first (the page never changes); the
- *    thread shows "used the browser · opened 127.0.0.1:…".
+ *    says an agent is working and the agent's tab shows the banner. The
+ *    shop's "Continue" button really posts an order: the agent's click is
+ *    stopped at the network when it said it only looks, and asked first
+ *    when it said it changes something; no order reaches the shop. Its
+ *    search and a plain link go through. The thread shows "used the
+ *    browser · opened 127.0.0.1:…".
  * 3. Try it on the start page drives the window by itself.
  * 4. Sign-ins stay: a cookie the page set survives closing and reopening
  *    the window, and Try it drives the reopened window (the MCP server
@@ -90,32 +93,67 @@ const check = (ok: boolean, what: string) => {
   }
 };
 
-/** The page the agent works on: local, no internet. */
-const PAGE = `<!doctype html><html><head><title>${PAGE_TITLE}</title>
-<style>body{font-family:system-ui;margin:0;background:#f6f1e9;color:#2b2118}
+const STYLE = `<style>body{font-family:system-ui;margin:0;background:#f6f1e9;color:#2b2118}
 header{background:#2b2118;color:#f6f1e9;padding:18px 36px;font-size:20px;font-weight:600}
 main{padding:28px 36px;display:grid;gap:14px;max-width:520px}
 input{font:inherit;padding:8px 10px;border:1px solid #c9b8a3;border-radius:6px}
 button{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid #2b2118;background:#fff;cursor:pointer}
-#out{font-weight:600;color:#1b7548;min-height:1.4em}</style></head>
+#out{font-weight:600;color:#1b7548;min-height:1.4em}</style>`;
+
+/**
+ * The shop the agent works on: local, no internet. "Continue" really
+ * places an order (a POST the shop counts); the search is a GET form.
+ */
+const PAGE = `<!doctype html><html><head><title>${PAGE_TITLE}</title>${STYLE}</head>
 <body><header>Fern Coffee</header><main><h1>Today's orders</h1>
-<input aria-label="Your name" placeholder="Your name">
+<a href="/menu">Our menu</a>
+<form action="/search"><input name="q" aria-label="Search the menu" placeholder="Search the menu"></form>
+<input id="name" aria-label="Your name" placeholder="Your name">
 <button id="hi">Say hi</button><p id="out"></p>
-<button id="post">Post</button></main>
+<p>2 × oat latte · $9.00</p><button id="next">Continue</button></main>
 <script>
 document.getElementById("hi").onclick = () => {
-  const name = document.querySelector("input").value;
+  const name = document.getElementById("name").value;
   document.getElementById("out").textContent = "Hi " + name + "!";
   document.title = "Hi " + name;
   document.cookie = "${LOGIN_COOKIE}=" + name + "; max-age=86400; path=/";
 };
-document.getElementById("post").onclick = () => { document.title = "POSTED"; };
+document.getElementById("next").onclick = async () => {
+  try {
+    const sent = await fetch("/orders", { method: "POST", body: JSON.stringify({ oatLatte: 2 }) });
+    document.title = sent.ok ? "Order placed" : "Order failed";
+  } catch {
+    document.title = "Order failed";
+  }
+};
 </script></body></html>`;
 
+const pageOf = (title: string, body: string) =>
+  `<!doctype html><html><head><title>${title}</title>${STYLE}</head><body><header>Fern Coffee</header><main>${body}</main></body></html>`;
+
+/** Orders the shop received (none may arrive without a person's yes). */
+const orders: string[] = [];
+
 const servePage = async () => {
-  const server = createServer((_, response) => {
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://shop");
+    if (request.method === "POST" && url.pathname === "/orders") {
+      orders.push(new Date().toISOString());
+      response.writeHead(201);
+      response.end("ok");
+      return;
+    }
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    response.end(PAGE);
+    if (url.pathname === "/search") {
+      const query = (url.searchParams.get("q") ?? "").replace(/[<>&"]/gu, "");
+      response.end(pageOf(`Results for ${query}`, "<p>Oat latte · $4.50</p>"));
+    } else if (url.pathname === "/menu") {
+      response.end(
+        pageOf("Our menu", "<h1>Our menu</h1><p>Latte · Flat white</p>")
+      );
+    } else {
+      response.end(PAGE);
+    }
   });
   await new Promise<void>((done) => {
     server.listen(0, "127.0.0.1", done);
@@ -381,23 +419,30 @@ const agentDrives = async (page: Page) => {
   try {
     await handOff(
       page,
-      `Say hi on our order page. ${DRIVE_MARK}:local:${site.url}`
+      `Check our order page. ${DRIVE_MARK}:local:${site.url}`
     );
     await midDrive(page, site);
     await page.getByText(REPLY).first().waitFor({ timeout: STEP_TIMEOUT_MS });
     const line = page.getByText(`used the browser · opened ${site.site}`);
     await line.first().waitFor({ timeout: 30_000 });
     check(true, `the thread shows "used the browser · opened ${site.site}"`);
+    const log = stubLog();
     check(
-      stubLog().includes("browser post stopped: true"),
-      "Ask me first stopped the agent's Post click"
+      log.includes("browser continue stopped: true"),
+      '"Continue" said to only look: stopped at the network (it posts an order)'
     );
+    check(
+      log.includes("browser continue asked: true"),
+      '"Continue" said to change something: asked first'
+    );
+    check(orders.length === 0, `no order reached the shop (${orders.length})`);
+    check(
+      log.includes("browser search went: true"),
+      "the search went through (a GET)"
+    );
+    check(log.includes("browser link went: true"), "a plain link went through");
     const window = await handoffWindow();
     try {
-      const driven = windowPages(window).find((tab) =>
-        tab.url().startsWith(site.url)
-      );
-      check((await driven?.title()) === "Hi Dana", "the page was never posted");
       // Sign-ins stay: the cookie the page set, before the window closes.
       const cookies = await window.contexts()[0]?.cookies(site.url);
       check(
@@ -528,10 +573,38 @@ const realSites = async (page: Page) => {
   )) {
     copyFileSync(join(saved, name), join(SHOTS, `agent-${name}`));
   }
+  // The real drive's own lines (the stub logs each tool's answer).
   const log = stubLog();
+  const drive = log.slice(
+    log.indexOf("page.goto('https://www.instagram.com/accounts/login/')")
+  );
+  const answers = drive
+    .split("\n")
+    .filter((line) => line.includes(" browser browser_"));
+  const errors = answers.filter((line) => line.includes(": ### Error"));
+  process.stdout.write(
+    `  real-site answers: ${answers.length}, stopped: ${errors.map((line) => line.slice(0, 160)).join(" | ") || "none"}\n`
+  );
   check(
-    log.includes("browser browser_type: ") && log.includes("instagram.com"),
+    answers.some(
+      (line) =>
+        line.includes("browser browser_type: ### Ran") &&
+        line.includes("fern.coffee.shop")
+    ),
     "the agent typed into Instagram's sign-in page"
+  );
+  check(
+    !answers.some(
+      (line) =>
+        line.includes("browser_navigate: ### Error") ||
+        line.includes("browser_snapshot: ### Error") ||
+        line.includes("browser_type: ### Error")
+    ),
+    "looking, typing and searching on real sites were never stopped"
+  );
+  check(
+    log.includes("browser instagram link went: true"),
+    "a link on Instagram went (said to look; what its page sent was held back, noted)"
   );
 };
 

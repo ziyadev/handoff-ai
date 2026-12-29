@@ -166,7 +166,15 @@ describe("the agents' endpoint", () => {
     jsonrpc: "2.0",
     id: 4,
     method: "tools/call",
-    params: { name: "browser_click", arguments: { element: "Pay now" } },
+    params: {
+      name: "browser_click",
+      arguments: {
+        element: "Continue",
+        effect: "change",
+        summary: "pay for the order",
+        ask_first: "Paying for anything",
+      },
+    },
   };
 
   test("refuses unknown tokens, and refuses before opening any window", async () => {

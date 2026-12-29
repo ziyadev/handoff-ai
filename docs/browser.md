@@ -3,7 +3,8 @@
 Status: built (desktop app only). Code: `packages/runtime/src/browser-spec.ts`
 (what a turn gets), `packages/runtime/src/browser-guard.ts` (what the proxy
 lets through), `packages/runtime/src/local/browser.ts` (the window, the
-MCP server, the routes), `packages/runtime/src/local/browser-start-page.ts`
+MCP server, the routes), `packages/runtime/src/local/browser-network.ts`
+(the request check), `packages/runtime/src/local/browser-start-page.ts`
 (the start page and the agent banner), `packages/backend/convex/browser.ts` and
 `browserModel.ts` (status, prompt line, thread line), and the web UI in
 `apps/web/src/components/connections/browser-section.tsx`.
@@ -58,15 +59,49 @@ MCP server, the routes), `packages/runtime/src/local/browser-start-page.ts`
   - A plan turn, or a read-only role (`look`), may only call the tools that
     look: navigate, snapshot, screenshot, tabs, console and network. The
     CLIs also get these as allow/deny lists.
-  - An `act` turn is stopped before a click that pays, posts, sends or
-    deletes ("Pay now", "Place order", "Post", "Send", "Delete"…), and
-    before Enter in a comment or message box. The name is the agent's
-    `element` words and the button's own name from the snapshots the proxy
-    saw, so calling "Post" `e12` doesn't get past it. The agent reads "call
-    request_approval … then end your turn". When a person says yes on the
-    card, Convex appends `PERSON_APPROVED_MARK` to the worker's next message
-    (`followUpText`, only for a person's yes; stripped from every other text
-    bound for a worker), and that turn gets the `approved` token.
+  - **Ask me first, declared (schema level).** The proxy adds three fields
+    to every acting tool's schema in `tools/list` (click, type, keys,
+    forms, select, drag, upload, dialogs, `browser_evaluate`,
+    `browser_network_request`) and strips them before Playwright sees the
+    call: `effect` (required: `"look"` or `"change"`), and for a change a
+    plain `summary` ("order 2 lattes") and `ask_first`, the person's Ask
+    me first line it falls under or `"none"`, as Handoff's other gated
+    tools declare it (`askFirstCheck`: left out, it asks). A change that
+    asks is refused with the site and the summary in plain words, telling
+    the agent to call request_approval ("I'm about to order 2 lattes on
+    shop.example") and end its turn; the banner and start page say
+    "waiting for your OK". When a person says yes on the card, Convex
+    appends `PERSON_APPROVED_MARK` to the worker's next message
+    (`followUpText`, only for a person's yes; stripped from every other
+    text bound for a worker), and that turn gets the `approved` token. If
+    request_approval answers that no approval is needed (Never ask), the
+    agent does it again with `ask_first: "none"`.
+  - **What the page sends (network level).** The runtime keeps one
+    DevTools connection to the window (`local/browser-network.ts`) and
+    intercepts every request of every tab and cross-site frame with CDP
+    `Fetch` (request stage). While a call that said `"look"` and commits
+    something runs (a click, a key, a submit, a dialog answer, a script;
+    typing into a field without submitting commits nothing), and 1.5 s
+    after, a request that changes state is failed before it leaves the
+    browser, and the call's answer gets a note: "Held back: … what the page
+    was about to send was stopped before it left (POST
+    shop.example/orders); nothing was sent", with what to do next. Failing
+    the request is the safety; the note keeps the agent going when what was
+    held was only the page's logging. That is
+    POST, PUT, PATCH and DELETE: fetches, form submits, beacons to the same
+    site, a payment call to another site, whatever the button says
+    ("Continue", "Weiter") and whether a script clicked it. General rules,
+    no site lists, keep browsing usable (`requestVerdict`): GET, HEAD and
+    OPTIONS go (navigation, GET searches); a beacon to another site goes
+    (analytics: the page can't even read its answer); a GraphQL read sent
+    as POST goes (a `query` operation, or a persisted one named `…Query`,
+    Relay's rule, as Instagram's pages are). Nothing is held when no agent
+    call is running, so a person signing in themselves is never stopped,
+    and a call declared as an allowed change isn't watched. Real sites log
+    a lot by POST (Google's `/gen_204` and `/log`, Instagram's
+    `/ajax/route-definition/`): those are held back with a note and the
+    page keeps working; if a page breaks because a read it needed was held,
+    the agent does it again with `effect: "change"`, `ask_first: "none"`.
   - `browser_run_code_unsafe` is never offered or forwarded.
   - The prompt gets one short line: the tools exist, the logins are the
     user's, and a password or CAPTCHA is theirs to do.
@@ -187,13 +222,17 @@ through the MCP plumbing it already has.** Why:
   calls: Settings → Open browser opens the start page in the Handoff window,
   the agent navigates, types and clicks in its own tab of that same window
   (checked over CDP, with the banner and the start page's "agent working"),
-  its Post click is stopped, Try it works, and a cookie survives closing and
-  reopening the window. With `E2E_REAL_SITES=1` it also opens Instagram's
+  the shop page's "Continue" (it really POSTs an order) is stopped at the
+  network when the agent said it only looks and asked first when it said it
+  changes something, with no order reaching the shop, while its GET search
+  and a plain link go through; Try it works, and a cookie survives closing
+  and reopening the window. With `E2E_REAL_SITES=1` it also opens Instagram's
   sign-in page and types in it, searches Google and opens BBC News; each
   shows in the thread with its screenshot. Google answered with its "unusual
   traffic" CAPTCHA from a data-centre address; Instagram and BBC loaded.
 - `packages/runtime/test/browser*.test.ts`: the real Playwright MCP + Chrome
-  path (type, click, Ask me first, approved), and with a stand-in DevTools
+  path (the declared fields in `tools/list`, type, click, an order stopped
+  at the network, asked first, approved), and with a stand-in DevTools
   endpoint: which window is ours, reuse after a restart, the start page URL
   (`&` and `#` kept), a Chrome that hands off, the proxy's refusals.
 
@@ -209,10 +248,16 @@ through the MCP plumbing it already has.** Why:
 - **Windows** was checked by code review and unit tests (Chrome/Edge lookup,
   the profile folder, `DevToolsActivePort` line endings, reuse of an open
   window), not by driving a real Windows Chrome in this change.
-- **Ask me first in the browser** knows button names, not intent: a
-  "Continue" that pays, `browser_evaluate` clicking from script, or Enter in
-  a field not named like a message box get through. The prompt still asks
-  agents to request approval first.
+- **What the network check can't see:** requests a service worker makes
+  for the page, a tab opened by the page in the instant before the check
+  attaches to it, and WebSocket messages (a chat sent over a socket). It
+  also trusts the agent's `ask_first: "none"` for a declared change, as
+  every Handoff gate does. While an agent's "look" call runs, the check is
+  window-wide: a person posting in another tab of the Handoff window in
+  that second is held too.
+- **The user's own Chrome:** the check connects through its
+  `DevToolsActivePort`; when it can't, acting calls that said "look" are
+  refused ("the browser's safety check isn't ready").
 
 ## Sources
 

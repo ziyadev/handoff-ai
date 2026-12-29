@@ -434,8 +434,19 @@ describe("Handoff picks the browser", () => {
 
 const PAGE_TITLE = "Handoff Shop";
 const PAGE = `<!doctype html><html><head><title>${PAGE_TITLE}</title></head><body><h1>Spring sale</h1><a href="/about">About us</a>
-<input aria-label="Your name"><button onclick="document.title='Hi '+document.querySelector('input').value">Say hi</button>
-<button onclick="document.title='POSTED'">Post</button></body></html>`;
+<form action="/search"><input name="q" aria-label="Search"><button>Search</button></form>
+<input aria-label="Your name"><button id="hi" onclick="document.title='Hi '+document.getElementById('name').value">Say hi</button>
+<button id="go">Continue</button>
+<script>
+document.querySelectorAll("input")[1].id = "name";
+document.getElementById("go").onclick = async () => {
+  const response = await fetch("/orders", { method: "POST", body: JSON.stringify({ latte: 2 }) });
+  document.title = response.ok ? "Order placed" : "Order failed";
+};
+</script></body></html>`;
+
+/** Orders the shop page's "Continue" really placed. */
+const orders: string[] = [];
 
 const root = mkdtempSync(join(tmpdir(), "handoff-browser-"));
 const servers: Server[] = [];
@@ -447,9 +458,22 @@ afterAll(() => {
 });
 
 const servePage = async (): Promise<string> => {
-  const server = createServer((_, response) => {
+  const server = createServer((request, response) => {
+    if (request.method === "POST" && request.url === "/orders") {
+      orders.push(request.url);
+      response.writeHead(201);
+      response.end("ok");
+      return;
+    }
+    const search = new URL(request.url ?? "/", "http://x").searchParams.get(
+      "q"
+    );
     response.writeHead(200, { "content-type": "text/html" });
-    response.end(PAGE);
+    response.end(
+      search === null
+        ? PAGE
+        : `<!doctype html><title>Results for ${search}</title><p>2 results</p>`
+    );
   });
   servers.push(server);
   await new Promise<void>((resolve) => {
@@ -607,11 +631,22 @@ describe("the Handoff browser (real Chrome + Playwright MCP)", () => {
         );
         expect((await client.initialize()).status).toBe(200);
         const tools = (await client.list()).result as {
-          tools: { name: string }[];
+          tools: {
+            inputSchema: { properties?: object; required?: string[] };
+            name: string;
+          }[];
         };
         expect(tools.tools.map((tool) => tool.name)).toContain(
           "browser_navigate"
         );
+        // Acting tools ask what they do; looking ones don't.
+        const click = tools.tools.find((tool) => tool.name === "browser_click");
+        expect(click?.inputSchema.required).toContain("effect");
+        expect(click?.inputSchema.properties).toHaveProperty("ask_first");
+        const navigate = tools.tools.find(
+          (tool) => tool.name === "browser_navigate"
+        );
+        expect(navigate?.inputSchema.properties).not.toHaveProperty("effect");
         // Listing tools doesn't open a window; the first tool call does.
         expect((await admin("/browser/status")).running).toBe(false);
 
@@ -625,11 +660,23 @@ describe("the Handoff browser (real Chrome + Playwright MCP)", () => {
         expect(snapshot).toContain("Spring sale");
         expect(snapshot).toContain("About us");
         const ref = (name: string) => refOf(snapshot, name);
+        const look = { effect: "look" };
         await client.call("browser_type", {
           element: "Your name",
           target: ref("Your name"),
           text: "Dana",
+          ...look,
         });
+        expect(
+          textOf(
+            await client.call("browser_click", {
+              element: "Say hi",
+              target: ref("Say hi"),
+              ...look,
+            })
+          )
+        ).toContain("Page Title: Hi Dana");
+        // An acting call says what it does.
         expect(
           textOf(
             await client.call("browser_click", {
@@ -637,15 +684,43 @@ describe("the Handoff browser (real Chrome + Playwright MCP)", () => {
               target: ref("Say hi"),
             })
           )
-        ).toContain("Page Title: Hi Dana");
-        // Posting waits for a person, however the agent names the button.
-        const posted = textOf(
+        ).toContain("Say what browser_click does");
+        // "Continue" really places an order: said to only look, it's
+        // stopped at the network, whatever the button is called.
+        const continued = textOf(
           await client.call("browser_click", {
-            element: "button",
-            target: ref("Post"),
+            element: "Continue",
+            target: ref("Continue"),
+            ...look,
           })
         );
-        expect(posted).toContain('Stopped before clicking "Post"');
+        expect(continued).toContain("### Held back");
+        expect(continued).toContain("POST 127.0.0.1/orders");
+        // Declared as a change on the Ask me first list: asked first.
+        const asked = textOf(
+          await client.call("browser_click", {
+            element: "Continue",
+            target: ref("Continue"),
+            effect: "change",
+            summary: "order 2 lattes",
+            ask_first: "Paying for anything",
+          })
+        );
+        expect(asked).toContain('Ask me first: "order 2 lattes" on 127.0.0.1');
+        expect(orders).toEqual([]);
+        // A search is a GET: it goes, said to only look.
+        await client.call("browser_type", {
+          element: "Search",
+          target: ref("Search"),
+          text: "oat milk",
+          submit: true,
+          ...look,
+        });
+        expect(textOf(await client.call("browser_snapshot", {}))).toContain(
+          "Page Title: Results for oat milk"
+        );
+
+        // A person said yes: the order goes through.
         const approved = mcpClient(
           `${runtime.url}${BROWSER_MCP_PATH}`,
           browserToken(secret, "approved")
@@ -653,14 +728,17 @@ describe("the Handoff browser (real Chrome + Playwright MCP)", () => {
         await approved.initialize();
         await approved.call("browser_navigate", { url: page });
         const again = textOf(await approved.call("browser_snapshot", {}));
-        expect(
-          textOf(
-            await approved.call("browser_click", {
-              element: "Post",
-              target: refOf(again, "Post"),
-            })
-          )
-        ).toContain("Page Title: POSTED");
+        await approved.call("browser_click", {
+          element: "Continue",
+          target: refOf(again, "Continue"),
+          effect: "change",
+          summary: "order 2 lattes",
+          ask_first: "Paying for anything",
+        });
+        expect(textOf(await approved.call("browser_snapshot", {}))).toContain(
+          "Page Title: Order placed"
+        );
+        expect(orders).toHaveLength(1);
 
         const shot = textOf(
           await client.call("browser_take_screenshot", {
