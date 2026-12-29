@@ -6,6 +6,7 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
+import { cn } from "cn";
 import { useCallback } from "react";
 import { ArtifactBody } from "#/components/artifacts/artifact-body.tsx";
 import { ArtifactHeader } from "#/components/artifacts/artifact-panel.tsx";
@@ -14,12 +15,14 @@ import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { useArtifact } from "#/lib/artifacts.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { numberParam, searchParams } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 
 // An artifact on its own page (the panel's "Open full screen", an Apps card):
 // the same header and body, the whole width. `?v=` shows an older version.
-// Back returns where you came from, or to Apps for an app opened from a link.
+// Back returns where you came from, or to Apps for an app opened from a link;
+// the desktop app has none of its own here (its top bar has Back).
 
 export const Route = createFileRoute("/_app/artifacts/$artifactId")({
   validateSearch: searchParams({ v: numberParam }),
@@ -86,11 +89,16 @@ function ArtifactRoute() {
   }
   return (
     <div
-      className="animate-rise-in mx-auto flex max-w-[960px] flex-col gap-5 px-6 pt-4 pb-16 max-sm:px-4"
+      className={cn(
+        "animate-rise-in mx-auto flex max-w-[960px] flex-col gap-5 px-6 pb-16 max-sm:px-4",
+        IS_DESKTOP ? "pt-6" : "pt-4"
+      )}
       data-artifact-page
     >
       <div className="flex flex-col gap-2">
-        <BackButton isApp={view.artifact.kind === "form"} />
+        {IS_DESKTOP ? null : (
+          <BackButton isApp={view.artifact.kind === "form"} />
+        )}
         <ArtifactHeader fullPage onVersion={onVersion} view={view} />
       </div>
       <ArtifactBody view={view} />

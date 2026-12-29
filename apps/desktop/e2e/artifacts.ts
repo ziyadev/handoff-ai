@@ -408,10 +408,8 @@ const planAndPanel = async (page: Page) => {
     .getByText("This week", { exact: true })
     .waitFor({ timeout: UI_TIMEOUT_MS });
   await panel.waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
-  await page
-    .locator("[data-artifact-page]")
-    .getByRole("button", { name: "Back" })
-    .click();
+  // The desktop app's top bar Back (the page has none of its own there).
+  await page.getByRole("button", { name: "Back" }).click();
   await page.waitForURL(CHAT_URL, { timeout: UI_TIMEOUT_MS });
   note("Open full screen: the plan full page, the panel closed; Back to chat");
 };
@@ -482,7 +480,10 @@ const fillSales = async (page: Page) => {
     throw new Error("the app opened in the side panel, not full page");
   }
   await shot(page, "03b-app-full-page");
-  await full.getByRole("button", { name: "Back" }).click();
+  if ((await full.locator("[data-artifact-back]").count()) > 0) {
+    throw new Error("the desktop app shows a second Back on the page");
+  }
+  await page.getByRole("button", { name: "Back" }).click();
   await page.waitForURL((url) => url.pathname === "/apps", {
     timeout: UI_TIMEOUT_MS,
   });
