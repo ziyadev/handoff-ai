@@ -24,6 +24,10 @@
  *   downloads and verifies it, the sidebar shows "Update ready · v99.0.0"
  *   with its first note, and Restart to update asks the app to install it
  *   (HANDOFF_UPDATE_FAKE_INSTALL: the version is written instead),
+ * - nobody asked: the shell refuses to install while the person uses the
+ *   computer or a game is in front, and installs once they are away
+ *   (HANDOFF_FAKE_PRESENCE plays the system's idle time and fullscreen
+ *   state, src-tauri/src/presence.rs),
  * - the shell logged no IPC permission or window-state errors.
  *
  * A wrong capability leaves every user on the splash, so this runs in
@@ -47,6 +51,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -133,6 +138,15 @@ const fakeUpdates = await startFakeUpdates(
   `- ${UPDATE_NOTE}\n- What's new shows in the app`
 );
 const installMarker = join(OUT, "updates", "installed-version");
+/** What the shell's presence probe answers (debug builds only). */
+const presenceFile = join(OUT, "updates", "presence.json");
+const IN_USE = { userIdleMs: 1000, fullscreen: false };
+const IN_A_GAME = { userIdleMs: 3_600_000, fullscreen: true };
+const AWAY = { userIdleMs: 11 * 60_000, fullscreen: false };
+const NOT_NOW = /^Not now: /u;
+const setPresence = (presence: unknown) =>
+  writeFileSync(presenceFile, JSON.stringify(presence));
+setPresence(IN_USE);
 
 if (!existsSync(APP)) {
   fail(
@@ -152,6 +166,7 @@ const driver = spawn(TAURI_DRIVER, ["--port", String(DRIVER_PORT)], {
     HANDOFF_UPDATE_ENDPOINT: fakeUpdates.endpoint,
     HANDOFF_UPDATE_PUBKEY: fakeUpdates.pubkey,
     HANDOFF_UPDATE_FAKE_INSTALL: installMarker,
+    HANDOFF_FAKE_PRESENCE: presenceFile,
   },
   stdio: ["ignore", "pipe", "pipe"],
   // Its own process group: the end of the test stops WebKitWebDriver and the
@@ -615,6 +630,55 @@ const checkUpdateCard = async () => {
   step(`Restart to update installs ${installed} (no agent was working)`);
 };
 
+const readMarker = (): string | undefined =>
+  existsSync(installMarker)
+    ? readFileSync(installMarker, "utf8").trim()
+    : undefined;
+
+/** Before the update: the presence the shell reads, and a refused install. */
+const checkPresenceRefusal = async () => {
+  const presence = await invoke("update_presence");
+  const value = presence.value as { userIdleMs?: unknown } | null;
+  if (!(presence.ok && value?.userIdleMs === IN_USE.userIdleMs)) {
+    fail(`update_presence: ${JSON.stringify(presence)}`);
+  }
+  const refused = await invoke("install_update_while_away");
+  if (refused.ok || !NOT_NOW.test(String(refused.error))) {
+    fail(
+      `install_update_while_away with someone at the computer: ${JSON.stringify(refused)}`
+    );
+  }
+  step(`in use: ${refused.error}`);
+};
+
+/**
+ * After Restart to update: unattended installs wait for a game to end and
+ * go ahead once the person is away.
+ */
+const checkAwayInstall = async () => {
+  rmSync(installMarker, { force: true });
+  setPresence(IN_A_GAME);
+  const inGame = await invoke("install_update_while_away");
+  if (inGame.ok || !NOT_NOW.test(String(inGame.error)) || readMarker()) {
+    fail(
+      `install_update_while_away with a game in front: ${JSON.stringify(inGame)}`
+    );
+  }
+  step(`a game in front: ${inGame.error}`);
+  setPresence(AWAY);
+  const away = await invoke("install_update_while_away");
+  if (!away.ok) {
+    fail(`install_update_while_away while away: ${JSON.stringify(away)}`);
+  }
+  const installed = await waitFor("the install while away", 30_000, () =>
+    Promise.resolve(readMarker())
+  );
+  if (installed !== UPDATE_VERSION) {
+    fail(`installed ${installed} while away, not ${UPDATE_VERSION}`);
+  }
+  step(`away for 11 min, nothing in front: installs ${installed}`);
+};
+
 const main = async () => {
   step(`app ${APP}, logs and data in ${OUT}`);
   await waitFor("tauri-driver", DRIVER_TIMEOUT_MS, async () => {
@@ -676,7 +740,9 @@ const main = async () => {
   step(
     `update_status: ${reply?.currentVersion}, ${reply?.status?.state ?? "?"}`
   );
+  await checkPresenceRefusal();
   await checkUpdateCard();
+  await checkAwayInstall();
 
   await sleep(1500);
   await screenshot("3-main");

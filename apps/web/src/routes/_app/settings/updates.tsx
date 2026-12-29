@@ -147,9 +147,9 @@ function UpdatesPage() {
           <>
             <UpdateStatusRow view={view} />
             <SettingsRow
-              description="When Handoff has sat untouched for 10 minutes and no agent is working, it restarts into the new version and reopens where you were. Otherwise updates install when you quit."
+              description="Only once you've been away from the computer for 10 minutes, with no game, video or fullscreen app open and no agent working. It installs silently and reopens where you were. Otherwise updates install when you quit."
               htmlFor={AUTO_INSTALL_ID}
-              title="Install updates automatically when idle"
+              title="Install updates automatically while you're away"
             >
               <Switch
                 checked={autoInstall}

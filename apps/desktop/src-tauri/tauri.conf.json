@@ -40,6 +40,7 @@
         "headerImage": "windows/header.bmp",
         "installerHooks": "windows/hooks.nsh",
         "installerIcon": "icons/handoff.ico",
+        "installMode": "currentUser",
         "sidebarImage": "windows/sidebar.bmp",
         "uninstallerIcon": "icons/handoff.ico"
       },
@@ -62,7 +63,7 @@
         "https://github.com/ziyadev/handoff-ai/releases/latest/download/latest.json"
       ],
       "windows": {
-        "installMode": "passive"
+        "installMode": "quiet"
       }
     }
   }

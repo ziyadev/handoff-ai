@@ -8,7 +8,8 @@
  *    both as cards; the plan opens in the side panel, friendly (Summary on
  *    top, no raw Markdown).
  * 2. The Daily sales card opens the form; two entries are added (today's
- *    date filled in); the entries table and totals show them; Apps lists it.
+ *    date filled in); the entries table and totals show them; Apps lists it,
+ *    and a click on its card opens it full page (Back returns to Apps).
  * 3. "How did sales go today?": Handoff reads the entries
  *    (query_artifact_rows) and answers with the real total.
  * 4. "Give me buttons…": the reply has an Open file button and three "do
@@ -26,7 +27,7 @@
  * through the local runtime, in Handoff's own folder.
  *
  * Screenshots go to E2E_OUT: art-01-plan-panel.png, art-02-form-filling.png,
- * art-03-entries.png, art-04-buttons.png, art-05-confirm.png,
+ * art-03-entries.png, art-03b-app-full-page.png, art-04-buttons.png, art-05-confirm.png,
  * art-06-computer-result.png, art-07-destructive-confirm.png,
  * art-08-checklist.png.
  *
@@ -85,6 +86,7 @@ const NOTE_COMMAND =
 const TOTAL_LINE = /Price total: \$[\d.,]+/u;
 const ID_IN_RESULT = /"artifactId":"(?<id>[^"]+)"/u;
 const CHAT_URL = /\/chat\//u;
+const APP_PAGE_URL = /\/artifacts\//u;
 
 const OUT =
   process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-artifacts-"));
@@ -397,6 +399,19 @@ const planAndPanel = async (page: Page) => {
   }
   note("plan: summary on top, headings and table rendered, no raw Markdown");
   await shot(page, "01-plan-panel");
+
+  // The panel's "Open full screen" takes over: the page, the panel closed.
+  await panel.getByRole("link", { name: "Open full screen" }).click();
+  await page.waitForURL(APP_PAGE_URL, { timeout: UI_TIMEOUT_MS });
+  await page
+    .locator("[data-artifact-page]")
+    .getByText("This week", { exact: true })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  await panel.waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
+  // The desktop app's top bar Back (the page has none of its own there).
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.waitForURL(CHAT_URL, { timeout: UI_TIMEOUT_MS });
+  note("Open full screen: the plan full page, the panel closed; Back to chat");
 };
 
 const fillSales = async (page: Page) => {
@@ -447,6 +462,32 @@ const fillSales = async (page: Page) => {
     .waitFor({ timeout: UI_TIMEOUT_MS });
   await page.getByText("2 entries").first().waitFor({ timeout: UI_TIMEOUT_MS });
   note("Apps lists Daily sales with 2 entries");
+
+  // One click anywhere on the card opens the app full page, Back returns.
+  await page
+    .locator("[data-app-card]")
+    .filter({ hasText: SALES_TITLE })
+    .click();
+  await page.waitForURL(APP_PAGE_URL, { timeout: UI_TIMEOUT_MS });
+  const full = page.locator("[data-artifact-page]");
+  await full
+    .getByRole("form", { name: "New entry" })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  await full
+    .getByRole("cell", { name: "Wool scarf" })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  if (await panelOf(page).isVisible()) {
+    throw new Error("the app opened in the side panel, not full page");
+  }
+  await shot(page, "03b-app-full-page");
+  if ((await full.locator("[data-artifact-back]").count()) > 0) {
+    throw new Error("the desktop app shows a second Back on the page");
+  }
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.waitForURL((url) => url.pathname === "/apps", {
+    timeout: UI_TIMEOUT_MS,
+  });
+  note("the Daily sales card opens it full page; Back returns to Apps");
   await page.goto(chat);
 };
 

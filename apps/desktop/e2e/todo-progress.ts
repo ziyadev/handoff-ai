@@ -51,6 +51,8 @@ const STRESS_AGENTS = 8;
 const STRESS_STEPS = 20;
 const STRESS_PAUSE_MS = 150;
 const STRESS_TIMEOUT_MS = 900_000;
+/** How long the transcript may trail the complete lists. */
+const TRANSCRIPT_TIMEOUT_MS = 60_000;
 const SAMPLE_MS = 50;
 const WINDOW = { width: 1400, height: 900 };
 const THEMES = ["light", "dark"] as const;
@@ -450,8 +452,6 @@ const stress = async (chrome: Browser, openUrl: string) => {
   process.stdout.write(
     `  ${completeLists} lists complete in ${Date.now() - started} ms\n`
   );
-  // The transcript's last batch lands after the list (it isn't nudged).
-  await new Promise((resolve) => setTimeout(resolve, 3000));
   const seen = await Promise.all(pages.map((page) => countSamples(page)));
   const backwards = seen.filter((samples) =>
     samples.some((sample, index) => {
@@ -482,7 +482,6 @@ const stress = async (chrome: Browser, openUrl: string) => {
     String(row.agentKey ?? "").startsWith(ROLE)
   );
   const lists = await tableRows(adminKey, "sessionTodos", 500);
-  const items = await tableRows(adminKey, "sessionItems", 5000);
   const stressed = lists.filter(
     (row) => (row.items as unknown[]).length === STRESS_STEPS
   );
@@ -498,17 +497,32 @@ const stress = async (chrome: Browser, openUrl: string) => {
     `every list ends ${STRESS_STEPS}/${STRESS_STEPS} (${complete.length} of ${STRESS_AGENTS})`
   );
   // A finished run's transcript may already be archived (no rows left).
-  const writes = stressed
-    .map((row) => items.filter((item) => item.sessionId === row.sessionId))
-    .filter((rows) => rows.length > 0)
-    .map(
-      (rows) =>
-        rows.filter(
-          (item) => item.type === "tool-call" && item.tool === "TodoWrite"
-        ).length
-    );
+  const transcriptWrites = async () => {
+    const items = await tableRows(adminKey, "sessionItems", 5000);
+    return stressed
+      .map((row) => items.filter((item) => item.sessionId === row.sessionId))
+      .filter((rows) => rows.length > 0)
+      .map(
+        (rows) =>
+          rows.filter(
+            (item) => item.type === "tool-call" && item.tool === "TodoWrite"
+          ).length
+      );
+  };
+  const allWritten = (counts: number[]) =>
+    counts.length > 0 && counts.every((count) => count === STRESS_STEPS + 1);
+  // The list goes out first, on its own (harnessCallback.ts); the items
+  // follow in their batch, retried while the thread is busy, so the
+  // transcript can trail the list by several seconds.
+  const transcriptDeadline = Date.now() + TRANSCRIPT_TIMEOUT_MS;
+  let writes = await transcriptWrites();
+  while (!allWritten(writes) && Date.now() < transcriptDeadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: polled.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    writes = await transcriptWrites();
+  }
   check(
-    writes.length > 0 && writes.every((count) => count === STRESS_STEPS + 1),
+    allWritten(writes),
     `every TodoWrite reached the transcript: ${writes.join(", ")} of ${STRESS_STEPS + 1}`
   );
   process.stdout.write(

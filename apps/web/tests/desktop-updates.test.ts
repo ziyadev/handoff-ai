@@ -1,15 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import type { UpdateReply } from "../src/lib/desktop-updates.ts";
 import {
-  AUTO_INSTALL_IDLE_MS,
+  AUTO_INSTALL_AWAY_MS,
   agoLabel,
   compareVersions,
   describeUpdate,
   releaseBullets,
   restartPlan,
   shouldAutoInstall,
+  shouldFinishWaitingUpdate,
   sidebarUpdate,
   statusLine,
+  WAITING_QUIET_MS,
   whatsNew,
   workingLabel,
 } from "../src/lib/desktop-updates.ts";
@@ -106,11 +108,26 @@ describe("sidebarUpdate", () => {
     );
     expect(update).toEqual({
       kind: "ready",
+      needsPermission: false,
       version: "0.1.53",
       note: "Updates install by themselves",
       notes: ["Updates install by themselves", "Faster chat"],
     });
   });
+});
+
+test("sidebarUpdate: an update that needs permission says so", () => {
+  const update = sidebarUpdate(
+    reply({
+      status: {
+        state: "ready",
+        version: "0.1.53",
+        notes: null,
+        needsPermission: true,
+      },
+    })
+  );
+  expect(update.kind === "ready" && update.needsPermission).toBe(true);
 });
 
 describe("statusLine", () => {
@@ -197,29 +214,123 @@ describe("whatsNew", () => {
 });
 
 describe("safe restarts", () => {
-  const idle = {
+  const away = {
     enabled: true,
-    idleMs: AUTO_INSTALL_IDLE_MS,
+    needsPermission: false,
     pendingSends: 0,
+    presence: { userIdleMs: AUTO_INSTALL_AWAY_MS, fullscreen: false },
     ready: true,
     workingAgents: 0,
   };
 
-  test("an idle app with no agent working restarts into the update", () => {
-    expect(shouldAutoInstall(idle)).toBe(true);
+  test("away from the computer, nothing in front, no agent working: installs", () => {
+    expect(shouldAutoInstall(away)).toBe(true);
+    expect(
+      shouldAutoInstall({
+        ...away,
+        presence: { userIdleMs: 3 * 60 * MINUTE, fullscreen: false },
+      })
+    ).toBe(true);
   });
 
-  test("never while an agent works, before 10 idle minutes, with the setting off, or with unsent messages", () => {
-    expect(shouldAutoInstall({ ...idle, workingAgents: 2 })).toBe(false);
-    expect(shouldAutoInstall({ ...idle, workingAgents: undefined })).toBe(
+  test("never while the person uses the computer (in any app)", () => {
+    // Playing a game or typing elsewhere: Handoff's own window saw nothing
+    // for an hour, but the computer had input a moment ago.
+    expect(
+      shouldAutoInstall({
+        ...away,
+        presence: { userIdleMs: 2000, fullscreen: false },
+      })
+    ).toBe(false);
+    expect(
+      shouldAutoInstall({
+        ...away,
+        presence: { userIdleMs: AUTO_INSTALL_AWAY_MS - 1, fullscreen: false },
+      })
+    ).toBe(false);
+  });
+
+  test("never with a game, video or presentation in front, even with no input", () => {
+    // A gamepad or a film: no keyboard or mouse for an hour.
+    expect(
+      shouldAutoInstall({
+        ...away,
+        presence: { userIdleMs: 60 * MINUTE, fullscreen: true },
+      })
+    ).toBe(false);
+  });
+
+  test("never when the computer can't tell whether anyone is there", () => {
+    expect(shouldAutoInstall({ ...away, presence: null })).toBe(false);
+    expect(
+      shouldAutoInstall({
+        ...away,
+        presence: { userIdleMs: null, fullscreen: false },
+      })
+    ).toBe(false);
+    // Fullscreen unknown: goes by the idle time alone.
+    expect(
+      shouldAutoInstall({
+        ...away,
+        presence: { userIdleMs: AUTO_INSTALL_AWAY_MS, fullscreen: null },
+      })
+    ).toBe(true);
+  });
+
+  test("never while an agent works, with the setting off, with unsent messages, or when it would ask for permission", () => {
+    expect(shouldAutoInstall({ ...away, workingAgents: 2 })).toBe(false);
+    expect(shouldAutoInstall({ ...away, workingAgents: undefined })).toBe(
+      false
+    );
+    expect(shouldAutoInstall({ ...away, enabled: false })).toBe(false);
+    expect(shouldAutoInstall({ ...away, pendingSends: 1 })).toBe(false);
+    expect(shouldAutoInstall({ ...away, ready: false })).toBe(false);
+    expect(shouldAutoInstall({ ...away, needsPermission: true })).toBe(false);
+  });
+
+  test("Update when they finish: waits for the agents, then for a quiet moment", () => {
+    const quiet = {
+      needsPermission: false,
+      presence: { userIdleMs: WAITING_QUIET_MS, fullscreen: false },
+      ready: true,
+      waiting: true,
+      workingAgents: 0,
+    };
+    expect(shouldFinishWaitingUpdate(quiet)).toBe(true);
+    // Agents still working, or not known yet.
+    expect(shouldFinishWaitingUpdate({ ...quiet, workingAgents: 1 })).toBe(
       false
     );
     expect(
-      shouldAutoInstall({ ...idle, idleMs: AUTO_INSTALL_IDLE_MS - 1 })
+      shouldFinishWaitingUpdate({ ...quiet, workingAgents: undefined })
     ).toBe(false);
-    expect(shouldAutoInstall({ ...idle, enabled: false })).toBe(false);
-    expect(shouldAutoInstall({ ...idle, pendingSends: 1 })).toBe(false);
-    expect(shouldAutoInstall({ ...idle, ready: false })).toBe(false);
+    // Agents done, but the person is now in a game (gamepad: no input).
+    expect(
+      shouldFinishWaitingUpdate({
+        ...quiet,
+        presence: { userIdleMs: 60 * MINUTE, fullscreen: true },
+      })
+    ).toBe(false);
+    // Agents done, the person is typing (in Handoff or anywhere else).
+    expect(
+      shouldFinishWaitingUpdate({
+        ...quiet,
+        presence: { userIdleMs: WAITING_QUIET_MS - 1, fullscreen: false },
+      })
+    ).toBe(false);
+    expect(shouldFinishWaitingUpdate({ ...quiet, needsPermission: true })).toBe(
+      false
+    );
+    expect(shouldFinishWaitingUpdate({ ...quiet, waiting: false })).toBe(false);
+    expect(shouldFinishWaitingUpdate({ ...quiet, ready: false })).toBe(false);
+    // The computer can't say: they asked, so it goes ahead.
+    expect(shouldFinishWaitingUpdate({ ...quiet, presence: null })).toBe(true);
+    expect(
+      shouldFinishWaitingUpdate({
+        ...quiet,
+        presence: { userIdleMs: null, fullscreen: null },
+      })
+    ).toBe(true);
   });
 
   test("Restart to update asks only when agents are working", () => {
@@ -242,6 +353,23 @@ describe("describeUpdate (Settings)", () => {
     expect(view.canRestart).toBe(true);
     expect(view.notes).toEqual(["Faster"]);
     expect(view.percent).toBe(100);
+  });
+
+  test("an update that needs permission never promises to install on its own", () => {
+    const view = describeUpdate(
+      reply({
+        status: {
+          state: "ready",
+          version: "0.1.53",
+          notes: null,
+          needsPermission: true,
+        },
+      }),
+      NOW
+    );
+    expect(view.canRestart).toBe(true);
+    expect(view.summary).toContain("never installs on its own");
+    expect(view.summary).toContain("next time you open Handoff");
   });
 
   test("a download blocks another check", () => {
