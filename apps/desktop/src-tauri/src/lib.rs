@@ -8,6 +8,7 @@
 //! docs/desktop-local-design.md.
 
 mod actions;
+mod crash;
 mod files;
 mod low_priority;
 mod notify;
@@ -249,6 +250,8 @@ fn spawn_host(app: &AppHandle) -> Result<(), String> {
         .env("HANDOFF_DATA_DIR", &data_dir)
         .env("HANDOFF_RESOURCES_DIR", &resources)
         .env("HANDOFF_EXIT_ON_STDIN_CLOSE", "1")
+        // Crash reports name the version (host crash-reports.ts).
+        .env("HANDOFF_APP_VERSION", app.package_info().version.to_string())
         // Killing the host also kills what it started (Convex backend, agent CLIs).
         .set_process_group(true)
         .kill_on_drop(true)
@@ -445,6 +448,10 @@ pub fn run() {
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+            // First: a panic from here on leaves an opt-in crash report.
+            if let Ok(data_dir) = handle.path().app_data_dir() {
+                crash::install(data_dir, handle.package_info().version.to_string());
+            }
             // Before anything asks whether this launch starts in the tray.
             updater::note_background_relaunch(&handle);
             // A click on an agent's notification opens its thread (notify.rs).

@@ -49,16 +49,23 @@ const report = (kind: string, value: unknown): void => {
   flushLogSync();
 };
 
+export type CrashGuardKind = "unhandled-rejection" | "uncaught-exception";
+
 /**
  * An unhandled rejection or uncaught exception is logged instead of ending
- * the process (Bun's default, like Node's).
+ * the process (Bun's default, like Node's), and passed to `onCrash` (the
+ * opt-in crash reports, crash-reports.ts).
  */
-export const installCrashGuards = (): void => {
+export const installCrashGuards = (
+  onCrash?: (kind: CrashGuardKind, value: unknown) => void
+): void => {
   process.on("unhandledRejection", (reason) => {
     report("unhandled promise rejection", reason);
+    onCrash?.("unhandled-rejection", reason);
   });
   process.on("uncaughtException", (error) => {
     report("uncaught exception", error);
+    onCrash?.("uncaught-exception", error);
   });
   process.on("exit", (code) => {
     log("host", `exiting (code ${code})`);

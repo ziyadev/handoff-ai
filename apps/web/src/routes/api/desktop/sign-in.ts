@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { sanitizeRedirect } from "#/lib/auth-guard.ts";
 import { handler } from "#/lib/auth-server.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
+import { authHeaders, hasSession } from "#/lib/desktop-session.ts";
 
 /**
  * The desktop app's sign-in (apps/desktop/host/src/local-account.ts): there is
@@ -82,36 +83,6 @@ const signInForm = (next: string | undefined): Response => {
     search.set("redirect", next);
   }
   return redirectTo(`/sign-in?${search.toString()}`);
-};
-
-/** Better Auth's request headers for a call made on the window's behalf. */
-const authHeaders = (request: Request, origin: string): Headers => {
-  const headers = new Headers({ origin });
-  for (const name of ["cookie", "user-agent"]) {
-    const value = request.headers.get(name);
-    if (value) {
-      headers.set(name, value);
-    }
-  }
-  return headers;
-};
-
-const hasSession = async (
-  request: Request,
-  origin: string
-): Promise<boolean> => {
-  if (!request.headers.get("cookie")) {
-    return false;
-  }
-  const response = await handler(
-    new Request(`${origin}/api/auth/get-session`, {
-      headers: authHeaders(request, origin),
-    })
-  );
-  const body: unknown = response.ok
-    ? await response.json().catch(() => null)
-    : null;
-  return typeof body === "object" && body !== null && "session" in body;
 };
 
 const signIn = async (request: Request): Promise<Response> => {
