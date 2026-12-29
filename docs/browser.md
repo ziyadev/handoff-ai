@@ -108,7 +108,48 @@ MCP server, the routes), `packages/runtime/src/local/browser-network.ts`
     the agent does it again with `effect: "change"`, `ask_first: "none"`.
   - `browser_run_code_unsafe` is never offered or forwarded.
   - The prompt gets one short line: the tools exist, the logins are the
-    user's, and a password or CAPTCHA is theirs to do.
+    user's, and at a sign-in the agent calls `browser_request_signin` and
+    never types or asks for a password.
+
+## Sign-in
+
+When a page wants a sign-in, the agent hands it to the person and waits;
+it never sees, types or asks for a password.
+
+1. **The wall is spotted by the page, not a site list.** After every
+   call the proxy looks at the agent's tab (`PAGE_FIELDS_SCRIPT`): a
+   visible password field, a one-time-code field
+   (`autocomplete="one-time-code"`) or a short numeric code box. On such a
+   page the call's answer gets a "Sign-in needed" note, and
+   `browser_type` / `browser_fill_form` are refused ("nothing was typed").
+2. **The agent asks with a tool.** `browser_request_signin` (`site`,
+   `reason`; required by its schema) is in every turn's tool list, look
+   turns included; the proxy answers it itself, never Playwright. The
+   request is held open (an SSE answer with a keepalive every 15 s), so
+   the run pauses in the same turn, the same tab.
+3. **Handoff shows it.** The agent's tab comes to the front with a banner
+   ("Sign in to … here · your agent is waiting and never sees your
+   password"). The runtime reports the request on an `items` run callback
+   (`signin`, keyed by the `X-Handoff-Session` header the turn's MCP
+   config carries); Convex posts one `browser-signin` card in the thread
+   ("Sign in to instagram.com so Marketing can continue", with the reason)
+   and the agent shows as needing you.
+4. **The person signs in** in that tab, 2FA included, then presses "I'm
+   signed in". Handoff also notices by itself (every 1.5 s): the site's
+   HttpOnly cookies changed, no password or code field is left, and the
+   page moved on (or the password field went away), twice in a row. "Show
+   the tab" brings the tab forward again.
+5. **The agent goes on.** Its call answers "signed in: go on in the same
+   tab", and the card closes to "Signed in to …". The sign-in stays in the
+   profile for later runs. "Not now", or no sign-in within 10 minutes,
+   answers "stop using this site, finish what you can, and say it needs a
+   sign-in"; the run ending while it waits cancels it.
+
+The call waits up to 10 minutes. Codex (`tool_timeout_sec`) and Gemini
+(`timeout`) are given 11 minutes for the browser server. Claude Code
+(`MCP_TOOL_TIMEOUT`), Copilot, Cursor and Antigravity use their own
+defaults; a harness that gives up first just sees the call fail, and the
+card ends when the run does.
 
 ## Migration
 
@@ -242,6 +283,12 @@ through the MCP plumbing it already has.** Why:
   (`&` and `#` kept), a Chrome that hands off, the proxy's refusals.
 
 ## Not covered or untested
+
+- **Sign-in detection** needs an HttpOnly cookie to change. A site that
+  keeps its session only in localStorage, or signs in inside a popup or a
+  cross-site iframe, isn't noticed: the person presses "I'm signed in".
+  A CAPTCHA with no code field doesn't add the note; the agent can still
+  ask. One request at a time per agent session.
 
 - **Cloud (non-desktop) workers have no browser.** The Connections row only
   shows in the desktop app.

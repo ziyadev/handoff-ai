@@ -70,6 +70,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
     "The signed-in member's own MCP API tokens; create returns a secret (shown once).",
   artifacts:
     "People's own entries in agent-made forms and edits to agent-made tables; agents use create_artifact and friends.",
+  appGallery:
+    "A person picking a starter app under Apps (Start from a template); agents use create_app with template.",
   apps: "A person using an agent-made app: removing records and pressing its agent buttons (people's clicks); agents use create_app and friends.",
   attachments:
     "Uploading files the member then sends with their own thread messages.",
@@ -96,6 +98,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   orchestratorStop:
     "The composer's Stop button: a person ends the orchestrator's reply in progress (an agent stops its own turn by ending it).",
   threadPresence: "Typing indicator heartbeats (ephemeral UI state).",
+  usage:
+    "A person's click on the usage meter's limit alert: moves the leads off a login that hit its plan limit to another one they signed in to.",
   threadNumbers:
     "Reserves the number of the task the member is about to start (threads.create takes it).",
 };

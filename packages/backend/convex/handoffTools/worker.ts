@@ -600,6 +600,11 @@ export const createAppTool = artifactTool(
   "Build an app (records, pages, forms, charts)",
   "write"
 );
+export const listAppTemplatesTool = artifactTool(
+  "list_app_templates",
+  "List app templates to start from",
+  "read"
+);
 export const updateAppTool = artifactTool(
   "update_app",
   "Change or redesign an app (a new version)",
@@ -638,6 +643,7 @@ export const WORKER_TOOLS: readonly AnyHandoffTool[] = [
   readArtifactTool,
   queryArtifactRowsTool,
   createAppTool,
+  listAppTemplatesTool,
   updateAppTool,
   writeAppRecordsTool,
   showUiTool,

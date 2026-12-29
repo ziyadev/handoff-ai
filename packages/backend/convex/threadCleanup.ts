@@ -81,6 +81,8 @@ const deleteThreadChildren = async (
     turns,
     approvalHeads,
     marks,
+    handoffsOut,
+    handoffsIn,
   ] = await Promise.all([
     ctx.db
       .query("threadActivities")
@@ -142,6 +144,16 @@ const deleteThreadChildren = async (
       .query("threadMarks")
       .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
       .take(budget),
+    ctx.db
+      .query("agentHandoffs")
+      .withIndex("by_fromThreadId_and_createdAt", (q) =>
+        q.eq("fromThreadId", threadId)
+      )
+      .take(budget),
+    ctx.db
+      .query("agentHandoffs")
+      .withIndex("by_toThreadId", (q) => q.eq("toThreadId", threadId))
+      .take(budget),
   ]);
   const room = Math.max(0, budget - deleted);
   const deletions = [
@@ -166,6 +178,10 @@ const deleteThreadChildren = async (
       (row) => () => ctx.db.delete("approvalHeads", row._id)
     ),
     ...marks.map((row) => () => ctx.db.delete("threadMarks", row._id)),
+    // A hand-off row links two tasks: it goes with either one.
+    ...[...handoffsOut, ...handoffsIn].map(
+      (row) => () => ctx.db.delete("agentHandoffs", row._id)
+    ),
     // The file goes too, so its download URL stops working.
     ...attachments.map((row) => async () => {
       await ctx.storage.delete(row.storageId);

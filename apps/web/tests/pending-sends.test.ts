@@ -16,6 +16,9 @@ const clientWith = (counts: number[]) => {
   };
 };
 
+// The page's outboxes are module state other test files fill: count none here.
+const noQueue = () => 0;
+
 describe("reloadUnlessSending", () => {
   test("reloads straight away when nothing is waiting", () => {
     let reloaded = false;
@@ -28,7 +31,8 @@ describe("reloadUnlessSending", () => {
       () => {
         asked = true;
         return false;
-      }
+      },
+      noQueue
     );
     expect([done, reloaded, asked]).toEqual([true, true, false]);
   });
@@ -44,7 +48,8 @@ describe("reloadUnlessSending", () => {
       (message) => {
         questions.push(message);
         return false;
-      }
+      },
+      noQueue
     );
     expect([done, reloaded]).toEqual([false, false]);
     expect(questions).toEqual([pendingSendsWarning(2)]);
@@ -57,7 +62,8 @@ describe("reloadUnlessSending", () => {
       () => {
         reloaded = true;
       },
-      () => true
+      () => true,
+      noQueue
     );
     expect(reloaded).toBe(true);
   });
@@ -67,11 +73,15 @@ describe("waitForSends", () => {
   const noSleep = () => Promise.resolve();
 
   test("resolves true once the queue drains", async () => {
-    expect(await waitForSends(clientWith([3, 1, 0]), 1000, noSleep)).toBe(true);
+    expect(
+      await waitForSends(clientWith([3, 1, 0]), 1000, noSleep, noQueue)
+    ).toBe(true);
   });
 
   test("gives up after the timeout", async () => {
-    expect(await waitForSends(clientWith([1]), 300, noSleep)).toBe(false);
+    expect(await waitForSends(clientWith([1]), 300, noSleep, noQueue)).toBe(
+      false
+    );
   });
 
   test("warning reads right for one and many", () => {

@@ -359,7 +359,20 @@ export type EventKind =
   | "self-update"
   /** An agent remembered, corrected or forgot a fact (agentMemories.ts). */
   | "memory"
-  | "team-created";
+  | "team-created"
+  /** An agent's browser reached a sign-in: the person signs in (a card). */
+  | "browser-signin";
+
+/** Mirrors SigninCard in convex/browserSigninModel.ts. */
+export interface SigninCard {
+  detected?: boolean;
+  id: string;
+  reason: string;
+  resolvedAt?: number;
+  sessionId: string;
+  site: string;
+  state: "waiting" | "signed-in" | "declined" | "timed-out" | "cancelled";
+}
 
 /** The team a `team-created` event shows, with the agents just added. */
 export interface TeamCard {
@@ -374,6 +387,8 @@ export interface EventActivity extends ActivityBase {
   kind: EventKind;
   /** Counts on plan-started / plan-finished events. */
   plan?: { cancelled: number; done: number; total: number };
+  /** browser-signin: the agent waits for the person to sign in (a card). */
+  signin?: SigninCard;
   /** team-created: the team and the agents just added (a result card). */
   team?: TeamCard;
   /** Rendered after the actor's name, e.g. "moved the thread to In progress". */

@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
+import { settleFromReport, settleFromThreadClosed } from "./agentHandoffFinish";
 import {
   clearAgentDraft,
   clearAgentLive,
@@ -2025,6 +2026,10 @@ export const setThreadStatus = async (
     text: `moved the thread to ${THREAD_STATUS_LABELS[status]}${stillOpen ? "." : ""}${stillOpen}`,
   });
   await notifyThreadStatus(ctx, thread._id, status, actorKey); // inbox: resolve on close
+  // A task another team handed over closed before its agent reported.
+  if (CLOSED_THREAD_STATUSES.has(status)) {
+    await settleFromThreadClosed(ctx, { ...thread, status }, status);
+  }
   if (status === "done") {
     await followSignalStatus(ctx, thread, "resolved");
   }
@@ -2381,6 +2386,9 @@ export const postReport = internalMutation({
       findings.length > 0
         ? ` Findings: ${findings.map((finding) => `[${finding.severity}] ${finding.title}${finding.ref ? ` (${finding.ref})` : ""}${finding.detail ? ` - ${clipLine(finding.detail, 200)}` : ""}`).join("; ")}`
         : "";
+    // Work another team handed over (handoff_to_agent): the report goes
+    // back to it too.
+    await settleFromReport(ctx, thread, agent.key, args.verdict, summary);
     // Up the chain: the team that handed it the work (a department lead
     // under a manager), else the thread's lead.
     const to = toKey === lead ? null : await findAgent(ctx, thread._id, toKey);

@@ -440,6 +440,7 @@ describe("/mcp endpoint", () => {
       "read_artifact",
       "query_artifact_rows",
       "create_app",
+      "list_app_templates",
       "update_app",
       "write_app_records",
       "show_ui",
