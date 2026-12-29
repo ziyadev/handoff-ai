@@ -403,8 +403,7 @@ const start = async (): Promise<void> => {
         ),
         onDesktopState: (state, overlay) => {
           process.stdout.write(
-            `${DESKTOP_PREFIX} ${JSON.stringify({ ...state, overlay })}
-`
+            `${DESKTOP_PREFIX} ${JSON.stringify({ ...state, overlay })}\n`
           );
         },
       }),
