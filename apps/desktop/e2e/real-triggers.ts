@@ -767,7 +767,7 @@ const containedScenario = async (page: Page, wifiRoutineId: string) => {
   let spinning = runningChecks();
   while (spinning && Date.now() < graceEnds) {
     // biome-ignore lint/performance/noAwaitInLoops: polling, one at a time.
-    await Bun.sleep(CHECK_POLL_MS);
+    await sleep(CHECK_POLL_MS);
     spinning = runningChecks();
   }
   if (spinning) {
