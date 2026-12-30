@@ -12,6 +12,7 @@ import { isDesktop } from "./harnessFallback";
 import type { ModelEndpoint } from "./llmGateway";
 import { isGatewayMode, modelEndpoint } from "./llmGateway";
 import { buildLocalFileTools } from "./localFileTools";
+import { buildBrowserTools } from "./orchestratorBrowser";
 import { CHAT_MESSAGE_MAX, checkChatMessage } from "./orchestratorChat";
 import { buildChatSwitchTools } from "./orchestratorChatSwitch";
 import { buildCiTools } from "./orchestratorCiTools";
@@ -993,9 +994,21 @@ const buildTurnTools = async (
       ),
     };
   }
-  const mcp = await buildMcpTools(ctx, bridge, granted);
+  // Every agent has the web browser (orchestratorBrowser.ts): the same
+  // runtime proxy and Ask me first gate as helper agents' runs.
+  const [connected, browser] = await Promise.all([
+    buildMcpTools(ctx, bridge, granted),
+    buildBrowserTools(ctx, bridge),
+  ]);
+  const mcp = {
+    tools: connected.tools,
+    instructions: browser.instructions
+      ? `${connected.instructions}\n\n${browser.instructions}`
+      : connected.instructions,
+  };
   const all: ToolSet = {
     ...mcp.tools,
+    ...browser.tools,
     ...(github
       ? buildOrchestratorTools(ctx, scope)
       : withoutPrTools(buildOrchestratorTools(ctx, scope))),

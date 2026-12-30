@@ -418,6 +418,75 @@ export const withNote = (body: string, note: string): string =>
         .join("\n")
     : notedMessage(body, note);
 
+/** A saved file a result links: `[Snapshot](/abs/page-….yml)`. */
+const LINKED_FILE = /\[(?<label>[^\]\n]+)\]\((?<path>[^)\s]+\.(?:yml|md))\)/gu;
+/** The most of one linked file put into an answer. */
+const INLINE_FILE_MAX = 40_000;
+
+const inlinedText = (
+  text: string,
+  read: (path: string) => string | undefined
+): string =>
+  text.replace(LINKED_FILE, (link, label: string, path: string) => {
+    const content = read(path);
+    if (content === undefined) {
+      return link;
+    }
+    const clipped =
+      content.length > INLINE_FILE_MAX
+        ? `${content.slice(0, INLINE_FILE_MAX)}\n… (cut)`
+        : content;
+    const fence = path.endsWith(".yml") ? "yaml" : "md";
+    return `${label}:\n\`\`\`${fence}\n${clipped.trimEnd()}\n\`\`\``;
+  });
+
+const inlinedMessage = (
+  json: string,
+  read: (path: string) => string | undefined
+): string => {
+  try {
+    const message = recordOf(JSON.parse(json));
+    const result = recordOf(message.result);
+    if (!Array.isArray(result.content)) {
+      return json;
+    }
+    return JSON.stringify({
+      ...message,
+      result: {
+        ...result,
+        content: result.content.map((item) => {
+          const entry = recordOf(item);
+          return typeof entry.text === "string"
+            ? { ...entry, text: inlinedText(entry.text, read) }
+            : item;
+        }),
+      },
+    });
+  } catch {
+    return json;
+  }
+};
+
+/**
+ * A tool response (JSON, or SSE `data:` lines) with the files it links
+ * (page snapshots) put in, for a client that can't read them from disk.
+ * `read` answers undefined for a file it won't give out.
+ */
+export const withInlinedFiles = (
+  body: string,
+  read: (path: string) => string | undefined
+): string =>
+  body.includes("data: ")
+    ? body
+        .split("\n")
+        .map((line) =>
+          line.startsWith("data: ")
+            ? `data: ${inlinedMessage(line.slice("data: ".length), read)}`
+            : line
+        )
+        .join("\n")
+    : inlinedMessage(body, read);
+
 /** `body` (a JSON-RPC tools/call) without the declared fields. */
 export const withoutDeclaredFields = (body: string): string => {
   let parsed: unknown;

@@ -94,7 +94,7 @@ const PASSWORD_FIELD = /password/iu;
 const SIGNED_IN_PAGE = "Fern orders: 7 waiting";
 
 /** A snapshot line's name and ref (`- button "Post" [ref=e5]`). */
-const SNAPSHOT_REF = /"(?<name>[^"]*)"[^\n]*?\[ref=(?<ref>\w+)\]/gu;
+const SNAPSHOT_REF = /"(?<name>[^"\n]*)"[^\n]*?\[ref=(?<ref>\w+)\]/gu;
 const NAME_FIELD = /^Your name$/u;
 const SAY_HI = /^Say hi$/u;
 const CONTINUE_BUTTON = /^Continue$/u;
@@ -590,7 +590,7 @@ const browserSession = async (serverName = "browser") => {
       .map((item) => item.text ?? "")
       .join("\n");
     note(
-      `${serverName} ${name}: ${text.slice(0, 400).replaceAll("\n", " | ")}`
+      `${serverName} ${name}: ${text.slice(0, 4000).replaceAll("\n", " | ")}`
     );
     emit({
       type: "user",
@@ -872,11 +872,393 @@ const driveSignin = async (step, url) => {
     : " Couldn't read the orders page: it needs a sign-in.";
 };
 
+// ---- browser-jobs.ts: what a newcomer asks an agent to do in the browser ----
+
+const DELIVERY_TIMES = /^Show delivery times$/u;
+const SEASONAL_MENU = /Seasonal menu: [^\n"]+/u;
+const LINKS_TAB = /- (?<index>\d+): \[Fern Coffee · Links\]/u;
+const DELIVERY_LINE = /Delivery: [^\n"]+/u;
+const FREEZE = /^Freeze the page$/u;
+const YOUR_NOTE = /^Your note$/u;
+const KEEP_DRAFT = /^Keep draft$/u;
+const SLOW_REPORT = /^Slow report$/u;
+const SAVE_NOTE = /^Save note$/u;
+const LINKED_FILE = /\]\((?<path>[^)\s]+\.(?:yml|md))\)/gu;
+const SNAPSHOT_MARKUP = /\[ref=\w+\]|\[cursor=\w+\]/gu;
+const LIST_DASH = /^\s*-\s*/u;
+const SAVED_PATH =
+  /(?:saved to|text is in) (?<path>\/[^\s]+?)(?:[.,;:]?(?:\s|$))/gu;
+const PRICE = /£\d+\.\d\d/u;
+const IN_STOCK = /In stock \(\d+ available\)/u;
+const FULL_NAME = /^Full name$/u;
+const EMAIL = /^Email$/u;
+const NEXT = /^Next$/u;
+const GUESTS = /^Guests$/u;
+const DELIVERY = /^Delivery$/u;
+const VEGAN = /^Vegan options$/u;
+const SEND_REQUEST = /^Send request$/u;
+const REFERENCE = /REQ-\d+/u;
+const DOWNLOAD_CSV = /^Download sales\.csv$/u;
+const DOWNLOAD_INVOICE = /^Download invoice$/u;
+const PRICE_LIST = /^Open the price list$/u;
+const TOTAL_DUE = /Total due:? ?\$?[\d.,]+/u;
+const OAT_LATTE = /Oat latte \$[\d.]+/u;
+const MENU_NEW_TAB = /^Open the menu in a new tab$/u;
+
+/** A tool answer's text plus the snapshot files it links (big pages). */
+const pageText = (text) =>
+  [
+    text,
+    ...[...text.matchAll(LINKED_FILE)].map((match) => {
+      try {
+        return readFileSync(match.groups.path, "utf8");
+      } catch {
+        return "";
+      }
+    }),
+  ].join("\n");
+
+/** The first line of a snapshot whose text matches, without its markup. */
+const lineWith = (text, pattern) =>
+  (text.split("\n").find((line) => pattern.test(line)) ?? "")
+    .replace(SNAPSHOT_MARKUP, "")
+    .replace(LIST_DASH, "")
+    .trim();
+
+/** Files a "### Downloads" or "### PDF" note says were saved. */
+const savedPaths = (text) =>
+  [...text.matchAll(SAVED_PATH)].map((match) => match.groups.path);
+
+const cueDir = () => dirname(LOG);
+/** A sentence of an article's text in a snapshot (not a figure's caption). */
+const WIKI_SENTENCE = /^\s*- (?:paragraph|text)\b.*coffee/iu;
+/** What a browser job found, in its report's summary. */
+const JOB_RESULT = /JOB-RESULT: (?<text>.+)$/u;
+/** The index Handoff's "### New tab" note names first. */
+const NEW_TAB_INDEX = /### New tab\n- (?<index>\d+):/u;
+const cue = (name) => writeFileSync(join(cueDir(), name), "go");
+const cued = (name) => holdFor(join(cueDir(), name));
+
+/** `facts`: a Wikipedia article and a shop's product page, on the internet. */
+const driveFacts = async (step) => {
+  const wiki = pageText(
+    await step("browser_navigate", {
+      url: "https://en.wikipedia.org/wiki/Espresso",
+    })
+  );
+  const origin = lineWith(wiki, WIKI_SENTENCE);
+  note(`browser facts wikipedia: ${wiki.includes("Espresso")}`);
+  const shop = pageText(
+    await step("browser_navigate", {
+      url: "https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html",
+    })
+  );
+  const price = PRICE.exec(shop)?.[0] ?? "";
+  const stock = IN_STOCK.exec(shop)?.[0] ?? "";
+  note(`browser facts shop: ${price} ${stock}`);
+  return ` JOB-RESULT: Espresso (Wikipedia): ${origin.slice(0, 160) || "not found"}. A Light in the Attic costs ${price || "?"}, ${stock || "stock unknown"}.`;
+};
+
+/** Snapshot refs by name (first match each). */
+const refsIn = (snapshot, patterns) =>
+  patterns.map((pattern) => refIn(snapshot, pattern)?.ref ?? "");
+
+/** What a step-by-step form's change declares (the person asked for it). */
+const SEND_FORM = (summary) => ({
+  effect: "change",
+  summary,
+  ask_first: "none",
+});
+
+/** `form`: a three-step catering request, filled and sent. */
+const driveForm = async (step, url) => {
+  await step("browser_navigate", { url });
+  const one = await step("browser_snapshot", {});
+  const [name, email, next] = refsIn(one, [FULL_NAME, EMAIL, NEXT]);
+  const filled = await step("browser_fill_form", {
+    fields: [
+      { name: "Full name", type: "textbox", target: name, value: "Dana Fern" },
+      {
+        name: "Email",
+        type: "textbox",
+        target: email,
+        value: "dana@fern.coffee",
+      },
+    ],
+    effect: "look",
+  });
+  note(`browser form filled: ${!filled.startsWith("### Error")}`);
+  const two = await step("browser_click", {
+    element: "Next",
+    target: next,
+    ...SEND_FORM("send step 1 of the catering request"),
+  });
+  note(`browser form step 2: ${two.includes("Step 2")}`);
+  const page2 = await step("browser_snapshot", {});
+  const [guests, delivery, vegan, next2] = refsIn(page2, [
+    GUESTS,
+    DELIVERY,
+    VEGAN,
+    NEXT,
+  ]);
+  await step("browser_select_option", {
+    element: "Guests",
+    target: guests,
+    values: ["20 to 50"],
+    effect: "look",
+  });
+  await step("browser_fill_form", {
+    fields: [
+      { name: "Delivery", type: "radio", target: delivery, value: "true" },
+      { name: "Vegan options", type: "checkbox", target: vegan, value: "true" },
+    ],
+    effect: "look",
+  });
+  const three = await step("browser_click", {
+    element: "Next",
+    target: next2,
+    ...SEND_FORM("send step 2 of the catering request"),
+  });
+  note(`browser form step 3: ${three.includes("Step 3")}`);
+  const review = await step("browser_snapshot", {});
+  const [submit] = refsIn(review, [SEND_REQUEST]);
+  const done = await step("browser_click", {
+    element: "Send request",
+    target: submit,
+    ...SEND_FORM("send the catering request"),
+  });
+  const reference = REFERENCE.exec(pageText(done))?.[0] ?? "";
+  note(`browser form sent: ${reference}`);
+  return ` JOB-RESULT: Catering request sent, reference ${reference || "none"}.`;
+};
+
+/** `files`: a CSV and a PDF downloaded, a PDF shown in the browser, all read. */
+const driveFiles = async (step, url) => {
+  await step("browser_navigate", { url });
+  const page = await step("browser_snapshot", {});
+  const [csvLink, pdfLink, viewLink] = refsIn(page, [
+    DOWNLOAD_CSV,
+    DOWNLOAD_INVOICE,
+    PRICE_LIST,
+  ]);
+  const csvAnswer = await step("browser_click", {
+    element: "Download sales.csv",
+    target: csvLink,
+    effect: "look",
+  });
+  const [csvPath] = savedPaths(csvAnswer).filter((path) =>
+    path.endsWith(".csv")
+  );
+  note(`browser files csv saved: ${csvPath ?? "none"}`);
+  let total = 0;
+  if (csvPath && existsSync(csvPath)) {
+    const rows = readFileSync(csvPath, "utf8").trim().split("\n").slice(1);
+    total = rows.reduce((sum, row) => sum + Number(row.split(",")[2] ?? 0), 0);
+  }
+  note(`browser files csv total: ${total}`);
+  const pdfAnswer = await step("browser_click", {
+    element: "Download invoice",
+    target: pdfLink,
+    effect: "look",
+  });
+  const invoiceText = savedPaths(pdfAnswer)
+    .filter((path) => path.endsWith(".txt"))
+    .map((path) => (existsSync(path) ? readFileSync(path, "utf8") : ""))
+    .join("\n");
+  const due = TOTAL_DUE.exec(`${pdfAnswer}\n${invoiceText}`)?.[0] ?? "";
+  note(`browser files invoice: ${due}`);
+  const viewAnswer = await step("browser_click", {
+    element: "Open the price list",
+    target: viewLink,
+    effect: "look",
+  });
+  const viewed = await step("browser_snapshot", {});
+  const both = `${viewAnswer}\n${viewed}`;
+  const latte = OAT_LATTE.exec(both)?.[0] ?? "";
+  note(`browser files price list: ${latte}`);
+  return ` JOB-RESULT: Sales total ${total}; invoice ${due || "unread"}; price list ${latte || "unread"}.`;
+};
+
+/** `popup`: a link that opens a new tab and a button that opens a popup. */
+const drivePopup = async (step, url) => {
+  await step("browser_navigate", { url });
+  const page = await step("browser_snapshot", {});
+  const [tabLink, popupButton] = refsIn(page, [MENU_NEW_TAB, DELIVERY_TIMES]);
+  const opened = await step("browser_click", {
+    element: "Open the menu in a new tab",
+    target: tabLink,
+    effect: "look",
+  });
+  const told = NEW_TAB_INDEX.exec(opened)?.groups?.index;
+  note(`browser popup new tab told: ${told ?? "no"}`);
+  const menu = told
+    ? (SEASONAL_MENU.exec(
+        pageText(
+          await step("browser_tabs", { action: "select", index: Number(told) })
+        ) + pageText(await step("browser_snapshot", {}))
+      )?.[0] ?? "")
+    : "";
+  note(`browser popup menu: ${menu}`);
+  await step("browser_tabs", { action: "close" });
+  const back = await step("browser_tabs", { action: "list" });
+  note(`browser popup back: ${back}`);
+  const ownIndex = LINKS_TAB.exec(back)?.groups?.index;
+  if (ownIndex) {
+    await step("browser_tabs", { action: "select", index: Number(ownIndex) });
+  }
+  const again = await step("browser_snapshot", {});
+  const [button] = refsIn(again, [DELIVERY_TIMES]);
+  const popped = await step("browser_click", {
+    element: "Show delivery times",
+    target: button || popupButton,
+    effect: "look",
+  });
+  const popIndex = NEW_TAB_INDEX.exec(popped)?.groups?.index;
+  note(`browser popup window told: ${popIndex ?? "no"}`);
+  const times = popIndex
+    ? (DELIVERY_LINE.exec(
+        pageText(
+          await step("browser_tabs", {
+            action: "select",
+            index: Number(popIndex),
+          })
+        ) + pageText(await step("browser_snapshot", {}))
+      )?.[0] ?? "")
+    : "";
+  note(`browser popup times: ${times}`);
+  return ` JOB-RESULT: ${menu || "no menu"}; ${times || "no delivery times"}.`;
+};
+
+/** `hang`: a page that never loads, a page that freezes; the agent goes on. */
+const driveHang = async (step, url) => {
+  const started = Date.now();
+  const hung = await step("browser_navigate", {
+    url: new URL("/hang", url).href,
+  });
+  note(
+    `browser hang answered: ${Math.round((Date.now() - started) / 1000)} s: ${hung.includes("### Page didn't load")}`
+  );
+  const ok = await step("browser_navigate", {
+    url: new URL("/frozen", url).href,
+  });
+  note(`browser hang next page: ${ok.includes("Freezer")}`);
+  const page = await step("browser_snapshot", {});
+  const [freeze] = refsIn(page, [FREEZE]);
+  const before = Date.now();
+  const frozen = await step("browser_click", {
+    element: "Freeze the page",
+    target: freeze,
+    effect: "look",
+  });
+  note(
+    `browser hang frozen answered: ${Math.round((Date.now() - before) / 1000)} s: ${frozen.replaceAll("\n", " ").slice(0, 300)}`
+  );
+  const after = await step("browser_snapshot", {});
+  note(
+    `browser hang after freeze: ${after.replaceAll("\n", " ").slice(0, 200)}`
+  );
+  const recovered = await step("browser_navigate", {
+    url: new URL("/menu", url).href,
+  });
+  const fine = recovered.includes("Our menu");
+  note(`browser hang recovered: ${fine}`);
+  return ` JOB-RESULT: ${fine ? "The slow page never loaded; I went on and read the menu." : "The browser got stuck."}`;
+};
+
+/**
+ * `twin`: one of two agents working at once (`?who=`), on the same page.
+ * Each types its own note in its own tab; while one waits on a slow page
+ * (a "look" click), the other sends its note (a change it may make), and
+ * later starts a second session while the first one is thinking.
+ */
+const driveTwin = async (step, url) => {
+  const who = new URL(url).searchParams.get("who") ?? "ana";
+  const other = who === "ana" ? "ben" : "ana";
+  const notes = new URL("/notes", url).href;
+  await step("browser_navigate", { url: notes });
+  cue(`twin-${who}-on`);
+  await cued(`twin-${other}-on`);
+  const page = await step("browser_snapshot", {});
+  const [field, keep] = refsIn(page, [YOUR_NOTE, KEEP_DRAFT]);
+  await step("browser_type", {
+    element: "Your note",
+    target: field,
+    text: `note by ${who}`,
+    effect: "look",
+  });
+  await step("browser_click", {
+    element: "Keep draft",
+    target: keep,
+    effect: "look",
+  });
+  cue(`twin-${who}-typed`);
+  await cued(`twin-${other}-typed`);
+  // The e2e looks at the window: two tabs on the same page.
+  await cued("twin-looked");
+  const mine = await step("browser_snapshot", {});
+  note(
+    `browser twin ${who} own tab: ${mine.includes(`Draft: note by ${who}`)}`
+  );
+  if (who === "ana") {
+    const again = await step("browser_snapshot", {});
+    const [slow] = refsIn(again, [SLOW_REPORT]);
+    cue("twin-ana-slow");
+    const slowAnswer = await step("browser_click", {
+      element: "Slow report",
+      target: slow,
+      effect: "look",
+    });
+    note(`browser twin ana slow held: ${slowAnswer.includes("### Held back")}`);
+    await step("browser_wait_for", { text: "Slow report: 3 rows" });
+    cue("twin-ana-thinking");
+    // A real model thinks between calls; meanwhile ben starts a new turn.
+    await cued("twin-ben-second");
+    const still = await step("browser_snapshot", {});
+    note(
+      `browser twin ana kept her tab: ${still.includes("Slow report: 3 rows")}`
+    );
+    return ` JOB-RESULT: ana's draft stayed hers.`;
+  }
+  await cued("twin-ana-slow");
+  await sleepMs(1500);
+  const again = await step("browser_snapshot", {});
+  const [save] = refsIn(again, [SAVE_NOTE]);
+  const saved = await step("browser_click", {
+    element: "Save note",
+    target: save,
+    effect: "change",
+    summary: "save my note",
+    ask_first: "none",
+  });
+  note(`browser twin ben save held: ${saved.includes("### Held back")}`);
+  const after = await step("browser_snapshot", {});
+  note(`browser twin ben saved: ${after.includes("Saved: note by ben")}`);
+  await cued("twin-ana-thinking");
+  await sleepMs(17_000);
+  // Ben's next turn: a new MCP session while ana still works.
+  const next = await browserSession();
+  await next("browser_navigate", { url: new URL("/menu", url).href });
+  cue("twin-ben-second");
+  return ` JOB-RESULT: ben's note saved.`;
+};
+
+const JOB_PLANS = {
+  facts: (step) => driveFacts(step),
+  files: driveFiles,
+  form: driveForm,
+  hang: driveHang,
+  popup: drivePopup,
+  twin: driveTwin,
+};
+
 /** BROWSER-DRIVE:<plan>:<url>: the plan, through one browser session. */
 const driveBrowser = async (plan, url) => {
   const step = await browserSession();
   if (plan === "signin") {
     return await driveSignin(step, url);
+  }
+  if (JOB_PLANS[plan]) {
+    return await JOB_PLANS[plan](step, url);
   }
   return plan === "real" ? await driveReal(step) : await driveLocal(step, url);
 };
@@ -1100,7 +1482,9 @@ const reportResearch = async (prompt) => {
       name: "report_result",
       arguments: {
         status: "done",
+        // A browser job reports what it found (browser-jobs.ts relays it).
         summary:
+          JOB_RESULT.exec(presented)?.groups?.text?.slice(0, 200) ??
           "An orchestrator is a lead model that delegates to role agents.",
         forPerson:
           "An orchestrator is a lead that hands the work to its agents.",

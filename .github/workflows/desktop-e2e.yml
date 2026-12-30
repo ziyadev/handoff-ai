@@ -181,6 +181,12 @@ jobs:
           # (Chrome on the runner) through the runtime: start page,
           # typing and clicking, an order stopped, sign-ins that stay.
           - browser-real
+          # Handoff itself uses the browser: the Home chat opens a page and
+          # clicks, a task's lead makes a change; live steps, its tab.
+          - browser-chat
+          # Jobs a newcomer hands an agent: a three-step form, downloads
+          # and PDFs, popups, hung pages, two agents on one page.
+          - browser-jobs
           # An agent uses a real app (Mousepad over AT-SPI, under Xvfb):
           # off by default, turned on from its profile, types, Save asked
           # first, the "Agent is using" bar and Stop.

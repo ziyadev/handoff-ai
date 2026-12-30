@@ -179,6 +179,7 @@ import type * as nav from "../nav.js";
 import type * as navRecent from "../navRecent.js";
 import type * as onboarding from "../onboarding.js";
 import type * as orchestratorAgent from "../orchestratorAgent.js";
+import type * as orchestratorBrowser from "../orchestratorBrowser.js";
 import type * as orchestratorBudget from "../orchestratorBudget.js";
 import type * as orchestratorChat from "../orchestratorChat.js";
 import type * as orchestratorChatSwitch from "../orchestratorChatSwitch.js";
@@ -514,6 +515,7 @@ declare const fullApi: ApiFromModules<{
   navRecent: typeof navRecent;
   onboarding: typeof onboarding;
   orchestratorAgent: typeof orchestratorAgent;
+  orchestratorBrowser: typeof orchestratorBrowser;
   orchestratorBudget: typeof orchestratorBudget;
   orchestratorChat: typeof orchestratorChat;
   orchestratorChatSwitch: typeof orchestratorChatSwitch;

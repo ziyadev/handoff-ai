@@ -18,11 +18,21 @@ const TAIL_MS = 1500;
 const CONNECT_TIMEOUT_MS = 5000;
 const COMMAND_TIMEOUT_MS = 5000;
 
-/** One "look" call's watch: the requests held while it ran. */
+/**
+ * One "look" call's watch: the requests held while it ran. It covers the
+ * calling agent's own tabs (`tabs`, page target ids, and the tabs that
+ * open while it runs), never another agent's: two agents at once don't
+ * hold each other's requests. Without `tabs` (an agent whose tab isn't
+ * known yet) it covers every agent tab.
+ */
 export interface NetworkWatch {
   close: () => void;
   held: PageRequest[];
+  tabs?: Set<string>;
 }
+
+/** Where an agent's tab carries its mark (`coverAgentTab`'s `mark`). */
+export const TAB_MARK = "__handoffTab";
 
 interface CdpMessage {
   error?: { message?: string };
@@ -83,9 +93,10 @@ export class NetworkGate {
   /** Tab setups still running (Fetch being turned on). */
   private readonly settling = new Set<Promise<unknown>>();
   private readonly watches = new Set<NetworkWatch>();
-  private armedUntil = 0;
+  /** The moment after a "look" call, per tab ("" for every agent tab). */
+  private readonly armedUntil = new Map<string, number>();
   /** Held after every watch closed: told with the agent's next call. */
-  private late: PageRequest[] = [];
+  private late: { page: string; request: PageRequest }[] = [];
   private readonly log: (message: string) => void;
   /** Requests never held (the runtime's own pages). */
   private readonly exempt: (url: string) => boolean;
@@ -135,11 +146,17 @@ export class NetworkGate {
   }
 
   /**
-   * Makes sure the tab the agent is on (`pageUrl`) is intercepted. False
-   * when it can't tell which tab that is (two tabs of the person's on the
-   * same page): nothing of the person's is ever held.
+   * Makes sure the tab the agent is on (`pageUrl`) is intercepted, and
+   * says which it is: its page target ids, `[]` when the agent has no page
+   * yet (its own tab is new: covered once it opens), or undefined when it
+   * can't tell which tab that is (two tabs on the same page that `mark`
+   * can't tell apart): nothing of the person's is ever held. `mark` sets
+   * a mark in the agent's own tab (through Playwright) and answers it.
    */
-  async coverAgentTab(pageUrl: string | undefined): Promise<boolean> {
+  async coverAgentTab(
+    pageUrl: string | undefined,
+    mark?: () => Promise<string | undefined>
+  ): Promise<string[] | undefined> {
     await Promise.all(this.settling);
     const { targetInfos } = (await this.send("Target.getTargets", {})) as {
       targetInfos?: { targetId: string; type: string; url: string }[];
@@ -148,16 +165,56 @@ export class NetworkGate {
     const candidates = pageUrl
       ? pages.filter((info) => info.url === pageUrl)
       : [];
-    if (candidates.some((info) => this.agentTabs.has(info.targetId))) {
-      return true;
+    if (!pageUrl) {
+      return this.agentTabs.size > 0 ? [] : undefined;
     }
-    const [only] = candidates;
-    if (candidates.length !== 1 || !only) {
-      // Not on a page yet: its own tab is new, so covered once it opened.
-      return !pageUrl && this.agentTabs.size > 0;
+    if (candidates.length <= 1) {
+      const only = candidates[0]?.targetId;
+      return only ? [await this.markAgentTab(only)] : undefined;
     }
-    await this.markAgentTab(only.targetId);
-    return true;
+    const marked = mark
+      ? await this.markedTab(
+          candidates.map((info) => info.targetId),
+          await mark()
+        )
+      : undefined;
+    if (marked) {
+      return [await this.markAgentTab(marked)];
+    }
+    // Told apart from the person's tabs, not from each other: checked together.
+    const agents = candidates
+      .map((info) => info.targetId)
+      .filter((targetId) => this.agentTabs.has(targetId));
+    return agents.length > 0 ? agents : undefined;
+  }
+  /** Of `targets`, the one whose page carries `mark` (TAB_MARK). */
+  private async markedTab(
+    targets: readonly string[],
+    mark: string | undefined
+  ): Promise<string | undefined> {
+    if (!mark) {
+      return undefined;
+    }
+    const marks = await Promise.all(
+      targets.map(async (targetId) => {
+        const session = this.sessions.get(targetId);
+        if (!session) {
+          return;
+        }
+        try {
+          const { result } = (await this.send(
+            "Runtime.evaluate",
+            { expression: `window.${TAB_MARK} ?? null`, returnByValue: true },
+            session
+          )) as { result?: { value?: unknown } };
+          return result?.value;
+        } catch {
+          // A tab that doesn't answer has no mark.
+          return null;
+        }
+      })
+    );
+    return targets.find((_, index) => marks[index] === mark);
   }
 
   /**
@@ -212,13 +269,20 @@ export class NetworkGate {
     return true;
   }
 
-  /** Starts checking requests for one "look" call. */
-  open(): NetworkWatch {
+  /**
+   * Starts checking requests for one "look" call, in the calling agent's
+   * `tabs` (every agent tab when undefined).
+   */
+  open(tabs?: readonly string[]): NetworkWatch {
     const watch: NetworkWatch = {
       held: [],
+      ...(tabs ? { tabs: new Set(tabs) } : {}),
       close: () => {
         this.watches.delete(watch);
-        this.armedUntil = Date.now() + TAIL_MS;
+        const until = Date.now() + TAIL_MS;
+        for (const tab of watch.tabs ?? [""]) {
+          this.armedUntil.set(tab, until);
+        }
       },
     };
     this.watches.add(watch);
@@ -226,18 +290,26 @@ export class NetworkGate {
   }
 
   /**
-   * A call allowed to change something starts: the last "look" call's
-   * moment after is over, so the change isn't held for it.
+   * A call allowed to change something starts in `tabs`: their last
+   * "look" call's moment after is over, so the change isn't held for it.
+   * Another agent's moment after stays (`tabs` unknown: only a moment
+   * after that covered every agent tab ends).
    */
-  disarm(): void {
-    this.armedUntil = 0;
+  disarm(tabs?: readonly string[]): void {
+    // An agent whose tab isn't known only had watches over every agent tab.
+    this.armedUntil.delete("");
+    for (const tab of tabs ?? []) {
+      this.armedUntil.delete(tab);
+    }
   }
 
-  /** Requests held after their call answered (once). */
-  takeLate(): PageRequest[] {
-    const { late } = this;
-    this.late = [];
-    return late;
+  /** Requests held in `tabs` after their call answered (once). */
+  takeLate(tabs?: readonly string[]): PageRequest[] {
+    const mine = this.late.filter(
+      (entry) => !tabs || tabs.includes(entry.page)
+    );
+    this.late = this.late.filter((entry) => !mine.includes(entry));
+    return mine.map((entry) => entry.request);
   }
 
   close(): void {
@@ -457,6 +529,10 @@ export class NetworkGate {
         this.agentCalls > 0 &&
         !this.existing.has(targetId);
       if (opensForAgent) {
+        // A popup or new tab opened during a "look" call is checked with it.
+        for (const watch of this.watches) {
+          watch.tabs?.add(targetId);
+        }
         await this.markAgentTab(targetId);
       } else if (page && this.agentTabs.has(page)) {
         await this.intercept(sessionId);
@@ -479,7 +555,7 @@ export class NetworkGate {
     return this.frameOf.get(sessionId) ?? this.targetOf.get(sessionId);
   }
 
-  private async markAgentTab(targetId: string): Promise<void> {
+  private async markAgentTab(targetId: string): Promise<string> {
     this.agentTabs.add(targetId);
     const sessions = [...this.targetOf.keys()].filter(
       (session) => this.pageOf(session) === targetId
@@ -488,6 +564,7 @@ export class NetworkGate {
       // biome-ignore lint/performance/noAwaitInLoops: the tab, then its frames.
       await this.intercept(session);
     }
+    return targetId;
   }
 
   private async intercept(sessionId: string): Promise<void> {
@@ -502,8 +579,21 @@ export class NetworkGate {
     );
   }
 
-  private watching(): boolean {
-    return this.watches.size > 0 || Date.now() < this.armedUntil;
+  /** The open watches that cover `page`. */
+  private watchesOf(page: string): NetworkWatch[] {
+    return [...this.watches].filter(
+      (watch) => !watch.tabs || watch.tabs.has(page)
+    );
+  }
+
+  /** Whether a "look" call's requests in `page` are checked now. */
+  private watching(page: string): boolean {
+    const now = Date.now();
+    return (
+      this.watchesOf(page).length > 0 ||
+      now < (this.armedUntil.get(page) ?? 0) ||
+      now < (this.armedUntil.get("") ?? 0)
+    );
   }
 
   private onPaused(sessionId: string, paused: PausedRequest): void {
@@ -524,9 +614,9 @@ export class NetworkGate {
         : {}),
     };
     const hold =
-      this.watching() &&
       page !== undefined &&
       this.agentTabs.has(page) &&
+      this.watching(page) &&
       !this.exempt(request.url) &&
       requestVerdict(request) === "hold";
     if (!hold) {
@@ -536,10 +626,11 @@ export class NetworkGate {
       return;
     }
     this.log(`browser: held ${request.method} ${request.url}`);
-    if (this.watches.size === 0) {
-      this.late.push(request);
+    const watches = this.watchesOf(page);
+    if (watches.length === 0) {
+      this.late.push({ page, request });
     }
-    for (const watch of this.watches) {
+    for (const watch of watches) {
       watch.held.push(request);
     }
     this.send(

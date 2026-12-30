@@ -200,6 +200,15 @@ export default defineSchema({
     .index("by_firedAt", ["firedAt"]),
   // "Do this on my computer" sentences + commands a person said yes to
   // once (computerActions.ts): later clicks run without asking again.
+  // The browser MCP session an orchestrator agent of a thread keeps across
+  // its turns (orchestratorBrowser.ts): its tab stays its own.
+  browserSessions: defineTable({
+    threadId: v.id("threads"),
+    /** The orchestrator agent's key ("" for the thread's lead). */
+    agentKey: v.string(),
+    mcpSession: v.string(),
+    at: v.number(),
+  }).index("by_threadId_and_agentKey", ["threadId", "agentKey"]),
   computerApprovals: defineTable({
     userId: v.string(),
     organizationId: v.string(),
