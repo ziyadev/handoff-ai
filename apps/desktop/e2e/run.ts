@@ -1400,6 +1400,14 @@ try {
       `the runtime installed CLIs although they're on PATH:\n${log}`
     );
   }
+  // Windows: agents ran on Handoff's own POSIX tools, set up on first
+  // start, never the runner's Git (E2E_NO_GIT takes it off PATH).
+  if (
+    process.platform === "win32" &&
+    !log.includes("tools: Windows tools ready")
+  ) {
+    throw new Error(`Handoff's Windows tools were never set up:\n${log}`);
+  }
 
   await runGoogleChecks({
     bin,
