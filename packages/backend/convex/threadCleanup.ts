@@ -220,6 +220,7 @@ const deleteThreadChildren = async (
     presence,
     viewers,
     notifications,
+    customerConversations,
   ] = await Promise.all([
     ctx.db
       .query("threadActivities")
@@ -317,6 +318,10 @@ const deleteThreadChildren = async (
             q.eq("userId", ownerUserId).eq("threadId", threadId)
           )
           .take(budget),
+    ctx.db
+      .query("customerConversations")
+      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+      .take(budget),
   ]);
   const room = Math.max(0, budget - deleted);
   const deletions = [
@@ -350,6 +355,12 @@ const deleteThreadChildren = async (
     ...deletesOf(ctx, "threadPresence", presence),
     ...deletesOf(ctx, "threadViewers", viewers),
     ...deletesOf(ctx, "desktopNotifications", notifications),
+    // A customer conversation outlives the task that answered it: it only
+    // forgets the task (its next message opens a new one).
+    ...customerConversations.map(
+      (row) => () =>
+        ctx.db.patch("customerConversations", row._id, { threadId: undefined })
+    ),
     // The file goes too, so its download URL stops working.
     ...attachments.map((row) => async () => {
       await ctx.storage.delete(row.storageId);

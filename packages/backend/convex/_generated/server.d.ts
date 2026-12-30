@@ -41,6 +41,7 @@ type Env = {
   readonly GITHUB_MCP_CLIENT_ID: string | undefined;
   readonly GITHUB_MCP_CLIENT_SECRET: string | undefined;
   readonly HANDOFF_DESKTOP: string | undefined;
+  readonly HANDOFF_INBOX_URLS: string | undefined;
   readonly HANDOFF_INTEGRATION_URLS: string | undefined;
   readonly HANDOFF_MCP_INTERNAL_URL: string | undefined;
   readonly HANDOFF_OS: string | undefined;

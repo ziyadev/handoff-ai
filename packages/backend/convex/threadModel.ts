@@ -179,7 +179,9 @@ export const threadSourceKindValidator = v.union(
   signalSourceKindValidator,
   v.literal("manual"),
   /** Opened by a routine fire or "Run now" (routines.ts). */
-  v.literal("routine")
+  v.literal("routine"),
+  /** Opened by a customer's message (customerInbox.ts). */
+  v.literal("customer")
 );
 
 export const threadSourceValidator = v.object({
@@ -993,6 +995,15 @@ export const approvalPurposeValidator = v.union(
   // A folder routine's move_file that falls under an Ask me first line
   // (routineFiles.ts moveGate): one yes, one move.
   v.object({ kind: v.literal("file_move") }),
+  // One reply to a customer (customerInbox.ts): filed by the server with
+  // the draft, never by the agent. The yes counts only for that draft with
+  // that exact text and recipient (customerInboxModel.sendGate), once.
+  v.object({
+    kind: v.literal("customer_reply"),
+    draftId: v.id("customerDrafts"),
+    /** customerInboxModel.draftContentHash at draft time. */
+    contentHash: v.string(),
+  }),
   v.object({
     kind: v.literal("merge"),
     agent: v.string(),

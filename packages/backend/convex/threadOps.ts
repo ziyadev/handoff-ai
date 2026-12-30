@@ -1458,6 +1458,9 @@ const normalizePurpose = (purpose: ApprovalPurpose): ApprovalPurpose => {
     // [handoff tools] filed by handoff_call with a server-computed preview.
     case "workspace_change":
       return purpose;
+    // Filed with its draft by customerInbox.ts, never from model input.
+    case "customer_reply":
+      return purpose;
     default:
       return { kind: "delegate" };
   }
@@ -1585,9 +1588,12 @@ export const requestApproval = internalMutation({
     // Never ask mode sits on top of every approval rule: only workspace
     // changes and merges (the merge gate asks a person for risky or red-base
     // merges in every mode, orchestratorMerge.ts) still file one.
+    // A reply to a customer asks a person in every mode too: the send gate
+    // has no other way through (customerInboxModel.sendGate).
     if (
       purpose?.kind !== "workspace_change" &&
       purpose?.kind !== "merge" &&
+      purpose?.kind !== "customer_reply" &&
       approvalsOff(await threadPermissionOf(ctx, thread))
     ) {
       throw threadError("forbidden", BYPASS_APPROVAL_REFUSAL);
@@ -1618,11 +1624,16 @@ export const requestApproval = internalMutation({
         return { activityId: existing, superseded: 0, existing: true };
       }
     }
+    // Replies to customers wait side by side (one per conversation; a new
+    // draft replaces its own conversation's, customerInbox.ts): they never
+    // supersede, or get superseded by, the asker's other asks.
     const pending = recent.filter(
       (row) =>
         row.type === "approval" &&
         row.state === "pending" &&
-        row.authorId === author
+        row.authorId === author &&
+        row.purpose?.kind !== "customer_reply" &&
+        normalized?.kind !== "customer_reply"
     );
     const id = await insertActivity(ctx, thread, {
       type: "approval",

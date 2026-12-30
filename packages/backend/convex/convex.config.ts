@@ -107,6 +107,11 @@ const app = defineApp({
     // as JSON {"<integration id>": "<url>"} (integrationEndpoints.ts). Unset
     // = the real servers; tests point one at a fixture server.
     HANDOFF_INTEGRATION_URLS: v.optional(v.string()),
+    // Customer inbox provider APIs to use instead of the real ones, as JSON
+    // {"gmailApi" | "googleAuth" | "googleToken" | "whatsappApi" |
+    // "instagramApi": "<url>"} (customerInboxEndpoints.ts). Unset = the real
+    // APIs; tests point them at fake servers.
+    HANDOFF_INBOX_URLS: v.optional(v.string()),
     // Desktop app: when the host last started this deployment (ms since the
     // epoch). A turn marked running from before then died with the old
     // process (orchestratorWake.ts isStaleState).

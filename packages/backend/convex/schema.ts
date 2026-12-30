@@ -21,6 +21,14 @@ import {
 } from "./attachmentModel";
 import { auditLogFields } from "./auditModel";
 import { memberSpendFields, orchestratorSpendFields } from "./budgetModel";
+import {
+  inboxConnectionStatusValidator,
+  inboxContactValidator,
+  inboxDirectionValidator,
+  inboxDraftStatusValidator,
+  inboxProviderValidator,
+  inboxSyncStateValidator,
+} from "./customerInboxModel";
 import { databaseKindValidator } from "./databaseModel";
 import { desktopNotificationFields } from "./desktopNotifyModel";
 import {
@@ -872,6 +880,9 @@ export default defineSchema({
     // Why it ended in "error" (the UI picks its state from this).
     reason: v.optional(authFailureReasonValidator),
     connectionId: v.optional(v.id("integrationConnections")),
+    // A customer inbox sign-in (Gmail, customerInbox.ts): the connection
+    // it finishes, instead of an MCP integration.
+    customerConnectionId: v.optional(v.id("customerConnections")),
     expiresAt: v.number(),
   }).index("by_state", ["state"]),
   // Tools a connection's server actually lists (tools/list), refreshed by
@@ -1165,4 +1176,109 @@ export default defineSchema({
     .index("by_organizationId_and_dispatch", ["organizationId", "dispatch"])
     // Retention sweeps closed (resolved/ignored) signals by age.
     .index("by_status_and_lastSeenAt", ["status", "lastSeenAt"]),
+  // ---- Customer inbox (docs/inbox-connectors.md, customerInbox.ts) ----------
+  // A workspace's Gmail, WhatsApp Business or Instagram account agents read
+  // and answer from. Safe fields only; credentials are in customerSecrets.
+  customerConnections: defineTable({
+    organizationId: v.string(),
+    provider: inboxProviderValidator,
+    connectedBy: v.string(),
+    account: v.object({
+      name: v.string(),
+      address: v.string(),
+      externalId: v.optional(v.string()),
+    }),
+    status: inboxConnectionStatusValidator,
+    /** Why it's in `error` / `auth-expired`, in plain words. */
+    error: v.optional(v.string()),
+    /** Open a task and draft a reply when a message arrives. */
+    autoDraft: v.boolean(),
+    /** The webhook path segment (WhatsApp): /customer-inbox/whatsapp/<publicId>. */
+    publicId: v.string(),
+    syncState: inboxSyncStateValidator,
+    /** When the sync sweep next polls it (polling connections). */
+    nextSyncAt: v.number(),
+    syncFailures: v.number(),
+    lastSyncAt: v.optional(v.number()),
+    /** Polls ask for what changed after this time (ms). */
+    syncedUntil: v.optional(v.number()),
+    connectedAt: v.number(),
+  })
+    .index("by_organizationId_and_provider", ["organizationId", "provider"])
+    .index("by_publicId", ["publicId"])
+    .index("by_syncState_and_nextSyncAt", ["syncState", "nextSyncAt"]),
+  // A connection's credentials: one encrypted JSON blob
+  // (integrationCrypto.ts). Read only inside actions; never returned by a
+  // public function or put in a prompt.
+  customerSecrets: defineTable({
+    connectionId: v.id("customerConnections"),
+    secretsEnc: v.string(),
+    keyVersion: v.number(),
+  }).index("by_connectionId", ["connectionId"]),
+  customerConversations: defineTable({
+    organizationId: v.string(),
+    connectionId: v.id("customerConnections"),
+    provider: inboxProviderValidator,
+    /** The provider's id: Gmail thread, WhatsApp wa_id, Instagram conversation. */
+    externalId: v.string(),
+    contact: inboxContactValidator,
+    subject: v.optional(v.string()),
+    preview: v.string(),
+    lastMessageAt: v.number(),
+    lastInboundAt: v.optional(v.number()),
+    /** Gmail: the last inbound Message-ID (a reply's threading headers). */
+    replyRef: v.optional(v.string()),
+    /** Changes whenever the provider's copy does (skip unchanged ones). */
+    version: v.optional(v.string()),
+    unread: v.number(),
+    /** New inbound messages an agent hasn't been handed yet. */
+    needsAgent: v.boolean(),
+    /** The task an agent answers it in. */
+    threadId: v.optional(v.id("threads")),
+  })
+    .index("by_connectionId_and_externalId", ["connectionId", "externalId"])
+    .index("by_connectionId_and_needsAgent", ["connectionId", "needsAgent"])
+    .index("by_organizationId_and_lastMessageAt", [
+      "organizationId",
+      "lastMessageAt",
+    ])
+    .index("by_threadId", ["threadId"]),
+  customerMessages: defineTable({
+    organizationId: v.string(),
+    conversationId: v.id("customerConversations"),
+    externalId: v.string(),
+    direction: inboxDirectionValidator,
+    from: v.object({ name: v.string(), handle: v.string() }),
+    text: v.string(),
+    sentAt: v.number(),
+    /** An outbound message Handoff sent: the approved draft. */
+    draftId: v.optional(v.id("customerDrafts")),
+  })
+    .index("by_conversationId_and_sentAt", ["conversationId", "sentAt"])
+    .index("by_conversationId_and_externalId", [
+      "conversationId",
+      "externalId",
+    ]),
+  // A reply an agent wrote. Immutable once written: a change is a new
+  // draft, so a person's yes (the approval's contentHash) covers exactly
+  // the text and recipient they saw (customerInboxModel.sendGate).
+  customerDrafts: defineTable({
+    organizationId: v.string(),
+    connectionId: v.id("customerConnections"),
+    conversationId: v.id("customerConversations"),
+    threadId: v.id("threads"),
+    authorKey: v.string(),
+    text: v.string(),
+    /** The recipient at draft time (contact.replyTo). */
+    replyTo: v.string(),
+    contentHash: v.string(),
+    status: inboxDraftStatusValidator,
+    approvalId: v.optional(v.id("threadActivities")),
+    createdAt: v.number(),
+    sentAt: v.optional(v.number()),
+    sentExternalId: v.optional(v.string()),
+    error: v.optional(v.string()),
+  })
+    .index("by_conversationId_and_createdAt", ["conversationId", "createdAt"])
+    .index("by_approvalId", ["approvalId"]),
 });

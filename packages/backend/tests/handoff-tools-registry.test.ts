@@ -88,6 +88,10 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   askForms:
     "A person answers an agent's form of questions as their own reply (like typing it in the thread).",
   avatars: "The signed-in user's own profile picture.",
+  customerInbox:
+    "The person's own view of customer conversations (read state, drafting on or off, check now, disconnect); agents use the customer inbox tools, never these.",
+  customerInboxSync:
+    "Connecting a customer inbox account (pasted tokens, Gmail sign-in); credentials never go through MCP or an agent.",
   browser:
     "The desktop app's web browser window on this computer (open it to log in); agents browse through their own browser MCP server, not Handoff tools.",
   desktopApps:

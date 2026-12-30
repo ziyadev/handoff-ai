@@ -331,7 +331,7 @@ const SourceBadge = ({ source }: { source: ThreadDetail["source"] }) => {
   }
   const content = (
     <>
-      {source.icon === "routine" ? (
+      {source.icon === "routine" || source.icon === "customer" ? (
         <SourceIcon source={source.icon} />
       ) : (
         <IntegrationIcon name={source.icon} size={12} />

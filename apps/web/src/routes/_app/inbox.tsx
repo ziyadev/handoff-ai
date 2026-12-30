@@ -3,14 +3,14 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback } from "react";
 import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
+import type { InboxPageFilter } from "#/components/inbox/inbox-view.tsx";
 import { InboxView } from "#/components/inbox/inbox-view.tsx";
 import { CHECK_CONNECTION_AND_RELOAD } from "#/lib/desktop.ts";
-import type { InboxFilter } from "#/lib/inbox.ts";
 import { choiceParam, searchParams } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 
 const SUBTITLE =
-  "Approvals, questions agents ask you, mentions and assignments.";
+  "Approvals, questions agents ask you, customer messages, mentions and assignments.";
 
 const DEFAULT_FILTER = "open";
 
@@ -19,6 +19,7 @@ export const Route = createFileRoute("/_app/inbox")({
   validateSearch: searchParams({
     filter: choiceParam([
       "approvals",
+      "customers",
       "requests",
       "mentions",
       "reviews",
@@ -37,7 +38,7 @@ function InboxPage() {
   const { filter = DEFAULT_FILTER } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const changeFilter = useCallback(
-    (next: InboxFilter) =>
+    (next: InboxPageFilter) =>
       navigate({
         search: next === "open" || next === "unread" ? {} : { filter: next },
         replace: true,

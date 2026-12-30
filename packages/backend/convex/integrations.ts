@@ -290,6 +290,7 @@ export const cancelAuthRequest = mutation({
         error: "Sign-in was cancelled. Nothing was connected.",
         reason: "cancelled",
       });
+      await dropCustomerSignIn(ctx, request);
     }
     return null;
   },
@@ -400,6 +401,33 @@ export const setToolsEnabled = mutation({
 
 // ---- Internal -------------------------------------------------------------------
 
+/** A customer inbox sign-in that ended without connecting: its pending row goes. */
+const dropCustomerSignIn = async (
+  ctx: MutationCtx,
+  request: Doc<"integrationAuthRequests">
+): Promise<void> => {
+  if (request.customerConnectionId) {
+    await ctx.scheduler.runAfter(0, internal.customerInbox.dropConnecting, {
+      connectionId: request.customerConnectionId,
+    });
+  }
+};
+
+/** A customer inbox sign-in finished (customerInboxSync.finishGmailSignIn). */
+export const finishCustomerAuthRequest = internalMutation({
+  args: { requestId: v.id("integrationAuthRequests") },
+  returns: v.null(),
+  handler: async (ctx, { requestId }) => {
+    const request = await ctx.db.get("integrationAuthRequests", requestId);
+    if (request?.status === "pending") {
+      await ctx.db.patch("integrationAuthRequests", requestId, {
+        status: "done",
+      });
+    }
+    return null;
+  },
+});
+
 export const viewerAccess = internalQuery({
   args: {},
   returns: v.union(
@@ -479,6 +507,8 @@ export const createAuthRequest = internalMutation({
     resource: v.optional(v.string()),
     clientId: v.string(),
     redirectUri: v.string(),
+    /** A customer inbox sign-in (Gmail): the connection it finishes. */
+    customerConnectionId: v.optional(v.id("customerConnections")),
   },
   returns: v.id("integrationAuthRequests"),
   handler: async (ctx, args) => {
@@ -522,6 +552,7 @@ export const failAuthRequest = internalMutation({
         error,
         reason,
       });
+      await dropCustomerSignIn(ctx, request);
     }
     return null;
   },
@@ -542,6 +573,7 @@ export const expireAuthRequest = internalMutation({
         error: "Sign-in took too long. Start again.",
         reason: "expired",
       });
+      await dropCustomerSignIn(ctx, request);
     }
     await ctx.scheduler.runAfter(
       AUTH_REQUEST_RETENTION_MS,

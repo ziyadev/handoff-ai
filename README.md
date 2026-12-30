@@ -99,6 +99,10 @@ real time, in every window.
   fill in forms and take screenshots in a Chrome window you can watch, with
   any CLI. They stop and ask before sending, posting or buying. See
   [docs/browser.md](docs/browser.md).
+- **Customer messages:** agents read what customers send you on Gmail,
+  WhatsApp Business and Instagram and draft replies; nothing is sent until
+  you approve that exact reply. See
+  [docs/inbox-connectors.md](docs/inbox-connectors.md).
 - **Talk to any agent:** message an agent's session while it works; it reads it when its current step ends.
 - **Workspaces and roles:** invite people, decide who can hand off, merge
   and change settings.

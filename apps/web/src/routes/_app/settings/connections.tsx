@@ -3,6 +3,7 @@ import { createFileRoute, Navigate, useLocation } from "@tanstack/react-router";
 import { useCallback, useEffect } from "react";
 import { AgentsSection } from "#/components/connections/agents-section.tsx";
 import { BrowserSection } from "#/components/connections/browser-section.tsx";
+import { CustomerInboxSection } from "#/components/connections/customer-inbox-section.tsx";
 import { GithubSection } from "#/components/connections/github-section.tsx";
 import { LocalFoldersSection } from "#/components/connections/local-folders-section.tsx";
 import { ToolsSection } from "#/components/connections/tools-section.tsx";
@@ -25,13 +26,14 @@ import { agentRolesQuery } from "#/lib/team.ts";
 import { activeWorkspaceQuery, membersQuery } from "#/lib/workspace.ts";
 
 // Connections, in the order people need them (DESIGN.md 10.5): the AI
-// accounts that do the work, the apps agents may use, and (desktop) the
+// accounts that do the work, the apps agents may use, where customers
+// write to the business (customer messages), and (desktop) the
 // web browser and the folders on this computer. The desktop app lists its
 // AI accounts on their own page (Settings > AI accounts), so this is "Apps
 // & folders" there.
 const PAGE_TITLE = IS_DESKTOP ? "Apps & folders" : "Connections";
 const PAGE_DESCRIPTION = IS_DESKTOP
-  ? "The apps, web browser and folders your agents use on this computer."
+  ? "The apps, customer messages, web browser and folders your agents use on this computer."
   : "What your agents can work with. Connect once; everyone in this workspace uses it.";
 
 const PAGE_QUERIES = [
@@ -136,6 +138,7 @@ function ConnectionsPage() {
         onClose={close}
         onConnectChange={onConnectChange}
       />
+      <CustomerInboxSection canManage={overview?.canManage ?? false} />
       {IS_DESKTOP ? (
         <BrowserSection canManage={overview?.canManage ?? false} />
       ) : null}

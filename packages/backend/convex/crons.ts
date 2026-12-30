@@ -67,6 +67,15 @@ crons.interval(
   {}
 );
 
+// Customer inbox accounts that are due a poll for new messages, at most
+// 25 per run, each backing off on failures (customerInbox.ts sweep).
+crons.interval(
+  "customer inbox sync",
+  { minutes: 1 },
+  internal.customerInbox.sweep,
+  {}
+);
+
 // Daily inbox digest email for users who turned it on (inboxDigest.ts).
 crons.cron("inbox digest", DIGEST_CRON, internal.inboxDigest.sendDigests, {});
 

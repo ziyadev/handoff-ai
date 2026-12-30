@@ -17,3 +17,5 @@ export const SIGNALS_IN_PREFIX = "/signals/in/";
 export const SIGNALS_GITHUB_PATH = "/signals/github";
 /** The Handoff MCP server (mcpServer.ts). */
 export const MCP_PATH = "/mcp";
+/** WhatsApp's webhook per connection: `/customer-inbox/whatsapp/<publicId>` (customerInboxWebhook.ts). */
+export const CUSTOMER_INBOX_WHATSAPP_PREFIX = "/customer-inbox/whatsapp/";

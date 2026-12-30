@@ -163,7 +163,8 @@ export const formatOpened = (at: number, now: number = Date.now()) =>
 // ---- Labels --------------------------------------------------------------------------------
 
 /** Where a thread came from: a signal source kind, or opened by hand. */
-export type ThreadSource = SignalCardSource | "manual" | "routine";
+/** `customer`: a customer's message (docs/inbox-connectors.md). */
+export type ThreadSource = SignalCardSource | "manual" | "routine" | "customer";
 
 export const sourceLabel: Record<ThreadSource, string> = {
   sentry: "Sentry",
@@ -176,6 +177,7 @@ export const sourceLabel: Record<ThreadSource, string> = {
   webhook: "Webhook",
   manual: "Manual",
   routine: "Routine",
+  customer: "Customer message",
 };
 
 /** List-level state; "needs-you" is work blocked on a human, "backlog" is parked. */

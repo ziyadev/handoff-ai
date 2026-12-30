@@ -3,6 +3,7 @@ import { httpAction } from "./_generated/server";
 import { handleHarnessCallback } from "./harnessCallback";
 import {
   AUTH_BASE_PATH,
+  CUSTOMER_INBOX_WHATSAPP_PREFIX,
   GITHUB_SETUP_PATH,
   HARNESS_CALLBACK_PATH,
   MCP_PATH,
@@ -81,6 +82,25 @@ http.route({
   handler: httpAction(async (ctx, request) => {
     const { handleGithubDelivery } = await import("./signalIngest");
     return await handleGithubDelivery(ctx, request);
+  }),
+});
+
+// WhatsApp Business webhooks per customer inbox connection
+// (customerInboxWebhook.ts): Meta's URL check (GET) and messages (POST).
+http.route({
+  pathPrefix: CUSTOMER_INBOX_WHATSAPP_PREFIX,
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const { handleWhatsappVerify } = await import("./customerInboxWebhook");
+    return await handleWhatsappVerify(ctx, request);
+  }),
+});
+http.route({
+  pathPrefix: CUSTOMER_INBOX_WHATSAPP_PREFIX,
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const { handleWhatsappDelivery } = await import("./customerInboxWebhook");
+    return await handleWhatsappDelivery(ctx, request);
   }),
 });
 

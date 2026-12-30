@@ -77,6 +77,7 @@ const SOURCE_ORDER: ThreadSource[] = [
   "grafana",
   "webhook",
   "routine",
+  "customer",
   "manual",
 ];
 

@@ -1,4 +1,8 @@
-import { Edit02Icon, RepeatIcon } from "@hugeicons/core-free-icons";
+import {
+  BubbleChatIcon,
+  Edit02Icon,
+  RepeatIcon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
@@ -32,6 +36,12 @@ import { membersQuery } from "#/lib/workspace.ts";
 const MAX_AGENTS = 4;
 
 /** Brand glyph for the signal source; manual threads get a pencil. */
+const SOURCE_GLYPH = {
+  manual: Edit02Icon,
+  routine: RepeatIcon,
+  customer: BubbleChatIcon,
+} as const;
+
 export const SourceIcon = ({
   source,
   size = 12,
@@ -39,12 +49,12 @@ export const SourceIcon = ({
   size?: number;
   source: ThreadSource;
 }) => {
-  if (source === "manual" || source === "routine") {
+  if (source === "manual" || source === "routine" || source === "customer") {
     return (
       <Icon
         aria-label={sourceLabel[source]}
         className="text-fg-4 shrink-0"
-        icon={source === "manual" ? Edit02Icon : RepeatIcon}
+        icon={SOURCE_GLYPH[source]}
         role="img"
         style={{ width: size, height: size }}
       />

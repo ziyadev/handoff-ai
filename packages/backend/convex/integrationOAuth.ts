@@ -311,6 +311,19 @@ export const handleOAuthCallback = async (
       "failed"
     );
   }
+  if (request.customerConnectionId) {
+    // A customer inbox sign-in (Gmail with the person's own OAuth client).
+    try {
+      const { finishGmailSignIn } = await import("./customerInboxSync");
+      await finishGmailSignIn(ctx, request, code);
+      await ctx.runMutation(internal.integrations.finishCustomerAuthRequest, {
+        requestId,
+      });
+    } catch (error) {
+      return await fail(errorMessage(error), "failed", 502);
+    }
+    return page("Connected", "Your Gmail is connected to Handoff.");
+  }
   try {
     const credentials = await exchange(ctx, request, code);
     await ctx.runMutation(internal.integrations.completeAuthorization, {

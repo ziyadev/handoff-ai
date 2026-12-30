@@ -8,6 +8,7 @@ import type { ActionCtx } from "./_generated/server";
 import { buildFileTools } from "./agentFileTools";
 import { buildArtifactTools } from "./artifactTools";
 import { withAttachments } from "./attachments";
+import { buildCustomerInboxTools } from "./customerInboxTools";
 import { isDesktop } from "./harnessFallback";
 import type { ModelEndpoint } from "./llmGateway";
 import { isGatewayMode, modelEndpoint } from "./llmGateway";
@@ -994,6 +995,8 @@ const buildTurnTools = async (
     };
   }
   const mcp = await buildMcpTools(ctx, bridge, granted);
+  // Customer messages (customerInboxTools.ts): only with an account connected.
+  const customerInbox = await buildCustomerInboxTools(ctx, bridge);
   const all: ToolSet = {
     ...mcp.tools,
     ...(github
@@ -1006,6 +1009,7 @@ const buildTurnTools = async (
     ...buildRoutineFileTools(ctx, bridge),
     ...buildLocalFileTools(ctx, bridge),
     ...buildRoutineAgentTools(ctx, bridge),
+    ...customerInbox,
     // Local folders only: no CI, no PR reviews, no GitHub branch update.
     ...(github ? buildCiTools(ctx, bridge) : {}),
     ...(github ? buildReviewTools(ctx, bridge) : {}),

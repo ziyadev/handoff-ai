@@ -341,6 +341,7 @@ const KEPT = new Map([
 
 const COVERED = [
   "agentFileChanges",
+  "customerConversations",
   "agentHandoffs",
   "agentLive",
   "apiTokens",

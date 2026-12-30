@@ -1,10 +1,12 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import { InboxIcon, TickDouble01Icon } from "@hugeicons/core-free-icons";
+import { useQuery } from "@tanstack/react-query";
 import { useMutation } from "convex/react";
 import type { KeyboardEvent } from "react";
 import { useCallback, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "#/components/empty-state.tsx";
+import { CustomerInbox } from "#/components/inbox/customer-inbox.tsx";
 import { InboxPreview } from "#/components/inbox/inbox-preview.tsx";
 import { InboxRow, InboxRowsSkeleton } from "#/components/inbox/inbox-row.tsx";
 import type { InboxController } from "#/components/inbox/use-inbox.ts";
@@ -13,9 +15,18 @@ import type { FilterTabOption } from "#/components/threads/filter-tabs.tsx";
 import { FilterTabs } from "#/components/threads/filter-tabs.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import {
+  customerConnectionsQuery,
+  customerConversationsQuery,
+} from "#/lib/customer-inbox.ts";
 import type { InboxFilter, InboxView as InboxItem } from "#/lib/inbox.ts";
 import { INBOX_PAGE_SIZE, isPendingApproval } from "#/lib/inbox.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
+
+/** The Inbox page's views: the notification filters, and customer messages. */
+export type InboxPageFilter = InboxFilter | "customers";
+
+const CUSTOMERS_TAB = { value: "customers", label: "Customers" } as const;
 
 const FILTERS: { label: string; value: InboxFilter }[] = [
   { value: "open", label: "Open" },
@@ -208,7 +219,7 @@ const TAB_SCROLL_PAD = 24;
  * wrapper while tabs are cut off, so the strip fades out at that edge instead
  * of ending in a clipped label beside the action.
  */
-const useTabStrip = (filter: InboxFilter) => {
+const useTabStrip = (activeIndex: number) => {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -222,8 +233,7 @@ const useTabStrip = (filter: InboxFilter) => {
       wrapper.toggleAttribute("data-more-start", strip.scrollLeft > 1);
       wrapper.toggleAttribute("data-more-end", end);
     };
-    const active =
-      strip.children[FILTERS.findIndex((option) => option.value === filter)];
+    const active = strip.children[activeIndex];
     if (active) {
       const box = strip.getBoundingClientRect();
       const tab = active.getBoundingClientRect();
@@ -241,27 +251,54 @@ const useTabStrip = (filter: InboxFilter) => {
       strip.removeEventListener("scroll", sync);
       observer.disconnect();
     };
-  }, [filter]);
+  }, [activeIndex]);
 
   return ref;
 };
 
 interface InboxViewProps {
-  filter: InboxFilter;
-  onFilterChange: (filter: InboxFilter) => void;
+  filter: InboxPageFilter;
+  onFilterChange: (filter: InboxPageFilter) => void;
 }
 
-export const InboxView = ({ filter, onFilterChange }: InboxViewProps) => {
-  const inbox = useInbox(filter, onFilterChange);
-  const tabStrip = useTabStrip(filter);
-  const { changeFilter, counts, items, status, loadMore } = inbox;
-  const more = useCallback(() => loadMore(INBOX_PAGE_SIZE), [loadMore]);
-  const showOpen = useCallback(() => changeFilter("open"), [changeFilter]);
-
-  const tabs: FilterTabOption<InboxFilter>[] = FILTERS.map((option) => ({
+/** The tabs, with Customers after Approvals once an account is connected. */
+const useTabs = (
+  filter: InboxPageFilter,
+  counts: InboxController["counts"]
+): FilterTabOption<InboxPageFilter>[] => {
+  const { data: connections = [] } = useQuery(customerConnectionsQuery);
+  const { data: conversations = [] } = useQuery(customerConversationsQuery);
+  const tabs: FilterTabOption<InboxPageFilter>[] = FILTERS.map((option) => ({
     ...option,
     count: tabCount(option.value, counts),
   }));
+  if (filter === "customers" || connections.length > 0) {
+    const waiting = conversations.filter((row) => row.awaitingApproval).length;
+    tabs.splice(2, 0, { ...CUSTOMERS_TAB, count: waiting || undefined });
+  }
+  return tabs;
+};
+
+export const InboxView = ({ filter, onFilterChange }: InboxViewProps) => {
+  const customers = filter === "customers";
+  const inbox = useInbox(customers ? "open" : filter, onFilterChange);
+  const { changeFilter, counts, items, status, loadMore } = inbox;
+  const tabs = useTabs(filter, counts);
+  const tabStrip = useTabStrip(
+    tabs.findIndex((option) => option.value === filter)
+  );
+  const more = useCallback(() => loadMore(INBOX_PAGE_SIZE), [loadMore]);
+  const showOpen = useCallback(() => changeFilter("open"), [changeFilter]);
+  const pickTab = useCallback(
+    (next: InboxPageFilter) => {
+      if (next === "customers") {
+        onFilterChange(next);
+        return;
+      }
+      changeFilter(next);
+    },
+    [changeFilter, onFilterChange]
+  );
   const loading = status === "LoadingFirstPage";
   const shown = inbox.selected ?? items[0] ?? null;
 
@@ -300,15 +337,17 @@ export const InboxView = ({ filter, onFilterChange }: InboxViewProps) => {
       </div>
     </div>
   );
-  if (!loading && items.length === 0) {
+  if (customers) {
+    body = <CustomerInbox />;
+  } else if (!loading && items.length === 0) {
     body = (
       <div className="nav:min-h-0 nav:flex-1 flex flex-col items-center justify-center overflow-y-auto">
         <EmptyState
-          description={emptyCopy[filter].description}
+          description={emptyCopy[inbox.filter].description}
           icon={InboxIcon}
-          title={emptyCopy[filter].title}
+          title={emptyCopy[inbox.filter].title}
         >
-          {filter === "open" ? null : (
+          {inbox.filter === "open" ? null : (
             <Button
               onClick={showOpen}
               size="sm"
@@ -332,13 +371,13 @@ export const InboxView = ({ filter, onFilterChange }: InboxViewProps) => {
         >
           <FilterTabs
             label="Inbox filter"
-            onChange={changeFilter}
+            onChange={pickTab}
             options={tabs}
             value={filter}
           />
         </div>
         <Button
-          className="mb-1 shrink-0"
+          className={customers ? "hidden" : "mb-1 shrink-0"}
           disabled={!counts || counts.unread === 0}
           onClick={inbox.markAllRead}
           size="sm"

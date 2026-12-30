@@ -3,6 +3,7 @@ import { components } from "./_generated/api";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { action, internalMutation, mutation, query } from "./_generated/server";
 import { currentAuthUser } from "./authUser";
+import { deleteWorkspaceCustomerInbox } from "./customerInboxCleanup";
 import { deleteWorkspaceGithub } from "./githubCleanup";
 import {
   deleteMemberHarnesses,
@@ -588,6 +589,7 @@ export const deleteWorkspaceData = internalMutation({
   handler: async (ctx, { organizationId }) => {
     await deleteLogoRows(ctx, organizationId);
     await deleteWorkspaceIntegrations(ctx, organizationId);
+    await deleteWorkspaceCustomerInbox(ctx, organizationId);
     await deleteWorkspaceHarnesses(ctx, organizationId);
     await deleteWorkspaceGithub(ctx, organizationId);
     await deleteWorkspaceTeam(ctx, organizationId);

@@ -570,7 +570,7 @@ export interface ThreadDetail {
   scheduledStartAt?: number;
   source: {
     /** Brand mark in the header; matches the signal card. */
-    icon: SignalCardSource | "manual" | "routine";
+    icon: SignalCardSource | "manual" | "routine" | "customer";
     issueKey: string;
     label: string;
     /** The routine that opened the thread (`routine` source). */

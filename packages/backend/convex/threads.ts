@@ -13,6 +13,7 @@ import {
   attachmentNote,
   linkAttachments,
 } from "./attachments";
+import { settleCustomerReply } from "./customerReplies";
 import { errorMessage, memberPermissions } from "./handoffTools/actor";
 import { harnessIdValidator } from "./harnessProtocol";
 import { resolveInboxApproval } from "./inboxNotify";
@@ -1466,6 +1467,29 @@ const tellWorker = async (
  * goes back to that worker (it waits for it), anything else wakes the
  * orchestrator that asked.
  */
+/** The thread stops needing the person once no other approval is open. */
+const settleIfNoneLeft = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  answered: Id<"threadActivities">
+): Promise<void> => {
+  const approvals = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", threadId).eq("type", "approval")
+    )
+    .order("desc")
+    .take(MAX_APPROVALS);
+  const stillPending = approvals.some(
+    (row) =>
+      row._id !== answered && row.type === "approval" && row.state === "pending"
+  );
+  if (!stillPending) {
+    // Still needs-you while a request for input is open.
+    await settleAttention(ctx, threadId);
+  }
+};
+
 const answerApproval = async (
   ctx: MutationCtx,
   organizationId: string,
@@ -1520,23 +1544,7 @@ const answerApproval = async (
     await setActingUser(ctx, thread, userId);
   }
   await resolveInboxApproval(ctx, activity._id, userId); // inbox: resolve its rows
-  const approvals = await ctx.db
-    .query("threadActivities")
-    .withIndex("by_threadId_and_type_and_at", (q) =>
-      q.eq("threadId", thread._id).eq("type", "approval")
-    )
-    .order("desc")
-    .take(MAX_APPROVALS);
-  const stillPending = approvals.some(
-    (row) =>
-      row._id !== activity._id &&
-      row.type === "approval" &&
-      row.state === "pending"
-  );
-  if (!stillPending) {
-    // Still needs-you while a request for input is open.
-    await settleAttention(ctx, thread._id);
-  }
+  await settleIfNoneLeft(ctx, thread._id, activity._id);
   const asker = await ctx.db
     .query("threadAgents")
     .withIndex("by_threadId_and_key", (q) =>
@@ -1552,6 +1560,17 @@ const answerApproval = async (
     );
   }
   const members = await workspaceMembers(ctx, organizationId);
+  if (activity.purpose?.kind === "customer_reply") {
+    // A yes sends that one reply now (the send gate checks it again); the
+    // outcome, sent or not, wakes the asker. A no tells the asker below.
+    await settleCustomerReply(ctx, activity._id, activity.purpose, {
+      approve,
+      approverName: nameOf(members, userId),
+    });
+    if (approve) {
+      return;
+    }
+  }
   if (approve && change) {
     // Applied right away as the approver; the outcome wakes the asker.
     await ctx.scheduler.runAfter(
@@ -1867,7 +1886,9 @@ const withdrawnByBypass = (row: ApprovalRow): boolean =>
   row.purpose !== undefined &&
   row.purpose.kind !== "workspace_change" &&
   // The merge gate asks a person for risky or red-base merges in every mode.
-  row.purpose.kind !== "merge";
+  row.purpose.kind !== "merge" &&
+  // A reply to a customer goes out only after a person's yes, in every mode.
+  row.purpose.kind !== "customer_reply";
 
 /**
  * The asker's status once its asks were withdrawn and no turn will follow
