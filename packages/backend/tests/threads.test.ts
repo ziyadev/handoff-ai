@@ -3090,6 +3090,83 @@ describe("live read models", () => {
     expect(rows("agentLive")).toHaveLength(0);
     expect(await run(threads.liveFor, { threadId })).toEqual([]);
   });
+
+  test("a turn's steps ride on its live row, then stay as its summary", async () => {
+    const { threadId } = await withWorker();
+    const thinking = {
+      label: "Thinking",
+      phase: "thinking" as const,
+      startedAt: 1000,
+      endedAt: 3000,
+    };
+    const designing = {
+      label: "Designing the app",
+      phase: "tool" as const,
+      startedAt: 3000,
+    };
+    const live = {
+      phase: "tool",
+      label: "Designing the app",
+      at: 3000,
+      step: 2,
+    };
+    await run(threadOps.setLive, {
+      threadId,
+      agentKey: "handoff",
+      live,
+      work: { startedAt: 1000, total: 2, steps: [thinking, designing] },
+      visible: true,
+    });
+    expect(await run(threads.liveFor, { threadId })).toEqual([
+      {
+        threadId,
+        agentKey: "handoff",
+        live,
+        work: { startedAt: 1000, total: 2, steps: [thinking, designing] },
+      },
+    ]);
+    // The workspace read (list typing dots) stays small: no steps.
+    expect(await run(threads.liveForWorkspace, {})).toEqual([
+      { threadId, agentKey: "handoff", live },
+    ]);
+    // The turn ends: its final steps are kept and the live row goes.
+    const saving = {
+      label: "Saving records",
+      phase: "tool" as const,
+      startedAt: 9000,
+      endedAt: 9500,
+      count: 3,
+    };
+    const final = {
+      startedAt: 1000,
+      total: 3,
+      steps: [thinking, { ...designing, endedAt: 9000 }, saving],
+    };
+    await run(threadOps.setLive, {
+      threadId,
+      agentKey: "handoff",
+      work: final,
+      endedAt: 73_000,
+    });
+    expect(rows("agentLive")).toHaveLength(0);
+    expect(await run(threads.turnWorkFor, { threadId })).toEqual([
+      expect.objectContaining({
+        agentKey: "handoff",
+        startedAt: 1000,
+        endedAt: 73_000,
+        total: 3,
+        steps: final.steps,
+      }),
+    ]);
+    // A turn that only thought and wrote leaves no summary.
+    await run(threadOps.setLive, {
+      threadId,
+      agentKey: "handoff",
+      work: { startedAt: 80_000, total: 1, steps: [thinking] },
+      endedAt: 81_000,
+    });
+    expect(rows("turnWork")).toHaveLength(1);
+  });
 });
 
 describe("approval requests", () => {

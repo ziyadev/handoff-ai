@@ -3,7 +3,7 @@ import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   AgentOrb,
   ORB_MODE_LABELS,
@@ -17,6 +17,14 @@ import {
   useHeldValue,
   usePresenceTransition,
 } from "#/components/thread/use-presence-transition.ts";
+import {
+  formatElapsed,
+  StepsToggle,
+  stepCount,
+  useNow,
+  useToggle,
+  WorkStepList,
+} from "#/components/thread/work-steps.tsx";
 import type {
   AgentParticipant,
   LivePhase,
@@ -65,6 +73,12 @@ const typerTiming: PresenceTiming<Typer> = {
 const NOBODY: ReadonlyMap<string, number> = new Map();
 
 const labelKey = (live: LiveState) => `${live.phase}:${live.label}`;
+
+/**
+ * Agents whose live step list someone opened: it stays open while their row
+ * briefly leaves (a reply landing between two steps) and comes back.
+ */
+const openStepLists = new Set<string>();
 
 /** Orchestrators whose backend `live` step has appeared during their current turn. */
 const liveSeen = new Set<string>();
@@ -206,13 +220,15 @@ export const LiveStatus = ({ live }: { live: LiveState }) => (
   </span>
 );
 
-/** "Handoff: thinking" for assistive tech (changes only with the orb's mode). */
+/** "Handoff: Designing the app" for assistive tech (its newest step). */
 const sentence = (agent: AgentParticipant, live: LiveState) =>
-  `${agent.name}: ${ORB_MODE_LABELS[orbModeFor(live)].toLowerCase()}`;
+  `${agent.name}: ${live.label}`;
 
-const modeOf = (live: LiveState) => orbModeFor(live);
-
-/** An orchestrator mid-turn: its orb in the avatar's place and one steady word. */
+/**
+ * An orchestrator mid-turn: its orb in the avatar's place, what it is doing
+ * right now (its newest real step: "Designing the app"), how long it has
+ * worked, and its steps so far behind a toggle.
+ */
 const TypingRow = ({
   agent,
   live: latest,
@@ -220,19 +236,38 @@ const TypingRow = ({
   agent: AgentParticipant;
   live: LiveState;
 }) => {
-  const live = useHeldValue(latest, modeOf, LABEL_HOLD_MS);
+  const live = useHeldValue(latest, labelKey, LABEL_HOLD_MS);
   const mode = orbModeFor(live);
+  const { work } = latest;
+  const now = useNow(true);
+  const [open, toggle] = useToggle(openStepLists, agent.id);
+  const listId = useId();
+  const since = work?.startedAt ?? live.at;
   return (
-    <div
-      aria-hidden="true"
-      className="flex h-8 items-center gap-2.5"
-      data-slot="agent-typing"
-    >
-      <AgentOrb agent={agent} mode={mode} />
-      <span className="text-sm font-semibold">{agent.name}</span>
-      <span className="text-fg-2 min-w-0 truncate text-sm">
-        {ORB_MODE_LABELS[mode]}
-      </span>
+    <div data-slot="agent-typing">
+      <div className="flex h-8 min-w-0 items-center gap-2.5">
+        <AgentOrb agent={agent} mode={mode} />
+        <span className="shrink-0 text-sm font-semibold">{agent.name}</span>
+        <span
+          className="text-fg-2 min-w-0 truncate text-sm"
+          data-slot="agent-step"
+        >
+          <LiveLabel live={live} />
+        </span>
+        <span className="text-fg-4 shrink-0 text-xs tabular-nums">
+          {formatElapsed(now - since)}
+        </span>
+        {work && work.total > 0 ? (
+          <StepsToggle controls={listId} onToggle={toggle} open={open}>
+            {stepCount(work.total)}
+          </StepsToggle>
+        ) : null}
+      </div>
+      {open && work ? (
+        <div className="pl-[34px]" id={listId}>
+          <WorkStepList now={now} work={work} />
+        </div>
+      ) : null}
     </div>
   );
 };
@@ -275,6 +310,24 @@ const useWriters = (agents: readonly AgentParticipant[]): Set<string> => {
   return writers;
 };
 
+/**
+ * Whether the agent's reply row speaks for it now: its words are streaming
+ * (a draft while it writes), or just landed (lingering). A draft that stays
+ * up while it goes on to run a tool doesn't hide what it's doing.
+ */
+const replySpeaks = (
+  agent: AgentParticipant,
+  writing: ReadonlySet<string>
+): boolean => {
+  const live = liveOf(agent);
+  if (live?.draft) {
+    // Only a tool running (its step written after the draft) shows beside
+    // it: a step still saying "Thinking" is just older than the draft.
+    return live.phase !== "tool";
+  }
+  return writing.has(agent.id);
+};
+
 const agentItems = (
   agents: readonly AgentParticipant[],
   asked: ReadonlyMap<string, number>,
@@ -295,7 +348,7 @@ const agentItems = (
           });
     // A reply streaming in shows as its own row in the timeline instead,
     // also while it lands and its turn wraps up.
-    if (live && !(live.draft || writing.has(agent.id))) {
+    if (live && !replySpeaks(agent, writing)) {
       items.push({
         key: agent.id,
         value: { agent, asked: askedAt !== undefined, live },
@@ -342,7 +395,12 @@ export const TypingRows = ({
       .join(","),
     agentTiming
   );
-  const drawn = drawnTypingRows(agentRows, writing, only);
+  const speaking = new Set(
+    agents
+      .filter((agent) => replySpeaks(agent, writing))
+      .map((agent) => agent.id)
+  );
+  const drawn = drawnTypingRows(agentRows, speaking, only);
   const typerItems = typers.map((typer) => ({
     key: typer.person.id,
     value: typer,
