@@ -6,12 +6,14 @@ import { useMutation } from "convex/react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
+import { todayIso } from "#/lib/artifacts.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 import { AppIconTile } from "./app-icon.tsx";
 
-// "Start from a template" under Apps: the starting apps (backend
-// appTemplates.ts). Picking one makes the app at once, empty, and opens it
-// with "Ask an agent to adapt it" offered (artifacts route, ?adapt=true).
+// "Start from a template" under Apps: ready-made apps (backend
+// appTemplates.ts). One click copies one into the person's own apps, with
+// a few sample records they can clear, and opens it with "Ask an agent to
+// adapt it" offered (artifacts route, ?adapt=true).
 
 const TILE_CLASS =
   "group/tpl bg-card hover:border-border-strong hover:bg-surface-2 focus-visible:ring-ring flex h-full w-full min-w-0 items-start gap-3 rounded-xl border p-3.5 text-left transition-colors outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-60";
@@ -72,7 +74,10 @@ export const AppTemplateGallery = () => {
     async (id: string) => {
       setCreating(id);
       try {
-        const { artifactId } = await create({ template: id });
+        const { artifactId } = await create({
+          template: id,
+          today: todayIso(),
+        });
         await navigate({
           to: "/artifacts/$artifactId",
           params: { artifactId },
@@ -94,8 +99,8 @@ export const AppTemplateGallery = () => {
           Start from a template
         </h2>
         <p className="text-fg-2 text-sm">
-          Ready-made apps for common businesses. Pick one, then ask an agent to
-          adapt it to yours.
+          Ready-made apps for common businesses, with a few sample records to
+          clear. Pick one to make it yours, then ask an agent to adapt it.
         </p>
       </div>
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3">

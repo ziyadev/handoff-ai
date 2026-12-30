@@ -160,6 +160,10 @@ const fromTemplate = async (page: Page, name: string) => {
   await dialog.waitFor({ timeout: UI_TIMEOUT_MS });
   await dialog.getByRole("button", { name: "Not now" }).click();
   await dialog.waitFor({ state: "hidden" });
+  // Start empty: the template's sample records go (app-templates.ts covers them).
+  const samples = page.locator("[data-app-samples]");
+  await samples.getByRole("button", { name: "Clear sample records" }).click();
+  await samples.waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
 };
 
 const twoApps = async (page: Page) => {

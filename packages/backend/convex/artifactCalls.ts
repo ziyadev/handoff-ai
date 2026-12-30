@@ -153,6 +153,7 @@ export const artifactCalls = (
       actor,
       title: app.name,
       content: { kind: "app", definition: JSON.stringify(app) },
+      ...(input.records ? { records: JSON.stringify(input.records) } : {}),
       afterPost: afterPost(),
       ...(input.tell_me_on_new_entry
         ? { onRowAdded: "tell_agent" as const }

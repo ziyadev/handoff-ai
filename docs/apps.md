@@ -158,10 +158,10 @@ An app can read another app's SQL database on the same computer (Postgres, MySQL
 
 ## Templates
 
-Starting apps for common businesses live in `appTemplates.ts`: **Gym members** (members, plans, check-ins, renewals), **Shop orders** (orders and stock), **Leads** (a simple CRM) and **Bookings** (appointments). Each is a normal spec definition with its icon, accent, description and empty collections (no sample records), and `checkApp` must accept every one (`tests/app-templates.test.ts`).
+Ready-made apps for common businesses live in `appTemplates.ts`: **Gym members** (members, plans, check-ins, renewals), **Shop orders** (orders and stock), **Leads** (a simple CRM pipeline), **Bookings** (appointments), **Expenses** (spending by category, missing receipts) and **Team tasks** (a board). Each is plain data in `create_app`'s own shape: a spec definition (icon, accent, name, description) and a few sample `records` per collection, dated relative to the day it's picked (`{"expr": "today", "days": -3}`, `appStartRecords.ts`). `tests/app-templates.test.ts` checks every template against `create_app`'s schema, `checkApp` and each sample record against its collection's fields, and copies every one, so a template can't drift from the model.
 
-- **People** pick one under Apps, "Start from a template". `appGallery.createFromTemplate` makes the app at once in a chat of its own (the person's pick, then the lead's message with the app's chip; nobody is woken) and opens it with `?adapt=true`, which offers "Ask an agent to adapt it" with a prefilled message. Sending it starts a chat about the app; "Not now" keeps the app as it is.
-- **Agents** call `list_app_templates` (ids, pages and records), then `create_app` with `template` (and an optional `name`) instead of a whole `app`, and adapt it with `update_app`.
+- **People** pick one under Apps, "Start from a template" (icon, name, description). `appGallery.createFromTemplate` copies it through the same create path as `create_app` (`artifacts.createArtifact`) into a chat of its own (the person's pick, then the lead's message with the app's chip; nobody is woken), with its sample records marked on the app (`sampleRows`). The app opens with `?adapt=true`, which offers "Ask an agent to adapt it" with a prefilled message, and a note on top ("This app has 5 sample records") whose **Clear sample records** (`apps.clearSampleRecords`) removes just those; the person's own records stay. A sample removed by hand drops off the list, and the note goes with the last one.
+- **Agents** call `list_app_templates` (ids, pages and records), then `create_app` with `template` (and an optional `name`) instead of a whole `app`, and adapt it with `update_app`. A template from an agent comes without samples: the agent fills in real records. `create_app` also takes `records` with `app` or `form_app`, to start an app with the records the person already gave.
 
 ## Empty apps
 
@@ -202,7 +202,7 @@ What we looked at, and what we took from each:
   - `appFiles.ts`: a custom app's files: limits, paths, resolution, file edits;
   - `appData.ts`: sources, expressions, formatting, computer rows;
   - `appContent.ts`: versions ↔ definitions;
-  - `appTemplates.ts` and `appGallery.ts`: templates and "Start from a template";
+  - `appTemplates.ts`, `appStartRecords.ts` and `appGallery.ts`: templates, starting records and "Start from a template";
   - `apps.ts`: records, actions, computer, `update_app`, `write_app_records`;
   - `appIntegrations.ts` (live integration reads) and `appIntegrationChecks.ts` (connection lookup, read-only checks);
   - `integrationEndpoints.ts`: provider server URLs and `HANDOFF_INTEGRATION_URLS`;
@@ -213,10 +213,10 @@ What we looked at, and what we took from each:
 - Runtime: `packages/runtime/src/local/computer-metrics.ts`; `src/local/databases/` (SQL guard, drivers, encrypted store, service, routes).
 - Web:
   - `apps/web/src/components/apps/`: `app-view.tsx` (shell, pages, actions), `app-blocks.tsx`, `app-data-views.tsx`, `app-chart.tsx`, `app-icon.tsx`, `app-integration.tsx` (Connect banner and gates), `app-database.tsx` (database Connect card and status), `custom-app-frame.tsx`;
-  - `app-empty-state.tsx`, `ask-agent-dialog.tsx`, `app-template-gallery.tsx`;
+  - `app-empty-state.tsx`, `ask-agent-dialog.tsx`, `app-template-gallery.tsx`, `app-sample-records.tsx`;
   - `apps/web/src/lib/apps.ts`, `lib/app-databases.ts`, `lib/app-empty.ts`, `lib/custom-app.ts` and `lib/custom-app-files.ts` (multi-file pages).
 - Tests:
   - `packages/backend/tests/apps.test.ts`, `app-files.test.ts`, `app-templates.test.ts` and `app-integrations.test.ts`;
-  - `apps/web/tests/apps.test.tsx`, `app-empty.test.tsx` and `app-integrations.test.tsx`;
+  - `apps/web/tests/apps.test.tsx`, `app-empty.test.tsx`, `app-templates.test.tsx` and `app-integrations.test.tsx`;
   - `packages/runtime/test/computer-metrics.test.ts`;
-  - `apps/desktop/e2e/apps.ts`, and `apps-integrations.ts` with a fake Stripe (`e2e/lib/fake-integration.ts`). The example apps are in `packages/backend/tests/fixtures/apps.ts` (including the multi-file `studioApp`) and `integration-apps.ts`.
+  - `apps/desktop/e2e/apps.ts`, `app-templates.ts` (copy a template, add a row, clear the samples), and `apps-integrations.ts` with a fake Stripe (`e2e/lib/fake-integration.ts`). The example apps are in `packages/backend/tests/fixtures/apps.ts` (including the multi-file `studioApp`) and `integration-apps.ts`.
