@@ -1247,6 +1247,44 @@ export const kickPendingTurn = async (
   return true;
 };
 
+/**
+ * Replaces a dead turn (past STALE_TURN_MS, or from before the app last
+ * started): its events start a new turn, told the last one didn't finish.
+ */
+const recoverDeadTurn = async (
+  ctx: MutationCtx,
+  owner: TurnOwner
+): Promise<void> => {
+  console.warn(
+    `orchestrator turn ${owner.state.turnSeq}${owner.specialist ? ` (@${owner.specialist.key})` : ""} on ${owner.thread._id} never finished; recovering`
+  );
+  const pending = await pendingEventsQuery(
+    ctx,
+    owner.thread._id,
+    ownerKey(owner),
+    MAX_PENDING_EVENTS + 1
+  );
+  const remaining = pending.length;
+  if ((await startableEvents(ctx, owner, pending)).length > 0) {
+    await clearLive(ctx, owner);
+    // The dead turn may have acted: the next one checks before acting.
+    // (A parked turn reads only people's messages: nothing to tell it.)
+    const parkedLead = isParkedThread(owner.thread) && !owner.specialist;
+    if (!parkedLead) {
+      await queueEvent(ctx, owner, {
+        kind: TURN_INTERRUPTED_KIND,
+        text: DEAD_TURN_TEXT,
+      });
+    }
+    await startTurn(ctx, owner, parkedLead ? remaining : remaining + 1);
+    return;
+  }
+  // Nothing left, or parked with nothing a parked turn reads: any
+  // remaining events wait for the thread to leave Backlog.
+  await writeState(ctx, owner, parkedState(owner.state, remaining));
+  await settle(ctx, owner);
+};
+
 /** Watchdog: a turn still running STALE_TURN_MS after it started is replaced. */
 export const recover = internalMutation({
   args: {
@@ -1264,35 +1302,51 @@ export const recover = internalMutation({
     ) {
       return null;
     }
-    console.warn(
-      `orchestrator turn ${turnSeq}${agentKey ? ` (@${agentKey})` : ""} on ${threadId} never finished; recovering`
-    );
-    const pending = await pendingEventsQuery(
-      ctx,
-      owner.thread._id,
-      ownerKey(owner),
-      MAX_PENDING_EVENTS + 1
-    );
-    const remaining = pending.length;
-    if ((await startableEvents(ctx, owner, pending)).length > 0) {
-      await clearLive(ctx, owner);
-      // The dead turn may have acted: the next one checks before acting.
-      // (A parked turn reads only people's messages: nothing to tell it.)
-      const parkedLead = isParkedThread(owner.thread) && !owner.specialist;
-      if (!parkedLead) {
-        await queueEvent(ctx, owner, {
-          kind: TURN_INTERRUPTED_KIND,
-          text: DEAD_TURN_TEXT,
-        });
-      }
-      await startTurn(ctx, owner, parkedLead ? remaining : remaining + 1);
-      return null;
-    }
-    // Nothing left, or parked with nothing a parked turn reads: any
-    // remaining events wait for the thread to leave Backlog.
-    await writeState(ctx, owner, parkedState(owner.state, remaining));
-    await settle(ctx, owner);
+    await recoverDeadTurn(ctx, owner);
     return null;
+  },
+});
+
+/** Dead turns the startup pass replaces at most (any more: the watchdog's). */
+const RESTART_RECOVER_MAX = 50;
+
+/**
+ * The app started again (HANDOFF_STARTED_AT): every turn that was running
+ * when it quit died with it. Each is replaced now, so a message the person
+ * sent just before a crash or a kill is answered when the app is back,
+ * instead of sitting unanswered, with no "thinking" and no Try again, until
+ * the watchdog fires minutes later. Returns how many it replaced.
+ */
+export const recoverAfterRestart = internalMutation({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx) => {
+    const now = Date.now();
+    const leads = await ctx.db
+      .query("threadTurns")
+      .withIndex("by_state_running", (q) => q.eq("state.running", true))
+      .take(RESTART_RECOVER_MAX);
+    const specialists = await ctx.db
+      .query("threadAgents")
+      .withIndex("by_turn_running", (q) => q.eq("turn.running", true))
+      .take(RESTART_RECOVER_MAX);
+    const loaded = await Promise.all([
+      ...leads.map((row) => loadOwner(ctx, row.threadId, undefined)),
+      ...specialists.map(async (agent) => {
+        const owner = await loadOwner(ctx, agent.threadId, agent.key);
+        return owner?.specialist ? owner : null;
+      }),
+    ]);
+    const owners = loaded.filter((owner): owner is TurnOwner => !!owner);
+    let replaced = 0;
+    for (const owner of owners) {
+      if (owner.state.running && isStaleState(owner.state, now)) {
+        // biome-ignore lint/performance/noAwaitInLoops: each replacement writes the thread; one at a time.
+        await recoverDeadTurn(ctx, owner);
+        replaced += 1;
+      }
+    }
+    return replaced;
   },
 });
 
