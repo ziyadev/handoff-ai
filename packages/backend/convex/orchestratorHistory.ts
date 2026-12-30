@@ -6,7 +6,7 @@ import type {
   ToolCallRepairFunction,
   ToolSet,
 } from "ai";
-import { asSchema } from "ai";
+import { asSchema, zodSchema } from "ai";
 import { v } from "convex/values";
 import type { ReasoningEffort } from "./threadModel";
 import { DEFAULT_REASONING_EFFORT } from "./threadModel";
@@ -763,8 +763,55 @@ export const toolInputJsonSchema = (
 export const oversizedFieldText = (toolName: string, field: OversizedField) =>
   `${field.path} is too long (${kbOf(field.chars)} KB; max ${kbOf(field.max)} KB). Shorten it and call ${toolName} again.`;
 
+/** Each zod tool schema as sent, converted once (the schemas are module constants). */
+/** Refs are used when the inlined schema is at least this many times bigger. */
+const SHARED_SCHEMA_GAIN = 2;
+const sharedSchemas = new WeakMap<object, unknown>();
+
+const isZodSchema = (
+  value: unknown
+): value is Parameters<typeof zodSchema>[0] =>
+  typeof value === "object" && value !== null && "_zod" in value;
+
 /**
- * Wraps every tool's `execute` so an input with a string over its limit
+ * A zod tool schema as the model gets it: a sub-schema used in more than
+ * one place goes once under `$defs` and is referenced (`useReferences`).
+ * Inlined, create_app's component and action unions repeated hundreds of
+ * times: 440 KB of schema (over 100k tokens) went with every request of
+ * every chat turn. Schemas that refs wouldn't shrink by half, and non-zod
+ * ones, are returned as they are.
+ */
+export const sharedToolSchema = <T>(inputSchema: T): T => {
+  if (!isZodSchema(inputSchema)) {
+    return inputSchema;
+  }
+  const known = sharedSchemas.get(inputSchema);
+  if (known) {
+    return known as T;
+  }
+  let chosen: unknown = inputSchema;
+  try {
+    const shared = zodSchema(inputSchema, { useReferences: true });
+    const sizeOf = (schema: unknown) =>
+      jsonSize(schema) || Number.POSITIVE_INFINITY;
+    // Only where it saves much: a schema with a few small repeats is
+    // clearer, and no bigger, inlined.
+    if (
+      sizeOf(shared.jsonSchema) * SHARED_SCHEMA_GAIN <
+      sizeOf(zodSchema(inputSchema).jsonSchema)
+    ) {
+      chosen = shared;
+    }
+  } catch {
+    chosen = inputSchema;
+  }
+  sharedSchemas.set(inputSchema, chosen);
+  return chosen as T;
+};
+
+/**
+ * Every tool's input schema sent with shared parts once (sharedToolSchema),
+ * and its `execute` wrapped so an input with a string over its limit
  * (oversizedField: the tool schema's own max, else TOOL_INPUT_STRING_MAX)
  * is refused with one short line (`{ ok: false, error }`) instead of running.
  */
@@ -772,12 +819,14 @@ export const guardToolInputs = (tools: ToolSet): ToolSet => {
   const guarded: ToolSet = {};
   for (const [name, tool] of Object.entries(tools)) {
     const { execute } = tool;
+    const inputSchema = sharedToolSchema(tool.inputSchema);
     if (!execute) {
-      guarded[name] = tool;
+      guarded[name] = { ...tool, inputSchema } as typeof tool;
       continue;
     }
     guarded[name] = {
       ...tool,
+      inputSchema,
       // A method, not an arrow: @convex-dev/agent tools read `this.ctx`.
       execute(this: unknown, input: unknown, options: unknown) {
         const run = (resolved: unknown): unknown => {
@@ -789,7 +838,7 @@ export const guardToolInputs = (tools: ToolSet): ToolSet => {
             execute as (this: unknown, ...args: unknown[]) => unknown
           ).call(this, input, options);
         };
-        const schema = toolInputJsonSchema(tool.inputSchema);
+        const schema = toolInputJsonSchema(inputSchema);
         return isPromiseLike(schema)
           ? Promise.resolve(schema).then(run)
           : run(schema);

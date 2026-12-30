@@ -34,6 +34,9 @@ mock.module("../convex/artifactCalls", () => ({
 
 const { buildArtifactTools } = await import("../convex/artifactTools");
 
+/** The most a tool's schema as sent may weigh (JSON chars, ~4 per token). */
+const SENT_SCHEMA_MAX = 80_000;
+
 const scope = {
   threadId: "thread_1",
   turn: { posted: 0, toolCalls: [], actions: [] },
@@ -189,5 +192,33 @@ describe("replaying a large create_app call", () => {
       );
     }
     expect(input.app.html.length).toBe(100_000);
+  });
+});
+
+describe("what the model is sent for the app tools", () => {
+  test("create_app's shared parts go once: its schema stays small", async () => {
+    const sent = JSON.stringify(
+      await asSchema(tools.create_app?.inputSchema as never).jsonSchema
+    );
+    // Inlined it was ~440 KB (100k+ tokens on every chat request).
+    expect(sent.length).toBeLessThan(SENT_SCHEMA_MAX);
+    expect(sent).toContain('"$ref"');
+    // A schema with nothing much to share is sent as it was.
+    const artifact = JSON.stringify(
+      await asSchema(tools.create_artifact?.inputSchema as never).jsonSchema
+    );
+    expect(artifact).not.toContain('"$ref"');
+  });
+
+  test("the whole tool list a chat turn sends stays bounded", async () => {
+    const sizes = await Promise.all(
+      Object.values(tools).map(
+        async (tool) =>
+          JSON.stringify(await asSchema(tool.inputSchema as never).jsonSchema)
+            .length
+      )
+    );
+    const total = sizes.reduce((sum, size) => sum + size, 0);
+    expect(total).toBeLessThan(SENT_SCHEMA_MAX * 2);
   });
 });
