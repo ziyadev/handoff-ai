@@ -503,7 +503,7 @@ const agencyCrm = async (page: Page) => {
 
   await scope
     .getByRole("article", { name: lead.title })
-    .getByRole("button", { name: lead.title })
+    .getByRole("button", { name: lead.title, exact: true })
     .click();
   await trail(scope).getByText(lead.title).waitFor({ timeout: UI_TIMEOUT_MS });
   await scope

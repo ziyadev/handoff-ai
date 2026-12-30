@@ -1,6 +1,10 @@
 import type { Row } from "@handoff/backend/convex/appData";
 import { resolveValue } from "@handoff/backend/convex/appData";
-import type { AppActionRef, Tone } from "@handoff/backend/convex/appModel";
+import type {
+  AppActionRef,
+  GroupBucket,
+  Tone,
+} from "@handoff/backend/convex/appModel";
 import { collectionOf } from "@handoff/backend/convex/appModel";
 import type { ArtifactField } from "@handoff/backend/convex/artifactModel";
 import { checkFieldValue } from "@handoff/backend/convex/artifactModel";
@@ -174,6 +178,23 @@ const chartFormat = (runtime: AppRuntime, c: Of<"chart">) => {
   };
 };
 
+/**
+ * A chart's x axis: the date bucket its source groups the x field by, and
+ * the app's language (else the reader's) for its labels.
+ */
+const chartAxis = (
+  runtime: AppRuntime,
+  c: Of<"chart">
+): { bucket?: GroupBucket; locale?: string } => {
+  const source = runtime.app.sources?.[c.source];
+  const group = source && "group" in source ? source.group : undefined;
+  const bucket = group?.by === c.x ? group.bucket : undefined;
+  return {
+    ...(bucket ? { bucket } : {}),
+    ...(runtime.language ? { locale: runtime.language } : {}),
+  };
+};
+
 export const ListView = ({ c }: { c: Of<"list"> }) => {
   const runtime = useRuntime();
   const rows = runtime.sources[c.source] ?? [];
@@ -221,6 +242,7 @@ export const ChartView = ({ c }: { c: Of<"chart"> }) => {
           rows={rows}
           today={runtime.today}
           x={c.x}
+          {...chartAxis(runtime, c)}
           y={c.y}
           {...(c.title ? { title: c.title } : {})}
           {...chartFormat(runtime, c)}
