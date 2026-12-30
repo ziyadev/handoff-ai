@@ -283,11 +283,25 @@ const startCrashReports = (
   return reporter;
 };
 
+/**
+ * The app's temp files (login flows, merges, downloads, and those of every
+ * process it starts) go in `<dataDir>/tmp`, never the system's temp
+ * folder: `os.tmpdir()` and child processes read these variables.
+ */
+const useAppTempFolder = (dataDir: string): void => {
+  const tmp = join(dataDir, "tmp");
+  mkdirSync(tmp, { recursive: true });
+  process.env.TMPDIR = tmp;
+  process.env.TEMP = tmp;
+  process.env.TMP = tmp;
+};
+
 const start = async (): Promise<void> => {
   const paths = resolvePaths();
   // Routine checks find their runner here (watcher-sandbox.ts).
   process.env.HANDOFF_RESOURCES_DIR ??= paths.resourcesDir;
   mkdirSync(paths.dataDir, { recursive: true });
+  useAppTempFolder(paths.dataDir);
   const logFile = openLog(paths.dataDir);
   routeConsoleToLog();
   const crashReports = startCrashReports(paths.dataDir, paths.resourcesDir);
