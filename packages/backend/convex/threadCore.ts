@@ -938,6 +938,11 @@ export const deliverToSession = async (
   ctx: MutationCtx,
   session: Doc<"sessions">,
   input: {
+    /**
+     * The approval whose answer this is (a worker's own step): the answer is
+     * marked undelivered until the runtime takes it (approvalRestart.ts).
+     */
+    approvalId?: Id<"threadActivities">;
     asDriver?: boolean;
     messageId?: string;
     messages: readonly FollowUpMessage[];
@@ -983,19 +988,36 @@ export const deliverToSession = async (
       await setAgentStatus(ctx, agent, "working", "Working on a follow-up");
     }
   }
+  const text = followUpText(input.messages);
+  if (input.approvalId && input.messageId) {
+    await ctx.db.patch("threadActivities", input.approvalId, {
+      undeliveredAnswer: {
+        sessionId: session._id,
+        text,
+        messageId: input.messageId,
+        at: Date.now(),
+      },
+    });
+  }
   await ctx.scheduler.runAfter(0, internal.threadRuns.messageRun, {
     sessionId: session._id,
-    text: followUpText(input.messages),
+    text,
     ...(input.messageId ? { messageId: input.messageId } : {}),
+    ...(input.approvalId ? { approvalId: input.approvalId } : {}),
   });
   return "sent";
 };
+
+/** The runtime's dedupe id for an approval's answer. */
+export const approvalMessageId = (approvalId: Id<"threadActivities">) =>
+  `approval:${approvalId}`;
 
 /** `deliverToSession` with one message (`text` by `authorKey`). */
 export const forwardToSession = async (
   ctx: MutationCtx,
   session: Doc<"sessions">,
   input: {
+    approvalId?: Id<"threadActivities">;
     approved?: boolean;
     asDriver?: boolean;
     authorKey: string;
@@ -1004,6 +1026,14 @@ export const forwardToSession = async (
 ): Promise<ForwardResult> =>
   await deliverToSession(ctx, session, {
     ...(input.asDriver ? { asDriver: true } : {}),
+    // An approval's answer: one stable id, so delivering it again after a
+    // restart never runs it twice (approvalRestart.ts).
+    ...(input.approvalId
+      ? {
+          approvalId: input.approvalId,
+          messageId: approvalMessageId(input.approvalId),
+        }
+      : {}),
     messages: [
       {
         authorKey: input.authorKey,

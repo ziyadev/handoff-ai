@@ -6,6 +6,7 @@
  */
 
 import type { SigninEvent } from "./browser-signin.ts";
+import { PERSON_APPROVED_MARK } from "./browser-spec.ts";
 import type { ContainerSize } from "./container-sizes.ts";
 import {
   CONTAINER_SIZES,
@@ -1209,14 +1210,25 @@ export const RECOVERY_PROMPT =
  * The queue after a turn lost to a runtime restart. The CLI took the
  * prompt (its conversation, restored by `--resume`, holds it): continue
  * with `RECOVERY_PROMPT`. It never got it: the prompt itself runs again.
+ * A turn a person's yes started (`PERSON_APPROVED_MARK`) keeps the yes:
+ * its continuation may still do the step they approved, instead of being
+ * stopped by Ask me first and asking them again.
  */
 export const queueAfterInterruption = (
   inFlight: InFlightTurn | undefined,
   queue: readonly string[]
-): string[] =>
-  inFlight && !inFlight.recorded
-    ? [inFlight.prompt, ...queue]
-    : [RECOVERY_PROMPT, ...queue];
+): string[] => {
+  if (inFlight && !inFlight.recorded) {
+    return [inFlight.prompt, ...queue];
+  }
+  const approved = inFlight?.prompt.includes(PERSON_APPROVED_MARK) ?? false;
+  return [
+    approved
+      ? `${RECOVERY_PROMPT}\n\n${PERSON_APPROVED_MARK}`
+      : RECOVERY_PROMPT,
+    ...queue,
+  ];
+};
 
 /** One per session, overwritten on every suspend, deleted on stop. */
 export const sessionSnapshotKey = ({

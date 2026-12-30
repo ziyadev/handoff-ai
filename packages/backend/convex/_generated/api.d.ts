@@ -43,6 +43,7 @@ import type * as appModel from "../appModel.js";
 import type * as appTemplates from "../appTemplates.js";
 import type * as approvalAsk from "../approvalAsk.js";
 import type * as approvalPlain from "../approvalPlain.js";
+import type * as approvalRestart from "../approvalRestart.js";
 import type * as apps from "../apps.js";
 import type * as artifactCalls from "../artifactCalls.js";
 import type * as artifactModel from "../artifactModel.js";
@@ -376,6 +377,7 @@ declare const fullApi: ApiFromModules<{
   appTemplates: typeof appTemplates;
   approvalAsk: typeof approvalAsk;
   approvalPlain: typeof approvalPlain;
+  approvalRestart: typeof approvalRestart;
   apps: typeof apps;
   artifactCalls: typeof artifactCalls;
   artifactModel: typeof artifactModel;

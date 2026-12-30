@@ -429,6 +429,8 @@ const start = async (): Promise<void> => {
   // Turns that were running when the app last quit died with it: they start
   // again now that the runtime (the model gateway) is up, so a message sent
   // just before a crash is answered instead of waiting for the watchdog.
+  // Approvals pending or answered across the restart are brought back too
+  // (approvalRestart.ts, which this schedules).
   runFunction(adminKey, "orchestratorWake:recoverAfterRestart")
     .then((replaced) => {
       if (typeof replaced === "number" && replaced > 0) {

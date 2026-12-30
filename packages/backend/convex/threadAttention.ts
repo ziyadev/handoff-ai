@@ -110,7 +110,13 @@ const hasPendingApproval = async (
     )
     .order("desc")
     .take(MAX_APPROVALS_READ);
-  return rows.some((row) => row.type === "approval" && row.state === "pending");
+  // A request cut off by a restart waits on the person's Try again.
+  return rows.some(
+    (row) =>
+      row.type === "approval" &&
+      (row.state === "pending" ||
+        (row.supersededReason === "interrupted" && row.retriedAt === undefined))
+  );
 };
 
 /**
