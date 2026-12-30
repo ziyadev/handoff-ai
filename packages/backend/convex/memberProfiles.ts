@@ -5,6 +5,7 @@ import { mutation, query } from "./_generated/server";
 import type { ProfileBody } from "./memberProfileModel";
 import {
   availabilityValidator,
+  DEFAULT_PROFILE,
   normalizeProfileInput,
   profileBodyOf,
   profileInputValidator,
@@ -13,6 +14,7 @@ import type { PermissionMap } from "./permissions";
 import { hasCapability } from "./permissions";
 import { getAvatarUrl } from "./profile";
 import { rateLimiter } from "./ratelimits";
+import { isTimeZone } from "./routineSchedule";
 import type { TeamMember } from "./teamWorkload";
 import {
   availabilityOf,
@@ -325,6 +327,51 @@ export const upsert = mutation({
         userId: targetId,
       });
     }
+    return null;
+  },
+});
+
+/**
+ * The zone the viewer's browser or desktop app runs in, kept on their own
+ * profile when it has none yet (a zone they typed is never replaced). It is
+ * what clock times they say to an agent are read in ("every morning at 7"),
+ * so a newcomer who never opened their profile isn't put on UTC. No write
+ * when nothing changes; guests have no profile.
+ */
+export const noteTimezone = mutation({
+  args: { timezone: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { timezone }) => {
+    const current = await resolveActive(ctx);
+    if (!(current?.access && isTimeZone(timezone))) {
+      return null;
+    }
+    const viewer = viewerOf(current);
+    const row = await profileRow(ctx, viewer.organizationId, viewer.userId);
+    if (row?.timezone) {
+      return null;
+    }
+    const members = await teamMembers(ctx, viewer.organizationId);
+    const self = members.find((member) => member.userId === viewer.userId);
+    if (!self || self.isGuest) {
+      return null;
+    }
+    const now = Date.now();
+    if (row) {
+      await ctx.db.patch("memberProfiles", row._id, {
+        timezone,
+        updatedAt: now,
+      });
+      return null;
+    }
+    await ctx.db.insert("memberProfiles", {
+      ...DEFAULT_PROFILE,
+      timezone,
+      organizationId: viewer.organizationId,
+      userId: viewer.userId,
+      updatedAt: now,
+      updatedBy: viewer.userId,
+    });
     return null;
   },
 });
