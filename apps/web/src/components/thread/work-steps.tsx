@@ -4,7 +4,9 @@ import {
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useId, useState } from "react";
+import { Collapse } from "#/components/ui/collapse.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import type { LivePhase, TurnWork, WorkStep } from "#/lib/thread-types.ts";
 
@@ -12,6 +14,8 @@ import type { LivePhase, TurnWork, WorkStep } from "#/lib/thread-types.ts";
 // the live line's "N steps" list while it works, and "Worked for 1m 12s ·
 // 6 steps" once its turn is over. Every step comes from a real event (the
 // model thinking, a tool starting and ending), never from its own words.
+// Both stay folded until someone opens them, like a thinking block: nothing
+// ever opens on its own.
 
 const SECOND_MS = 1000;
 const MINUTE_S = 60;
@@ -47,27 +51,48 @@ export const stepCount = (total: number): string =>
 export const workedFor = (work: TurnWork, endedAt: number): string =>
   `Worked for ${formatElapsed(endedAt - work.startedAt)} · ${stepCount(work.total)}`;
 
-/** An open/closed flag and a stable function that flips it (kept in `remembered` by `key`). */
+/**
+ * The turns whose steps someone opened (by turnKey), for this page load: a
+ * turn stays open while its live row briefly leaves and comes back, and when
+ * it folds into "Worked for …" once it's over. Every other turn starts closed.
+ */
+export const openTurns = new Set<string>();
+
+/** One turn of one agent: who ran it and when it started. */
+export const turnKey = (agentKey: string, startedAt: number): string =>
+  `${agentKey}:${startedAt}`;
+
+/**
+ * An open/closed flag and a stable function that flips it, kept in
+ * `remembered` by `key`. It starts closed unless that key was opened before,
+ * and follows a new key the same way (a new turn starts closed).
+ */
 export const useToggle = (
   remembered?: Set<string>,
   key?: string
 ): [boolean, () => void] => {
-  const [open, setOpen] = useState(
-    () => key !== undefined && remembered?.has(key) === true
-  );
+  const isRemembered = (at: string | undefined) =>
+    at !== undefined && remembered?.has(at) === true;
+  const [state, setState] = useState(() => ({
+    key,
+    open: isRemembered(key),
+  }));
+  if (state.key !== key) {
+    setState({ key, open: isRemembered(key) });
+  }
   const toggle = useCallback(() => {
-    setOpen((value) => {
-      if (key !== undefined) {
-        if (value) {
-          remembered?.delete(key);
+    setState((current) => {
+      if (current.key !== undefined) {
+        if (current.open) {
+          remembered?.delete(current.key);
         } else {
-          remembered?.add(key);
+          remembered?.add(current.key);
         }
       }
-      return !value;
+      return { key: current.key, open: !current.open };
     });
-  }, [key, remembered]);
-  return [open, toggle];
+  }, [remembered]);
+  return [state.key === key ? state.open : isRemembered(key), toggle];
 };
 
 /** The current time, ticking every TICK_MS while `active`. */
@@ -150,14 +175,28 @@ export const WorkStepList = ({
   );
 };
 
-/** A small toggle that opens a step list under it. */
+/** The chevron of a fold: points right, turns down when open. */
+export const FoldChevron = ({ open }: { open: boolean }) => (
+  <Icon
+    aria-hidden
+    className={cn(
+      "ease-out-quint text-fg-4 size-3 shrink-0 transition-transform duration-200",
+      open && "rotate-90"
+    )}
+    icon={ArrowRight01Icon}
+  />
+);
+
+/** A quiet one-line button that opens a step list under it. */
 export const StepsToggle = ({
   children,
+  className,
   controls,
   onToggle,
   open,
 }: {
-  children: string;
+  children: ReactNode;
+  className?: string;
   controls: string;
   onToggle: () => void;
   open: boolean;
@@ -165,46 +204,47 @@ export const StepsToggle = ({
   <button
     aria-controls={controls}
     aria-expanded={open}
-    className="text-fg-3 hover:text-fg-2 focus-visible:text-fg-2 inline-flex min-w-0 items-center gap-1 rounded-md text-xs transition-colors"
+    className={cn(
+      "text-fg-3 hover:text-fg-2 focus-visible:text-fg-2 -mx-1 inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-xs transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
+      className
+    )}
     data-slot="steps-toggle"
     onClick={onToggle}
     type="button"
   >
-    <span className="truncate tabular-nums">{children}</span>
-    <Icon
-      aria-hidden
-      className={cn(
-        "size-3 shrink-0 transition-transform duration-150",
-        open && "rotate-90"
-      )}
-      icon={ArrowRight01Icon}
-    />
+    {children}
+    <FoldChevron open={open} />
   </button>
 );
 
 /**
  * A finished turn, folded: "Worked for 1m 12s · 6 steps" above the reply it
- * led to; a click opens its steps.
+ * led to; a click opens its steps (and keeps them open for this turn only).
  */
 export const WorkSummary = ({
+  agentKey,
   endedAt,
   work,
 }: {
+  agentKey: string;
   endedAt: number;
   work: TurnWork;
 }) => {
-  const [open, toggle] = useToggle();
+  const [open, toggle] = useToggle(
+    openTurns,
+    turnKey(agentKey, work.startedAt)
+  );
   const listId = useId();
   return (
-    <div className="pl-[34px]" data-slot="work-summary">
+    <div className="pl-[34px]" data-open={open} data-slot="work-summary">
       <StepsToggle controls={listId} onToggle={toggle} open={open}>
-        {workedFor(work, endedAt)}
+        <span className="truncate tabular-nums">
+          {workedFor(work, endedAt)}
+        </span>
       </StepsToggle>
-      {open ? (
-        <div id={listId}>
-          <WorkStepList now={endedAt} work={work} />
-        </div>
-      ) : null}
+      <Collapse id={listId} open={open}>
+        <WorkStepList now={endedAt} work={work} />
+      </Collapse>
     </div>
   );
 };
