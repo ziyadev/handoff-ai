@@ -13,6 +13,7 @@ import type { FileAllowlist } from "../files.ts";
 import { presentFiles } from "../files.ts";
 import type { ToolsStatus } from "../tools.ts";
 import { isManagedCli, MANAGED_CLIS } from "../tools.ts";
+import { windowsToolsFailure } from "../windows-tools.ts";
 import type { AgentRegistry } from "./agent-registry.ts";
 import { applyEnvPrefix, parseEnvPrefix } from "./command-line.ts";
 import {
@@ -38,8 +39,13 @@ const SHELL_PROGRAM = /(?:^|[\\/])(?:ba)?sh(?:\.exe)?$/iu;
 const toNativePath = (path: string): string =>
   process.platform === "win32" ? path.replaceAll("\\", "/") : path;
 
-/** Programs Git for Windows provides (the runtime's scripts need them). */
-const GIT_TOOL = /^(?:git|sh|bash|env|tar)$/u;
+/**
+ * POSIX programs the runtime starts (its scripts' `sh`, `git`, `mkdir`, ...):
+ * on Windows they come from Handoff's own tools (windows-tools.ts), and a
+ * run waits for them on first start.
+ */
+const POSIX_TOOL =
+  /^(?:git|sh|bash|env|tar|true|false|test|sleep|cat|mkdir|rm|cp|mv|ls|sed|grep|awk|find|xargs|head|tail|wc|sort|tr|cut|base64|sha256sum|chmod|touch|dirname|basename|printf|echo)$/u;
 
 /** How long a teardown waits for killed processes to exit. */
 const EXIT_WAIT_MS = 5000;
@@ -68,6 +74,14 @@ export interface HostContainerOptions {
    */
   ready?: Promise<ToolsStatus>;
   root: string;
+  /**
+   * Windows: Handoff's own POSIX tools. `ensure` installs them (or waits for
+   * the install under way) and resolves with why it failed, if it did.
+   */
+  windowsTools?: {
+    dirs: string[];
+    ensure: () => Promise<string | undefined>;
+  };
 }
 
 export type ExecHandle = ExecProcess & { done: Promise<number> };
@@ -84,6 +98,13 @@ export class HostContainer {
   #stopped: (() => void) | undefined;
   /** A folder on the computer used as `/home/agent/work` (direct folders). */
   #workFolder: string | undefined;
+
+  /**
+   * `start()` is synchronous: the sandbox is usable at once, so callers
+   * skip the readiness probe a real container needs (container.ts). The
+   * probe ran `true`, which a Windows computer without Git doesn't have.
+   */
+  readonly startsReady = true;
 
   constructor(options: HostContainerOptions) {
     this.#options = options;
@@ -243,6 +264,24 @@ export class HostContainer {
     if (program === "node") {
       return resolveNode(path);
     }
+    const posixTool = process.platform === "win32" && POSIX_TOOL.test(program);
+    const { windowsTools } = this.#options;
+    if (posixTool && windowsTools) {
+      // Handoff's own copy, never whatever the computer has (WSL's bash in
+      // System32, another Git): the runtime's scripts are written for it.
+      const own = () => resolveCommand(program, windowsTools.dirs.join(";"));
+      let mine = own();
+      if (!found(mine)) {
+        const failure = await windowsTools.ensure();
+        mine = own();
+        if (!found(mine) && failure) {
+          throw new Error(windowsToolsFailure(program, failure));
+        }
+      }
+      if (found(mine)) {
+        return mine;
+      }
+    }
     let resolved = resolveCommand(program, path);
     if (found(resolved)) {
       return resolved;
@@ -266,13 +305,18 @@ export class HostContainer {
         "Google Antigravity CLI isn't installed on this computer (no `agy` on PATH). Install it from antigravity.google/download, run `agy login`, and try again."
       );
     }
-    const gitHint =
-      process.platform === "win32" && GIT_TOOL.test(program)
-        ? " Handoff needs Git for Windows (git-scm.com), which brings it."
-        : "";
     throw new Error(
-      `Couldn't start \`${program}\`: it isn't installed on this computer, or it isn't on PATH.${gitHint}`
+      `Couldn't start \`${program}\`: it isn't installed on this computer, or it isn't on PATH.`
     );
+  }
+
+  /**
+   * Windows: Claude Code's bash is Handoff's own (windows-tools.ts), not
+   * whichever Git it would find on PATH.
+   */
+  #ownBash(): Record<string, string> {
+    const bin = this.#options.windowsTools?.dirs.at(-1);
+    return bin ? { CLAUDE_CODE_GIT_BASH_PATH: join(bin, "bash.exe") } : {};
   }
 
   async exec(
@@ -287,15 +331,17 @@ export class HostContainer {
       tmp: this.hostPath("/tmp"),
       pathBefore: this.#options.pathBefore,
       pathAfter: this.#options.pathAfter,
-      extra: Object.fromEntries(
-        Object.entries(options.env ?? {}).map(([key, value]) => [
-          key,
-          this.mapText(value, false),
-        ])
-      ),
+      extra: {
+        ...this.#ownBash(),
+        ...Object.fromEntries(
+          Object.entries(options.env ?? {}).map(([key, value]) => [
+            key,
+            this.mapText(value, false),
+          ])
+        ),
+      },
     });
-    // `env -u ...` (clean-env prefixes) applied here: Windows has no `env`
-    // unless Git's usr\bin happens to be on PATH.
+    // `env -u ...` (clean-env prefixes) applied here: Windows has no `env`.
     const prefix = parseEnvPrefix(cmd);
     const env = {
       ...(prefix
