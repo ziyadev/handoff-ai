@@ -61,6 +61,7 @@ import {
 import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { UserMenu } from "#/components/user-menu.tsx";
 import { WorkspaceSwitcher } from "#/components/workspace-switcher.tsx";
+import { artifactIdOfPath, useArtifactPlace } from "#/lib/artifacts.ts";
 import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
 import { badgeText } from "#/lib/inbox.ts";
 import type { NavCounts } from "#/lib/nav-counts.ts";
@@ -216,15 +217,24 @@ const isRowAt = (pathname: string, to: NavItem["to"]) =>
   isAt(pathname, to) ||
   (RECORD_PAGES[to] ?? []).some((record) => isAt(pathname, record));
 
+/** An app's own page lights up Apps (other things agents made don't). */
+const useOnAppPage = (pathname: string): boolean => {
+  const { isApp } = useArtifactPlace(artifactIdOfPath(pathname));
+  return isApp;
+};
+
 // A task's own page (and a deep link to one) lights up Tasks.
 const NavEntry = ({ badge, item }: { badge?: Badge; item: NavItem }) => {
   const { pathname } = useLocation();
+  const isApps = item.to === "/apps";
+  const onAppPage = useOnAppPage(isApps ? pathname : "");
+  const active = isRowAt(pathname, item.to) || onAppPage;
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         asChild
         className={DESKTOP_ROW_CLASS}
-        isActive={isRowAt(pathname, item.to)}
+        isActive={active}
         tooltip={shortcutTooltip(item, badge)}
       >
         <Link to={item.to}>

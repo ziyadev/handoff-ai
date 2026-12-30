@@ -43,6 +43,12 @@ import { ApprovalCard } from "#/components/thread/approval-card.tsx";
 import { BrowserSigninCard } from "#/components/thread/browser-signin-card.tsx";
 import { useChatStyle } from "#/components/thread/chat-style.tsx";
 import { Disclosure } from "#/components/thread/disclosure.tsx";
+import type { TurnFailure } from "#/components/thread/error-note.tsx";
+import {
+  ErrorNote,
+  ErrorNoteActions,
+  turnFailureOf,
+} from "#/components/thread/error-note.tsx";
 import type { BlockedRun } from "#/components/thread/harness-blocked-card.tsx";
 import { HarnessBlockedCard } from "#/components/thread/harness-blocked-card.tsx";
 import { MemoryLine } from "#/components/thread/memory-line.tsx";
@@ -186,8 +192,44 @@ const SelfUpdateLine = ({
 const isBrowserEvent = (event: EventActivity): boolean =>
   event.kind === "status" && event.text.startsWith(BROWSER_EVENT_PREFIX);
 
+/**
+ * A reply that couldn't be written: a calm error note with the reason and
+ * the way out (Try again on the chat's latest one, or AI accounts when the
+ * sign-in expired). Elsewhere, replying is the way to try again.
+ */
+const TurnFailureNote = ({
+  event,
+  failure,
+}: {
+  event: EventActivity;
+  failure: TurnFailure;
+}) => {
+  const style = useChatStyle();
+  const onRetry =
+    style?.retry?.activityId === event.id ? style.retry.onRetry : undefined;
+  const hint = onRetry ? undefined : "Reply to try again.";
+  return (
+    <ErrorNote
+      actions={
+        onRetry || failure.signIn ? (
+          <ErrorNoteActions onRetry={onRetry} signIn={failure.signIn} />
+        ) : undefined
+      }
+      at={event.at}
+      title={failure.title}
+    >
+      {hint ? `${failure.reason} ${hint}` : failure.reason}
+    </ErrorNote>
+  );
+};
+
 const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
   const chat = useChatStyle() !== null;
+  const failure =
+    event.kind === "escalated" ? turnFailureOf(event.text) : undefined;
+  if (failure) {
+    return <TurnFailureNote event={event} failure={failure} />;
+  }
   const icon = isBrowserEvent(event) ? ChromeIcon : eventIcon[event.kind];
   if (event.kind === "plan-started") {
     return <QuietLine at={event.at} icon={icon} text={event.text} />;

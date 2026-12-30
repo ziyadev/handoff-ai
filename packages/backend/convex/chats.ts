@@ -12,13 +12,18 @@ import {
   storedTarget,
 } from "./chatTargets";
 import { scheduleChatTitle } from "./chatTitles";
+import { PINS_MAX, setThreadPinned } from "./navRecent";
 import { isCatalogModel } from "./orchestratorModels";
 import {
   isWorking,
   stopResultValidator,
   stopThreadTurn,
 } from "./orchestratorStop";
-import { retryGivenUpTurns, threadGaveUp } from "./orchestratorWake";
+import {
+  retryGivenUpTurns,
+  stopThreadTurns,
+  threadGaveUp,
+} from "./orchestratorWake";
 import { businessManager } from "./orgChartModel";
 import { findLead } from "./teamModel";
 import type { ThreadActor } from "./threadAccess";
@@ -71,7 +76,28 @@ const chatRowValidator = v.object({
   updatedAt: v.number(),
   /** The latest message, one line, clipped; null before any. */
   preview: v.union(v.string(), v.null()),
+  /** Its person pinned it (listed first, in pin order). */
+  pinned: v.boolean(),
+  /** Handoff is on a turn in it right now. */
+  working: v.boolean(),
 });
+
+const archivedChatValidator = v.object({
+  _id: v.id("threads"),
+  title: v.string(),
+  updatedAt: v.number(),
+  archivedAt: v.number(),
+  preview: v.union(v.string(), v.null()),
+});
+
+/** Chats one archive, restore or delete call takes (a sidebar selection). */
+export const BULK_MAX = 50;
+/** Archived chats `archived` reads before its title filter. */
+const ARCHIVED_READ_MAX = 300;
+/** Archived chats `archived` returns. */
+const ARCHIVED_MAX = 100;
+/** Rows `removalPreview` counts per kind before it says "or more". */
+const PREVIEW_COUNT_MAX = 100;
 
 const chatTaskValidator = v.object({
   _id: v.id("threads"),
@@ -192,7 +218,56 @@ export const composerDefaults = query({
   },
 });
 
-/** The viewer's chats in the active workspace, newest activity first. */
+/** The viewer's open (not archived) chats, newest activity first. */
+const openChats = (ctx: QueryCtx, actor: ThreadActor) =>
+  ctx.db
+    .query("threads")
+    .withIndex(
+      "by_orgId_and_createdBy_and_kind_and_archivedAt_and_updatedAt",
+      (q) =>
+        q
+          .eq("organizationId", actor.organizationId)
+          .eq("createdBy", actor.userId)
+          .eq("kind", "chat")
+          .eq("archivedAt", undefined)
+    )
+    .order("desc")
+    .take(MAX_CHATS);
+
+/** The viewer's pins (tasks and chats share them), oldest pin first. */
+const pinMarks = (ctx: QueryCtx, actor: ThreadActor) =>
+  ctx.db
+    .query("threadMarks")
+    .withIndex("by_organizationId_and_userId_and_pinnedAt", (q) =>
+      q
+        .eq("organizationId", actor.organizationId)
+        .eq("userId", actor.userId)
+        .gt("pinnedAt", 0)
+    )
+    .take(PINS_MAX);
+
+const isPinned = async (
+  ctx: QueryCtx,
+  actor: ThreadActor,
+  chatId: Id<"threads">
+): Promise<boolean> => {
+  const mark = await ctx.db
+    .query("threadMarks")
+    .withIndex("by_organizationId_and_userId_and_threadId", (q) =>
+      q
+        .eq("organizationId", actor.organizationId)
+        .eq("userId", actor.userId)
+        .eq("threadId", chatId)
+    )
+    .unique();
+  return mark?.pinnedAt !== undefined;
+};
+
+/**
+ * The viewer's chats in the active workspace for the sidebar and Home:
+ * pinned ones first in pin order (also when older than the newest
+ * MAX_CHATS), then the rest by latest activity. Archived chats stay out.
+ */
 export const list = query({
   args: {},
   returns: v.array(chatRowValidator),
@@ -201,23 +276,75 @@ export const list = query({
     if (!actor) {
       return [];
     }
+    const [recent, pins] = await Promise.all([
+      openChats(ctx, actor),
+      pinMarks(ctx, actor),
+    ]);
+    const byId = new Map(recent.map((chat) => [chat._id, chat]));
+    const pinnedChats = (
+      await Promise.all(
+        pins.map(
+          async ({ threadId }) =>
+            byId.get(threadId) ?? (await ctx.db.get("threads", threadId))
+        )
+      )
+    ).filter(
+      (chat): chat is Doc<"threads"> =>
+        ownChat(chat, actor) && chat.archivedAt === undefined
+    );
+    const pinnedIds = new Set(pinnedChats.map((chat) => chat._id));
+    const rows = [
+      ...pinnedChats,
+      ...recent.filter((chat) => !pinnedIds.has(chat._id)),
+    ];
+    return await Promise.all(
+      rows.map(async (chat) => ({
+        _id: chat._id,
+        title: chat.title,
+        updatedAt: chat.updatedAt,
+        preview: await latestPreview(ctx, chat._id),
+        pinned: pinnedIds.has(chat._id),
+        working: chat.orchestrator.running,
+      }))
+    );
+  },
+});
+
+/**
+ * The viewer's archived chats, last archived first; `search` keeps the
+ * ones whose title has it (any case).
+ */
+export const archived = query({
+  args: { search: v.optional(v.string()) },
+  returns: v.array(archivedChatValidator),
+  handler: async (ctx, { search }) => {
+    const actor = await threadReader(ctx);
+    if (!actor) {
+      return [];
+    }
     const chats = await ctx.db
       .query("threads")
       .withIndex(
-        "by_organizationId_and_createdBy_and_kind_and_updatedAt",
+        "by_orgId_and_createdBy_and_kind_and_archivedAt_and_updatedAt",
         (q) =>
           q
             .eq("organizationId", actor.organizationId)
             .eq("createdBy", actor.userId)
             .eq("kind", "chat")
+            .gt("archivedAt", 0)
       )
       .order("desc")
-      .take(MAX_CHATS);
+      .take(ARCHIVED_READ_MAX);
+    const needle = (search ?? "").replace(WHITESPACE, " ").trim().toLowerCase();
+    const found = chats
+      .filter((chat) => chat.title.toLowerCase().includes(needle))
+      .slice(0, ARCHIVED_MAX);
     return await Promise.all(
-      chats.map(async (chat) => ({
+      found.map(async (chat) => ({
         _id: chat._id,
         title: chat.title,
         updatedAt: chat.updatedAt,
+        archivedAt: chat.archivedAt ?? chat.updatedAt,
         preview: await latestPreview(ctx, chat._id),
       }))
     );
@@ -245,6 +372,10 @@ export const get = query({
       working: v.boolean(),
       /** A turn gave up with the person's message unanswered (Try again shows). */
       canRetry: v.boolean(),
+      /** When its person archived it; null when it isn't archived. */
+      archivedAt: v.union(v.number(), v.null()),
+      /** Its person pinned it to the top of the sidebar. */
+      pinned: v.boolean(),
       /** Who the chat talks to by default (the switcher); null = the workspace's lead. */
       chatWith: v.union(chatTargetValidator, v.null()),
       /** Who answers right now: the default, or the one the last message @mentioned. */
@@ -283,6 +414,8 @@ export const get = query({
       modelPinned: leadAgent?.modelPinned === true,
       working: await isWorking(ctx, chat),
       canRetry: await threadGaveUp(ctx, chat),
+      archivedAt: chat.archivedAt ?? null,
+      pinned: await isPinned(ctx, actor, chat._id),
       chatWith: chat.chatWith ?? null,
       answering: {
         orchestratorId: chat.leadOrchestratorId,
@@ -408,6 +541,10 @@ const postChatMessage = async (
     chat.chatWith ??
     null;
   const current = await applyChatTarget(ctx, chat, target);
+  if (current.archivedAt !== undefined) {
+    // Writing in an archived chat brings it back to the sidebar.
+    await ctx.db.patch("threads", current._id, { archivedAt: undefined });
+  }
   await postHumanMessage(
     ctx,
     actor,
@@ -599,22 +736,243 @@ export const rename = mutation({
   },
 });
 
+/** Chat ids of one bulk call: at least one, at most BULK_MAX, each once. */
+const bulkIds = (chatIds: readonly Id<"threads">[]): Id<"threads">[] => {
+  const ids = [...new Set(chatIds)];
+  if (ids.length === 0) {
+    throw threadError("invalid", "Pick a chat first.");
+  }
+  if (ids.length > BULK_MAX) {
+    throw threadError("invalid", `Pick at most ${BULK_MAX} chats at once.`);
+  }
+  return ids;
+};
+
+/** The actor's chats among `chatIds`, or `not_found` for the first that isn't. */
+const requireChats = async (
+  ctx: MutationCtx,
+  actor: ThreadActor,
+  chatIds: readonly Id<"threads">[]
+): Promise<Doc<"threads">[]> =>
+  await Promise.all(
+    bulkIds(chatIds).map((chatId) => requireChat(ctx, actor, chatId))
+  );
+
+/** Pins the chat to the top of the sidebar, or unpins it. */
+export const setPinned = mutation({
+  args: { chatId: v.id("threads"), pinned: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { chatId, pinned }) => {
+    const actor = await requireThreadWriter(ctx);
+    const chat = await requireChat(ctx, actor, chatId);
+    if (pinned && chat.archivedAt !== undefined) {
+      throw threadError("invalid", "Restore the chat before pinning it.");
+    }
+    await setThreadPinned(ctx, actor, chat._id, pinned);
+    return null;
+  },
+});
+
 /**
- * Deletes one of the viewer's chats: its work stops, the chat goes now and
- * its messages after it (threadCleanup.deleteThreadBatch). Tasks it started
- * stay, unlinked.
+ * Archives the viewer's chats: they leave the sidebar and Home and keep
+ * everything (messages, results, files, tasks and routines it started,
+ * which keep running). A reply Handoff is writing stops first, so nothing
+ * changes in a chat out of sight. Already archived ones stay as they are.
  */
+export const archive = mutation({
+  args: { chatIds: v.array(v.id("threads")) },
+  returns: v.object({ archived: v.number(), stopped: v.number() }),
+  handler: async (ctx, { chatIds }) => {
+    const actor = await requireThreadWriter(ctx);
+    const chats = await requireChats(ctx, actor, chatIds);
+    const archivedAt = Date.now();
+    let count = 0;
+    let stopped = 0;
+    for (const chat of chats) {
+      if (chat.archivedAt !== undefined) {
+        continue;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: few chats, each its own writes.
+      if (await isWorking(ctx, chat)) {
+        await stopThreadTurn(ctx, chat);
+        stopped += 1;
+      }
+      await ctx.db.patch("threads", chat._id, { archivedAt });
+      count += 1;
+    }
+    return { archived: count, stopped };
+  },
+});
+
+/** Brings archived chats back to the sidebar (Undo, the Archived page). */
+export const restore = mutation({
+  args: { chatIds: v.array(v.id("threads")) },
+  returns: v.object({ restored: v.number() }),
+  handler: async (ctx, { chatIds }) => {
+    const actor = await requireThreadWriter(ctx);
+    const chats = await requireChats(ctx, actor, chatIds);
+    const putAway = chats.filter((chat) => chat.archivedAt !== undefined);
+    await Promise.all(
+      putAway.map((chat) =>
+        ctx.db.patch("threads", chat._id, { archivedAt: undefined })
+      )
+    );
+    return { restored: putAway.length };
+  },
+});
+
+/**
+ * Deletes one chat: Handoff's turn and its workers stop, a scheduled start
+ * is cancelled, the chat goes now and everything under it after it
+ * (threadCleanup.deleteThreadBatch): messages, runs and their transcripts,
+ * live state, results and apps made in it, attached files. Tasks and
+ * routines it started stay, unlinked.
+ */
+const removeChat = async (
+  ctx: MutationCtx,
+  actor: ThreadActor,
+  chat: Doc<"threads">
+): Promise<void> => {
+  if (await isWorking(ctx, chat)) {
+    await stopThreadTurns(ctx, chat);
+  }
+  await haltThreadWork(ctx, chat._id, userKey(actor.userId), "stop", true);
+  if (chat.scheduledStartJobId) {
+    await ctx.scheduler.cancel(chat.scheduledStartJobId);
+  }
+  await ctx.db.delete("threads", chat._id);
+  await ctx.scheduler.runAfter(0, internal.threadCleanup.deleteThreadBatch, {
+    threadId: chat._id,
+    ownerUserId: actor.userId,
+  });
+};
+
+/** Deletes one of the viewer's chats for good (removeChat). */
 export const remove = mutation({
   args: { chatId: v.id("threads") },
   returns: v.null(),
   handler: async (ctx, { chatId }) => {
     const actor = await requireThreadWriter(ctx);
     const chat = await requireChat(ctx, actor, chatId);
-    await haltThreadWork(ctx, chat._id, userKey(actor.userId), "stop", true);
-    await ctx.db.delete("threads", chat._id);
-    await ctx.scheduler.runAfter(0, internal.threadCleanup.deleteThreadBatch, {
-      threadId: chat._id,
-    });
+    await removeChat(ctx, actor, chat);
     return null;
+  },
+});
+
+/** Deletes several of the viewer's chats for good (a sidebar selection). */
+export const removeMany = mutation({
+  args: { chatIds: v.array(v.id("threads")) },
+  returns: v.object({ deleted: v.number() }),
+  handler: async (ctx, { chatIds }) => {
+    const actor = await requireThreadWriter(ctx);
+    const chats = await requireChats(ctx, actor, chatIds);
+    for (const chat of chats) {
+      // biome-ignore lint/performance/noAwaitInLoops: each stops its own work first.
+      await removeChat(ctx, actor, chat);
+    }
+    return { deleted: chats.length };
+  },
+});
+
+const countOf = async (rows: Promise<unknown[]>): Promise<number> =>
+  (await rows).length;
+
+/**
+ * What deleting these chats takes with it, for the confirm dialog: how
+ * many are working now, their messages, results and apps, attached files,
+ * and the tasks they started (which stay). Each count stops at
+ * PREVIEW_COUNT_MAX per chat. Chats that aren't the viewer's are skipped.
+ */
+export const removalPreview = query({
+  args: { chatIds: v.array(v.id("threads")) },
+  returns: v.object({
+    chats: v.number(),
+    working: v.number(),
+    messages: v.number(),
+    results: v.number(),
+    apps: v.number(),
+    files: v.number(),
+    tasks: v.number(),
+  }),
+  handler: async (ctx, { chatIds }) => {
+    const empty = {
+      chats: 0,
+      working: 0,
+      messages: 0,
+      results: 0,
+      apps: 0,
+      files: 0,
+      tasks: 0,
+    };
+    const actor = await threadReader(ctx);
+    if (!actor) {
+      return empty;
+    }
+    const chats = (
+      await Promise.all(
+        [...new Set(chatIds)]
+          .slice(0, BULK_MAX)
+          .map((chatId) => ctx.db.get("threads", chatId))
+      )
+    ).filter((chat): chat is Doc<"threads"> => ownChat(chat, actor));
+    const perChat = await Promise.all(
+      chats.map(async (chat) => {
+        const [messages, artifacts, files, tasks] = await Promise.all([
+          countOf(
+            ctx.db
+              .query("threadActivities")
+              .withIndex("by_threadId_and_type_and_at", (q) =>
+                q.eq("threadId", chat._id).eq("type", "message")
+              )
+              .take(PREVIEW_COUNT_MAX)
+          ),
+          ctx.db
+            .query("artifacts")
+            .withIndex("by_threadId_and_updatedAt", (q) =>
+              q.eq("threadId", chat._id)
+            )
+            .take(PREVIEW_COUNT_MAX),
+          countOf(
+            ctx.db
+              .query("threadAttachments")
+              .withIndex("by_threadId_and_at", (q) =>
+                q.eq("threadId", chat._id)
+              )
+              .take(PREVIEW_COUNT_MAX)
+          ),
+          countOf(
+            ctx.db
+              .query("threads")
+              .withIndex("by_parentChatId", (q) =>
+                q.eq("parentChatId", chat._id)
+              )
+              .take(PREVIEW_COUNT_MAX)
+          ),
+        ]);
+        const apps = artifacts.filter(
+          (artifact) => artifact.kind === "app" || artifact.kind === "form"
+        ).length;
+        return {
+          working: chat.orchestrator.running ? 1 : 0,
+          messages,
+          results: artifacts.length - apps,
+          apps,
+          files,
+          tasks,
+        };
+      })
+    );
+    return perChat.reduce<typeof empty>(
+      (sum, one) => ({
+        chats: sum.chats + 1,
+        working: sum.working + one.working,
+        messages: sum.messages + one.messages,
+        results: sum.results + one.results,
+        apps: sum.apps + one.apps,
+        files: sum.files + one.files,
+        tasks: sum.tasks + one.tasks,
+      }),
+      empty
+    );
   },
 });

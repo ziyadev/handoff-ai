@@ -112,8 +112,21 @@ const onGesture = (event: Event) => {
   event.preventDefault();
 };
 
+/** An element with the app's own right-click menu (ContextMenuTrigger). */
+const hasOwnMenu = (target: EventTarget | null): boolean =>
+  target instanceof Element &&
+  target.closest('[data-slot="context-menu-trigger"]') !== null;
+
+/**
+ * No webview menu (Reload, Inspect) on a right click, except over text and
+ * where the app opens its own menu (that one prevents the webview's itself).
+ */
 const onContextMenu = (event: MouseEvent) => {
-  if (isTextTarget(event.target) || hasSelection()) {
+  if (
+    isTextTarget(event.target) ||
+    hasSelection() ||
+    hasOwnMenu(event.target)
+  ) {
     return;
   }
   event.preventDefault();
