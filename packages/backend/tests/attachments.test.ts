@@ -544,13 +544,13 @@ describe("reading", () => {
 
 describe("big text files", () => {
   test("a 5,000-row CSV is cut at a row and says how many rows are shown", () => {
-    const rows = ["member,class,date,present"];
+    const csv = ["member,class,date,present"];
     for (let index = 0; index < 5000; index += 1) {
-      rows.push(
+      csv.push(
         `عضو ${index},Judo,2026-12-${String((index % 28) + 1).padStart(2, "0")},no`
       );
     }
-    const full = `${rows.join("\n")}\n`;
+    const full = `${csv.join("\n")}\n`;
     const clipped = attachments.clipFileText(
       full,
       attachments.TEXT_FILE_PROMPT_MAX
