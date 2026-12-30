@@ -387,10 +387,10 @@ describe("a failed turn keeps its events and retries", () => {
     expect(retries()).toHaveLength(5);
     expect(threadRow(threadId).attention).toBe("needs-you");
     const escalations = eventTexts().filter((text) =>
-      text.startsWith("The orchestrator could not run")
+      text.startsWith("Couldn't reply")
     );
     expect(escalations).toEqual([
-      "The orchestrator could not run: The model provider had an error. 1 event is waiting; reply here to retry.",
+      "Couldn't reply: The model provider had an error. Reply here to try again.",
     ]);
     expect(rows("inboxItems").length).toBeGreaterThan(inboxBefore);
     expect(await pendingKinds(threadId)).toEqual(["thread-created"]);
@@ -412,7 +412,7 @@ describe("a failed turn keeps its events and retries", () => {
     expect(retries()).toHaveLength(0);
     expect(threadRow(threadId).attention).toBe("needs-you");
     expect(eventTexts().at(-1)).toContain(
-      "The orchestrator could not run: The orchestrator is not configured"
+      "Couldn't reply: The orchestrator is not configured"
     );
     expect(await pendingKinds(threadId)).toEqual(["thread-created"]);
   });
