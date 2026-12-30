@@ -62,6 +62,8 @@ const FILE_URL = /(?<url>file:\/\/[^\s"'`]*)/u;
 export interface HostContainerOptions {
   /** Where the runtime records live agents (agent-registry.ts). */
   agents?: AgentRegistry;
+  /** The app's shared cache folder (package managers, browsers; host-env.ts). */
+  cacheDir?: string;
   /** Where files a reply presents may come from (local/files.ts). */
   files?: FileAllowlist;
   /** Directories appended to PATH (fallback shims). */
@@ -329,6 +331,7 @@ export class HostContainer {
     const baseEnv = hostEnv({
       home: this.hostPath("/home/agent"),
       tmp: this.hostPath("/tmp"),
+      ...(this.#options.cacheDir ? { cache: this.#options.cacheDir } : {}),
       pathBefore: this.#options.pathBefore,
       pathAfter: this.#options.pathAfter,
       extra: {
