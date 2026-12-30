@@ -221,6 +221,8 @@ export default defineSchema({
     ]),
   threadAgents: defineTable(threadAgentFields)
     .index("by_threadId_and_key", ["threadId", "key"])
+    // Specialists' turns marked running (orchestratorWake.recoverAfterRestart).
+    .index("by_turn_running", ["turn.running"])
     // Threads an orchestrator joined, newest first (orchestratorDecisions.ts).
     .index("by_orchestratorId_and_kind", ["orchestratorId", "kind"])
     // An orchestrator's active threads (teamActivity.orchestratorActivity).
@@ -258,7 +260,10 @@ export default defineSchema({
   threadTurns: defineTable({
     threadId: v.id("threads"),
     state: orchestratorStateValidator,
-  }).index("by_threadId", ["threadId"]),
+  })
+    .index("by_threadId", ["threadId"])
+    // Turns marked running, for the startup pass (orchestratorWake.recoverAfterRestart).
+    .index("by_state_running", ["state.running"]),
   // Agents' own to-do lists, one row per session (sessionTodos.ts).
   sessionTodos: defineTable(sessionTodoFields)
     .index("by_sessionId", ["sessionId"])

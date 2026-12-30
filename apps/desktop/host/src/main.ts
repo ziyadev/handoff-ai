@@ -426,6 +426,18 @@ const start = async (): Promise<void> => {
     }
   );
   runtime = started.result;
+  // Turns that were running when the app last quit died with it: they start
+  // again now that the runtime (the model gateway) is up, so a message sent
+  // just before a crash is answered instead of waiting for the watchdog.
+  runFunction(adminKey, "orchestratorWake:recoverAfterRestart")
+    .then((replaced) => {
+      if (typeof replaced === "number" && replaced > 0) {
+        log("host", `restarted ${replaced} interrupted agent turns`);
+      }
+    })
+    .catch((error: unknown) =>
+      log("host", `restarting interrupted turns failed: ${errorMessage(error)}`)
+    );
 
   status("Starting the app");
   if (signIn) {

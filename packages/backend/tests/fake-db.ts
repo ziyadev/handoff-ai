@@ -49,8 +49,20 @@ export const compareValues = (a: unknown, b: unknown): number => {
   return 0;
 };
 
+/** A field's value, a dotted path read into nested objects ("state.running"). */
+const fieldOf = (doc: Doc, field: string): unknown => {
+  let value: unknown = doc;
+  for (const part of field.split(".")) {
+    value =
+      typeof value === "object" && value !== null
+        ? (value as Record<string, unknown>)[part]
+        : undefined;
+  }
+  return value;
+};
+
 const matches = (doc: Doc, { field, op, value }: Condition): boolean => {
-  const cmp = compareValues(doc[field], value);
+  const cmp = compareValues(fieldOf(doc, field), value);
   switch (op) {
     case "eq":
       return cmp === 0;

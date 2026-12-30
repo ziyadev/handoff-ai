@@ -458,6 +458,31 @@ describe("a failed turn keeps its events and retries", () => {
       "turn-interrupted",
     ]);
   });
+  test("on the app's next start, a turn that died with it is replaced at once", async () => {
+    const threadId = await newThread();
+    expect(turns()).toHaveLength(1);
+    const before = process.env.HANDOFF_STARTED_AT;
+    try {
+      // Restarted a minute later: far from the watchdog's 6 minutes.
+      at(60 * 1000);
+      process.env.HANDOFF_STARTED_AT = String(Date.now() - 1000);
+      expect(await run(orchestratorWake.recoverAfterRestart)).toBe(1);
+      expect(turns()).toHaveLength(2);
+      expect(await pendingKinds(threadId)).toEqual([
+        "thread-created",
+        "turn-interrupted",
+      ]);
+      // The new turn started after the restart: a second pass leaves it.
+      expect(await run(orchestratorWake.recoverAfterRestart)).toBe(0);
+      expect(turns()).toHaveLength(2);
+    } finally {
+      if (before === undefined) {
+        delete process.env.HANDOFF_STARTED_AT;
+      } else {
+        process.env.HANDOFF_STARTED_AT = before;
+      }
+    }
+  });
 });
 
 describe("turn outcomes", () => {
