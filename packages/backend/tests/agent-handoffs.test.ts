@@ -524,4 +524,55 @@ describe("handoff_to_agent", () => {
     expect(handoffRows()[0]?.status).toBe("done");
     expect(wakes(source, sales.slug)).toHaveLength(before);
   });
+  test("cancelling a task cancels the work it handed on, down the chain", async () => {
+    const sales = await makeTeam("Sales");
+    const ops = await makeTeam("Ops");
+    const shipping = await makeTeam("Shipping");
+    const source = await teamTask(sales.slug);
+    await handOff(source, sales.slug, ops.slug);
+    const [opsRow] = handoffRows();
+    await handOff(
+      opsRow?.toThreadId as string,
+      opsRow?.toAgentKey as string,
+      shipping.slug,
+      "Pack it"
+    );
+    const statusOf = (id: string) =>
+      (rows("threads").find((r) => r._id === id) as Row & { status: string })
+        .status;
+    const packTask = handoffRows()[1]?.toThreadId as string;
+    expect(statusOf(packTask)).toBe("todo");
+
+    const sourceRow = rows("threads").find((r) => r._id === source) as never;
+    await threads.moveThreadStatus(
+      ctx as never,
+      actor as never,
+      sourceRow,
+      "cancelled"
+    );
+
+    // Ops's task and the Shipping task it opened stop too.
+    expect(statusOf(opsRow?.toThreadId as string)).toBe("cancelled");
+    expect(statusOf(packTask)).toBe("cancelled");
+    expect(handoffRows().map((r) => r.status)).toEqual([
+      "cancelled",
+      "cancelled",
+    ]);
+    const said = (
+      rows("threadActivities") as (Row & { text?: string })[]
+    ).filter(
+      (r) => r.threadId === packTask && r.text?.includes("was cancelled")
+    );
+    expect(said.length).toBeGreaterThan(0);
+  });
+
+  test("a task closed as done leaves work it handed on without waiting running", async () => {
+    const sales = await makeTeam("Sales");
+    const ops = await makeTeam("Ops");
+    const source = await teamTask(sales.slug);
+    await handOff(source, sales.slug, ops.slug, "Ship order #14", false);
+    const sourceRow = rows("threads").find((r) => r._id === source) as never;
+    await threadOps.setThreadStatus(ctx as never, sourceRow, "done", undefined);
+    expect(handoffRows()[0]?.status).toBe("working");
+  });
 });
