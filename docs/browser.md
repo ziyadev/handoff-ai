@@ -144,6 +144,15 @@ it never sees, types or asks for a password.
    profile for later runs. "Not now", or no sign-in within 10 minutes,
    answers "stop using this site, finish what you can, and say it needs a
    sign-in"; the run ending while it waits cancels it.
+6. **No loop.** After "Not now" or a time-out, the same run (MCP session)
+   asking again for that site is refused at once, with no new card: the
+   person isn't shown card after card. Their next message starts a new
+   run, which may ask again.
+
+The same tool covers a check only a person can pass in front of a page (a
+CAPTCHA, "confirm you're human", a block page): the agent never tries to
+solve or get around it; the person does it in the tab and presses "I'm
+signed in", under the same no-loop rule.
 
 The call waits up to 10 minutes. Codex (`tool_timeout_sec`) and Gemini
 (`timeout`) are given 11 minutes for the browser server. Claude Code
@@ -287,8 +296,9 @@ through the MCP plumbing it already has.** Why:
 - **Sign-in detection** needs an HttpOnly cookie to change. A site that
   keeps its session only in localStorage, or signs in inside a popup or a
   cross-site iframe, isn't noticed: the person presses "I'm signed in".
-  A CAPTCHA with no code field doesn't add the note; the agent can still
-  ask. One request at a time per agent session.
+  A CAPTCHA with no code field doesn't add the note, and passing one
+  rarely changes an HttpOnly cookie and moves the page, so the person
+  presses "I'm signed in". One request at a time per agent session.
 
 - **Cloud (non-desktop) workers have no browser.** The Connections row only
   shows in the desktop app.
