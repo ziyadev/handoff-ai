@@ -798,14 +798,22 @@ export interface Totals {
   yes: Record<string, number>;
 }
 
+/**
+ * Whether a number field's values add up: an app's field can say it is a
+ * rate (a unit price), a score or an id instead (appModel MEASURES).
+ */
+const addsUp = (field: ArtifactField & { measure?: string }): boolean =>
+  (field.type === "number" || field.type === "money") &&
+  (field.measure === undefined || field.measure === "amount");
+
 export const totalsOf = (
-  fields: readonly ArtifactField[],
+  fields: readonly (ArtifactField & { measure?: string })[],
   rows: readonly RowValues[]
 ): Totals => {
   const sums: Record<string, number> = {};
   const yes: Record<string, number> = {};
   for (const field of fields) {
-    if (field.type === "number" || field.type === "money") {
+    if (addsUp(field)) {
       sums[field.key] =
         Math.round(
           rows.reduce((total, row) => {

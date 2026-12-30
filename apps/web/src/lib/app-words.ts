@@ -9,6 +9,13 @@ import { translateText } from "@handoff/backend/convex/appModel";
  */
 const ENGLISH = {
   moveTo: "Move to",
+  dragCard: "Drag {title}",
+  dragHint:
+    "To move a card with the keyboard: press space or enter to pick it up, the arrow keys to move it to another column, space or enter to drop it, escape to cancel.",
+  dragPicked: "Picked up {title}.",
+  dragOver: "Over {column}.",
+  dragDropped: "{title} moved to {column}.",
+  dragCancelled: "Move cancelled.",
   back: "Back",
   breadcrumb: "Where you are",
   pages: "App pages",
@@ -34,6 +41,10 @@ const ENGLISH = {
   addedColumn: "Added",
   changedColumn: "Changed",
   total: "Total",
+  aggAvg: "Avg",
+  aggMin: "Min",
+  aggMax: "Max",
+  aggCount: "Count",
   pickAll: "Select all",
   pick: "Select",
   selected: "{count} selected",
@@ -59,6 +70,13 @@ type Words = Record<AppWord, string>;
 
 const ARABIC: Words = {
   moveTo: "نقل إلى",
+  dragCard: "اسحب {title}",
+  dragHint:
+    "لنقل بطاقة بلوحة المفاتيح: اضغط مسافة أو إدخال لالتقاطها، ثم الأسهم لنقلها إلى عمود آخر، ثم مسافة أو إدخال لإفلاتها، أو Escape للإلغاء.",
+  dragPicked: "تم التقاط {title}.",
+  dragOver: "فوق {column}.",
+  dragDropped: "نُقلت {title} إلى {column}.",
+  dragCancelled: "أُلغي النقل.",
   back: "رجوع",
   breadcrumb: "موقعك",
   pages: "صفحات التطبيق",
@@ -84,6 +102,10 @@ const ARABIC: Words = {
   addedColumn: "أضيف",
   changedColumn: "عُدّل",
   total: "المجموع",
+  aggAvg: "المتوسط",
+  aggMin: "الأدنى",
+  aggMax: "الأعلى",
+  aggCount: "العدد",
   pickAll: "تحديد الكل",
   pick: "تحديد",
   selected: "تم تحديد {count}",
@@ -106,6 +128,13 @@ const ARABIC: Words = {
 
 const FRENCH: Words = {
   moveTo: "Déplacer vers",
+  dragCard: "Faire glisser {title}",
+  dragHint:
+    "Pour déplacer une carte au clavier : appuyez sur espace ou entrée pour la prendre, sur les flèches pour la mettre dans une autre colonne, sur espace ou entrée pour la déposer, sur Échap pour annuler.",
+  dragPicked: "{title} prise.",
+  dragOver: "Au-dessus de {column}.",
+  dragDropped: "{title} déplacée vers {column}.",
+  dragCancelled: "Déplacement annulé.",
   back: "Retour",
   breadcrumb: "Vous êtes ici",
   pages: "Pages de l’app",
@@ -131,6 +160,10 @@ const FRENCH: Words = {
   addedColumn: "Ajouté",
   changedColumn: "Modifié",
   total: "Total",
+  aggAvg: "Moy.",
+  aggMin: "Min",
+  aggMax: "Max",
+  aggCount: "Nombre",
   pickAll: "Tout sélectionner",
   pick: "Sélectionner",
   selected: "{count} sélectionné(s)",
@@ -153,6 +186,13 @@ const FRENCH: Words = {
 
 const SPANISH: Words = {
   moveTo: "Mover a",
+  dragCard: "Arrastrar {title}",
+  dragHint:
+    "Para mover una tarjeta con el teclado: pulsa espacio o intro para tomarla, las flechas para llevarla a otra columna, espacio o intro para soltarla y Escape para cancelar.",
+  dragPicked: "{title} tomada.",
+  dragOver: "Sobre {column}.",
+  dragDropped: "{title} movida a {column}.",
+  dragCancelled: "Movimiento cancelado.",
   back: "Atrás",
   breadcrumb: "Dónde estás",
   pages: "Páginas de la app",
@@ -178,6 +218,10 @@ const SPANISH: Words = {
   addedColumn: "Añadido",
   changedColumn: "Cambiado",
   total: "Total",
+  aggAvg: "Prom.",
+  aggMin: "Mín.",
+  aggMax: "Máx.",
+  aggCount: "Cantidad",
   pickAll: "Seleccionar todo",
   pick: "Seleccionar",
   selected: "{count} seleccionados",

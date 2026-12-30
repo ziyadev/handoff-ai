@@ -1,7 +1,10 @@
 import type { Row } from "@handoff/backend/convex/appData";
+import { columnAggregate, totalOf } from "@handoff/backend/convex/appData";
 import type {
   AppActionRef,
   AppRowAction,
+  ColumnAggregate,
+  SpecApp,
   Tone,
 } from "@handoff/backend/convex/appModel";
 import { selectionKey } from "@handoff/backend/convex/appModel";
@@ -62,6 +65,7 @@ import {
   TableHeader,
   TableRow,
 } from "#/components/ui/table.tsx";
+import type { AppWord } from "#/lib/app-words.ts";
 import { isBlocked } from "#/lib/apps.ts";
 import type { Of } from "./app-blocks.tsx";
 import { ToneBadge } from "./app-blocks.tsx";
@@ -71,6 +75,7 @@ import type { AppRuntime } from "./app-runtime.tsx";
 import {
   fieldFormat,
   fieldLabel,
+  fieldOf,
   selectedIds,
   showValue,
   useRuntime,
@@ -356,7 +361,68 @@ const RowClick = ({
   );
 };
 
-const NUMERIC = new Set(["money", "number", "integer", "percent"]);
+const AGGREGATE_WORDS = {
+  avg: "aggAvg",
+  count: "aggCount",
+  max: "aggMax",
+  min: "aggMin",
+} as const satisfies Partial<Record<ColumnAggregate, AppWord>>;
+
+export interface ColumnTotal {
+  aggregate: ColumnAggregate;
+  field: string;
+  value: number | null;
+}
+
+/**
+ * Each column's total by what its values mean (appData columnAggregate):
+ * money and amounts summed, a unit price, percent or id left blank.
+ */
+export const columnTotals = (
+  app: SpecApp,
+  sourceId: string,
+  columns: readonly Column[],
+  rows: readonly Row[]
+): ColumnTotal[] =>
+  columns.map((column) => {
+    const aggregate = columnAggregate(
+      column,
+      fieldOf(app, sourceId, column.field)
+    );
+    return {
+      aggregate,
+      field: column.field,
+      value: totalOf(rows, column.field, aggregate),
+    };
+  });
+
+const TotalCell = ({
+  column,
+  sourceId,
+  total,
+}: {
+  column: Column;
+  sourceId: string;
+  total: ColumnTotal;
+}) => {
+  const runtime = useRuntime();
+  const shape =
+    total.aggregate === "count"
+      ? { format: "integer" as const }
+      : fieldFormat(runtime.app, sourceId, column.field, column.format);
+  const word =
+    total.aggregate === "sum" || total.aggregate === "none"
+      ? null
+      : runtime.word(AGGREGATE_WORDS[total.aggregate]);
+  return (
+    <TableCell className="font-semibold tabular-nums">
+      {word ? (
+        <span className="text-fg-3 me-1.5 text-xs font-normal">{word}</span>
+      ) : null}
+      {showValue(runtime, total.value, shape)}
+    </TableCell>
+  );
+};
 
 const Totals = ({
   columns,
@@ -370,35 +436,30 @@ const Totals = ({
   sourceId: string;
 }) => {
   const runtime = useRuntime();
+  const totals = columnTotals(runtime.app, sourceId, columns, rows);
+  if (totals.every((each) => each.aggregate === "none")) {
+    return null;
+  }
   return (
     <TableFooter>
       <TableRow>
         {extra.before > 0 ? <TableCell /> : null}
         {columns.map((column, index) => {
-          const shape = fieldFormat(
-            runtime.app,
-            sourceId,
-            column.field,
-            column.format
-          );
-          if (!(shape.format && NUMERIC.has(shape.format))) {
+          const total = totals[index];
+          if (!total || total.aggregate === "none") {
             return (
               <TableCell className="font-medium" key={column.field}>
                 {index === 0 ? runtime.word("total") : ""}
               </TableCell>
             );
           }
-          const total = rows.reduce((sum, row) => {
-            const item = row[column.field];
-            return typeof item === "number" ? sum + item : sum;
-          }, 0);
           return (
-            <TableCell
-              className="font-semibold tabular-nums"
+            <TotalCell
+              column={column}
               key={column.field}
-            >
-              {showValue(runtime, Math.round(total * 100) / 100, shape)}
-            </TableCell>
+              sourceId={sourceId}
+              total={total}
+            />
           );
         })}
         {extra.after > 0 ? <TableCell /> : null}
