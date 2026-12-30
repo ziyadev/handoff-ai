@@ -1843,8 +1843,12 @@ export class BrowserService {
       }).catch(() => undefined);
       tab = await currentTab(port, mcpSession).catch(() => undefined);
     }
+    // The tab comes to the front alongside the card, never before it: with
+    // another run's tab in front, selecting this one can take Playwright
+    // MCP many seconds (a background tab doesn't render), and the person
+    // would see nothing meanwhile.
     if (mcpSession) {
-      await frontTab(port, mcpSession).catch(() => undefined);
+      frontTab(port, mcpSession).catch(() => undefined);
     }
     const before =
       tab && this.cdpPort
