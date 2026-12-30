@@ -117,6 +117,12 @@ const textOf = (
           ? `${routine.when} → ${routine.prompt}`
           : "Handoff set it up for you. Nothing runs until you turn it on.",
       };
+    case "app_deleted":
+      return {
+        title: `Routine ${name} paused: its app was deleted`,
+        preview:
+          "The app it works with is gone. Point it at another app, or delete it.",
+      };
     default:
       return { title: `Routine ${name} paused`, preview: "" };
   }

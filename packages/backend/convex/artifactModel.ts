@@ -253,6 +253,12 @@ export const artifactFields = {
   checked: v.optional(v.array(v.string())),
   /** Apps: what the Apps page shows without loading the definition. */
   app: v.optional(appCardValidator),
+  /** Apps: put away by a person (Apps › Archived); kept until restored or deleted. */
+  archivedAt: v.optional(v.number()),
+  /** `user:<id>` who archived it. */
+  archivedBy: v.optional(v.string()),
+  /** Apps: deleted; its records and versions are being removed (appLifecycle.ts). */
+  deletingAt: v.optional(v.number()),
 };
 
 export const artifactVersionFields = {

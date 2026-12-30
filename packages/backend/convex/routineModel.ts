@@ -101,7 +101,9 @@ export const routinePauseReasonValidator = v.union(
   v.literal("failures"),
   v.literal("schedule_invalid"),
   /** An agent set it up (create_routine / update_routine): a person turns it on. */
-  v.literal("awaiting_approval")
+  v.literal("awaiting_approval"),
+  /** The app it watched (or wrote to) was deleted (appLifecycle.ts). */
+  v.literal("app_deleted")
 );
 export type RoutinePauseReason = Infer<typeof routinePauseReasonValidator>;
 

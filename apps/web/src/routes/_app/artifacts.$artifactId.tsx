@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useCallback } from "react";
+import { AppGoneState } from "#/components/apps/app-lifecycle-menu.tsx";
 import { ArtifactBody } from "#/components/artifacts/artifact-body.tsx";
 import { ArtifactHeader } from "#/components/artifacts/artifact-panel.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
@@ -83,10 +84,15 @@ function ArtifactRoute() {
   }
   if (!view) {
     return (
-      <EmptyState
-        description="It may have been removed, or it belongs to someone else's chat."
-        icon={FileSearchIcon}
-        title="This isn't here"
+      <AppGoneState
+        artifactId={artifactId}
+        fallback={
+          <EmptyState
+            description="It may have been removed, or it belongs to someone else's chat."
+            icon={FileSearchIcon}
+            title="This isn't here"
+          />
+        }
       />
     );
   }
