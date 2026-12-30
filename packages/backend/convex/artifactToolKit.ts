@@ -10,6 +10,7 @@ import {
   patchOpSchema,
   specAppSchema,
 } from "./appModel";
+import { startRecordsSchema } from "./appStartRecords";
 import { APP_TEMPLATE_IDS } from "./appTemplates";
 import type {
   ArtifactContent,
@@ -208,6 +209,11 @@ export const artifactToolSchemas = {
       .optional()
       .describe(
         "With template and name: one plain sentence on what it's for, in this business's words."
+      ),
+    records: startRecordsSchema
+      .optional()
+      .describe(
+        "With app or form_app: records it starts with, by collection (e.g. what the person already gave you)."
       ),
     tell_me_on_new_entry: z
       .boolean()

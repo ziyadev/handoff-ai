@@ -182,6 +182,7 @@ const AppBody = ({
       app={read.app}
       appId={artifact._id}
       linkPages={linkPages}
+      sampleRows={artifact.sampleRows ?? 0}
       showHeader={false}
     />
   );

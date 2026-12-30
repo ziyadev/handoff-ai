@@ -19,6 +19,12 @@ import { fileListText } from "./appFiles";
 import { bindingErrors } from "./appIntegrationChecks";
 import { isListed, isLive } from "./appLifecycleModel";
 import { collectionOf, DEFAULT_COLLECTION } from "./appModel";
+import type { StartRecords } from "./appStartRecords";
+import {
+  parseStartRecords,
+  startRecordCount,
+  startRowValues,
+} from "./appStartRecords";
 import type {
   AppCard,
   ArtifactContent,
@@ -179,12 +185,109 @@ const noteFor = (verb: string, artifact: Doc<"artifacts">) =>
 
 // ---- Agents: create, update, read -------------------------------------------------------
 
+/** What createArtifact makes an artifact from. */
+export interface NewArtifact {
+  /** Agent key, or `user:<id>` (a person who picked a template). */
+  author: string;
+  content: ArtifactContent;
+  /** A version note (absent: none). */
+  note?: string;
+  onRowAdded?: Doc<"artifacts">["onRowAdded"];
+  /** Apps: records to start with, by collection (create_app's `records`). */
+  records?: StartRecords;
+  /** The starting records are samples: Clear sample records removes them. */
+  sample?: boolean;
+  thread: Doc<"threads">;
+  title: string;
+  /** The day relative dates in `records` count from (YYYY-MM-DD). */
+  today?: string;
+}
+
+/**
+ * Makes an artifact (and an app's starting records): the one create path,
+ * for create_artifact, create_app and a template picked under Apps.
+ */
+export const createArtifact = async (
+  ctx: MutationCtx,
+  input: NewArtifact
+): Promise<{ artifact: Doc<"artifacts">; content: ArtifactContent }> => {
+  const { thread } = input;
+  const title = validInput(() => checkTitle(input.title));
+  const stored = await withLinkedFields(
+    ctx,
+    thread.organizationId,
+    validInput(() => asStoredContent(checkContent(input.content), title))
+  );
+  const { content } = stored;
+  const records = input.records ?? {};
+  if (content.kind !== "app" && startRecordCount(records) > 0) {
+    return refuse("Only an app starts with records.");
+  }
+  const now = Date.now();
+  const artifactId = await ctx.db.insert("artifacts", {
+    organizationId: thread.organizationId,
+    threadId: thread._id,
+    title,
+    kind: content.kind,
+    createdBy: input.author,
+    createdAt: now,
+    updatedAt: now,
+    latestVersion: 1,
+    ...(content.kind === "app"
+      ? {
+          onRowAdded: input.onRowAdded ?? "nothing",
+          rowCount: 0,
+          ...(stored.card ? { app: stored.card } : {}),
+        }
+      : {}),
+    ...(content.kind === "checklist" ? { checked: [] } : {}),
+  });
+  await ctx.db.insert("artifactVersions", {
+    artifactId,
+    organizationId: thread.organizationId,
+    version: 1,
+    content,
+    authorKey: input.author,
+    ...(input.note ? { note: input.note } : {}),
+    createdAt: now,
+  });
+  const today = input.today ?? new Date(now).toISOString().slice(0, 10);
+  const added: Id<"artifactRows">[] = [];
+  for (const [collection, rows] of Object.entries(records)) {
+    for (const values of rows) {
+      // biome-ignore lint/performance/noAwaitInLoops: each insert checks its values and recounts the app.
+      const fresh = (await ctx.db.get(
+        "artifacts",
+        artifactId
+      )) as Doc<"artifacts">;
+      added.push(
+        await insertRecord(ctx, {
+          artifact: fresh,
+          collection,
+          createdBy: input.author,
+          values: startRowValues(values, today),
+        })
+      );
+    }
+  }
+  if (input.sample && added.length > 0) {
+    await ctx.db.patch("artifacts", artifactId, { sampleRows: added });
+  }
+  const artifact = (await ctx.db.get(
+    "artifacts",
+    artifactId
+  )) as Doc<"artifacts">;
+  return { artifact, content };
+};
+
 export const createForAgent = internalMutation({
   args: {
     actor: agentActorValidator,
     title: v.string(),
     content: artifactContentValidator,
     onRowAdded: v.optional(rowAddedActionValidator),
+    /** Apps: starting records by collection, as JSON (create_app's `records`). */
+    records: v.optional(v.string()),
     /** The agent already posted its message this turn: add the chip to it. */
     afterPost: v.optional(v.boolean()),
   },
@@ -196,51 +299,31 @@ export const createForAgent = internalMutation({
   handler: async (ctx, args) => {
     const thread = await loadThread(ctx, args.actor.threadId);
     const author = await authorOf(ctx, thread, args.actor);
-    const title = validInput(() => checkTitle(args.title));
-    const stored = await withLinkedFields(
-      ctx,
-      thread.organizationId,
-      validInput(() => asStoredContent(checkContent(args.content), title))
-    );
-    const { content } = stored;
-    const now = Date.now();
-    const artifactId = await ctx.db.insert("artifacts", {
-      organizationId: thread.organizationId,
-      threadId: thread._id,
-      title,
-      kind: content.kind,
-      createdBy: author,
-      createdAt: now,
-      updatedAt: now,
-      latestVersion: 1,
-      ...(content.kind === "app"
-        ? {
-            onRowAdded: args.onRowAdded ?? "nothing",
-            rowCount: 0,
-            ...(stored.card ? { app: stored.card } : {}),
-          }
-        : {}),
-      ...(content.kind === "checklist" ? { checked: [] } : {}),
+    const records =
+      args.records === undefined
+        ? undefined
+        : validInput(() => parseStartRecords(args.records as string));
+    const { artifact, content } = await createArtifact(ctx, {
+      thread,
+      author,
+      title: args.title,
+      content: args.content,
+      ...(args.onRowAdded ? { onRowAdded: args.onRowAdded } : {}),
+      ...(records ? { records } : {}),
     });
-    await ctx.db.insert("artifactVersions", {
-      artifactId,
-      organizationId: thread.organizationId,
-      version: 1,
-      content,
-      authorKey: author,
-      createdAt: now,
-    });
-    const artifact = (await ctx.db.get(
-      "artifacts",
-      artifactId
-    )) as Doc<"artifacts">;
     await queueMessageParts(ctx, {
       threadId: thread._id,
       authorKey: author,
       afterPost: args.afterPost,
       parts: { artifacts: [refOf(artifact, content)] },
     });
-    return { artifactId, title, note: noteFor("Made", artifact) };
+    const rows = startRecordCount(records);
+    const note = noteFor("Made", artifact);
+    return {
+      artifactId: artifact._id,
+      title: artifact.title,
+      note: rows > 0 ? `${note} It starts with ${rows} record(s).` : note,
+    };
   },
 });
 
@@ -883,6 +966,8 @@ export const get = query({
     v.object({
       artifact: summaryValidator.extend({
         onRowAdded: v.optional(rowAddedActionValidator),
+        /** Apps from a template: how many of its sample records are left. */
+        sampleRows: v.optional(v.number()),
       }),
       version: v.object({
         version: v.number(),
@@ -934,6 +1019,9 @@ export const get = query({
       artifact: {
         ...(await summarize(ctx, artifact, thread, viewer)),
         ...(artifact.onRowAdded ? { onRowAdded: artifact.onRowAdded } : {}),
+        ...(artifact.sampleRows?.length
+          ? { sampleRows: artifact.sampleRows.length }
+          : {}),
       },
       version: {
         version: row.version,
@@ -1409,8 +1497,12 @@ export const removeRecord = async (
       ? artifact
       : ((await ctx.db.get("artifacts", row.artifactId)) ?? artifact);
   await ctx.db.delete("artifactRows", row._id);
+  const samples = home.sampleRows?.filter((id) => id !== row._id);
   await ctx.db.patch("artifacts", home._id, {
     rowCount: Math.max(0, (home.rowCount ?? 1) - 1),
+    ...(samples === undefined
+      ? {}
+      : { sampleRows: samples.length > 0 ? samples : undefined }),
   });
 };
 

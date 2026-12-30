@@ -22,8 +22,8 @@
  *    component (the agent's own HTML) in its sandboxed frame, sharing the gym's members (a linked collection):
  *    checking a member in updates the same record the gym app shows.
  * 7. Templates: Apps' "Start from a template" makes the Gym members app,
- *    offers "Ask an agent to adapt it" with a prefilled message, shows the
- *    empty state ("No members yet"), and its "Add the first member" form
+ *    offers "Ask an agent to adapt it" with a prefilled message; with its
+ *    sample records cleared it shows the empty state ("No members yet"), and its "Add the first member" form
  *    makes it go away. Then the laptop dashboard seen from a Handoff that
  *    isn't on that computer shows the computer-only empty state.
  * 8. "A studio site": a custom component with several files, three pages (one in a
@@ -746,11 +746,20 @@ const studio = async (page: Page) => {
 };
 
 const templates = async (page: Page) => {
-  step("Templates: pick Gym members, adapt offered, empty until a record");
+  step(
+    "Templates: pick Gym members, adapt offered, samples cleared, empty until a record"
+  );
   await page.goto(`${origin}/apps`);
   const gallery = page.getByRole("region", { name: "Start from a template" });
   await gallery.waitFor({ timeout: UI_TIMEOUT_MS });
-  for (const id of ["gym_members", "shop_orders", "leads", "bookings"]) {
+  for (const id of [
+    "gym_members",
+    "shop_orders",
+    "leads",
+    "bookings",
+    "expenses",
+    "team_tasks",
+  ]) {
     // biome-ignore lint/performance/noAwaitInLoops: one tile at a time.
     await gallery.locator(`[data-app-template="${id}"]`).waitFor();
   }
@@ -768,6 +777,14 @@ const templates = async (page: Page) => {
   note("made from the template; adapt offered with a prefilled message");
   await dialog.getByRole("button", { name: "Not now" }).click();
   await dialog.waitFor({ state: "hidden" });
+  // It comes with sample records; cleared, it's empty until a first member.
+  const samples = page.locator("[data-app-samples]");
+  await samples.getByRole("button", { name: "Clear sample records" }).click();
+  await samples.waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
+  await until("the samples cleared", async () => {
+    const made = await appRow(TEMPLATE_NAME);
+    return made?.rowCount === 0;
+  });
   const app = await appRow(TEMPLATE_NAME);
   const thread = (await rowsOf("threads")).find(
     (row) => row._id === app.threadId

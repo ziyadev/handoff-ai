@@ -261,6 +261,11 @@ export const artifactFields = {
   archivedBy: v.optional(v.string()),
   /** Apps: deleted; its records and versions are being removed (appLifecycle.ts). */
   deletingAt: v.optional(v.number()),
+  /**
+   * Apps made from a template: its sample records still there (at most a
+   * template's few), which Clear sample records removes.
+   */
+  sampleRows: v.optional(v.array(v.id("artifactRows"))),
 };
 
 export const artifactVersionFields = {

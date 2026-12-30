@@ -141,6 +141,32 @@ export const deleteRecords = mutation({
   },
 });
 
+/**
+ * Clear sample records: removes the records an app made from a template
+ * came with (the ones still there, edited or not); the person's own stay.
+ */
+export const clearSampleRecords = mutation({
+  args: { artifactId: v.id("artifacts") },
+  returns: v.number(),
+  handler: async (ctx, args) => {
+    const { artifact } = await requireViewable(ctx, args.artifactId);
+    const ids = artifact.sampleRows ?? [];
+    let removed = 0;
+    for (const id of ids) {
+      // biome-ignore lint/performance/noAwaitInLoops: a template's few records, each recounting the app.
+      const row = await ctx.db.get("artifactRows", id);
+      if (row?.artifactId !== artifact._id) {
+        continue;
+      }
+      const fresh = (await ctx.db.get("artifacts", artifact._id)) ?? artifact;
+      await removeRecord(ctx, fresh, row);
+      removed += 1;
+    }
+    await ctx.db.patch("artifacts", artifact._id, { sampleRows: undefined });
+    return removed;
+  },
+});
+
 // ---- Actions that wake the agent -------------------------------------------------------------
 
 const ownRecords = async (

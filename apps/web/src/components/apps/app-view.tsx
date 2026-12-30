@@ -97,6 +97,7 @@ import {
   RuntimeProvider,
   selectedIds,
 } from "./app-runtime.tsx";
+import { SampleRecordsBanner } from "./app-sample-records.tsx";
 import { TableView } from "./app-table.tsx";
 import { AskAgentDialog } from "./ask-agent-dialog.tsx";
 import { CustomAppFrame } from "./custom-app-frame.tsx";
@@ -910,6 +911,7 @@ export const AppView = ({
   app,
   appId,
   linkPages = false,
+  sampleRows = 0,
   showHeader = true,
 }: {
   /** Offer "Ask an agent to adapt it" right away (just made from a template). */
@@ -918,6 +920,8 @@ export const AppView = ({
   appId: AppId;
   /** Keep the page and record shown in the window's link (its own page). */
   linkPages?: boolean;
+  /** Made from a template: how many of its sample records are left. */
+  sampleRows?: number;
   showHeader?: boolean;
 }) => {
   const collections = useMemo(() => collectionsRead(app), [app]);
@@ -948,6 +952,12 @@ export const AppView = ({
   const databasePanel = db.any ? (
     <DatabasePanel app={app} appId={appId} live={db} />
   ) : null;
+  const top = (
+    <>
+      <SampleRecordsBanner appId={appId} count={sampleRows} />
+      {databasePanel}
+    </>
+  );
   const handlers = useAppHandlers(appId, refreshers, app);
   const inputs = useMemo<AppInputs>(
     () => ({
@@ -1018,7 +1028,7 @@ export const AppView = ({
           </header>
         ) : null}
         <IntegrationBanner onRetry={retry} states={live.states} />
-        {databasePanel}
+        {top}
         {empty ? (
           <EmptyNotice
             app={app}
@@ -1056,7 +1066,7 @@ export const AppView = ({
         onStateChange={setViewState}
         showHeader={showHeader}
         today={today}
-        top={databasePanel}
+        top={top}
       />
       {dialog}
     </>
