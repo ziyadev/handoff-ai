@@ -398,6 +398,38 @@ export const forActivities = internalQuery({
   },
 });
 
+const lineCount = (text: string): number => {
+  let lines = 1;
+  for (const char of text) {
+    if (char === "\n") {
+      lines += 1;
+    }
+  }
+  return text.endsWith("\n") ? lines - 1 : lines;
+};
+
+/**
+ * A text file as inlined into a turn: whole when it fits `cap`, else cut
+ * at the last line break before it (never mid-row or mid-character) with
+ * a note of how many lines are shown out of how many. A 5,000-row CSV
+ * reads as "the first 240 of 5,001 lines", so nothing is counted or totalled
+ * from the part as if it were the whole file.
+ */
+export const clipFileText = (full: string, cap: number): string => {
+  if (full.length <= cap) {
+    return full;
+  }
+  const lastBreak = full.lastIndexOf("\n", cap);
+  let end = lastBreak > cap / 2 ? lastBreak : cap;
+  const code = full.charCodeAt(end - 1);
+  if (lastBreak <= cap / 2 && code >= 0xd8_00 && code <= 0xdb_ff) {
+    end -= 1;
+  }
+  const kept = full.slice(0, end);
+  const total = lineCount(full);
+  return `${kept}\n[... clipped: these are the first ${lineCount(kept).toLocaleString("en-US")} of ${total.toLocaleString("en-US")} lines (${full.length.toLocaleString("en-US")} chars). The whole file is at its URL: anything counted, totalled or checked over every line needs all of it, so hand the URL to a worker.]`;
+};
+
 /** Chars of one text file inlined into the prompt. */
 export const TEXT_FILE_PROMPT_MAX = 12_000;
 /** Chars of all text files of one turn. */
@@ -529,10 +561,7 @@ export const withAttachments = async (
       const blob = await ctx.storage.get(row.storageId);
       const full = blob ? await blob.text() : "";
       const cap = Math.min(TEXT_FILE_PROMPT_MAX, budget);
-      const text =
-        full.length > cap
-          ? `${full.slice(0, cap)}\n[... clipped; ${full.length - cap} more chars at the URL]`
-          : full;
+      const text = clipFileText(full, cap);
       budget -= Math.min(full.length, cap);
       files.push({ ...row, text });
     }

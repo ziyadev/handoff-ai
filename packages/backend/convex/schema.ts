@@ -9,6 +9,7 @@ import {
 import { agentHandoffFields } from "./agentHandoffModel";
 import { agentMemoryFields } from "./agentMemoryModel";
 import { apiTokenFields } from "./apiTokenModel";
+import { deletedAppFields } from "./appLifecycleModel";
 import {
   artifactFields,
   artifactRowFields,
@@ -341,7 +342,18 @@ export default defineSchema({
       "organizationId",
       "kind",
       "updatedAt",
+    ])
+    // Apps › Archived (appLifecycle.ts).
+    .index("by_organizationId_and_archivedAt", [
+      "organizationId",
+      "archivedAt",
     ]),
+  // An app a person deleted: what chats, routines and links that still
+  // name it show ("This app was deleted"), and whether its records are
+  // all gone yet (appLifecycle.ts).
+  deletedApps: defineTable(deletedAppFields)
+    .index("by_artifactId", ["artifactId"])
+    .index("by_organizationId_and_deletedAt", ["organizationId", "deletedAt"]),
   // Every version an agent (or an edit in the panel) made of an artifact.
   artifactVersions: defineTable(artifactVersionFields).index(
     "by_artifactId_and_version",

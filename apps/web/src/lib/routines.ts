@@ -107,6 +107,8 @@ export const pauseReasonText: Record<RoutinePauseReason, string> = {
   failures: "Stopped after 3 failed runs in a row.",
   awaiting_approval:
     "An agent suggested this routine. It starts once you turn it on.",
+  app_deleted:
+    "Paused because the app it works with was deleted. Edit it before you resume it.",
 };
 
 export const runStatusLabel: Record<RoutineRunViewStatus, string> = {
@@ -153,8 +155,25 @@ export const runReasonText = (run: RoutineRunRow): string | null => {
   if (reason === "timed_out") {
     return "Timed out — its task was still open after 24 hours";
   }
+  if (reason === "missed") {
+    return "Skipped — Handoff wasn't running at this time and the next run was due soon";
+  }
   return null;
 };
+
+/**
+ * `LATE_RUN_MS` of convex/routineModel.ts (the type keeps them in step, as
+ * with MAX_OPEN_RUNS): a scheduled run that started this long after its slot
+ * started late, because Handoff wasn't running then.
+ */
+const LATE_RUN_MS: typeof import("@handoff/backend/convex/routineModel").LATE_RUN_MS = 900_000;
+
+/** Whether a scheduled run started late (the computer was off or asleep). */
+export const ranLate = (run: RoutineRunRow): boolean =>
+  run.trigger === "schedule" &&
+  run.scheduledFor !== undefined &&
+  run.reason === undefined &&
+  run.firedAt - run.scheduledFor >= LATE_RUN_MS;
 
 // ---- Time ---------------------------------------------------------------------------
 

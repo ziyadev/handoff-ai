@@ -35,6 +35,7 @@ import { insertRoutine, retime, whenFields } from "./routines";
 import { buildWhen } from "./routineWhen";
 import { findLead } from "./teamModel";
 import { BRIEF_MAX, threadError } from "./threadModel";
+import { profileZone } from "./threadPlanning";
 
 const WHEN_DESCRIPTION =
   'When it should run, in the person\'s own words: e.g. "when a PDF lands in Downloads", "when I join the office Wi-Fi", "every weekday at 9am", "when a task fails". Handoff works out how to notice it.';
@@ -89,6 +90,8 @@ export const planContext = internalQuery({
     organizationId: v.string(),
     leadId: v.union(v.id("orchestrators"), v.null()),
     model: v.optional(v.string()),
+    /** The zone of the person who opened the thread (their profile), if known. */
+    zone: v.optional(v.string()),
   }),
   handler: async (ctx, { threadId }) => {
     const thread = await ctx.db.get("threads", threadId);
@@ -96,9 +99,15 @@ export const planContext = internalQuery({
       throw threadError("not_found", "The thread is gone.");
     }
     const lead = await findLead(ctx, thread.organizationId);
+    const person = thread.createdBy;
+    const zone =
+      person && person !== "orchestrator"
+        ? await profileZone(ctx, thread.organizationId, person)
+        : undefined;
     return {
       organizationId: thread.organizationId,
       leadId: lead?._id ?? null,
+      ...(zone && isTimeZone(zone) ? { zone } : {}),
       ...(isGatewayMode() ? { model: toModelSlug(lead?.modelId) } : {}),
     };
   },
@@ -266,9 +275,13 @@ const planWhen = async (
   const context = await ctx.runQuery(internal.routineAgentTools.planContext, {
     threadId,
   });
+  // Clock times are the person's: the zone the agent named, else the one
+  // their app runs in (their profile), and UTC only when neither is known.
+  const zone =
+    timezone && isTimeZone(timezone) ? timezone : (context.zone ?? "UTC");
   const result = await buildWhen(ctx, {
     text: when,
-    timezone: timezone && isTimeZone(timezone) ? timezone : "UTC",
+    timezone: zone,
     organizationId: context.organizationId,
     leadId: context.leadId,
     ...(context.model ? { model: context.model } : {}),
@@ -291,7 +304,7 @@ const planWhen = async (
     ok: true,
     preview: result.now ? `${result.preview} ${result.now}` : result.preview,
     schedule: result.schedule ?? AGENT_DEFAULT_SCHEDULE,
-    timezone: result.timezone ?? "UTC",
+    timezone: result.timezone ?? zone,
     trigger: result.trigger,
     when: when.trim(),
   };
