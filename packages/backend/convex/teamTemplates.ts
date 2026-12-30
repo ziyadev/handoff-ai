@@ -8,7 +8,7 @@ import type { TeamActor } from "./teamAccess";
 import { requireTeamWriter } from "./teamAccess";
 import type { RolePermission } from "./teamModel";
 import { activeRoles, findLead, freeSlugs } from "./teamModel";
-import { DEFAULT_TEAM, seedRoles } from "./teamSeed";
+import { DEFAULT_TEAM, isLegacySeedRole, seedRoles } from "./teamSeed";
 import type { TeamTemplateId, TemplateRole } from "./teamTemplateModel";
 import {
   SEEDED_LEAD_CHARTERS,
@@ -143,16 +143,19 @@ export const createTemplateTeam = async (
   });
 };
 
-/** A role still exactly as the default seed made it (cloud or desktop text). */
+/** A role still exactly as the default seed made it (cloud or desktop text, or an older seed's). */
 export const isUntouchedSeedRole = (
   role: Pick<Doc<"agentRoles">, "instructions" | "purpose" | "slug">
 ): boolean => {
   const seeded = [...DEFAULT_TEAM.roles, ...seedRoles(true)].filter(
     (item) => item.slug === role.slug
   );
-  return seeded.some(
-    (item) =>
-      item.purpose === role.purpose && item.instructions === role.instructions
+  return (
+    isLegacySeedRole(role) ||
+    seeded.some(
+      (item) =>
+        item.purpose === role.purpose && item.instructions === role.instructions
+    )
   );
 };
 

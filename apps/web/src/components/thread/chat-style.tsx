@@ -5,6 +5,11 @@ import { createContext, useContext } from "react";
 // role tags. Thread pages don't set it and keep their log layout.
 
 export interface ChatStyle {
+  /**
+   * The chat's latest "Couldn't reply" note, when nothing came after it:
+   * it carries Try again (chat-conversation.tsx).
+   */
+  retry?: { activityId: string; onRetry: () => void };
   /** The viewer's participant id: their messages render as bubbles. */
   viewerId: string;
 }

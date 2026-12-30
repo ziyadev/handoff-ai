@@ -512,6 +512,12 @@ export const threadFields = {
   /** The chat a task thread was started from (create_task in a chat). */
   parentChatId: v.optional(v.id("threads")),
   /**
+   * Chats only: when its person archived it (chats.archive). An archived
+   * chat leaves the sidebar and Home but keeps everything; a new message
+   * from its person brings it back. Unset = not archived.
+   */
+  archivedAt: v.optional(v.number()),
+  /**
    * A backlog ticket's planned specialist: handed the task when the thread
    * leaves Backlog (create_task's `orchestrator`), then cleared.
    */
