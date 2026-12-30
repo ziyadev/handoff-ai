@@ -67,13 +67,13 @@ const paletteChecks = async (input: HomeTruthInput, view: Page) => {
 
   step("search: the palette finds an agent by its name");
   await openPalette(view);
-  await view.keyboard.type("fixer");
+  await view.keyboard.type("builder");
   const team = view.locator("[cmdk-group]").filter({
     has: view.locator("[cmdk-group-heading]", { hasText: TEAM_HEADING }),
   });
   await team
     .getByRole("option")
-    .filter({ hasText: "Fixer" })
+    .filter({ hasText: "Builder" })
     .first()
     .waitFor({ timeout: UI_TIMEOUT_MS });
   if ((await view.getByText("Open session workspace").count()) > 0) {

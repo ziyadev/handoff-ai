@@ -36,13 +36,19 @@ import {
   SIGN_IN_WAKE_NOTE,
   withoutSignInLinks,
 } from "../convex/runAs";
-import { DEFAULT_TEAM, desktopTextPatch, seedRoles } from "../convex/teamSeed";
+import {
+  DEFAULT_TEAM,
+  defaultRoleTextPatch,
+  desktopTextPatch,
+  seedRoles,
+} from "../convex/teamSeed";
 import {
   askFirstRule,
   buildHarnessPrompt,
   buildScratchHarnessPrompt,
 } from "../convex/threadModel";
 
+const CODING_WORDS = /root cause|regression|\bPRs?\b/u;
 const PR_WORDS = /pull request|\bPRs?\b|submit_review|GitHub|Sentry/u;
 
 // The standing rules the orchestrator and worker prompts must carry
@@ -370,7 +376,7 @@ describe("seeded roles", () => {
     expect(reviewer).not.toContain("approve only when CI is green");
   });
 
-  test("the fixer says which test and command", () => {
+  test("the builder says which test and command", () => {
     expect(instructionsOf("fixer")).toContain(
       "which test you wrote first and the command you ran"
     );
@@ -572,7 +578,6 @@ describe("desktop role text refresh", () => {
       throw new Error("the seed has no fixer");
     }
     expect(desktopTextPatch(fixer)).toEqual({
-      purpose: desktopFixer.purpose,
       instructions: desktopFixer.instructions,
     });
     expect(
@@ -580,9 +585,66 @@ describe("desktop role text refresh", () => {
         ...fixer,
         instructions: `${fixer.instructions} Mine.`,
       })
-    ).toEqual({ purpose: desktopFixer.purpose });
+    ).toBeUndefined();
     expect(desktopTextPatch(desktopFixer)).toBeUndefined();
     expect(desktopTextPatch({ ...fixer, slug: "custom" })).toBeUndefined();
+  });
+});
+
+describe("default roles for a business", () => {
+  const OLD_FIXER = {
+    slug: "fixer",
+    name: "Fixer",
+    purpose: "Turns a diagnosis into a minimal, tested fix in your folder.",
+    instructions:
+      "Keep the diff small and inside the task. Add a failing test first, then make it pass. Run the full test suite before you commit, and say in your report which test you wrote first and the command you ran. Handoff saves your branch in the folder; the orchestrator merges it once a person approves.",
+  };
+
+  test("the seed speaks to a business owner and names no coding job", () => {
+    const names = DEFAULT_TEAM.roles.map((role) => role.name);
+    expect(names).toEqual(["Researcher", "Builder", "Reviewer"]);
+    expect(DEFAULT_TEAM.roles.map((role) => role.slug)).toEqual([
+      "investigator",
+      "fixer",
+      "reviewer",
+    ]);
+    for (const role of DEFAULT_TEAM.roles) {
+      expect(role.purpose).not.toMatch(CODING_WORDS);
+      expect(role.firstJob?.length ?? 0).toBeGreaterThan(0);
+      expect(role.firstJob?.length ?? 0).toBeLessThanOrEqual(60);
+    }
+  });
+
+  test("an untouched old coding seed moves to the new wording", () => {
+    const desktopBuilder = seedRoles(true).find(
+      (role) => role.slug === "fixer"
+    );
+    expect(defaultRoleTextPatch(OLD_FIXER, true)).toEqual({
+      name: "Builder",
+      purpose: desktopBuilder?.purpose,
+      instructions: desktopBuilder?.instructions,
+      firstJob: desktopBuilder?.firstJob,
+    });
+  });
+
+  test("a person's name, words and first job are theirs", () => {
+    expect(
+      defaultRoleTextPatch({ ...OLD_FIXER, name: "Max" }, true)
+    ).not.toHaveProperty("name");
+    expect(
+      defaultRoleTextPatch({ ...OLD_FIXER, firstJob: "Mine" }, true)
+    ).not.toHaveProperty("firstJob");
+    expect(
+      defaultRoleTextPatch(
+        { ...OLD_FIXER, instructions: `${OLD_FIXER.instructions} Also X.` },
+        true
+      )
+    ).toBeUndefined();
+    const current = seedRoles(true).find((role) => role.slug === "fixer");
+    if (!current) {
+      throw new Error("no fixer");
+    }
+    expect(defaultRoleTextPatch(current, true)).toBeUndefined();
   });
 });
 

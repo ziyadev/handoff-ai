@@ -26,8 +26,8 @@ export const TEMPLATE_ICONS: Readonly<Record<TeamTemplateId, AppIcon>> = {
   software: SourceCodeIcon,
 };
 
-/** The default seed's coding agents (teamSeed.ts), the software team's. */
-const SOFTWARE_AGENTS = ["Investigator", "Fixer", "Reviewer"] as const;
+/** The default seed's agents (teamSeed.ts), the software team's. */
+const SOFTWARE_AGENTS = ["Researcher", "Builder", "Reviewer"] as const;
 
 /** The agents a template sets up, by name. */
 export const templateAgentNames = (id: TeamTemplateId): readonly string[] =>

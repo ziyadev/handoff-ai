@@ -23,7 +23,7 @@ import { openFilesWindow } from "./presented-files-ui.ts";
 const STEP_TIMEOUT_MS = 180_000;
 const SETTLE_MS = 400;
 const EDITED_FACT = "The gym closes at 11pm";
-const TALKING_TO_FIXER = /^Talking to Fixer/u;
+const TALKING_TO_FIXER = /^Talking to Builder/u;
 
 interface AgentMemoryCheck {
   browser: Browser;

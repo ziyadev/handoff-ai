@@ -47,6 +47,7 @@ import { Route as AppChatDashboardRouteImport } from './routes/_app/_chat/dashbo
 import { Route as AppAgentsIndexRouteImport } from './routes/_app/agents.index'
 import { Route as AppAgentsRoleSlugRouteImport } from './routes/_app/agents.$roleSlug'
 import { Route as AppArtifactsArtifactIdRouteImport } from './routes/_app/artifacts.$artifactId'
+import { Route as AppChatsArchivedRouteImport } from './routes/_app/chats.archived'
 import { Route as AppOrchestratorsIndexRouteImport } from './routes/_app/orchestrators.index'
 import { Route as AppOrchestratorsOrchestratorIdRouteImport } from './routes/_app/orchestrators.$orchestratorId'
 import { Route as AppRoutinesIndexRouteImport } from './routes/_app/routines.index'
@@ -272,6 +273,11 @@ const AppArtifactsArtifactIdRoute = AppArtifactsArtifactIdRouteImport.update({
   path: '/artifacts/$artifactId',
   getParentRoute: () => AppRoute,
 } as any)
+const AppChatsArchivedRoute = AppChatsArchivedRouteImport.update({
+  id: '/chats/archived',
+  path: '/chats/archived',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppOrchestratorsIndexRoute = AppOrchestratorsIndexRouteImport.update({
   id: '/orchestrators/',
   path: '/orchestrators/',
@@ -492,6 +498,7 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof AppChatDashboardRoute
   '/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
   '/artifacts/$artifactId': typeof AppArtifactsArtifactIdRoute
+  '/chats/archived': typeof AppChatsArchivedRoute
   '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
@@ -565,6 +572,7 @@ export interface FileRoutesByTo {
   '/dashboard': typeof AppChatDashboardRoute
   '/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
   '/artifacts/$artifactId': typeof AppArtifactsArtifactIdRoute
+  '/chats/archived': typeof AppChatsArchivedRoute
   '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
@@ -642,6 +650,7 @@ export interface FileRoutesById {
   '/_app/_chat/dashboard': typeof AppChatDashboardRoute
   '/_app/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
   '/_app/artifacts/$artifactId': typeof AppArtifactsArtifactIdRoute
+  '/_app/chats/archived': typeof AppChatsArchivedRoute
   '/_app/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/_app/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/_app/sessions/$sessionId': typeof AppSessionsSessionIdRoute
@@ -718,6 +727,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/agents/$roleSlug'
     | '/artifacts/$artifactId'
+    | '/chats/archived'
     | '/orchestrators/$orchestratorId'
     | '/routines/$routineId'
     | '/sessions/$sessionId'
@@ -791,6 +801,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/agents/$roleSlug'
     | '/artifacts/$artifactId'
+    | '/chats/archived'
     | '/orchestrators/$orchestratorId'
     | '/routines/$routineId'
     | '/sessions/$sessionId'
@@ -867,6 +878,7 @@ export interface FileRouteTypes {
     | '/_app/_chat/dashboard'
     | '/_app/agents/$roleSlug'
     | '/_app/artifacts/$artifactId'
+    | '/_app/chats/archived'
     | '/_app/orchestrators/$orchestratorId'
     | '/_app/routines/$routineId'
     | '/_app/sessions/$sessionId'
@@ -1199,6 +1211,13 @@ declare module '@tanstack/react-router' {
       path: '/artifacts/$artifactId'
       fullPath: '/artifacts/$artifactId'
       preLoaderRoute: typeof AppArtifactsArtifactIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/chats/archived': {
+      id: '/_app/chats/archived'
+      path: '/chats/archived'
+      fullPath: '/chats/archived'
+      preLoaderRoute: typeof AppChatsArchivedRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/orchestrators/': {
@@ -1539,6 +1558,7 @@ interface AppRouteChildren {
   AppTeamsRoute: typeof AppTeamsRoute
   AppAgentsRoleSlugRoute: typeof AppAgentsRoleSlugRoute
   AppArtifactsArtifactIdRoute: typeof AppArtifactsArtifactIdRoute
+  AppChatsArchivedRoute: typeof AppChatsArchivedRoute
   AppOrchestratorsOrchestratorIdRoute: typeof AppOrchestratorsOrchestratorIdRoute
   AppRoutinesRoutineIdRoute: typeof AppRoutinesRoutineIdRoute
   AppSessionsSessionIdRoute: typeof AppSessionsSessionIdRoute
@@ -1568,6 +1588,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppTeamsRoute: AppTeamsRoute,
   AppAgentsRoleSlugRoute: AppAgentsRoleSlugRoute,
   AppArtifactsArtifactIdRoute: AppArtifactsArtifactIdRoute,
+  AppChatsArchivedRoute: AppChatsArchivedRoute,
   AppOrchestratorsOrchestratorIdRoute: AppOrchestratorsOrchestratorIdRoute,
   AppRoutinesRoutineIdRoute: AppRoutinesRoutineIdRoute,
   AppSessionsSessionIdRoute: AppSessionsSessionIdRoute,

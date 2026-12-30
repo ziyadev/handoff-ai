@@ -740,7 +740,7 @@ describe("decisions on the seeded team", () => {
     }>(signals.get, { id: signalRows()[0]?._id });
     expect(detail.decisionNames).toEqual({
       orchestrator: "Handoff",
-      assignRole: "Fixer",
+      assignRole: "Builder",
     });
     expect(detail.recentEvents).toHaveLength(2);
   });

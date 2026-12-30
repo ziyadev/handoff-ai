@@ -163,6 +163,9 @@ jobs:
           # emulated iPhone through the HTTPS gateway; unpaired/removed refused.
           - phone
           - activity-undo
+          # Sidebar chat management: rename, pin, archive with Undo, the
+          # Archived page, multi-select delete; the deleted data is gone.
+          - chat-sessions
           - newcomers
           - personas
           - usage-meter

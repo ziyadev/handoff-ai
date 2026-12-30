@@ -2589,7 +2589,7 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
       modelId: "claude-sonnet-5-5",
       sessionId: second.sessionId,
       status: "working",
-      name: "Fixer",
+      name: "Builder",
     });
     const switched = rows("threadActivities").find(
       (row) =>
@@ -2611,7 +2611,7 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
     // While @fixer runs, more work on the role is parallel: a second worker.
     const parallel = await delegate();
     expect(parallel.agentKey).toBe("fixer-2");
-    expect(agent("fixer-2")).toMatchObject({ name: "Fixer 2" });
+    expect(agent("fixer-2")).toMatchObject({ name: "Builder 2" });
   });
 
   test("a person stopping the only worker settles the lead and wakes it", async () => {
