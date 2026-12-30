@@ -177,6 +177,7 @@ export const startRuntime = async (
   const files = createFileAllowlist({ dataDir, sandboxesDir });
   const container = {
     agents,
+    cacheDir: join(dataDir, "cache"),
     files,
     sandboxesDir,
     pathBefore: tools.pathBefore,

@@ -102,26 +102,33 @@ describe("create_app from a template", () => {
     ).toBe(false);
   });
 
-  test("a template becomes the definition, renamed when asked", () => {
+  test("a template becomes the definition, renamed (and re-described) when asked", () => {
     const app = appOfCreateInput({
       template: "gym_members",
       name: "Iron House Members",
+      description: "Iron House's members and their renewals.",
     });
     expect(app.name).toBe("Iron House Members");
+    expect(app.description).toBe("Iron House's members and their renewals.");
+    expect(() =>
+      appOfCreateInput({ template: "bookings", name: "Saffron Tables" })
+    ).toThrow('A template renamed "Saffron Tables" needs its description too');
     expect(app.kind).toBe("spec");
     expect(checkApp(app).ok).toBe(true);
     expect(appOfCreateInput({ template: "leads" }).name).toBe("Leads");
   });
 
-  test("a whole definition wins; neither is refused plainly", () => {
+  test("one of form_app, app and template; none or two are refused plainly", () => {
     const own = appTemplate("bookings")?.app;
-    if (!own) {
+    if (own?.kind !== "spec") {
       throw new Error("no bookings template");
     }
-    expect(
+    expect(appOfCreateInput({ app: { ...own, name: "Salon" } }).name).toBe(
+      "Salon"
+    );
+    expect(() =>
       appOfCreateInput({ app: { ...own, name: "Salon" }, template: "leads" })
-        .name
-    ).toBe("Salon");
+    ).toThrow("Pass only one of form_app, app and template.");
     expect(() => appOfCreateInput({})).toThrow("list_app_templates");
   });
 });

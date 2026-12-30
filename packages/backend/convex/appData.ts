@@ -1,5 +1,6 @@
 import type {
   AppDefinition,
+  AppGroup,
   AppSource,
   ComputerView,
   Condition,
@@ -14,6 +15,7 @@ import type {
 } from "./appModel";
 import {
   DATABASE_REFRESH_DEFAULT,
+  GROUP_OTHER,
   HISTORY_MAX,
   INTEGRATION_REFRESH_DEFAULT,
   SOURCE_ROWS_MAX,
@@ -373,7 +375,102 @@ const baseRows = (
     : [];
 };
 
-/** One source's rows: read, derived, filtered, sorted, limited. */
+// ---- Groups -------------------------------------------------------------------------------
+
+const MONDAY_OFFSET = 6;
+
+/** The day a value falls on (a record time in ms, or a date or time text). */
+const dayOf = (item: Scalar): string | null => {
+  if (typeof item === "number" && Number.isFinite(item)) {
+    return isoDay(new Date(item));
+  }
+  if (typeof item === "string" && DATE.test(item.slice(0, 10))) {
+    return item.slice(0, 10);
+  }
+  return null;
+};
+
+/** The group a row's value goes in. */
+const groupKey = (item: Scalar, bucket: AppGroup["bucket"]): Scalar => {
+  if (!bucket) {
+    return item ?? null;
+  }
+  const day = dayOf(item);
+  if (day === null) {
+    return null;
+  }
+  if (bucket === "month") {
+    return day.slice(0, 7);
+  }
+  if (bucket === "year") {
+    return day.slice(0, 4);
+  }
+  if (bucket === "week") {
+    const weekday = new Date(`${day}T12:00:00Z`).getUTCDay();
+    return addDays(day, -((weekday + MONDAY_OFFSET) % 7));
+  }
+  return day;
+};
+
+const groupTotals = (group: AppGroup, rows: readonly Row[]): Row => {
+  const out: Row = {};
+  for (const [key, item] of Object.entries(group.values)) {
+    out[key] =
+      item.agg === "count"
+        ? rows.length
+        : AGGREGATES[item.agg](numbers(rows, item.field ?? ""));
+  }
+  return out;
+};
+
+const firstTotal = (group: AppGroup, row: Row): number => {
+  const [first] = Object.keys(group.values);
+  const item = first === undefined ? null : row[first];
+  return typeof item === "number" ? item : 0;
+};
+
+/**
+ * One row per group: the group's value and its totals. Dates (or a
+ * bucket) come in order, other groups biggest first; past `top`, the rest
+ * are added up as one "Other" row.
+ */
+export const groupRows = (rows: readonly Row[], group: AppGroup): Row[] => {
+  const groups = new Map<string, { key: Scalar; rows: Row[] }>();
+  for (const row of rows) {
+    const key = groupKey(row[group.by] ?? null, group.bucket);
+    const name = JSON.stringify(key);
+    const found = groups.get(name);
+    if (found) {
+      found.rows.push(row);
+    } else {
+      groups.set(name, { key, rows: [row] });
+    }
+  }
+  const all = [...groups.values()];
+  const dated =
+    group.bucket !== undefined ||
+    all.every((each) => typeof each.key === "string" && DATE.test(each.key));
+  const totalled = all.map((each) => ({
+    rows: each.rows,
+    row: { [group.by]: each.key, ...groupTotals(group, each.rows) },
+  }));
+  totalled.sort((a, b) =>
+    dated
+      ? order(a.row[group.by] ?? null, b.row[group.by] ?? null)
+      : firstTotal(group, b.row) - firstTotal(group, a.row)
+  );
+  if (group.top === undefined || totalled.length <= group.top) {
+    return totalled.map((each) => each.row);
+  }
+  const kept = totalled.slice(0, group.top);
+  const rest = totalled.slice(group.top).flatMap((each) => each.rows);
+  return [
+    ...kept.map((each) => each.row),
+    { [group.by]: GROUP_OTHER, ...groupTotals(group, rest) },
+  ];
+};
+
+/** One source's rows: read, derived, filtered, grouped, sorted, limited. */
 export const sourceRows = (
   source: AppSource,
   inputs: AppInputs,
@@ -382,7 +479,11 @@ export const sourceRows = (
 ): Row[] => {
   const derived = derivedRows(baseRows(source, inputs, sourceId), source, ctx);
   const where = "where" in source ? source.where : undefined;
-  const kept = derived.filter((row) => matches(row, where, ctx));
+  const filtered = derived.filter((row) => matches(row, where, ctx));
+  const kept =
+    "group" in source && source.group
+      ? groupRows(filtered, source.group)
+      : filtered;
   const limit =
     source.kind === "records" ||
     source.kind === "integration" ||
@@ -699,16 +800,30 @@ export const databaseRows = (
 
 // ---- Showing values -----------------------------------------------------------------------
 
-const moneyText = (amount: number, currency: string | undefined): string => {
+/** Amounts this big are shown without cents (8,016,000 rather than 8,016,000.00). */
+const WHOLE_MONEY_FROM = 1000;
+
+const moneyText = (
+  amount: number,
+  currency: string | undefined,
+  compact = false
+): string => {
+  const whole =
+    compact ||
+    (Math.abs(amount) >= WHOLE_MONEY_FROM && Number.isInteger(amount));
   try {
     return new Intl.NumberFormat("en-US", {
       style: currency ? "currency" : "decimal",
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
+      ...(compact
+        ? { notation: "compact", maximumFractionDigits: 1 }
+        : {
+            minimumFractionDigits: whole ? 0 : 2,
+            maximumFractionDigits: whole ? 0 : 2,
+          }),
       ...(currency ? { currency } : {}),
     }).format(amount);
   } catch {
-    return amount.toFixed(2);
+    return amount.toFixed(whole ? 0 : 2);
   }
 };
 
@@ -755,10 +870,53 @@ export const relativeDay = (day: string, today: string): string => {
 };
 
 export interface FormatOptions {
+  /** Big numbers short: 8M, $1.2K (chart axes, tight stats). */
+  compact?: boolean;
   currency?: string;
+  /** Dates in this language (e.g. "ar"); default English. */
+  locale?: string;
   today: string;
   unit?: string;
 }
+
+const isEnglishLocale = (locale: string | undefined): boolean =>
+  !locale || locale.toLowerCase().startsWith("en");
+
+/** A day (YYYY-MM-DD) as people read it in `locale`. */
+const localDayText = (day: string, locale: string | undefined): string => {
+  if (isEnglishLocale(locale)) {
+    return dayText(day);
+  }
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(`${day}T12:00:00Z`));
+  } catch {
+    return dayText(day);
+  }
+};
+
+/** "Today", "in 3 days"... in `locale`. */
+const localRelativeDay = (
+  day: string,
+  today: string,
+  locale: string | undefined
+): string => {
+  if (isEnglishLocale(locale)) {
+    return relativeDay(day, today);
+  }
+  try {
+    const text = new Intl.RelativeTimeFormat(locale, {
+      numeric: "auto",
+    }).format(daysBetween(today, day), "day");
+    return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
+  } catch {
+    return relativeDay(day, today);
+  }
+};
 
 const numberText = (
   raw: number,
@@ -766,14 +924,15 @@ const numberText = (
   options: FormatOptions
 ) => {
   if (format === "money") {
-    return moneyText(raw, options.currency);
+    return moneyText(raw, options.currency, options.compact);
   }
   if (format === "percent") {
     return `${round1(raw)}%`;
   }
   const digits = format === "integer" ? 0 : 2;
   const shown = new Intl.NumberFormat("en-US", {
-    maximumFractionDigits: digits,
+    maximumFractionDigits: options.compact ? 1 : digits,
+    ...(options.compact ? { notation: "compact" as const } : {}),
   }).format(raw);
   return options.unit ? `${shown} ${options.unit}` : shown;
 };
@@ -794,7 +953,9 @@ export const formatValue = (
   if (shape === "date" || shape === "relative_date") {
     const day = asDay(raw);
     if (day) {
-      return shape === "date" ? dayText(day) : relativeDay(day, options.today);
+      return shape === "date"
+        ? localDayText(day, options.locale)
+        : localRelativeDay(day, options.today, options.locale);
     }
   }
   if (typeof raw === "number") {
