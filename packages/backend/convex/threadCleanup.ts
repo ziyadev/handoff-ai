@@ -1,22 +1,186 @@
+import type { TableNamesInDataModel } from "convex/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { DataModel, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 
 // Removes a deleted workspace's threads and everything under them (agents,
 // timeline, links, sessions with their transcripts and CI runs, orchestrator
-// events, inbox rows, read marks, plan items, agents' to-do lists, attachments with their files), then the workspace's
+// events, inbox rows, read marks, plan items, agents' to-do lists, results,
+// attachments with their files), then the workspace's
 // unsent uploads, upload tickets, orchestrator spend and the counter, BATCH rows per run, rescheduling until done.
 // Separate module so workspaces.ts doesn't import threads.ts.
 
 const BATCH = 200;
 
-/** Deletes up to `budget` child rows of one thread; returns how many. */
-const deleteThreadChildren = async (
+type Tables = TableNamesInDataModel<DataModel>;
+
+/** One delete per row of `table`, run later (the caller keeps to its budget). */
+const deletesOf = <T extends Tables>(
+  ctx: MutationCtx,
+  table: T,
+  rows: readonly { _id: Id<T> }[]
+) => rows.map((row) => () => ctx.db.delete(table, row._id));
+
+/**
+ * Deletes up to `budget` rows under one session (transcript, CI runs and
+ * failures, PR watches and feedback, queue and run slot, worker reports and
+ * tokens, to-do lists), then the session once none are left. Returns how
+ * many it deleted.
+ */
+const deleteSession = async (
+  ctx: MutationCtx,
+  sessionId: Id<"sessions">,
+  budget: number
+): Promise<number> => {
+  const [
+    items,
+    checks,
+    runSeqs,
+    todoLists,
+    failures,
+    watches,
+    feedback,
+    queued,
+    reports,
+    slots,
+    tokens,
+  ] = await Promise.all([
+    ctx.db
+      .query("sessionItems")
+      .withIndex("by_sessionId_and_seq", (q) => q.eq("sessionId", sessionId))
+      .take(budget),
+    ctx.db
+      .query("sessionChecks")
+      .withIndex("by_sessionId_and_runKey", (q) => q.eq("sessionId", sessionId))
+      .take(budget),
+    ctx.db
+      .query("sessionRunSeqs")
+      .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
+      .take(budget),
+    ctx.db
+      .query("sessionTodos")
+      .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
+      .take(budget),
+    ctx.db
+      .query("ciFailures")
+      .withIndex("by_sessionId_and_headSha", (q) =>
+        q.eq("sessionId", sessionId)
+      )
+      .take(budget),
+    ctx.db
+      .query("prWatches")
+      .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
+      .take(budget),
+    ctx.db
+      .query("prFeedbackItems")
+      .withIndex("by_sessionId_and_at", (q) => q.eq("sessionId", sessionId))
+      .take(budget),
+    ctx.db
+      .query("sessionQueue")
+      .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
+      .take(budget),
+    ctx.db
+      .query("workerReports")
+      .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
+      .take(budget),
+    ctx.db
+      .query("runSlots")
+      .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
+      .take(budget),
+    ctx.db
+      .query("apiTokens")
+      .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
+      .take(budget),
+  ]);
+  const all = [
+    ...deletesOf(ctx, "sessionItems", items),
+    ...deletesOf(ctx, "sessionChecks", checks),
+    ...deletesOf(ctx, "sessionRunSeqs", runSeqs),
+    ...deletesOf(ctx, "sessionTodos", todoLists),
+    ...deletesOf(ctx, "ciFailures", failures),
+    ...deletesOf(ctx, "prWatches", watches),
+    ...deletesOf(ctx, "prFeedbackItems", feedback),
+    ...deletesOf(ctx, "sessionQueue", queued),
+    ...deletesOf(ctx, "workerReports", reports),
+    ...deletesOf(ctx, "runSlots", slots),
+    ...deletesOf(ctx, "apiTokens", tokens),
+  ];
+  const deletions = all.slice(0, budget);
+  await Promise.all(deletions.map((run) => run()));
+  if (deletions.length < all.length || deletions.length >= budget) {
+    return deletions.length;
+  }
+  await ctx.db.delete("sessions", sessionId);
+  return deletions.length + 1;
+};
+
+/**
+ * Deletes up to `budget` rows of the thread's results (artifacts: their
+ * versions, an app's records and refresh setting), each artifact once its
+ * rows are gone. Returns how many it deleted.
+ */
+const deleteArtifacts = async (
   ctx: MutationCtx,
   threadId: Id<"threads">,
   budget: number
+): Promise<number> => {
+  let deleted = 0;
+  const artifacts = await ctx.db
+    .query("artifacts")
+    .withIndex("by_threadId_and_updatedAt", (q) => q.eq("threadId", threadId))
+    .take(budget);
+  for (const artifact of artifacts) {
+    const room = budget - deleted;
+    // biome-ignore lint/performance/noAwaitInLoops: bounded batch, sequential to respect the budget.
+    const [versions, records, settings] = await Promise.all([
+      ctx.db
+        .query("artifactVersions")
+        .withIndex("by_artifactId_and_version", (q) =>
+          q.eq("artifactId", artifact._id)
+        )
+        .take(room),
+      ctx.db
+        .query("artifactRows")
+        .withIndex("by_artifactId_and_createdAt", (q) =>
+          q.eq("artifactId", artifact._id)
+        )
+        .take(room),
+      ctx.db
+        .query("appDataSettings")
+        .withIndex("by_artifactId", (q) => q.eq("artifactId", artifact._id))
+        .take(room),
+    ]);
+    const all = [
+      ...deletesOf(ctx, "artifactVersions", versions),
+      ...deletesOf(ctx, "artifactRows", records),
+      ...deletesOf(ctx, "appDataSettings", settings),
+    ];
+    const deletions = all.slice(0, room);
+    await Promise.all(deletions.map((run) => run()));
+    deleted += deletions.length;
+    if (deletions.length < all.length || deleted >= budget) {
+      return deleted;
+    }
+    await ctx.db.delete("artifacts", artifact._id);
+    deleted += 1;
+  }
+  return deleted;
+};
+
+/**
+ * Deletes up to `budget` child rows of one thread; returns how many. Every
+ * table keyed by the thread or one of its sessions is covered (the cascade
+ * test in tests/chat-archive.test.ts lists them); workspace records that
+ * only mention it (audit log, routine runs, memories, agent file history)
+ * stay and show it as deleted.
+ */
+const deleteThreadChildren = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  budget: number,
+  ownerUserId?: string
 ): Promise<number> => {
   let deleted = 0;
   const sessions = await ctx.db
@@ -25,46 +189,14 @@ const deleteThreadChildren = async (
     .take(budget);
   for (const session of sessions) {
     // biome-ignore lint/performance/noAwaitInLoops: bounded batch, sequential to respect the budget.
-    const [items, checks] = await Promise.all([
-      ctx.db
-        .query("sessionItems")
-        .withIndex("by_sessionId_and_seq", (q) =>
-          q.eq("sessionId", session._id)
-        )
-        .take(budget - deleted),
-      ctx.db
-        .query("sessionChecks")
-        .withIndex("by_sessionId_and_runKey", (q) =>
-          q.eq("sessionId", session._id)
-        )
-        .take(budget - deleted),
-    ]);
-    const rows = [...items, ...checks].slice(0, budget - deleted);
-    await Promise.all(
-      rows.map((row) =>
-        "seq" in row
-          ? ctx.db.delete("sessionItems", row._id as Id<"sessionItems">)
-          : ctx.db.delete("sessionChecks", row._id as Id<"sessionChecks">)
-      )
-    );
-    deleted += rows.length;
+    deleted += await deleteSession(ctx, session._id, budget - deleted);
     if (deleted >= budget) {
       return deleted;
     }
-    const runSeqs = await ctx.db
-      .query("sessionRunSeqs")
-      .withIndex("by_sessionId", (q) => q.eq("sessionId", session._id))
-      .take(BATCH);
-    const todoLists = await ctx.db
-      .query("sessionTodos")
-      .withIndex("by_sessionId", (q) => q.eq("sessionId", session._id))
-      .take(BATCH);
-    await Promise.all([
-      ...runSeqs.map((row) => ctx.db.delete("sessionRunSeqs", row._id)),
-      ...todoLists.map((row) => ctx.db.delete("sessionTodos", row._id)),
-    ]);
-    await ctx.db.delete("sessions", session._id);
-    deleted += 1 + runSeqs.length + todoLists.length;
+  }
+  deleted += await deleteArtifacts(ctx, threadId, budget - deleted);
+  if (deleted >= budget) {
+    return deleted;
   }
   const [
     activities,
@@ -84,6 +216,10 @@ const deleteThreadChildren = async (
     marks,
     handoffsOut,
     handoffsIn,
+    parts,
+    presence,
+    viewers,
+    notifications,
   ] = await Promise.all([
     ctx.db
       .query("threadActivities")
@@ -159,6 +295,28 @@ const deleteThreadChildren = async (
       .query("agentHandoffs")
       .withIndex("by_toThreadId", (q) => q.eq("toThreadId", threadId))
       .take(budget),
+    ctx.db
+      .query("pendingMessageParts")
+      .withIndex("by_threadId_and_authorKey", (q) => q.eq("threadId", threadId))
+      .take(budget),
+    ctx.db
+      .query("threadPresence")
+      .withIndex("by_threadId_and_userId", (q) => q.eq("threadId", threadId))
+      .take(budget),
+    ctx.db
+      .query("threadViewers")
+      .withIndex("by_threadId_and_userId", (q) => q.eq("threadId", threadId))
+      .take(budget),
+    // A chat's notifications went to its person (a task's to many people;
+    // those expire on their own).
+    ownerUserId === undefined
+      ? Promise.resolve([])
+      : ctx.db
+          .query("desktopNotifications")
+          .withIndex("by_userId_and_threadId_and_createdAt", (q) =>
+            q.eq("userId", ownerUserId).eq("threadId", threadId)
+          )
+          .take(budget),
   ]);
   const room = Math.max(0, budget - deleted);
   const deletions = [
@@ -188,6 +346,10 @@ const deleteThreadChildren = async (
     ...[...handoffsOut, ...handoffsIn].map(
       (row) => () => ctx.db.delete("agentHandoffs", row._id)
     ),
+    ...deletesOf(ctx, "pendingMessageParts", parts),
+    ...deletesOf(ctx, "threadPresence", presence),
+    ...deletesOf(ctx, "threadViewers", viewers),
+    ...deletesOf(ctx, "desktopNotifications", notifications),
     // The file goes too, so its download URL stops working.
     ...attachments.map((row) => async () => {
       await ctx.storage.delete(row.storageId);
@@ -315,12 +477,13 @@ export const deleteWorkspaceThreads = async (
 /**
  * One deleted thread's rows (chats.remove deletes the thread itself first),
  * BATCH per run, rescheduling until none are left. Tasks started from it
- * lose their `parentChatId` link.
+ * lose their `parentChatId` link. `ownerUserId`: a chat's person, whose
+ * desktop notifications about it go too.
  */
 export const deleteThreadBatch = internalMutation({
-  args: { threadId: v.id("threads") },
+  args: { threadId: v.id("threads"), ownerUserId: v.optional(v.string()) },
   returns: v.null(),
-  handler: async (ctx, { threadId }) => {
+  handler: async (ctx, { threadId, ownerUserId }) => {
     const children = await ctx.db
       .query("threads")
       .withIndex("by_parentChatId", (q) => q.eq("parentChatId", threadId))
@@ -331,14 +494,13 @@ export const deleteThreadBatch = internalMutation({
       )
     );
     const deleted =
-      children.length + (await deleteThreadChildren(ctx, threadId, BATCH));
+      children.length +
+      (await deleteThreadChildren(ctx, threadId, BATCH, ownerUserId));
     if (deleted > 0) {
       await ctx.scheduler.runAfter(
         0,
         internal.threadCleanup.deleteThreadBatch,
-        {
-          threadId,
-        }
+        { threadId, ...(ownerUserId === undefined ? {} : { ownerUserId }) }
       );
     }
     return null;
