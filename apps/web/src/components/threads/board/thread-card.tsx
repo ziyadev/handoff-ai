@@ -84,10 +84,13 @@ export const ThreadCardBody = ({ card }: { card: BoardCard }) => {
             className="min-w-0 overflow-hidden"
           />
         )}
-        <span className="shrink-0 tabular-nums" title={costTitle(card)}>
-          <span className="sr-only">Cost </span>
-          {formatUsd(card.costUsd)}
-        </span>
+        {/* Nothing spent (a subscription run): no "$0.00" on every card. */}
+        {card.costUsd > 0 ? (
+          <span className="shrink-0 tabular-nums" title={costTitle(card)}>
+            <span className="sr-only">Cost </span>
+            {formatUsd(card.costUsd)}
+          </span>
+        ) : null}
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           <CardAvatars card={card} />
           <AssigneeAvatar size={20} userId={card.assigneeUserId} />

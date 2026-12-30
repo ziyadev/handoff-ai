@@ -596,7 +596,7 @@ export const HandoffComposer = ({ handle, preset }: HandoffComposerProps) => {
 
   if (!canCreate) {
     return (
-      <Alert variant="info">
+      <Alert variant="note">
         <Icon icon={InformationCircleIcon} />
         <AlertDescription className="text-foreground">
           Your role can't create threads. Ask an admin.

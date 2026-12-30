@@ -35,6 +35,7 @@ import {
   TOKEN_PLACEHOLDER,
   useRevealedToken,
 } from "#/lib/api-tokens.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { McpClient, McpClientId } from "#/lib/mcp-clients.ts";
 import {
   isLoopbackUrl,
@@ -84,8 +85,9 @@ export const McpEndpointCard = () => {
         </div>
         {isLoopbackUrl(endpoint.url) ? (
           <p className="text-fg-3 mt-2 text-xs">
-            This is a local development address: only clients on this machine
-            can reach it.
+            {IS_DESKTOP
+              ? "This address works on this computer only: set up AI clients that run here."
+              : "This is a local development address: only clients on this machine can reach it."}
           </p>
         ) : null}
       </div>

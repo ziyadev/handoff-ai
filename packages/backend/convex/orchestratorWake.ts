@@ -962,9 +962,6 @@ const noteOnceEvent = async (
   return await postEvent(ctx, thread, { kind: "escalated", text });
 };
 
-const eventsText = (count: number) =>
-  count === 1 ? "1 event is waiting" : `${count} events are waiting`;
-
 /**
  * A failed turn a retry can't fix (or past MAX_TURN_RETRIES): the thread
  * needs a person, one `escalated` event and an inbox row say why, and the
@@ -991,7 +988,9 @@ const escalateTurnFailure = async (
   ) {
     await ctx.db.patch("threads", thread._id, { attention: "needs-you" });
   }
-  const text = `The orchestrator could not run: ${turnFailureText(input.kind)}. ${eventsText(input.pending)}; reply here to retry.`;
+  // Plain words for the person who has to act: what went wrong and what to
+  // do. (The queued events stay; the count is in the wake state, not here.)
+  const text = `Couldn't reply: ${turnFailureText(input.kind)}. Reply here to try again.`;
   const activityId = await postEvent(ctx, thread, {
     kind: "escalated",
     text,
@@ -1003,7 +1002,7 @@ const escalateTurnFailure = async (
   await notifyEscalation(ctx, thread, orchestrator, {
     activityId,
     actorKey: owner.specialist?.key,
-    title: "The orchestrator could not run",
+    title: "Couldn't reply",
     preview: text,
   });
   // A task started from a chat says it's stuck there (wakes nobody).
@@ -1011,7 +1010,7 @@ const escalateTurnFailure = async (
     ctx,
     thread,
     "blocked",
-    `the orchestrator could not run (${turnFailureText(input.kind)})`
+    `it couldn't go on (${turnFailureText(input.kind)})`
   );
   await settle(ctx, owner);
 };

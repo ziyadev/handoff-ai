@@ -4,7 +4,7 @@ import { cn } from "cn";
 import type * as React from "react";
 
 // Recipe from DESIGN.md 5.18 (alert): bordered neutral, or a tinted fill (no
-// border) for warn / danger / info / ok. The leading 14px icon takes the tone.
+// border) for warn / danger / info / note / ok. The leading 14px icon takes the tone.
 const alertVariants = cva(
   "relative flex w-full items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm [&>svg]:size-3.5 [&>svg]:shrink-0",
   {
@@ -17,6 +17,7 @@ const alertVariants = cva(
         destructive:
           "border-transparent bg-[color-mix(in_srgb,var(--red)_10%,transparent)] text-foreground [&>svg]:text-red",
         info: "border-transparent bg-brand-soft text-foreground [&>svg]:text-brand",
+        note: "border-transparent bg-surface-2 text-foreground [&>svg]:text-fg-3",
         ok: "border-transparent bg-[color-mix(in_srgb,var(--green)_11%,transparent)] text-foreground [&>svg]:text-green",
       },
     },

@@ -1223,6 +1223,13 @@
     outline-offset: 1px;
     border-radius: var(--radius-sm);
   }
+  /* A panel or region focused from code (tabindex="-1": a peek or dialog,
+     the main column after a route change) is not a keyboard stop: no orange
+     frame around the whole thing. Roving items keep their ring. */
+  [role="dialog"][tabindex="-1"]:focus-visible,
+  main[tabindex="-1"]:focus-visible {
+    outline: none;
+  }
 
   /* scrollbars: thin, rounded, transparent track */
   ::-webkit-scrollbar {

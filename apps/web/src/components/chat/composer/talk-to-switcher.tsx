@@ -98,7 +98,12 @@ export const TalkToSwitcher = ({
           title={`Talking to ${value.name}`}
           type="button"
         >
-          <span className={cn("shrink-0", compact && "sr-only")}>
+          <span
+            className={cn(
+              "shrink-0 @max-[54rem]/strip:sr-only",
+              compact && "sr-only"
+            )}
+          >
             Talking to
           </span>
           <TalkableAvatar item={value} size={16} />
