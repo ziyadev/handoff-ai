@@ -6,8 +6,12 @@
  * signed and handed back unchanged with the tool calls it led to, no forced
  * tool choice, turns that alternate.
  * - the first message of a chat asks for an app: Claude thinks at length
- *   (many thinking deltas), says it's on it and calls create_app, then
- *   posts its reply and waits. The app is made, the reply shows, no request
+ *   (many thinking deltas), says it's on it and calls create_app, saves a
+ *   first member (write_app_records), then posts its reply and waits, all
+ *   streamed slowly as a real model does. While it works the chat shows its
+ *   real steps live ("Designing the app", "Saving records", the elapsed
+ *   time, the step list); once it's done they fold into "Worked for … ·
+ *   N steps" over the reply. The app is made, the reply shows, no request
  *   is refused, nothing is left loading;
  * - a follow-up in the same chat (thinking with a redacted block): add the
  *   members (write_app_records), reply, wait;
@@ -15,7 +19,8 @@
  *   the chat and Try again, never endless loading.
  *
  * Run: `bun apps/desktop/e2e/make-app.ts` (after build:resources), with
- * E2E_OUT for the data and screenshots (`make-app-*.png`, 2x).
+ * E2E_OUT for the data and screenshots (`make-app-*.png`, `progress-live.png`
+ * mid-turn and `progress-done.png`, 2x; E2E_SHOTS puts them elsewhere).
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -58,6 +63,9 @@ const MEMBERS_REPLY = "Added your current members to Iron House Members.";
 const FAIL_ASK = "Now make me a second app for classes.";
 const FAIL_REPLY = "Here's the classes plan. (after Try again)";
 const ASKS = [APP_ASK, MEMBERS_ASK, FAIL_ASK];
+/** The app turn streams one event this often: slow enough to watch it work. */
+const SLOW_MS = 220;
+const WORKED_FOR = /^Worked for \d+[hms](?: \d+[ms])? · \d+ steps$/u;
 
 /** A long think, streamed in many deltas as a real one is. */
 const longThinking = (topic: string): string[] =>
@@ -128,6 +136,45 @@ const followThrough = (
 };
 
 /**
+ * The app ask, slowly: think, create_app, save a first member, reply, wait.
+ * Each request streams one event every SLOW_MS, as a real long turn does.
+ */
+const appTurn = (
+  answered: string[],
+  body: Record<string, unknown>
+): StandinReply => {
+  if (answered.includes("create_app")) {
+    return {
+      pacedMs: SLOW_MS,
+      thinking: longThinking("the first member").slice(0, 8),
+      tools: [
+        {
+          name: "write_app_records",
+          input: {
+            app_id: appIdIn(body),
+            collection: "members",
+            add: sampleMembers(TODAY).slice(-1),
+          },
+        },
+      ],
+    };
+  }
+  const next =
+    answered.includes("write_app_records") || answered.includes("post_message")
+      ? followThrough(answered, APP_REPLY, "the app")
+      : undefined;
+  if (next) {
+    return { ...next, pacedMs: next.thinking ? SLOW_MS : undefined };
+  }
+  return {
+    pacedMs: SLOW_MS,
+    thinking: longThinking("the gym app"),
+    text: APP_ON_IT,
+    tools: [{ name: "create_app", input: { app: gymApp } }],
+  };
+};
+
+/**
  * How Claude answers. A request without tools (the chat's title) gets a
  * title. Each ask: think at length, act (create_app, write_app_records),
  * post the reply, wait. FAIL_ASK's first request is refused by the API.
@@ -170,13 +217,7 @@ const answerFor = (body: Record<string, unknown>): StandinReply | Response => {
           tools: [{ name: "post_message", input: { text: FAIL_REPLY } }],
         };
   }
-  return (
-    followThrough(answered, APP_REPLY, "the app") ?? {
-      thinking: longThinking("the gym app"),
-      text: APP_ON_IT,
-      tools: [{ name: "create_app", input: { app: gymApp } }],
-    }
-  );
+  return appTurn(answered, body);
 };
 
 const onboard = async (page: Page, openUrl: string) => {
@@ -230,6 +271,71 @@ const settled = async (page: Page) => {
   await working(page).waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
 };
 
+/** The live line's step, as people read it. */
+const liveStep = (page: Page) =>
+  page.locator('[data-slot="agent-typing"] [data-slot="agent-step"]').first();
+
+/**
+ * Mid-turn, the chat says what Handoff is really doing: its live line names
+ * the tool running ("Designing the app", then "Saving records") with the
+ * elapsed time, and its step list grows as tools start and finish.
+ */
+const watchProgress = async (page: Page) => {
+  const designing = page
+    .locator('[data-slot="agent-step"]')
+    .filter({ hasText: "Designing the app" })
+    .first();
+  await designing.waitFor({ timeout: STEP_TIMEOUT_MS });
+  expect(
+    true,
+    `the live line names the step: "${await liveStep(page).textContent()}"`
+  );
+  const toggle = page
+    .locator('[data-slot="agent-typing"] [data-slot="steps-toggle"]')
+    .first();
+  await toggle.click();
+  const steps = page.locator(
+    '[data-slot="agent-typing"] [data-slot="work-step"]'
+  );
+  await steps.filter({ hasText: "Designing the app" }).first().waitFor({
+    timeout: UI_TIMEOUT_MS,
+  });
+  const labels = await steps.allInnerTexts();
+  expect(
+    labels.some((text) => text.startsWith("Thinking")),
+    `the step list shows the thinking before it (${labels.join(" | ")})`
+  );
+  await page.screenshot({ path: join(SHOTS, "progress-live.png") });
+  await steps.filter({ hasText: "Saving records" }).first().waitFor({
+    timeout: STEP_TIMEOUT_MS,
+  });
+  const done = await steps
+    .filter({ hasText: "Designing the app" })
+    .first()
+    .getAttribute("data-running");
+  expect(done === null, "a finished step stops running as the next one starts");
+};
+
+/** After the turn: one folded "Worked for … · N steps" over the reply, open on a click. */
+const checkSummary = async (page: Page) => {
+  const summary = page.locator('[data-slot="work-summary"]').first();
+  await summary.waitFor({ timeout: UI_TIMEOUT_MS });
+  const toggle = summary.locator('[data-slot="steps-toggle"]');
+  const text = ((await toggle.textContent()) ?? "").trim();
+  expect(WORKED_FOR.test(text), `the turn folds into "${text}"`);
+  await toggle.click();
+  const labels = await summary
+    .locator('[data-slot="work-step"]')
+    .allInnerTexts();
+  expect(
+    ["Designing the app", "Saving records"].every((label) =>
+      labels.some((item) => item.startsWith(label))
+    ),
+    `its steps open under it (${labels.join(" | ")})`
+  );
+  await page.screenshot({ path: join(SHOTS, "progress-done.png") });
+};
+
 const { dataDir, hostEnvironment } = makeFakeComputer(OUT, "path");
 const secret = () =>
   (
@@ -279,6 +385,7 @@ try {
     timeout: STEP_TIMEOUT_MS,
   });
   try {
+    await watchProgress(page);
     await page.getByText(APP_REPLY).first().waitFor({
       timeout: STEP_TIMEOUT_MS,
     });
@@ -287,6 +394,7 @@ try {
   }
   await settled(page);
   expect(true, "the app turn got its reply and wrapped up");
+  await checkSummary(page);
   expect(
     standin.rejected.length === 0,
     `no request was refused (${standin.rejected.join(" | ")})`

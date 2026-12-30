@@ -580,6 +580,46 @@ export const liveValidator = v.object({
 export type Live = Infer<typeof liveValidator>;
 
 /**
+ * One step of an orchestrator turn as people see it (orchestratorProgress.ts):
+ * "Thinking", "Designing the app", "Saving records" ×3. Derived from the
+ * model's stream and the tools that actually ran, never from its own words.
+ */
+export const workStepValidator = v.object({
+  label: v.string(),
+  phase: livePhaseValidator,
+  startedAt: v.number(),
+  /** Absent while the step runs. */
+  endedAt: v.optional(v.number()),
+  /** Back-to-back calls of the same tool, folded into one step (> 1 only). */
+  count: v.optional(v.number()),
+  /** A call in the step returned an error. */
+  failed: v.optional(v.boolean()),
+});
+export type WorkStep = Infer<typeof workStepValidator>;
+
+/** A turn's steps so far (the newest WORK_STEPS_MAX) and when it started. */
+export const turnWorkValidator = v.object({
+  startedAt: v.number(),
+  steps: v.array(workStepValidator),
+  /** Every step of the turn, also the ones cut from `steps`. */
+  total: v.number(),
+});
+export type TurnWork = Infer<typeof turnWorkValidator>;
+
+/**
+ * A finished turn's steps, kept so the chat can show "Worked for 1m 12s ·
+ * 6 steps" above the reply (`turnWork` rows, turnWork.ts).
+ */
+export const turnWorkFields = {
+  threadId: v.id("threads"),
+  agentKey: v.string(),
+  startedAt: v.number(),
+  endedAt: v.number(),
+  steps: v.array(workStepValidator),
+  total: v.number(),
+};
+
+/**
  * OpenRouter reasoning effort for an orchestrator turn. Only models that
  * reason by default take it (orchestratorModels.supportsReasoningEffort);
  * without a choice they run at DEFAULT_REASONING_EFFORT.
@@ -663,6 +703,8 @@ export const agentLiveFields = {
    * plain text), cleared when the message posts or the turn ends.
    */
   draft: v.optional(v.string()),
+  /** The turn's steps so far (orchestratorProgress.ts). */
+  work: v.optional(turnWorkValidator),
 };
 
 // ---- Activities (timeline) -------------------------------------------------------
