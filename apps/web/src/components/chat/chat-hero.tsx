@@ -116,11 +116,17 @@ export const ChatHero = ({
   return (
     <div
       className={cn(
-        "animate-rise-in flex flex-col items-center pb-7 text-center",
+        // A short window drops the mark's room first, then the mark (the
+        // question, the composer and the ideas must fit); a big screen gets
+        // a larger question.
+        "animate-rise-in flex flex-col items-center pb-7 text-center [@media(max-height:700px)]:pb-5",
         className
       )}
     >
-      <span className="relative mb-5 grid place-items-center" ref={breathRef}>
+      <span
+        className="relative mb-5 grid place-items-center [@media(max-height:600px)]:hidden [@media(max-height:700px)]:mb-3"
+        ref={breathRef}
+      >
         <span
           aria-hidden="true"
           className={cn(
@@ -133,7 +139,7 @@ export const ChatHero = ({
       </span>
       <div ref={greetingRef}>
         <p className="text-fg-3 h-6 text-base">{greeting}</p>
-        <h1 className="text-[34px] leading-[1.15] font-semibold tracking-[-0.028em] text-balance max-sm:text-2xl">
+        <h1 className="text-[34px] leading-[1.15] font-semibold tracking-[-0.028em] text-balance max-sm:text-2xl [@media(max-height:700px)]:text-[28px] [@media(min-width:1600px)_and_(min-height:960px)]:text-[40px]">
           What are we working on?
         </h1>
       </div>

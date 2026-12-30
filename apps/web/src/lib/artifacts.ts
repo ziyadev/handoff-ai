@@ -1,6 +1,7 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import { isAppKind } from "@handoff/backend/convex/appContent";
 import type {
   ArtifactContent,
   ArtifactField,
@@ -65,6 +66,25 @@ export const useArtifact = (
 };
 
 export type ArtifactView = NonNullable<ReturnType<typeof useArtifact>["view"]>;
+
+const ARTIFACT_PATH = /^\/artifacts\/(?<id>[^/]+)/u;
+
+/** The artifact a page shows (`/artifacts/<id>`), if it is one. */
+export const artifactIdOfPath = (pathname: string): ArtifactId | undefined =>
+  ARTIFACT_PATH.exec(pathname)?.groups?.id as ArtifactId | undefined;
+
+/**
+ * Where an artifact's page belongs, for the top bar and the sidebar: an app
+ * sits under Apps. Shares the page's own subscription (same query).
+ */
+export const useArtifactPlace = (artifactId: ArtifactId | undefined) => {
+  const { view, isPending } = useArtifact(artifactId);
+  return {
+    isApp: view ? isAppKind(view.artifact.kind) : false,
+    isPending,
+    title: view?.artifact.title,
+  };
+};
 export type ArtifactSummary = ArtifactView["artifact"];
 
 const resultsQuery = convexQuery(api.artifacts.results, {});

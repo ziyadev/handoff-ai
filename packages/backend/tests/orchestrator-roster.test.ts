@@ -186,7 +186,7 @@ describe("team roster", () => {
     // Specialists' roles ride on their orchestrator's line, not the lead's list.
     expect(slugs).not.toContain("vuln-scanner");
     expect(roster).toContain(
-      "- reviewer (Reviewer) [read-only; claude-code/claude-opus-5-5; ask first: spending money; deleting things; sending anything to people outside]: Reviews agent and human PRs for correctness, risk and missing tests."
+      "- reviewer (Reviewer) [read-only; claude-code/claude-opus-5-5; ask first: spending money; deleting things; sending anything to people outside]: Checks work before it goes out: numbers, wording, tone and risk, in a post, an offer, a sheet or a code change."
     );
     expect(roster).toContain('Works by: "Run axe on every changed page."');
     expect(roster).toContain(
