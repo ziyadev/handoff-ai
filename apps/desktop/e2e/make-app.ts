@@ -18,9 +18,14 @@
  * - an API error: a request the API refuses ends the turn with a message in
  *   the chat and Try again, never endless loading.
  *
+ * - each thinking step carries Claude's own reasoning, folded under its
+ *   line until someone opens it (live and in the summary); a tool step
+ *   without reasoning has no fold and no placeholder.
+ *
  * Run: `bun apps/desktop/e2e/make-app.ts` (after build:resources), with
  * E2E_OUT for the data and screenshots (`make-app-*.png`, `thinking-live-*.png`
- * mid-turn and `thinking-done-*.png`, folded and open, 2x; E2E_SHOTS puts them elsewhere).
+ * mid-turn and `thinking-done-*.png`, folded and open, `reasoning-*.png` with a
+ * step's reasoning, 2x; E2E_SHOTS puts them elsewhere).
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -341,6 +346,22 @@ const watchProgress = async (page: Page) => {
     .first()
     .getAttribute("data-running");
   expect(done === null, "a finished step stops running as the next one starts");
+  // The thinking before create_app carries Claude's reasoning: a fold of
+  // its own on that step, closed; the tool's own step has none.
+  const reasoned = page.locator(
+    '[data-slot="agent-typing"] [data-slot="step-reasoning-toggle"]'
+  );
+  await reasoned.first().waitFor({ timeout: UI_TIMEOUT_MS });
+  await expectFolded(reasoned.first(), "the live step's reasoning");
+  expect(
+    (await steps
+      .filter({ hasText: "Designing the app" })
+      .first()
+      .locator('[data-slot="step-reasoning-toggle"]')
+      .count()) === 0,
+    "a tool step with no reasoning has no fold and no placeholder"
+  );
+  await page.screenshot({ path: join(SHOTS, "reasoning-live-folded.png") });
 };
 
 /**
@@ -374,6 +395,26 @@ const checkSummary = async (page: Page) => {
   );
   await page.waitForTimeout(FOLD_SETTLE_MS);
   await page.screenshot({ path: join(SHOTS, "thinking-done-expanded.png") });
+  // Each step shows the reasoning that led to it, once someone opens it:
+  // read when the turn opens, closed until then.
+  const reasonToggle = summary
+    .locator('[data-slot="step-reasoning-toggle"]')
+    .first();
+  await reasonToggle.waitFor({ timeout: UI_TIMEOUT_MS });
+  await expectFolded(reasonToggle, "the finished step's reasoning");
+  await reasonToggle.click();
+  const reasoning = summary.locator('[data-slot="step-reasoning"]').first();
+  await reasoning.waitFor({ timeout: UI_TIMEOUT_MS });
+  const thought = ((await reasoning.textContent()) ?? "").trim();
+  expect(
+    thought.startsWith(longThinking("the gym app").join("").slice(0, 60)),
+    `opened, the step shows Claude's thinking ("${thought.slice(0, 60)}…")`
+  );
+  await page.waitForTimeout(FOLD_SETTLE_MS);
+  await reasonToggle.evaluate((button) =>
+    button.scrollIntoView({ block: "center" })
+  );
+  await page.screenshot({ path: join(SHOTS, "reasoning-done-open.png") });
 };
 
 /** The follow-up's turn was never opened: its summary is folded. */

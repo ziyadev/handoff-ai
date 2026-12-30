@@ -111,6 +111,7 @@ import {
   turnWorkValidator,
   updateActivityValidator,
   userKey,
+  workStepSummaryValidator,
 } from "./threadModel";
 import {
   haltThreadWork,
@@ -133,7 +134,7 @@ import {
   scheduleThreadStart,
 } from "./threadSchedule";
 import { cardPlanCounts, settleTodosOnClose } from "./threadTodos";
-import { threadTurnWork } from "./turnWork";
+import { summaryStep, threadTurnWork } from "./turnWork";
 
 // Threads of the active workspace (docs/threads-runtime-design.md). Reads:
 // any member. Writes (create, messages, approvals, status, links):
@@ -520,6 +521,7 @@ export const turnWorkFor = query({
     v.object({
       _id: v.id("turnWork"),
       ...turnWorkFields,
+      steps: v.array(workStepSummaryValidator),
     })
   ),
   handler: async (ctx, { threadId }) => {
@@ -527,7 +529,26 @@ export const turnWorkFor = query({
       return [];
     }
     const rows = await threadTurnWork(ctx, threadId);
-    return rows.map(({ _creationTime: _created, ...row }) => row);
+    return rows.map(({ _creationTime: _created, steps, ...row }) => ({
+      ...row,
+      steps: steps.map(summaryStep),
+    }));
+  },
+});
+
+/**
+ * One finished turn's reasoning, step by step (null where a step has none),
+ * read when someone opens its "Worked for …" fold.
+ */
+export const turnReasoningFor = query({
+  args: { turnWorkId: v.id("turnWork") },
+  returns: v.union(v.array(v.union(v.string(), v.null())), v.null()),
+  handler: async (ctx, { turnWorkId }) => {
+    const row = await ctx.db.get("turnWork", turnWorkId);
+    if (!(row && (await canRead(ctx, row.threadId)))) {
+      return null;
+    }
+    return row.steps.map((step) => step.reasoning ?? null);
   },
 });
 

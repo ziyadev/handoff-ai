@@ -29,6 +29,7 @@ export const useTurnSummaries = (
           agentKey={turn.agentKey}
           endedAt={turn.endedAt}
           key={turn._id}
+          turnId={turn._id}
           work={turn}
         />
       );
