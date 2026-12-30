@@ -141,6 +141,11 @@ jobs:
           # thinking, an API error that ends the turn (make-app).
           - followup
           - make-app
+          # Messy chats on the same path: 45 turns with big pastes (what
+          # goes to the model stays bounded), two chats at once, a
+          # follow-up mid-turn, an overloaded model, and the host killed
+          # mid-turn (the turn starts again when the app is back).
+          - stress-chat
           # Apps from Handoff's components: a multilingual contact form
           # (custom refused, form_app, Arabic right to left), a contacts
           # table (⋯ row menu, multi-select, floating bar, bulk delete),

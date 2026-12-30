@@ -37,6 +37,7 @@ import { ADD_DEPARTMENT_TOOL } from "./handoffTools/departments";
 import { requireTool } from "./handoffTools/index";
 import { LIVE_HARNESS_IDS } from "./harnessProtocol";
 import { REQUEST_QUESTION_MAX } from "./inboxModel";
+import { CHAT_MESSAGE_MAX, checkChatMessage } from "./orchestratorChat";
 import type {
   DelegateGate,
   PullRequestGate,
@@ -604,6 +605,26 @@ export const orchestratorToolSchemas = {
 /** A parked turn's `wait` (Backlog): `on` may be left out (= person). */
 const PARKED_WAIT_SCHEMA = orchestratorToolSchemas.wait.partial({ on: true });
 
+/** post_message in a Home chat: the answer itself, as long as the chat takes. */
+const CHAT_POST_MESSAGE_SCHEMA = z.object({
+  text: z
+    .string()
+    .describe(
+      `Your answer to the person, Markdown welcome, at most ${CHAT_MESSAGE_MAX} characters; keep it to about 5 short lines unless they asked for more.`
+    ),
+});
+
+/** The schema a tool is sent with this turn (some differ in a chat or a parked turn). */
+const turnSchemaOf = (name: OrchestratorToolName, scope: ToolScope) => {
+  if (name === "wait" && scope.parked) {
+    return PARKED_WAIT_SCHEMA;
+  }
+  if (name === "post_message" && scope.chat) {
+    return CHAT_POST_MESSAGE_SCHEMA;
+  }
+  return orchestratorToolSchemas[name];
+};
+
 export type OrchestratorToolName = keyof typeof orchestratorToolSchemas;
 type ToolInput<Name extends OrchestratorToolName> = z.infer<
   (typeof orchestratorToolSchemas)[Name]
@@ -704,6 +725,11 @@ export interface ToolScope {
    * nothing redraws it after the message clears it; never throws).
    */
   beforePost?: () => Promise<void>;
+  /**
+   * A Home chat's turn: post_message takes a full answer (CHAT_MESSAGE_MAX,
+   * Markdown), as the chat's plain-text reply does, not a task's short line.
+   */
+  chat?: boolean;
   /** Re-renders the context (thread_state). */
   describeState: () => Promise<string>;
   /** Handoff workspace tools (grant, permission mode); absent = none this turn. */
@@ -1116,7 +1142,10 @@ export const orchestratorToolHandlers: {
       return refuse(ALREADY_POSTED);
     }
     // Checked here too: a plain Error from the mutation is redacted in prod.
-    const body = checkOrchestratorMessage(normalizeMessage(text));
+    // A chat takes the whole answer; a task, one short line.
+    const body = scope.chat
+      ? checkChatMessage(normalizeMessage(text))
+      : checkOrchestratorMessage(normalizeMessage(text));
     await scope.beforePost?.();
     await ctx.runMutation(internal.threadOps.postMessage, {
       threadId: scope.threadId,
@@ -1731,9 +1760,9 @@ const wrap = <Name extends OrchestratorToolName>(
   createTool<ToolInput<Name>, ToolResult>({
     description: orchestratorToolDescriptions[name],
     // Indexing the schema table by a generic name widens it to a union.
-    inputSchema: (name === "wait" && scope.parked
-      ? PARKED_WAIT_SCHEMA
-      : orchestratorToolSchemas[name]) as unknown as z.ZodType<ToolInput<Name>>,
+    inputSchema: turnSchemaOf(name, scope) as unknown as z.ZodType<
+      ToolInput<Name>
+    >,
     execute: async (_toolCtx, input) => await runTool(name, ctx, scope, input),
   });
 

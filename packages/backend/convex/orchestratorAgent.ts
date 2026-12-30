@@ -1387,6 +1387,7 @@ const runTurn = async (
     beforePost: () => drafts.seal(),
     selfKey: setup.context.lead.key,
     speakerKey: chatSpeaker(chat, setup.context.lead.key),
+    chat,
     handoff: handoffAccessOf(setup, parked),
     // Teams under teams (orgChartModel.ts): a department lead hands off to
     // its own teams; a business manager also adds departments.
