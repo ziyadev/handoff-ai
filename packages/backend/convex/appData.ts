@@ -1,6 +1,7 @@
 import type {
   AppDefinition,
   AppGroup,
+  AppJoin,
   AppSource,
   ComputerView,
   Condition,
@@ -470,6 +471,45 @@ export const groupRows = (rows: readonly Row[], group: AppGroup): Row[] => {
   ];
 };
 
+// ---- Lookups ------------------------------------------------------------------------------
+
+const keyText = (item: Scalar | undefined): string =>
+  item === null || item === undefined ? "" : String(item).trim().toLowerCase();
+
+/**
+ * Each row with fields of its match in an earlier source (a relation): an
+ * order's customer city, a product's sales total from a grouped source.
+ */
+export const joinRows = (
+  rows: Row[],
+  joins: readonly AppJoin[] | undefined,
+  sources: Record<string, Row[]>
+): Row[] => {
+  if (!joins || joins.length === 0) {
+    return rows;
+  }
+  const lookups = joins.map((join) => {
+    const byKey = new Map<string, Row>();
+    for (const other of sources[join.source] ?? []) {
+      const key = keyText(other[join.key ?? "_id"]);
+      if (key && !byKey.has(key)) {
+        byKey.set(key, other);
+      }
+    }
+    return { join, byKey };
+  });
+  return rows.map((row) => {
+    const out: Row = { ...row };
+    for (const { join, byKey } of lookups) {
+      const match = byKey.get(keyText(row[join.on]));
+      for (const [name, field] of Object.entries(join.fields)) {
+        out[name] = match?.[field] ?? null;
+      }
+    }
+    return out;
+  });
+};
+
 /** One source's rows: read, derived, filtered, grouped, sorted, limited. */
 export const sourceRows = (
   source: AppSource,
@@ -477,7 +517,11 @@ export const sourceRows = (
   ctx: EvalContext,
   sourceId = ""
 ): Row[] => {
-  const derived = derivedRows(baseRows(source, inputs, sourceId), source, ctx);
+  const joined =
+    source.kind === "records"
+      ? joinRows(baseRows(source, inputs, sourceId), source.join, ctx.sources)
+      : baseRows(source, inputs, sourceId);
+  const derived = derivedRows(joined, source, ctx);
   const where = "where" in source ? source.where : undefined;
   const filtered = derived.filter((row) => matches(row, where, ctx));
   const kept =

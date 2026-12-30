@@ -379,6 +379,29 @@ const groupSpec = z
   );
 export type AppGroup = z.infer<typeof groupSpec>;
 
+export const JOINS_MAX = 3;
+
+const joinSpec = z
+  .object({
+    source: id.describe(
+      "An earlier source to look rows up in, e.g. customers."
+    ),
+    on: z.string().describe("This row's field holding the key, e.g. customer."),
+    key: z
+      .string()
+      .optional()
+      .describe("The looked-up rows' field it matches (default _id)."),
+    fields: z
+      .record(id, z.string())
+      .describe(
+        'Fields copied in, by their new name: {"customer_city": "city"}. A grouped source gives rollups: {"orders_total": "total"}.'
+      ),
+  })
+  .describe(
+    "Relations: each row gets fields of the matching row of another source (a lookup), e.g. an order's customer city, a product's sales from a grouped source."
+  );
+export type AppJoin = z.infer<typeof joinSpec>;
+
 // ---- Data sources -------------------------------------------------------------------------
 
 const recordsSource = z
@@ -386,6 +409,7 @@ const recordsSource = z
     kind: z.literal("records"),
     collection: id,
     where: z.array(condition).max(10).optional(),
+    join: z.array(joinSpec).max(JOINS_MAX).optional(),
     derive: z.record(id, derived).optional(),
     group: groupSpec.optional(),
     sort: sort.optional(),
@@ -602,7 +626,17 @@ export type AppSource = z.infer<typeof source>;
 // ---- Actions ------------------------------------------------------------------------------
 
 const actionSpec = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("navigate"), page: id }),
+  z.object({
+    kind: z.literal("navigate"),
+    page: id,
+    set: z
+      .record(id, value)
+      .optional()
+      .describe(
+        'State set on the way, e.g. {"order_id": {"expr": "row", "field": "_id"}} to open that order\'s page.'
+      ),
+  }),
+  z.object({ kind: z.literal("back") }).describe("Back to the page before."),
   z.object({ kind: z.literal("set_state"), key: id, value }),
   z.object({
     kind: z.literal("add_record"),
@@ -664,6 +698,12 @@ const options = z
   .array(z.object({ label, value: z.string().max(LABEL_MAX) }))
   .min(1)
   .max(20);
+export const BOARD_COLUMNS_MAX = 12;
+export const CALENDAR_VIEWS = ["month", "week", "agenda"] as const;
+
+/** How a table column draws its value, besides text and badges. */
+export const COLUMN_DISPLAYS = ["progress", "sparkline", "avatar"] as const;
+
 const column = z.object({
   field: z.string(),
   label: label.optional(),
@@ -680,6 +720,17 @@ const column = z.object({
     .boolean()
     .optional()
     .describe("Hidden at first; people can show it from Columns."),
+  display: z
+    .enum(COLUMN_DISPLAYS)
+    .optional()
+    .describe(
+      "progress: a bar for 0–100 (or 0–max); sparkline: a small trend line from numbers separated by commas; avatar: initials before the text."
+    ),
+  max: z
+    .number()
+    .positive()
+    .optional()
+    .describe("For progress: the full bar (default 100)."),
 });
 
 const ROW_ACTIONS_MAX = 8;
@@ -727,6 +778,20 @@ const component = z.discriminatedUnion("type", [
     variant: z.enum(["plain", "tinted", "sunken"]).optional(),
     ...base,
   }),
+  z
+    .object({
+      type: z.literal("sheet"),
+      state: id.describe(
+        "The state key that opens it: any value opens it (e.g. the record being edited), empty closes it."
+      ),
+      title: label,
+      description: text.optional(),
+      children,
+      ...base,
+    })
+    .describe(
+      "A panel that slides in from the side over the page, for a quick look or edit without leaving it (a form, details). Open it with set_state."
+    ),
   z.object({
     type: z.literal("tabs"),
     tabs: z.array(z.object({ label, children })).min(1).max(8),
@@ -793,6 +858,12 @@ const component = z.discriminatedUnion("type", [
     type: z.literal("table"),
     source: id,
     columns: z.array(column).min(1).max(12),
+    group_by: z
+      .string()
+      .optional()
+      .describe(
+        "Rows under a header per value of this field (e.g. key results by objective), with the count."
+      ),
     title: label.optional(),
     empty_text: label.optional(),
     totals: z.boolean().optional().describe("A totals row for number/money."),
@@ -868,6 +939,74 @@ const component = z.discriminatedUnion("type", [
       .max(ROW_ACTIONS_MAX)
       .optional()
       .describe("One shows as a button; two or more as the item's ⋯ menu."),
+    on_item_click: actionValue.optional(),
+    ...base,
+  }),
+  z.object({
+    type: z.literal("board"),
+    source: id,
+    group_by: z
+      .string()
+      .describe(
+        "The field whose values are the columns, e.g. stage. A choice field's options give the columns in order."
+      ),
+    columns: z
+      .array(z.string().max(LABEL_MAX))
+      .max(BOARD_COLUMNS_MAX)
+      .optional()
+      .describe(
+        "The columns in order (default: the choice's options, else the values found)."
+      ),
+    tones: z
+      .record(z.string(), tone)
+      .optional()
+      .describe("A colour per column value."),
+    title: z.string().describe("The card's title field."),
+    subtitle: z.string().optional(),
+    meta: z.string().optional(),
+    meta_format: z.enum(FORMATS).optional(),
+    badge: z
+      .string()
+      .optional()
+      .describe("A field shown as a small badge on the card."),
+    total: z
+      .string()
+      .optional()
+      .describe("A number field added up in each column's header, e.g. value."),
+    movable: z
+      .boolean()
+      .optional()
+      .describe(
+        "Drag cards (or use their menu) to another column: the record's field changes (records sources only)."
+      ),
+    card_actions: z.array(rowAction).max(ROW_ACTIONS_MAX).optional(),
+    on_card_click: actionValue.optional(),
+    ...base,
+  }),
+  z.object({
+    type: z.literal("calendar"),
+    source: id,
+    date: z
+      .string()
+      .describe(
+        "The field with each item's day (a date), or for a weekly timetable a weekday (Mon…Sun)."
+      ),
+    title: z.string().describe("The item's title field."),
+    time: z
+      .string()
+      .optional()
+      .describe("A field with its time, e.g. 18:30 (sorts the day)."),
+    view: z
+      .enum(CALENDAR_VIEWS)
+      .optional()
+      .describe(
+        "month (default), week (7 columns: dates or a weekly timetable) or agenda (a list by day)."
+      ),
+    tone_by: z
+      .string()
+      .optional()
+      .describe("A field that colours each item, e.g. channel."),
+    tones: z.record(z.string(), tone).optional(),
     on_item_click: actionValue.optional(),
     ...base,
   }),
@@ -966,6 +1105,30 @@ const page = z.object({
   title: label,
   icon: icon.optional(),
   children: children.min(1),
+  parent: id
+    .optional()
+    .describe(
+      "The page it sits under: nested in the sidebar, with breadcrumbs and a back button (e.g. order under orders)."
+    ),
+  group: label
+    .optional()
+    .describe('A sidebar section it is listed in, e.g. "Sales" or "Catalog".'),
+  hidden: z
+    .boolean()
+    .optional()
+    .describe(
+      "Not in the navigation: a detail page reached by navigate (from a row or a card)."
+    ),
+  param: id
+    .optional()
+    .describe(
+      "The state key that says which record it shows (e.g. order_id): kept in the link, so a reload or a shared link opens the same record."
+    ),
+  heading: value
+    .optional()
+    .describe(
+      'Its title from the data, e.g. {"expr": "first", "source": "order", "field": "number"} (breadcrumbs too).'
+    ),
 });
 export type AppPage = z.infer<typeof page>;
 
@@ -1110,6 +1273,8 @@ interface RefContext {
   databases: Set<string>;
   errors: string[];
   pages: Set<string>;
+  /** Sources of records (cards on them can move). */
+  recordSources: Set<string>;
   sourceFields: Map<string, Set<string> | null>;
   state: Set<string>;
 }
@@ -1225,6 +1390,11 @@ const rowFieldsOfSource = (
   if (!fields) {
     return null;
   }
+  if (item.kind === "records") {
+    for (const [index, join] of (item.join ?? []).entries()) {
+      joinFields(ctx, `${at}.join.${index}`, join, fields);
+    }
+  }
   checkConditions(ctx, `${at}.where`, item.where, fields);
   const derive = item.kind === "records" ? (item.derive ?? {}) : {};
   for (const [key, rule] of Object.entries(derive)) {
@@ -1239,6 +1409,37 @@ const rowFieldsOfSource = (
     fields.add(key);
   }
   return fields;
+};
+
+/** A lookup's checks: an earlier source, known fields; its new fields join `fields`. */
+const joinFields = (
+  ctx: RefContext,
+  at: string,
+  join: AppJoin,
+  fields: Set<string>
+): void => {
+  if (!ctx.sourceFields.has(join.source)) {
+    ctx.errors.push(
+      `${at}.source: no source "${join.source}" before this one (a lookup reads a source written above it)`
+    );
+    return;
+  }
+  if (!fields.has(join.on)) {
+    ctx.errors.push(
+      `${at}.on: no field "${join.on}" (there are: ${listOf(fields)})`
+    );
+  }
+  const other = ctx.sourceFields.get(join.source) ?? null;
+  for (const name of [join.key ?? "_id", ...Object.values(join.fields)]) {
+    if (other && !other.has(name) && name !== "_id") {
+      ctx.errors.push(
+        `${at}: source "${join.source}" has no field "${name}" (it has: ${listOf(other)})`
+      );
+    }
+  }
+  for (const name of Object.keys(join.fields)) {
+    fields.add(name);
+  }
 };
 
 /** A grouped source's fields: its group field and totals (checked against the rows'). */
@@ -1413,6 +1614,10 @@ const checkAction = (
 ): void => {
   if (action.kind === "navigate") {
     want(ctx, at, "page", action.page);
+    for (const [key, raw] of Object.entries(action.set ?? {})) {
+      want(ctx, `${at}.set`, "state key", key);
+      checkValue(ctx, `${at}.set.${key}`, raw);
+    }
   } else if (action.kind === "set_state") {
     want(ctx, at, "state key", action.key);
     checkValue(ctx, `${at}.value`, action.value);
@@ -1420,7 +1625,7 @@ const checkAction = (
     want(ctx, at, "source", action.source);
   } else if (action.kind === "ask_agent") {
     checkAskAgent(ctx, at, action, named);
-  } else if (action.kind !== "open_url") {
+  } else if (action.kind !== "open_url" && action.kind !== "back") {
     checkRecordAction(ctx, at, action);
   }
 };
@@ -1455,6 +1660,9 @@ const checkTable = (
   for (const [index, col] of item.columns.entries()) {
     wantField(ctx, `${at}.columns.${index}`, item.source, col.field);
   }
+  if (item.group_by) {
+    wantField(ctx, `${at}.group_by`, item.source, item.group_by);
+  }
   if (typeof item.selectable === "string") {
     want(ctx, `${at}.selectable`, "state key", item.selectable);
   }
@@ -1471,6 +1679,53 @@ const checkTable = (
     wantField(ctx, `${at}.sort`, item.source, item.sort.field);
   }
   checkActionValue(ctx, `${at}.on_row_click`, item.on_row_click);
+};
+
+const checkBoard = (
+  ctx: RefContext,
+  at: string,
+  item: Extract<AppComponent, { type: "board" }>
+): void => {
+  if (!sourceRef(ctx, at, item.source)) {
+    return;
+  }
+  for (const name of [
+    item.group_by,
+    item.title,
+    item.subtitle,
+    item.meta,
+    item.badge,
+    item.total,
+  ]) {
+    if (name) {
+      wantField(ctx, at, item.source, name);
+    }
+  }
+  if (item.movable && !ctx.recordSources.has(item.source)) {
+    ctx.errors.push(
+      `${at}.movable: cards move only on a records source (records change)`
+    );
+  }
+  for (const [index, each] of (item.card_actions ?? []).entries()) {
+    checkActionValue(ctx, `${at}.card_actions.${index}.action`, each.action);
+  }
+  checkActionValue(ctx, `${at}.on_card_click`, item.on_card_click);
+};
+
+const checkCalendar = (
+  ctx: RefContext,
+  at: string,
+  item: Extract<AppComponent, { type: "calendar" }>
+): void => {
+  if (!sourceRef(ctx, at, item.source)) {
+    return;
+  }
+  for (const name of [item.date, item.title, item.time, item.tone_by]) {
+    if (name) {
+      wantField(ctx, at, item.source, name);
+    }
+  }
+  checkActionValue(ctx, `${at}.on_item_click`, item.on_item_click);
 };
 
 const checkDataComponent = (
@@ -1591,6 +1846,15 @@ const checkComponent = (
     case "grid":
       checkSpans(ctx, at, item);
       return;
+    case "sheet":
+      want(ctx, `${at}.state`, "state key", item.state);
+      return;
+    case "board":
+      checkBoard(ctx, at, item);
+      return;
+    case "calendar":
+      checkCalendar(ctx, at, item);
+      return;
     case "custom":
       ctx.errors.push(...fileErrors(item).map((error) => `${at}.${error}`));
       return;
@@ -1666,6 +1930,11 @@ const refContext = (app: AppDefinition): RefContext => {
     databases: new Set(Object.keys(app.databases ?? {})),
     errors: [],
     pages: new Set(app.kind === "spec" ? app.pages.map((item) => item.id) : []),
+    recordSources: new Set(
+      Object.entries(app.sources ?? {}).flatMap(([name, item]) =>
+        item.kind === "records" ? [name] : []
+      )
+    ),
     sourceFields: new Map(),
     state: new Set(app.kind === "spec" ? Object.keys(app.state ?? {}) : []),
   };
@@ -1716,6 +1985,38 @@ const duplicateKeys = (app: AppDefinition): string[] =>
     ];
   });
 
+/** A page's parent chain, nearest first (stops at a loop). */
+export const pageTrail = (app: SpecApp, pageId: string): AppPage[] => {
+  const trail: AppPage[] = [];
+  let at = app.pages.find((item) => item.id === pageId);
+  while (at && !trail.includes(at)) {
+    trail.push(at);
+    const parentId: string | undefined = at.parent;
+    at = parentId ? app.pages.find((item) => item.id === parentId) : undefined;
+  }
+  return trail;
+};
+
+const checkPage = (ctx: RefContext, app: SpecApp, item: AppPage): void => {
+  const at = `pages.${item.id}`;
+  if (
+    item.parent !== undefined &&
+    want(ctx, `${at}.parent`, "page", item.parent)
+  ) {
+    const trail = pageTrail(app, item.id);
+    const last = trail.at(-1);
+    if (last?.parent !== undefined) {
+      ctx.errors.push(
+        `${at}.parent: pages can't sit under each other in a loop`
+      );
+    }
+  }
+  if (item.param !== undefined) {
+    want(ctx, `${at}.param`, "state key", item.param);
+  }
+  checkValue(ctx, `${at}.heading`, item.heading);
+};
+
 const crossErrors = (app: AppDefinition): string[] => {
   const ctx = refContext(app);
   for (const [name, action] of Object.entries(app.actions ?? {})) {
@@ -1726,6 +2027,7 @@ const crossErrors = (app: AppDefinition): string[] => {
       for (const child of item.children) {
         want(ctx, `pages.${item.id}.children`, "component", child);
       }
+      checkPage(ctx, app, item);
     }
     for (const [componentId, item] of Object.entries(app.components)) {
       checkComponent(ctx, componentId, item);
@@ -1860,6 +2162,11 @@ const trOptions = <O extends { label: string }>(t: Translate, items: O[]) =>
 const COMPONENT_TEXTS: {
   [T in AppComponentType]?: (t: Translate, c: ComponentOf<T>) => ComponentOf<T>;
 } = {
+  sheet: (t, c) => ({
+    ...c,
+    title: swap(t, c.title),
+    description: trOptional(t, c.description),
+  }),
   card: (t, c) => ({
     ...c,
     title: trOptional(t, c.title),
@@ -1910,6 +2217,7 @@ const COMPONENT_TEXTS: {
     item_actions: trActions(t, c.item_actions),
   }),
   chart: (t, c) => ({ ...c, title: trOptional(t, c.title) }),
+  board: (t, c) => ({ ...c, card_actions: trActions(t, c.card_actions) }),
   form: (t, c) => ({
     ...c,
     title: trOptional(t, c.title),
@@ -1978,7 +2286,14 @@ const mapAppTexts = (
     ...app,
     name: swap(t, app.name),
     description: swap(t, app.description),
-    pages: app.pages.map((each) => ({ ...each, title: swap(t, each.title) })),
+    pages: app.pages.map((each) => ({
+      ...each,
+      title: swap(t, each.title),
+      ...(each.group === undefined ? {} : { group: swap(t, each.group) }),
+      ...(each.heading === undefined
+        ? {}
+        : { heading: trValue(t, each.heading) }),
+    })),
     collections: mapValues(app.collections, (item) => ({
       ...item,
       label: swap(t, item.label),

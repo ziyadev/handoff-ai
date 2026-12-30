@@ -18,13 +18,16 @@ import {
   usePresenceTransition,
 } from "#/components/thread/use-presence-transition.ts";
 import {
+  FoldChevron,
   formatElapsed,
-  StepsToggle,
+  openTurns,
   stepCount,
+  turnKey,
   useNow,
   useToggle,
   WorkStepList,
 } from "#/components/thread/work-steps.tsx";
+import { Collapse } from "#/components/ui/collapse.tsx";
 import type {
   AgentParticipant,
   LivePhase,
@@ -73,12 +76,6 @@ const typerTiming: PresenceTiming<Typer> = {
 const NOBODY: ReadonlyMap<string, number> = new Map();
 
 const labelKey = (live: LiveState) => `${live.phase}:${live.label}`;
-
-/**
- * Agents whose live step list someone opened: it stays open while their row
- * briefly leaves (a reply landing between two steps) and comes back.
- */
-const openStepLists = new Set<string>();
 
 /** Orchestrators whose backend `live` step has appeared during their current turn. */
 const liveSeen = new Set<string>();
@@ -192,18 +189,23 @@ export const LiveIndicator = ({
   );
 };
 
-/** The step's label; it cross-fades when the label changes, and sweeps while thinking. */
+/**
+ * The step's label; it cross-fades when the label changes, and sweeps while
+ * thinking (or always, with `shimmer`).
+ */
 export const LiveLabel = ({
   className,
   live,
+  shimmer = false,
 }: {
   className?: string;
   live: LiveState;
+  shimmer?: boolean;
 }) => (
   <span
     className={cn(
       "animate-in fade-in-0 min-w-0 truncate duration-200",
-      live.phase === "thinking" && "live-sweep",
+      (shimmer || live.phase === "thinking") && "live-sweep",
       className
     )}
     key={live.label}
@@ -225,9 +227,11 @@ const sentence = (agent: AgentParticipant, live: LiveState) =>
   `${agent.name}: ${live.label}`;
 
 /**
- * An orchestrator mid-turn: its orb in the avatar's place, what it is doing
- * right now (its newest real step: "Designing the app"), how long it has
- * worked, and its steps so far behind a toggle.
+ * An orchestrator mid-turn, as one quiet line: its orb in the avatar's place,
+ * what it is doing right now (its newest real step: "Designing the app",
+ * shimmering) and how long it has worked. The line is a fold, closed until
+ * someone opens it: then every step so far shows under it. An open fold is
+ * kept for that turn only (openTurns); the next turn starts closed again.
  */
 const TypingRow = ({
   agent,
@@ -240,33 +244,46 @@ const TypingRow = ({
   const mode = orbModeFor(live);
   const { work } = latest;
   const now = useNow(true);
-  const [open, toggle] = useToggle(openStepLists, agent.id);
-  const listId = useId();
   const since = work?.startedAt ?? live.at;
+  const [open, toggle] = useToggle(openTurns, turnKey(agent.id, since));
+  const listId = useId();
+  const foldable = work !== undefined && work.total > 0;
+  const step = (
+    <>
+      <span className="text-fg-2 flex min-w-0 text-sm" data-slot="agent-step">
+        <LiveLabel live={live} shimmer />
+      </span>
+      <span className="text-fg-4 shrink-0 text-xs tabular-nums">
+        {formatElapsed(now - since)}
+      </span>
+    </>
+  );
   return (
-    <div data-slot="agent-typing">
+    <div data-open={foldable && open} data-slot="agent-typing">
       <div className="flex h-8 min-w-0 items-center gap-2.5">
         <AgentOrb agent={agent} mode={mode} />
         <span className="shrink-0 text-sm font-semibold">{agent.name}</span>
-        <span
-          className="text-fg-2 min-w-0 truncate text-sm"
-          data-slot="agent-step"
-        >
-          <LiveLabel live={live} />
-        </span>
-        <span className="text-fg-4 shrink-0 text-xs tabular-nums">
-          {formatElapsed(now - since)}
-        </span>
-        {work && work.total > 0 ? (
-          <StepsToggle controls={listId} onToggle={toggle} open={open}>
-            {stepCount(work.total)}
-          </StepsToggle>
-        ) : null}
+        {foldable ? (
+          <button
+            aria-controls={listId}
+            aria-expanded={open}
+            className="hover:bg-surface-2 -mx-1.5 flex h-7 min-w-0 items-center gap-2 rounded-md px-1.5 text-left transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+            data-slot="steps-toggle"
+            onClick={toggle}
+            type="button"
+          >
+            {step}
+            <span className="sr-only">, {stepCount(work.total)}</span>
+            <FoldChevron open={open} />
+          </button>
+        ) : (
+          step
+        )}
       </div>
-      {open && work ? (
-        <div className="pl-[34px]" id={listId}>
+      {foldable ? (
+        <Collapse className="pl-[34px]" id={listId} open={open}>
           <WorkStepList now={now} work={work} />
-        </div>
+        </Collapse>
       ) : null}
     </div>
   );
