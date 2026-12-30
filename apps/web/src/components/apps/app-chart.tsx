@@ -268,6 +268,16 @@ const Cartesian = ({ props, width }: { props: ChartProps; width: number }) => {
       }),
     [props.currency, props.format, props.today, props.unit]
   );
+  // Axis labels short (8M, $1.2K) so they fit the margin; values in full.
+  const tick = useCallback(
+    (raw: number) =>
+      formatValue(raw, props.format ?? "number", {
+        today: props.today,
+        currency: props.currency,
+        compact: true,
+      }),
+    [props.currency, props.format, props.today]
+  );
   const { rows, y } = props;
   const peak = Math.max(
     0,
@@ -304,7 +314,7 @@ const Cartesian = ({ props, width }: { props: ChartProps; width: number }) => {
   return (
     <div className="relative">
       <svg aria-hidden="true" className="block" height={height} width={width}>
-        <Axes height={height} max={max} show={show} width={width} />
+        <Axes height={height} max={max} show={tick} width={width} />
         {isBar
           ? rows.map((row, index) =>
               y.map((name, series) => {
@@ -397,17 +407,48 @@ const Cartesian = ({ props, width }: { props: ChartProps; width: number }) => {
 };
 
 const DONUT_SIZE = 180;
+const OTHER_COLOR = "var(--fg-3)";
+
+interface Slice {
+  color: string;
+  name: string;
+  value: number;
+}
+
+/**
+ * The donut's slices, biggest first: past the series colours, the smallest
+ * are added up as one "Other" slice instead of being left out.
+ */
+export const donutSlices = (
+  named: readonly { name: string; value: number }[]
+): Slice[] => {
+  const positive = named
+    .filter((slice) => slice.value > 0)
+    .sort((a, b) => b.value - a.value);
+  const fits = positive.length <= SERIES.length;
+  const kept = fits ? positive : positive.slice(0, SERIES.length - 1);
+  const slices = kept.map((slice, index) => ({
+    ...slice,
+    color: SERIES[index] ?? OTHER_COLOR,
+  }));
+  if (fits) {
+    return slices;
+  }
+  const rest = positive
+    .slice(SERIES.length - 1)
+    .reduce((sum, slice) => sum + slice.value, 0);
+  return [...slices, { name: "Other", value: rest, color: OTHER_COLOR }];
+};
 const DONUT_STROKE = 26;
 
 const Donut = ({ props }: { props: ChartProps }) => {
   const field = props.y[0] ?? "";
-  const slices = props.rows
-    .map((row) => ({
+  const slices = donutSlices(
+    props.rows.map((row) => ({
       name: xText(row[props.x], props.today),
       value: numberOf(row[field]),
     }))
-    .filter((slice) => slice.value > 0)
-    .slice(0, SERIES.length);
+  );
   const total = slices.reduce((sum, slice) => sum + slice.value, 0);
   const radius = (DONUT_SIZE - DONUT_STROKE) / 2;
   const circumference = 2 * Math.PI * radius;
@@ -434,7 +475,7 @@ const Donut = ({ props }: { props: ChartProps }) => {
           stroke="var(--surface-3)"
           strokeWidth={DONUT_STROKE}
         />
-        {slices.map((slice, index) => {
+        {slices.map((slice) => {
           const length = total > 0 ? (slice.value / total) * circumference : 0;
           const gap = slices.length > 1 ? 2 : 0;
           const dash = `${Math.max(0, length - gap)} ${circumference}`;
@@ -447,7 +488,7 @@ const Donut = ({ props }: { props: ChartProps }) => {
               fill="none"
               key={slice.name}
               r={radius}
-              stroke={SERIES[index]}
+              stroke={slice.color}
               strokeDasharray={dash}
               strokeDashoffset={-start}
               strokeWidth={DONUT_STROKE}
@@ -459,11 +500,11 @@ const Donut = ({ props }: { props: ChartProps }) => {
         })}
       </svg>
       <ul className="flex min-w-36 flex-col gap-1.5 text-sm">
-        {slices.map((slice, index) => (
+        {slices.map((slice) => (
           <li className="flex items-center gap-2" key={slice.name}>
             <span
               className="size-2.5 rounded-full"
-              style={{ background: SERIES[index] }}
+              style={{ background: slice.color }}
             />
             <span className="text-fg-2 flex-1">{slice.name}</span>
             <span className="font-medium tabular-nums">

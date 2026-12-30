@@ -10,6 +10,7 @@ import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import type { AppEmpty } from "#/lib/app-empty.ts";
 import { integrationName, singularOf } from "#/lib/app-empty.ts";
+import type { WordOf } from "#/lib/app-words.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { AppIconTile } from "./app-icon.tsx";
 
@@ -34,6 +35,8 @@ export interface AppEmptyStateProps {
   onAsk?: () => void;
   /** Read the computer again, or sync an integration now. */
   onRefresh?: () => void;
+  /** Handoff's words in the app's language; absent: English. */
+  word?: WordOf;
 }
 
 const AskButton = ({
@@ -50,10 +53,35 @@ const AskButton = ({
     </Button>
   ) : null;
 
+/** The records copy in another language: plainer, no English grammar. */
+const translatedRecordsCopy = (
+  empty: Extract<AppEmpty, { kind: "records" }>,
+  props: AppEmptyStateProps,
+  word: WordOf
+): Copy => ({
+  tone: "neutral",
+  title: word("emptyTitle", { label: empty.label }),
+  text: word("emptyText"),
+  action: (
+    <>
+      {props.onAddFirst ? (
+        <Button onClick={props.onAddFirst} size="sm">
+          <Icon icon={PlusSignIcon} />
+          {word("addFirst")}
+        </Button>
+      ) : null}
+      <AskButton label={word("askFill")} onAsk={props.onAsk} />
+    </>
+  ),
+});
+
 const recordsCopy = (
   empty: Extract<AppEmpty, { kind: "records" }>,
   props: AppEmptyStateProps
 ): Copy => {
+  if (props.word) {
+    return translatedRecordsCopy(empty, props, props.word);
+  }
   const one = singularOf(empty.label);
   const ask = (
     <AskButton

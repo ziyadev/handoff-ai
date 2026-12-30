@@ -870,3 +870,472 @@ export const studioEdits = [
     content: ":root{--studio-accent: #db2777}",
   },
 ] as const;
+
+// ---- Built from Handoff's components first -------------------------------------------------
+//
+// The same kiosk and studio as spec apps with a custom component: custom
+// code is a block on a page of a standard app, never an app of its own.
+
+/** A spec app around one custom component (what create_app takes). */
+const withCustomComponent = <
+  App extends {
+    accent: string;
+    description: string;
+    icon: string;
+    name: string;
+  },
+>(
+  app: App & {
+    collections?: unknown;
+    entry?: string;
+    files?: Record<string, string>;
+    html?: string;
+  },
+  componentId: string
+) => {
+  const { html, files, entry, collections, ...identity } = app;
+  return {
+    ...identity,
+    kind: "spec",
+    ...(collections ? { collections } : {}),
+    pages: [{ id: "home", title: app.name, children: [componentId] }],
+    components: {
+      [componentId]: {
+        type: "custom",
+        height: "full",
+        ...(html ? { html } : {}),
+        ...(files ? { files } : {}),
+        ...(entry ? { entry } : {}),
+      },
+    },
+  };
+};
+
+/** The kiosk as a spec app with its screen as a custom component. */
+export const kioskSpecApp = (gymAppId: string) =>
+  withCustomComponent(kioskApp(gymAppId), "screen");
+
+/** The studio's pages as one custom component of a spec app. */
+export const studioSpecApp = withCustomComponent(studioApp, "site");
+
+/**
+ * "Make a simple form for getting emails, names and phone numbers,
+ * supporting Arabic, English and French with toggle buttons": one
+ * create_app form_app call. The texts are the agent's, translated in full.
+ */
+export const contactForm = {
+  name: "Contact Form",
+  description: "Collect names, emails and phone numbers.",
+  icon: "mail",
+  accent: "blue",
+  records_label: "Contacts",
+  form_title: "Get in touch",
+  submit_label: "Send",
+  fields: [
+    { key: "name", label: "Name", type: "text", required: true },
+    { key: "email", label: "Email", type: "email", required: true },
+    { key: "phone", label: "Phone", type: "phone" },
+  ],
+  languages: [
+    { code: "en", label: "English" },
+    { code: "ar", label: "العربية" },
+    { code: "fr", label: "Français" },
+  ],
+  translations: {
+    ar: {
+      "Contact Form": "نموذج التواصل",
+      "Collect names, emails and phone numbers.":
+        "اجمع الأسماء والبريد الإلكتروني وأرقام الهواتف.",
+      Contacts: "جهات الاتصال",
+      "Get in touch": "تواصل معنا",
+      Send: "إرسال",
+      Name: "الاسم",
+      Email: "البريد الإلكتروني",
+      Phone: "الهاتف",
+    },
+    fr: {
+      "Contact Form": "Formulaire de contact",
+      "Collect names, emails and phone numbers.":
+        "Recueillez les noms, e-mails et numéros de téléphone.",
+      Contacts: "Contacts",
+      "Get in touch": "Contactez-nous",
+      Send: "Envoyer",
+      Name: "Nom",
+      Email: "E-mail",
+      Phone: "Téléphone",
+    },
+  },
+};
+
+const contactFields = [
+  { key: "name", label: "Name", type: "text", required: true },
+  { key: "email", label: "Email", type: "email", required: true },
+  { key: "phone", label: "Phone", type: "phone" },
+  { key: "company", label: "Company", type: "text" },
+  {
+    key: "status",
+    label: "Status",
+    type: "choice",
+    options: ["New", "Contacted", "Qualified", "Lost"],
+    required: true,
+  },
+  {
+    key: "source",
+    label: "Source",
+    type: "choice",
+    options: ["Website", "Referral", "Event", "Instagram"],
+  },
+  { key: "deal", label: "Deal size", type: "money", currency: "SAR" },
+  { key: "next_call", label: "Next call", type: "date" },
+];
+
+const contactStatusTones = {
+  New: "blue",
+  Contacted: "amber",
+  Qualified: "green",
+  Lost: "neutral",
+};
+
+/**
+ * A contacts desk built only from components: KPIs, a searchable, sortable,
+ * filterable, paged table with columns to show and hide, a ⋯ menu per row,
+ * rows picked several at a time with a floating bar (mark contacted, ask
+ * the agent to draft follow-ups, delete), a detail page and an add form.
+ */
+export const contactsDeskApp = {
+  kind: "spec",
+  name: "Contacts Desk",
+  description: "Every lead in one place: follow up, qualify, clean up.",
+  icon: "users",
+  accent: "teal",
+  collections: {
+    contacts: { label: "Contacts", fields: contactFields },
+    drafts: {
+      label: "Follow-up drafts",
+      fields: [
+        { key: "contact", label: "Contact", type: "text", required: true },
+        { key: "message", label: "Message", type: "text", required: true },
+      ],
+    },
+  },
+  state: { picked_contact: "" },
+  sources: {
+    contacts: {
+      kind: "records",
+      collection: "contacts",
+      sort: { field: "_created", dir: "desc" },
+    },
+    fresh: {
+      kind: "records",
+      collection: "contacts",
+      where: [{ field: "status", op: "eq", value: "New" }],
+    },
+    qualified: {
+      kind: "records",
+      collection: "contacts",
+      where: [{ field: "status", op: "eq", value: "Qualified" }],
+    },
+    picked: {
+      kind: "records",
+      collection: "contacts",
+      where: [
+        {
+          field: "_id",
+          op: "eq",
+          value: { expr: "state", key: "picked_contact" },
+        },
+      ],
+    },
+    drafts: { kind: "records", collection: "drafts" },
+  },
+  actions: {
+    draft_follow_ups: {
+      kind: "ask_agent",
+      prompt:
+        "Draft a short, friendly follow-up message for each of these contacts, in the language they wrote to us in.",
+      records: "selected",
+      output_collection: "drafts",
+      done_message: "Drafting follow-ups",
+    },
+  },
+  nav: "tabs",
+  pages: [
+    { id: "desk", title: "Desk", icon: "users", children: ["kpis", "table"] },
+    {
+      id: "add",
+      title: "Add a contact",
+      icon: "plus",
+      children: ["new_contact"],
+    },
+    {
+      id: "contact",
+      title: "Contact",
+      icon: "user",
+      children: ["details", "back"],
+    },
+    {
+      id: "follow_ups",
+      title: "Follow-ups",
+      icon: "message",
+      children: ["drafts_list"],
+    },
+  ],
+  components: {
+    kpis: {
+      type: "grid",
+      columns: 4,
+      children: ["k_all", "k_new", "k_qualified", "k_pipeline"],
+    },
+    k_all: {
+      type: "stat",
+      label: "Contacts",
+      value: { expr: "count", source: "contacts" },
+      icon: "users",
+    },
+    k_new: {
+      type: "stat",
+      label: "New",
+      value: { expr: "count", source: "fresh" },
+      icon: "sparkles",
+      tone: "blue",
+    },
+    k_qualified: {
+      type: "stat",
+      label: "Qualified",
+      value: { expr: "count", source: "qualified" },
+      icon: "target",
+      tone: "green",
+    },
+    k_pipeline: {
+      type: "stat",
+      label: "Pipeline",
+      value: { expr: "sum", source: "contacts", field: "deal" },
+      icon: "money",
+    },
+    table: {
+      type: "table",
+      source: "contacts",
+      title: "Contacts",
+      search: "Search name, email, company…",
+      filters: ["status", "source"],
+      sort: { field: "name", dir: "asc" },
+      page_size: 10,
+      column_picker: true,
+      totals: true,
+      columns: [
+        { field: "name" },
+        { field: "email" },
+        { field: "phone", hidden: true },
+        { field: "company" },
+        { field: "status", tones: contactStatusTones },
+        { field: "source", hidden: true },
+        { field: "deal" },
+        { field: "next_call", format: "relative_date" },
+      ],
+      on_row_click: [
+        {
+          kind: "set_state",
+          key: "picked_contact",
+          value: { expr: "row", field: "_id" },
+        },
+        { kind: "navigate", page: "contact" },
+      ],
+      row_actions: [
+        {
+          label: "Open",
+          icon: "user",
+          action: [
+            {
+              kind: "set_state",
+              key: "picked_contact",
+              value: { expr: "row", field: "_id" },
+            },
+            { kind: "navigate", page: "contact" },
+          ],
+        },
+        {
+          label: "Mark contacted",
+          icon: "check",
+          action: {
+            kind: "update_record",
+            collection: "contacts",
+            values: { status: "Contacted" },
+          },
+        },
+        {
+          label: "Mark qualified",
+          icon: "target",
+          action: {
+            kind: "update_record",
+            collection: "contacts",
+            values: { status: "Qualified" },
+          },
+        },
+        {
+          label: "Delete",
+          destructive: true,
+          action: {
+            kind: "delete_record",
+            collection: "contacts",
+            confirm: "Delete this contact?",
+          },
+        },
+      ],
+      bulk_actions: [
+        {
+          label: "Mark contacted",
+          icon: "check",
+          action: {
+            kind: "update_record",
+            collection: "contacts",
+            values: { status: "Contacted" },
+          },
+        },
+        {
+          label: "Draft follow-ups",
+          icon: "sparkles",
+          action: "draft_follow_ups",
+        },
+        {
+          label: "Delete",
+          destructive: true,
+          action: {
+            kind: "delete_record",
+            collection: "contacts",
+            confirm: "Delete the selected contacts?",
+          },
+        },
+      ],
+    },
+    new_contact: {
+      type: "form",
+      collection: "contacts",
+      title: "New contact",
+      submit_label: "Add contact",
+      defaults: { status: "New" },
+      after_submit: { kind: "navigate", page: "desk" },
+    },
+    details: {
+      type: "key_value",
+      items: [
+        {
+          label: "Name",
+          value: { expr: "first", source: "picked", field: "name" },
+        },
+        {
+          label: "Email",
+          value: { expr: "first", source: "picked", field: "email" },
+        },
+        {
+          label: "Phone",
+          value: { expr: "first", source: "picked", field: "phone" },
+        },
+        {
+          label: "Company",
+          value: { expr: "first", source: "picked", field: "company" },
+        },
+        {
+          label: "Status",
+          value: { expr: "first", source: "picked", field: "status" },
+        },
+        {
+          label: "Deal size",
+          value: { expr: "first", source: "picked", field: "deal" },
+          format: "money",
+        },
+      ],
+    },
+    back: {
+      type: "button",
+      label: "Back to the desk",
+      variant: "secondary",
+      action: { kind: "navigate", page: "desk" },
+    },
+    drafts_list: {
+      type: "list",
+      source: "drafts",
+      title: "contact",
+      subtitle: "message",
+      icon: "message",
+      empty_text: "Pick contacts on the desk and choose Draft follow-ups.",
+      item_actions: [
+        {
+          label: "Remove",
+          destructive: true,
+          action: { kind: "delete_record", collection: "drafts" },
+        },
+      ],
+    },
+  },
+};
+
+/** Contacts for the desk, one of each status, several sources. */
+export const sampleContacts = (today: string) => {
+  const day = (offset: number) => {
+    const date = new Date(`${today}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + offset);
+    return date.toISOString().slice(0, 10);
+  };
+  return [
+    {
+      name: "Layla Haddad",
+      email: "layla@sahra.sa",
+      phone: "+966 55 123 4567",
+      company: "Sahra Studio",
+      status: "New",
+      source: "Website",
+      deal: 18_000,
+      next_call: day(1),
+    },
+    {
+      name: "Karim Mansour",
+      email: "karim@nakhla.co",
+      phone: "+966 50 222 1100",
+      company: "Nakhla Coffee",
+      status: "Contacted",
+      source: "Referral",
+      deal: 42_500,
+      next_call: day(3),
+    },
+    {
+      name: "Amélie Durand",
+      email: "amelie@lumiere.fr",
+      phone: "+33 6 12 34 56 78",
+      company: "Lumière",
+      status: "Qualified",
+      source: "Event",
+      deal: 95_000,
+      next_call: day(7),
+    },
+    {
+      name: "Omar Fayez",
+      email: "omar@fayez.dev",
+      phone: "+966 54 777 8800",
+      company: "Fayez Dev",
+      status: "New",
+      source: "Instagram",
+      deal: 7500,
+      next_call: day(0),
+    },
+    {
+      name: "Sara Nasser",
+      email: "sara@qamar.sa",
+      phone: "+966 56 404 2020",
+      company: "Qamar Events",
+      status: "Lost",
+      source: "Website",
+      deal: 12_000,
+      next_call: day(-4),
+    },
+    {
+      name: "Hugo Martin",
+      email: "hugo@atelier.fr",
+      phone: "+33 7 88 11 22 33",
+      company: "Atelier Martin",
+      status: "Contacted",
+      source: "Event",
+      deal: 30_000,
+      next_call: day(2),
+    },
+  ];
+};
