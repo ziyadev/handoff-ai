@@ -80,6 +80,9 @@ export class LocalNamespace<T extends AlarmCapable> {
           pathBefore: this.#options.container.pathBefore,
           pathAfter: this.#options.container.pathAfter,
           ready: this.#options.container.ready,
+          ...(this.#options.container.windowsTools
+            ? { windowsTools: this.#options.container.windowsTools }
+            : {}),
           ...(this.#options.container.agents
             ? { agents: this.#options.container.agents }
             : {}),

@@ -38,7 +38,7 @@ export const DESKTOP_DOWNLOADS: readonly DesktopDownload[] = [
   {
     platform: "windows",
     name: "Windows",
-    note: "Windows 10 or later. Agents need Git for Windows.",
+    note: "Windows 10 or later. Nothing else to install.",
     installers: [
       { file: "Handoff-Windows-x64-setup.exe", label: "Installer (.exe)" },
       { file: "Handoff-Windows-x64.msi", label: "MSI package (.msi)" },

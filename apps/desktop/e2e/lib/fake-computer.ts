@@ -173,6 +173,33 @@ const withoutNode = (path: string): string => {
     .join(delimiter);
 };
 
+/** Programs Git for Windows (or MSYS2, Cygwin) brings to a Windows PATH. */
+const POSIX_FILES = [
+  "git.exe",
+  "sh.exe",
+  "bash.exe",
+  "true.exe",
+  "env.exe",
+  "mkdir.exe",
+];
+const SYSTEM_DIR = /[\\/]windows[\\/]system32[\\/]?$/iu;
+
+/**
+ * `E2E_NO_GIT=1` (Windows): `path` without any folder that holds Git or
+ * POSIX tools, like a computer that never had Git for Windows (System32
+ * stays: its `bash.exe` is WSL's launcher, which the runtime must skip).
+ */
+const withoutPosixTools = (path: string): string =>
+  path
+    .split(delimiter)
+    .filter(
+      (dir) =>
+        !dir ||
+        SYSTEM_DIR.test(dir) ||
+        !POSIX_FILES.some((file) => existsSync(join(dir, file)))
+    )
+    .join(delimiter);
+
 /** An npm global shim, as `npm install -g` writes it on Windows. */
 const npmShim = (script: string): string =>
   [
@@ -290,7 +317,9 @@ export const makeFakeComputer = (
     // Windows spells it `Path`: keep one key.
     const key =
       Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
-    const path = withoutNode(env[key] ?? "");
+    const noGit = IS_WINDOWS && process.env.E2E_NO_GIT === "1";
+    const withTools = withoutNode(env[key] ?? "");
+    const path = noGit ? withoutPosixTools(withTools) : withTools;
     env[key] = cliSource === "pinned" ? path : [bin, path].join(delimiter);
     return env;
   };
