@@ -6,8 +6,15 @@ import {
   resolveAppPath,
 } from "@handoff/backend/convex/appFiles";
 import { PAGE_CSP } from "#/lib/artifacts.ts";
-import type { ThemeVars } from "#/lib/custom-app.ts";
-import { bridgeJsWith, DOCTYPE, KIT_CSS, rootRule } from "#/lib/custom-app.ts";
+import type { FrameLocale, ThemeVars } from "#/lib/custom-app.ts";
+import {
+  bridgeJsWith,
+  DOCTYPE,
+  KIT_CSS,
+  langMember,
+  localeJs,
+  rootRule,
+} from "#/lib/custom-app.ts";
 
 /**
  * Multi-file custom apps (appFiles.ts): one page of the app's file map as
@@ -325,7 +332,8 @@ export const customAppPageDoc = (
   files: AppFiles,
   at: ResolvedPath,
   vars: ThemeVars,
-  mode: string
+  mode: string,
+  locale?: FrameLocale
 ): string => {
   const html = (files[at.path] ?? "").replace(DOCTYPE, "");
   const { bridge, after } = navigationJs(files, at);
@@ -337,7 +345,7 @@ export const customAppPageDoc = (
     `<style id="hx-theme">${rootRule(vars)}</style>`,
     `<style id="hx-kit">${KIT_CSS}</style>`,
     `<script type="importmap">${scriptJson({ imports: importMapOf(files) })}</script>`,
-    `<script>document.documentElement.dataset.theme=${JSON.stringify(mode)};${bridgeJsWith(bridge)}${after}</script>`,
+    `<script>document.documentElement.dataset.theme=${JSON.stringify(mode)};${localeJs(locale)}${bridgeJsWith(`${langMember(locale)}${bridge}`)}${after}</script>`,
     inlinePage(html, at.path, files),
   ].join("");
 };

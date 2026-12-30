@@ -507,7 +507,7 @@ describe("apps in the workspace", () => {
         artifactId: gymId,
         files: JSON.stringify([{ op: "delete", path: "index.html" }]),
       })
-    ).rejects.toThrow("File edits are for a custom app");
+    ).rejects.toThrow("File edits are for a custom component");
   });
 
   test("forms made before apps migrate to app definitions", async () => {

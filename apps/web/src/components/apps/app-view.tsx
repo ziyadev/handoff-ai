@@ -15,7 +15,15 @@ import type {
   Scalar,
   SpecApp,
 } from "@handoff/backend/convex/appModel";
-import { isLiveIntegration } from "@handoff/backend/convex/appModel";
+import {
+  baseLanguage,
+  isLiveIntegration,
+  languageOf,
+  localizeApp,
+  selectionKey,
+  textDirection,
+  translateText,
+} from "@handoff/backend/convex/appModel";
 import type { CellValue } from "@handoff/backend/convex/artifactModel";
 import { Alert02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
@@ -37,6 +45,13 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { useDatabaseSources } from "#/lib/app-databases.ts";
 import type { AppEmpty } from "#/lib/app-empty.ts";
 import { appEmptyState, askAgentPrompt } from "#/lib/app-empty.ts";
+import type { WordOf } from "#/lib/app-words.ts";
+import {
+  appWords,
+  isEnglish,
+  savedLanguage,
+  saveLanguage,
+} from "#/lib/app-words.ts";
 import type { AppId, IntegrationSourceState } from "#/lib/apps.ts";
 import {
   accentStyle,
@@ -69,7 +84,7 @@ import {
   TabsBlock,
   TextBlock,
 } from "./app-blocks.tsx";
-import { ChartView, FormView, ListView, TableView } from "./app-data-views.tsx";
+import { ChartView, FormView, ListView } from "./app-data-views.tsx";
 import { DatabasePanel } from "./app-database.tsx";
 import { AppEmptyState } from "./app-empty-state.tsx";
 import { AppIconTile, glyphOf } from "./app-icon.tsx";
@@ -81,15 +96,18 @@ import {
   RuntimeProvider,
   selectedIds,
 } from "./app-runtime.tsx";
+import { TableView } from "./app-table.tsx";
 import { AskAgentDialog } from "./ask-agent-dialog.tsx";
 import { CustomAppFrame } from "./custom-app-frame.tsx";
+import { CustomViewBlock } from "./custom-view.tsx";
+import { LanguageSwitcher } from "./language-switcher.tsx";
 
 // An app, drawn: a spec app's pages and components over Handoff's own
 // design system, or a custom app's sandboxed frame. Both read the same
 // records, sources and actions (AppHandlers). A definition that can't be
 // drawn shows why, never a blank page.
 
-type AnyBlock = ComponentType<{ c: never }>;
+type AnyBlock = ComponentType<{ c: never; id: string }>;
 
 const BLOCKS: Record<SpecApp["components"][string]["type"], AnyBlock> = {
   stack: StackBlock,
@@ -115,6 +133,7 @@ const BLOCKS: Record<SpecApp["components"][string]["type"], AnyBlock> = {
   chat_input: ChatInputBlock,
   image: ImageBlock,
   divider: DividerBlock,
+  custom: CustomViewBlock,
 } as Record<SpecApp["components"][string]["type"], AnyBlock>;
 
 /** Why an app can't be drawn, plainly, with what to do. */
@@ -170,6 +189,7 @@ const Node = ({ id, runtime }: { id: string; runtime: AppRuntime }) => {
   }
   const Block = BLOCKS[component.type] as ComponentType<{
     c: typeof component;
+    id: string;
   }>;
   const blocked = GATED_HERE.has(component.type)
     ? blockedSourceOf(runtime, component)
@@ -183,7 +203,7 @@ const Node = ({ id, runtime }: { id: string; runtime: AppRuntime }) => {
   }
   return (
     <div className="contents" data-component={id}>
-      <Block c={component} />
+      <Block c={component} id={id} />
     </div>
   );
 };
@@ -206,11 +226,13 @@ const recordIdsFor = (
     return context.row?._id ? [String(context.row._id)] : [];
   }
   if (pick === "selected") {
-    return Object.values(runtime.app.components).flatMap((each) =>
-      each.type === "table" && each.selectable
-        ? selectedIds(runtime.state[each.selectable])
-        : []
-    );
+    if (context.rows) {
+      return context.rows.flatMap((row) => (row._id ? [String(row._id)] : []));
+    }
+    return Object.entries(runtime.app.components).flatMap(([id, each]) => {
+      const key = each.type === "table" ? selectionKey(id, each) : null;
+      return key ? selectedIds(runtime.state[key]) : [];
+    });
   }
   return (runtime.sources[pick.source] ?? []).flatMap((row) =>
     row._id ? [String(row._id)] : []
@@ -235,6 +257,44 @@ interface RunDeps {
   setPage: (page: string) => void;
 }
 
+/**
+ * A record action run from a table's bulk bar: on every picked row (when it
+ * names no record of its own). Null: not a bulk record action.
+ */
+const runOnRows = async (
+  runtime: AppRuntime,
+  deps: RunDeps,
+  spec: AppActionSpec,
+  rows: Row[] | undefined
+): Promise<boolean | null> => {
+  if (
+    !rows ||
+    (spec.kind !== "update_record" && spec.kind !== "delete_record")
+  ) {
+    return null;
+  }
+  if (spec.record !== undefined) {
+    return null;
+  }
+  if (spec.kind === "update_record") {
+    for (const row of rows) {
+      // biome-ignore lint/performance/noAwaitInLoops: one record at a time, in order.
+      await runtime.handlers.updateRecord(
+        String(row._id),
+        resolvedValues(runtime, spec.values, row)
+      );
+    }
+    return true;
+  }
+  if (spec.confirm && !(await deps.askConfirm(spec.confirm))) {
+    return false;
+  }
+  await runtime.handlers.deleteRecords(
+    rows.flatMap((row) => (row._id ? [String(row._id)] : []))
+  );
+  return true;
+};
+
 /** Runs one action (exported for tests through SpecAppView). */
 const runOne = async (
   runtime: AppRuntime,
@@ -244,6 +304,10 @@ const runOne = async (
 ): Promise<boolean> => {
   const { handlers } = runtime;
   const { spec } = entry;
+  const bulk = await runOnRows(runtime, deps, spec, context.rows);
+  if (bulk !== null) {
+    return bulk;
+  }
   const ctx = evalContext(runtime, context.row);
   switch (spec.kind) {
     case "navigate":
@@ -376,11 +440,15 @@ export interface SpecAppViewProps {
   /** Why it has nothing to show yet (AppEmptyState on top), if so. */
   empty?: AppEmpty | null;
   handlers: AppHandlers;
+  /** The language shown first (tests); else the person's last pick. */
+  initialLanguage?: string;
   /** The page shown first (tests). */
   initialPage?: string;
   inputs: AppInputs;
   /** Live integration sources as read now (lib/apps.ts useIntegrationSources). */
   integrations?: Record<string, IntegrationSourceState>;
+  /** Where the person's language choice is kept (the app's id); absent: not kept. */
+  languageKey?: string;
   /** "Ask an agent to fill it" on the empty state; absent: not offered. */
   onAskAgent?: () => void;
   /** Its state changed (filters): database sources read with it. */
@@ -418,12 +486,15 @@ const EmptyNotice = ({
   handlers,
   onAddFirst,
   onAskAgent,
+  word,
 }: {
   app: AppDefinition;
   empty: AppEmpty;
   handlers: AppHandlers;
   onAddFirst?: () => void;
   onAskAgent?: () => void;
+  /** Handoff's words in the app's language (absent: English). */
+  word?: WordOf;
 }) => {
   const sourceId = refreshSourceOf(app, empty);
   const onRefresh = useCallback(() => {
@@ -442,7 +513,106 @@ const EmptyNotice = ({
       onAddFirst={onAddFirst}
       onAsk={onAskAgent}
       onRefresh={sourceId ? onRefresh : undefined}
+      word={word}
     />
+  );
+};
+
+interface AppLocale {
+  dir: "ltr" | "rtl" | undefined;
+  language: string | null;
+  languages: SpecApp["languages"];
+  optionLabel: (option: string) => string;
+  setLanguage: (code: string) => void;
+  /** The app with its texts in the current language. */
+  shown: SpecApp;
+  word: WordOf;
+}
+
+/** The language an app is drawn in (the person's pick, kept per app). */
+const useAppLanguage = (
+  app: SpecApp,
+  key: string | undefined,
+  initial: string | undefined
+): AppLocale => {
+  const [wanted, setWanted] = useState<string | null>(
+    () => initial ?? (key ? savedLanguage(key) : null)
+  );
+  const language = languageOf(app, wanted);
+  const shown = useMemo(() => localizeApp(app, language), [app, language]);
+  const word = useMemo(() => appWords(app, language), [app, language]);
+  const optionLabel = useCallback(
+    (option: string) => translateText(app, language, option),
+    [app, language]
+  );
+  const setLanguage = useCallback(
+    (code: string) => {
+      setWanted(code);
+      if (key) {
+        saveLanguage(key, code);
+      }
+    },
+    [key]
+  );
+  return {
+    dir: language ? textDirection(language) : undefined,
+    language,
+    languages: app.languages,
+    optionLabel,
+    setLanguage,
+    shown,
+    word,
+  };
+};
+
+/** The app's name and icon, and its language switcher when it has several. */
+const AppTop = ({
+  locale,
+  showHeader,
+}: {
+  locale: AppLocale;
+  showHeader: boolean;
+}) => {
+  const { language, languages, shown } = locale;
+  const switcher =
+    languages && language ? (
+      <LanguageSwitcher
+        current={language}
+        dir={locale.dir}
+        label={locale.word("language")}
+        languages={languages}
+        onChange={locale.setLanguage}
+      />
+    ) : null;
+  if (!showHeader) {
+    if (!switcher) {
+      return null;
+    }
+    // The page's own header names the app in its first language: in any
+    // other, the app's name is shown here in that language.
+    const translated = language !== baseLanguage(shown);
+    return (
+      <div className="flex items-center justify-between gap-3">
+        {translated ? (
+          <h2 className="truncate text-lg font-semibold tracking-tight">
+            {shown.name}
+          </h2>
+        ) : (
+          <span />
+        )}
+        {switcher}
+      </div>
+    );
+  }
+  return (
+    <header className="flex items-center gap-3">
+      <AppIconTile accent={shown.accent} icon={shown.icon} size="lg" />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <h1 className="text-xl font-semibold tracking-tight">{shown.name}</h1>
+        <p className="text-fg-2 text-sm">{shown.description}</p>
+      </div>
+      {switcher}
+    </header>
   );
 };
 
@@ -455,12 +625,16 @@ export const SpecAppView = ({
   initialPage,
   inputs,
   integrations = NO_INTEGRATIONS,
+  initialLanguage,
+  languageKey,
   onAskAgent,
   onStateChange,
   showHeader = true,
   today = todayIso(),
   top = null,
 }: SpecAppViewProps) => {
+  const locale = useAppLanguage(app, languageKey, initialLanguage);
+  const { language, shown, word } = locale;
   const firstPage = app.pages[0]?.id ?? "";
   const [page, setPage] = useState(
     initialPage && app.pages.some((each) => each.id === initialPage)
@@ -534,7 +708,10 @@ export const SpecAppView = ({
     return runtime ? <Node id={id} key={id} runtime={runtime} /> : null;
   }, []);
   const runtime: AppRuntime = {
-    app,
+    app: shown,
+    language,
+    optionLabel: locale.optionLabel,
+    word,
     computerMessage,
     handlers,
     inputs,
@@ -547,7 +724,8 @@ export const SpecAppView = ({
     today,
   };
   runtimeRef.current = runtime;
-  const current = app.pages.find((each) => each.id === page) ?? app.pages[0];
+  const current =
+    shown.pages.find((each) => each.id === page) ?? shown.pages[0];
   const layout = app.nav ?? "tabs";
   const onConfirm = useCallback(
     (ok: boolean) => {
@@ -567,6 +745,16 @@ export const SpecAppView = ({
   );
   const onOk = useCallback(() => onConfirm(true), [onConfirm]);
   const form = empty?.kind === "records" ? empty.form : null;
+  // The form on this very page already says how to add the first one.
+  const formHere = form !== null && form.pageId === current?.id;
+  const shownEmpty = useMemo((): AppEmpty | null => {
+    if (!empty || formHere) {
+      return null;
+    }
+    return empty.kind === "records"
+      ? { ...empty, label: translateText(app, language, empty.label) }
+      : empty;
+  }, [app, empty, formHere, language]);
   const onAddFirst = useCallback(() => {
     if (!form) {
       return;
@@ -587,28 +775,21 @@ export const SpecAppView = ({
         className="@container flex min-w-0 flex-col gap-5"
         data-app={app.name}
         data-app-page={current?.id}
+        dir={locale.dir}
+        lang={language ?? undefined}
         style={accentStyle(app.accent)}
       >
-        {showHeader ? (
-          <header className="flex items-center gap-3">
-            <AppIconTile accent={app.accent} icon={app.icon} size="lg" />
-            <div className="flex min-w-0 flex-col">
-              <h1 className="text-xl font-semibold tracking-tight">
-                {app.name}
-              </h1>
-              <p className="text-fg-2 text-sm">{app.description}</p>
-            </div>
-          </header>
-        ) : null}
+        <AppTop locale={locale} showHeader={showHeader} />
         <IntegrationBanner onRetry={retrySource} states={integrations} />
         {top}
-        {empty ? (
+        {shownEmpty ? (
           <EmptyNotice
-            app={app}
-            empty={empty}
+            app={shown}
+            empty={shownEmpty}
             handlers={handlers}
             onAddFirst={form ? onAddFirst : undefined}
             onAskAgent={onAskAgent}
+            word={isEnglish(language) ? undefined : word}
           />
         ) : null}
         <div
@@ -622,7 +803,7 @@ export const SpecAppView = ({
               current={current?.id ?? ""}
               layout={layout}
               onPage={setPage}
-              pages={app.pages}
+              pages={shown.pages}
             />
           ) : null}
           <main
@@ -637,13 +818,15 @@ export const SpecAppView = ({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{confirm?.label}</AlertDialogTitle>
-            <AlertDialogDescription>
-              This can't be undone.
-            </AlertDialogDescription>
+            <AlertDialogDescription>{word("cantUndo")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={onCancel}>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={onOk}>Remove</AlertDialogAction>
+            <AlertDialogCancel onClick={onCancel}>
+              {word("cancel")}
+            </AlertDialogCancel>
+            <AlertDialogAction onClick={onOk}>
+              {word("remove")}
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -883,6 +1066,7 @@ export const AppView = ({
         handlers={handlers}
         inputs={inputs}
         integrations={liveStates}
+        languageKey={appId}
         onAskAgent={onAskAgent}
         onStateChange={setViewState}
         showHeader={showHeader}

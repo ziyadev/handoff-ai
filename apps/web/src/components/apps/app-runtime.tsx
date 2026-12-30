@@ -14,6 +14,7 @@ import type {
 import type { CellValue } from "@handoff/backend/convex/artifactModel";
 import type { ReactNode } from "react";
 import { createContext, useContext } from "react";
+import type { WordOf } from "#/lib/app-words.ts";
 import type { IntegrationSourceState } from "#/lib/apps.ts";
 import { isBlocked } from "#/lib/apps.ts";
 
@@ -46,11 +47,14 @@ export interface AppHandlers {
 export interface RunContext {
   /** The row an action was started from (a table row, a list item). */
   row?: Row;
+  /** The rows picked in a table (its bulk actions). */
+  rows?: Row[];
   /** Text typed into a chat input. */
   text?: string;
 }
 
 export interface AppRuntime {
+  /** The app as drawn now: its texts in the current language. */
   app: SpecApp;
   /** A note shown where computer data would be (not in the desktop app...). */
   computerMessage: string | null;
@@ -58,6 +62,10 @@ export interface AppRuntime {
   inputs: AppInputs;
   /** Live integration sources as read now, by source id. */
   integrations: Record<string, IntegrationSourceState>;
+  /** The current language (null: the app has one). */
+  language: string | null;
+  /** A choice option's label in the current language (its value stays). */
+  optionLabel: (option: string) => string;
   /** The component under an id (containers draw their children with it). */
   render: (id: string) => ReactNode;
   run: (ref: AppActionRef, context?: RunContext) => Promise<void>;
@@ -65,6 +73,8 @@ export interface AppRuntime {
   sources: Record<string, Row[]>;
   state: Record<string, Scalar>;
   today: string;
+  /** Handoff's own words in the current language. */
+  word: WordOf;
 }
 
 const RuntimeContext = createContext<AppRuntime | null>(null);
@@ -214,13 +224,14 @@ const COMPUTER_LABELS: Record<string, string> = {
 export const fieldLabel = (
   app: SpecApp,
   sourceId: string,
-  key: string
+  key: string,
+  word?: WordOf
 ): string => {
   if (key === "_created") {
-    return "Added";
+    return word ? word("addedColumn") : "Added";
   }
   if (key === "_updated") {
-    return "Changed";
+    return word ? word("changedColumn") : "Changed";
   }
   const found = fieldOf(app, sourceId, key)?.label;
   if (found) {
@@ -240,6 +251,7 @@ export const showValue = (
 ): string =>
   formatValue(raw ?? null, options.format, {
     today: runtime.today,
+    ...(runtime.language ? { locale: runtime.language } : {}),
     ...(options.currency ? { currency: options.currency } : {}),
     ...(options.unit ? { unit: options.unit } : {}),
   });

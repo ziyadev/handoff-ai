@@ -18,15 +18,15 @@
  * 5. "A cake orders app": pages with navigation and state: a new order from
  *    its form, the board filtered, a row opens its detail page, Mark ready
  *    changes the record.
- * 6. "A front desk check-in kiosk": a custom app (the agent's own HTML) in
- *    its sandboxed frame, sharing the gym's members (a linked collection):
+ * 6. "A front desk check-in kiosk": a spec app whose page is one custom
+ *    component (the agent's own HTML) in its sandboxed frame, sharing the gym's members (a linked collection):
  *    checking a member in updates the same record the gym app shows.
  * 7. Templates: Apps' "Start from a template" makes the Gym members app,
  *    offers "Ask an agent to adapt it" with a prefilled message, shows the
  *    empty state ("No members yet"), and its "Add the first member" form
  *    makes it go away. Then the laptop dashboard seen from a Handoff that
  *    isn't on that computer shows the computer-only empty state.
- * 8. "A studio site": a multi-file custom app, three pages (one in a
+ * 8. "A studio site": a custom component with several files, three pages (one in a
  *    folder) with a shared stylesheet (and its @import), shared JS modules
  *    that import each other, and an SVG logo. Its links navigate between
  *    pages inside the sandbox, which still has no network. Then update_app
@@ -46,13 +46,13 @@ import { chromium } from "playwright";
 import {
   gymApp,
   gymRedesign,
-  kioskApp,
+  kioskSpecApp,
   laptopApp,
   ordersApp,
   sampleClasses,
   sampleMembers,
-  studioApp,
   studioEdits,
+  studioSpecApp,
 } from "../../../packages/backend/tests/fixtures/apps.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import { makeFakeComputer } from "./lib/fake-computer.ts";
@@ -230,17 +230,17 @@ const chatScript = (request: ChatRequest): Step => {
     return once(
       turn,
       "create_app",
-      toolCall("create_app", { app: kioskApp(gymId()) }),
+      toolCall("create_app", { app: kioskSpecApp(gymId()) }),
       KIOSK_REPLY
     );
   }
   if (ask.includes(STUDIO_ASK)) {
     if (!turn.includes("create_app")) {
-      return toolCall("create_app", { app: studioApp });
+      return toolCall("create_app", { app: studioSpecApp });
     }
     if (!turn.includes("write_app_records")) {
       return toolCall("write_app_records", {
-        app_id: appIdOf(request.messages, studioApp.name),
+        app_id: appIdOf(request.messages, studioSpecApp.name),
         collection: "classes",
         add: sampleClasses,
       });
@@ -252,8 +252,9 @@ const chatScript = (request: ChatRequest): Step => {
       turn,
       "update_app",
       toolCall("update_app", {
-        app_id: appIdOf(request.messages, studioApp.name),
+        app_id: appIdOf(request.messages, studioSpecApp.name),
         files: studioEdits,
+        component: "site",
         change: "Renamed, pink accent",
       }),
       STUDIO_EDIT_REPLY
@@ -587,9 +588,9 @@ const kioskFrame = (page: Page): FrameLocator =>
 const kiosk = async (page: Page) => {
   step("Kiosk: a custom app sharing the gym's members");
   await say(page, `Please ${KIOSK_ASK} for the gym.`, KIOSK_REPLY);
-  const app = await appRow(kioskApp("").name);
-  if ((app.app as { kind?: string }).kind !== "custom") {
-    throw new Error("the kiosk isn't a custom app");
+  const app = await appRow(kioskSpecApp("").name);
+  if ((app.app as { kind?: string }).kind !== "spec") {
+    throw new Error("the kiosk isn't a spec app with a custom component");
   }
   await openApp(page, app.title as string);
   const frame = kioskFrame(page);
@@ -650,11 +651,11 @@ const STUDIO_PINK = "rgb(219, 39, 119)";
 const studio = async (page: Page) => {
   step("Studio: a multi-file custom app (pages, shared CSS and JS, an image)");
   await say(page, `Please ${STUDIO_ASK}.`, STUDIO_REPLY);
-  const app = await appRow(studioApp.name);
-  if ((app.app as { kind?: string }).kind !== "custom") {
-    throw new Error("the studio isn't a custom app");
+  const app = await appRow(studioSpecApp.name);
+  if ((app.app as { kind?: string }).kind !== "spec") {
+    throw new Error("the studio isn't a spec app with a custom component");
   }
-  await openApp(page, studioApp.name);
+  await openApp(page, studioSpecApp.name);
   await onPage(page, "index.html");
   const frame = studioFrame(page);
   await frame
@@ -717,11 +718,11 @@ const studio = async (page: Page) => {
 
   step("Studio: update_app edits two files; the change shows");
   await say(page, `Please ${STUDIO_EDIT_ASK}: Nine, pink.`, STUDIO_EDIT_REPLY);
-  const edited = await appRow(studioApp.name);
+  const edited = await appRow(studioSpecApp.name);
   if (edited.latestVersion !== 2) {
     throw new Error(`expected version 2, got ${String(edited.latestVersion)}`);
   }
-  await openApp(page, studioApp.name);
+  await openApp(page, studioSpecApp.name);
   await onPage(page, "index.html");
   await frame
     .getByText("Pulse Studio Nine", { exact: true })

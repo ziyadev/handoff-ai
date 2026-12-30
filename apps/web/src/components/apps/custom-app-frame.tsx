@@ -228,14 +228,67 @@ export const pageOfLink = (
   return next;
 };
 
-/** The custom app, full size, talking to Handoff through its bridge. */
+export type FrameHeight = "auto" | "sm" | "md" | "lg" | "full";
+
+/** The least a frame is tall; it grows to fit what's in it. */
+const HEIGHTS: Record<FrameHeight, string> = {
+  auto: "min-h-[120px]",
+  sm: "min-h-[240px]",
+  md: "min-h-[420px]",
+  lg: "min-h-[70vh]",
+  full: "min-h-[calc(100vh-220px)]",
+};
+
+/** Answers one bridge request back into the frame (a failed run is toasted too). */
+const answerRequest = async (
+  deps: BridgeDeps,
+  target: Window,
+  request: BridgeRequest
+): Promise<void> => {
+  const { id, method, params } = request;
+  try {
+    const result = await answerBridge(deps, method, params ?? {});
+    target.postMessage({ handoff: 1, id, result }, "*");
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "It didn't work.";
+    target.postMessage({ handoff: 1, id, error: message }, "*");
+    if (method === "run") {
+      toast.error(message);
+    }
+  }
+};
+
+/** A frame never grows past this (a runaway page). */
+const FRAME_HEIGHT_MAX = 20_000;
+
+/** The frame telling how tall its page is now. */
+const isSizeEvent = (
+  data: unknown
+): data is { event: "size"; handoff: 1; height: number } =>
+  typeof data === "object" &&
+  data !== null &&
+  (data as { handoff?: unknown }).handoff === 1 &&
+  (data as { event?: unknown }).event === "size" &&
+  typeof (data as { height?: unknown }).height === "number" &&
+  Number.isFinite((data as { height: number }).height);
+
+/** The custom app (or a custom component), talking to Handoff through its bridge. */
 export const CustomAppFrame = ({
   app,
+  dir,
   handlers,
+  height = "auto",
   inputs,
   integrations,
+  lang,
   today,
-}: BridgeDeps) => {
+}: BridgeDeps & {
+  /** The app's direction now (its language's). */
+  dir?: "ltr" | "rtl";
+  height?: FrameHeight;
+  /** The app's language now, as the frame's lang and window.handoff.lang. */
+  lang?: string;
+}) => {
   const frame = useRef<HTMLIFrameElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const [start, setStart] = useState<{ mode: string; vars: ThemeVars } | null>(
@@ -243,6 +296,8 @@ export const CustomAppFrame = ({
   );
   const site = useMemo(() => (app.files ? appFilesOf(app) : null), [app]);
   const [at, setAt] = useState<ResolvedPath | null>(null);
+  // The page's own height, as the frame reports it: no scroll inside a scroll.
+  const [contentHeight, setContentHeight] = useState<number | null>(null);
   const trail = useRef<ResolvedPath[]>([]);
   const current = site ? pageToShow(site.files, site.entry, at) : null;
 
@@ -317,21 +372,17 @@ export const CustomAppFrame = ({
   useEffect(() => {
     const onMessage = async (event: MessageEvent) => {
       const target = frame.current?.contentWindow;
-      if (!target || event.source !== target || !isRequest(event.data)) {
+      if (!target || event.source !== target) {
         return;
       }
-      const { id, method, params } = event.data;
-      try {
-        const result = await answerBridge(deps.current, method, params ?? {});
-        target.postMessage({ handoff: 1, id, result }, "*");
-      } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "It didn't work.";
-        target.postMessage({ handoff: 1, id, error: message }, "*");
-        if (method === "run") {
-          toast.error(message);
-        }
+      if (isSizeEvent(event.data)) {
+        setContentHeight(Math.min(event.data.height, FRAME_HEIGHT_MAX));
+        return;
       }
+      if (!isRequest(event.data)) {
+        return;
+      }
+      await answerRequest(deps.current, target, event.data);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -376,26 +427,31 @@ export const CustomAppFrame = ({
     if (!start) {
       return null;
     }
+    const locale = { ...(lang ? { lang } : {}), ...(dir ? { dir } : {}) };
     if (site && path) {
       return customAppPageDoc(
         site.files,
         { path, search, hash },
         start.vars,
-        start.mode
+        start.mode,
+        locale
       );
     }
-    return customAppSrcDoc(app.html ?? "", start.vars, start.mode);
-  }, [app.html, site, path, search, hash, start]);
+    return customAppSrcDoc(app.html ?? "", start.vars, start.mode, locale);
+  }, [app.html, site, path, search, hash, start, lang, dir]);
   return (
-    <div className="flex min-h-[70vh] flex-1 flex-col" ref={root}>
+    <div className={`flex flex-1 flex-col ${HEIGHTS[height]}`} ref={root}>
       {srcDoc ? (
         <iframe
-          className="bg-background min-h-[70vh] w-full flex-1 rounded-xl border"
+          className={`bg-background w-full flex-1 rounded-xl ${HEIGHTS[height]}`}
           data-custom-app
           data-custom-app-page={path}
           ref={frame}
-          sandbox="allow-scripts"
+          // allow-forms: a <form>'s submit event reaches the app's own
+          // handler; the policy's form-action 'none' still sends nothing.
+          sandbox="allow-scripts allow-forms"
           srcDoc={srcDoc}
+          style={contentHeight ? { height: contentHeight } : undefined}
           title={app.name}
         />
       ) : null}
