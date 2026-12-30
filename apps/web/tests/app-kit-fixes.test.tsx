@@ -15,7 +15,7 @@ import {
   boardLayout,
   nearestInDirection,
 } from "../src/components/apps/app-board.tsx";
-import { chartLabels } from "../src/components/apps/app-chart.tsx";
+import { chartLabels, labelStep } from "../src/components/apps/app-chart.tsx";
 import type { AppHandlers } from "../src/components/apps/app-runtime.tsx";
 import { columnTotals } from "../src/components/apps/app-table.tsx";
 import { SpecAppView } from "../src/components/apps/app-view.tsx";
@@ -441,6 +441,20 @@ describe("charts label date buckets in the reader's language", () => {
     expect(
       chartLabels([{ s: "Open" }], "s", { locale: "en", today: TODAY }).short
     ).toEqual(["Open"]);
+  });
+
+  test("long labels are thinned so they never run into each other", () => {
+    const quarters = ["Q1 2026", "Q2 2026", "Q3 2026", "Q4 2026"];
+    expect(labelStep(quarters, [0, 200, 400, 600])).toBe(1);
+    const arabic = quarters.map((each) => `الربع ${each}`);
+    expect(labelStep(arabic, [0, 80, 160, 240])).toBe(2);
+    const many = Array.from({ length: 24 }, (_, index) => String(index));
+    expect(
+      labelStep(
+        many,
+        many.map((_, index) => index * 100)
+      )
+    ).toBe(4);
   });
 
   test("drawn in Arabic: Arabic month names, the y axis on the right", async () => {

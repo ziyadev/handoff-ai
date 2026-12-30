@@ -1,13 +1,11 @@
 import type {
   CollisionDetection,
   DragEndEvent,
-  DragStartEvent,
   KeyboardCoordinateGetter,
   UniqueIdentifier,
 } from "@dnd-kit/core";
 import {
   DndContext,
-  DragOverlay,
   KeyboardSensor,
   MouseSensor,
   pointerWithin,
@@ -258,9 +256,13 @@ export const nearestInDirection = <Id,>(
 /** Keyboard dragging: each arrow press lands on the next column (or tab). */
 const jumpToColumn: KeyboardCoordinateGetter = (
   event,
-  { context: { collisionRect, droppableContainers, droppableRects } }
+  { context: { collisionRect, droppableContainers, droppableRects, over } }
 ) => {
-  if (!(collisionRect && event.code in ARROWS)) {
+  // From the column the card is over (else the card itself), so each press
+  // moves exactly one column on.
+  const from =
+    (over ? droppableRects.get(over.id) : undefined) ?? collisionRect;
+  if (!(from && event.code in ARROWS)) {
     return;
   }
   event.preventDefault();
@@ -268,7 +270,7 @@ const jumpToColumn: KeyboardCoordinateGetter = (
     const box = droppableRects.get(container.id);
     return box ? [{ box, id: container.id }] : [];
   });
-  const next = nearestInDirection(collisionRect, targets, event.code);
+  const next = nearestInDirection(from, targets, event.code);
   const box = next === undefined ? undefined : droppableRects.get(next);
   if (!box) {
     return;
@@ -420,12 +422,18 @@ const BoardCard = ({
   const id = rowId(row);
   const title = String(row[c.title] ?? "");
   const movable = c.movable === true;
-  const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef } =
-    useDraggable({
-      id,
-      data: { column: current },
-      disabled: !movable,
-    });
+  const {
+    attributes,
+    isDragging,
+    listeners,
+    setActivatorNodeRef,
+    setNodeRef,
+    transform,
+  } = useDraggable({
+    id,
+    data: { column: current },
+    disabled: !movable,
+  });
   const handle = movable ? (
     <button
       aria-label={runtime.word("dragCard", { title })}
@@ -444,13 +452,17 @@ const BoardCard = ({
       aria-label={title}
       className={cn(
         CARD_CLASS,
-        "transition-opacity",
-        isDragging ? "opacity-40" : null
+        isDragging ? "relative z-20 rotate-1 shadow-lg" : null
       )}
       data-slot="board-card"
       onMouseDown={listenerOf(listeners, "onMouseDown")}
       onTouchStart={listenerOf(listeners, "onTouchStart")}
       ref={setNodeRef}
+      style={
+        transform
+          ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
+          : undefined
+      }
     >
       <CardBody
         c={c}
@@ -566,7 +578,7 @@ const ColumnTab = ({
   return (
     <TabsTrigger
       className={cn(
-        "h-8 flex-none px-2.5",
+        "flex-none px-2.5 group-data-[orientation=horizontal]/tabs-list:h-8",
         isOver ? "ring-brand ring-2" : null
       )}
       ref={setNodeRef}
@@ -616,7 +628,7 @@ const TabbedBoard = ({
     <Tabs onValueChange={setPicked} value={current}>
       <TabsList
         aria-label={runtime.word("columns")}
-        className="h-auto w-full flex-wrap justify-start"
+        className="w-full flex-wrap justify-start group-data-[orientation=horizontal]/tabs:h-auto"
       >
         {columns.map((column) => (
           <ColumnTab
@@ -650,7 +662,6 @@ const useBoardDrag = (
 ) => {
   const runtime = useRuntime();
   const { handlers, optionLabel, word } = runtime;
-  const [dragging, setDragging] = useState<Row | null>(null);
   const sensors = useSensors(
     useSensor(MouseSensor, {
       activationConstraint: { distance: DRAG_DISTANCE_PX },
@@ -670,18 +681,8 @@ const useBoardDrag = (
     },
     [c.title, rows]
   );
-  const onDragStart = useCallback(
-    (event: DragStartEvent) => {
-      setDragging(
-        rows.find((each) => rowId(each) === String(event.active.id)) ?? null
-      );
-    },
-    [rows]
-  );
-  const onDragCancel = useCallback(() => setDragging(null), []);
   const onDragEnd = useCallback(
     (event: DragEndEvent) => {
-      setDragging(null);
       const to = columnOfDrop(event.over?.data.current);
       const from = columnOfDrop(event.active.data.current);
       if (to === undefined || to === from || !columns.includes(to)) {
@@ -731,10 +732,7 @@ const useBoardDrag = (
   );
   return {
     accessibility,
-    dragging,
-    onDragCancel,
     onDragEnd,
-    onDragStart,
     sensors,
   };
 };
@@ -755,9 +753,6 @@ export const BoardView = ({ c }: { c: Of<"board"> }) => {
   const drag = useBoardDrag(c, rows, columns);
   const { ref, width } = useBoardWidth();
   const layout = boardLayout(width);
-  const dragColumn = drag.dragging
-    ? String(drag.dragging[c.group_by] ?? "")
-    : "";
   return (
     <div
       className="flex min-w-0 flex-col gap-2"
@@ -769,9 +764,7 @@ export const BoardView = ({ c }: { c: Of<"board"> }) => {
         accessibility={drag.accessibility}
         collisionDetection={dropTarget}
         id={dndId}
-        onDragCancel={drag.onDragCancel}
         onDragEnd={drag.onDragEnd}
-        onDragStart={drag.onDragStart}
         sensors={drag.sensors}
       >
         {layout === "tabs" ? (
@@ -794,18 +787,6 @@ export const BoardView = ({ c }: { c: Of<"board"> }) => {
             ))}
           </div>
         )}
-        <DragOverlay dropAnimation={null}>
-          {drag.dragging ? (
-            <div className={cn(CARD_CLASS, "rotate-1 shadow-lg")}>
-              <CardBody
-                c={c}
-                columns={columns}
-                current={dragColumn}
-                row={drag.dragging}
-              />
-            </div>
-          ) : null}
-        </DragOverlay>
       </DndContext>
     </div>
   );

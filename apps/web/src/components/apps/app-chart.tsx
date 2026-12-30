@@ -287,6 +287,31 @@ const anchorAt = (
   return index === 0 && count > 1 ? first : "middle";
 };
 
+/** About how wide a character of an 11px axis label is. */
+const LABEL_CHAR_PX = 6.5;
+const LABEL_GAP_PX = 12;
+
+/**
+ * Every how many x labels one is shown: at most X_LABELS_MAX, and never
+ * so close that they run into each other ("Q4 2026", "الربع ٤ ٢٠٢٦").
+ */
+export const labelStep = (
+  labels: readonly string[],
+  centers: readonly number[]
+): number => {
+  const longest = Math.max(0, ...labels.map((label) => label.length));
+  const spacing =
+    centers.length > 1
+      ? Math.abs((centers[1] ?? 0) - (centers[0] ?? 0))
+      : Number.POSITIVE_INFINITY;
+  const needed = longest * LABEL_CHAR_PX + LABEL_GAP_PX;
+  return Math.max(
+    1,
+    Math.ceil(labels.length / X_LABELS_MAX),
+    Math.ceil(needed / spacing)
+  );
+};
+
 const XLabels = ({
   centers,
   height,
@@ -298,7 +323,7 @@ const XLabels = ({
   labels: readonly string[];
   rtl: boolean;
 }) => {
-  const every = Math.max(1, Math.ceil(labels.length / X_LABELS_MAX));
+  const every = labelStep(labels, centers);
   return (
     <g className="text-fg-3" fontSize={11}>
       {labels.map((label, index) =>
