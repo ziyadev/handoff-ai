@@ -206,13 +206,27 @@ const checkAntigravitySignIn = async (page: Page, check: GoogleCheck) => {
   expectLog(check.agyDir, "agy logout", "agy logout never ran");
 };
 
+/**
+ * Opens "How it runs" with its card at the top of the window, so its AI app
+ * and Model lists open with room below them wherever the page happened to
+ * scroll (a slow runner left the trigger at the bottom edge and the list's
+ * last option off-screen).
+ */
+const openHowItRuns = async (page: Page) => {
+  const header = page.getByRole("button", { name: HOW_IT_RUNS });
+  await header.click();
+  await header.evaluate((element) => {
+    element.scrollIntoView({ block: "start" });
+  });
+};
+
 const switchRoleToGemini = async (page: Page, check: GoogleCheck) => {
   const shot = (name: string) =>
     dualShot(page, check.out, name, check.shotsDir);
   check.step(`Google: @${check.role} runs on Gemini CLI from now on`);
   await page.goto(`${WEB}/agents/${check.role}`);
   // "How it runs" on the agent's profile: changes save themselves.
-  await page.getByRole("button", { name: HOW_IT_RUNS }).click();
+  await openHowItRuns(page);
   await page.getByLabel("AI app").click();
   await page.getByRole("option", { name: "Gemini CLI" }).click();
   await page.getByLabel("Model").click();
@@ -331,7 +345,7 @@ const countIn = (text: string, needle: string): number =>
 const switchRoleToAntigravity = async (page: Page, check: GoogleCheck) => {
   check.step(`Google: @${check.role} runs on Google Antigravity`);
   await page.goto(`${WEB}/agents/${check.role}`);
-  await page.getByRole("button", { name: HOW_IT_RUNS }).click();
+  await openHowItRuns(page);
   await page.getByLabel("AI app").click();
   await page.getByRole("option", { name: "Google Antigravity" }).click();
   await page.getByText(SAVED_TEXT).first().waitFor({ timeout: 30_000 });
