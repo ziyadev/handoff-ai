@@ -16,7 +16,27 @@ agent is told when a page hangs, opens a tab, downloads or is a PDF),
 
 - **Every agent has it.** There is no per-agent switch and no setting to
   pick a browser. On the desktop app, every run gets the `browser` MCP
-  server; off the desktop app, none does.
+  server; off the desktop app, none does. Handoff's own agents in Convex
+  (the lead of a Home chat, a task or a routine, and team leads) get the
+  same server too (`orchestratorBrowser.ts`): each turn lists its tools from
+  the runtime's `/browser/mcp` and calls them there, with the token for its
+  access (Plan only looks; a person's unused yes for
+  `{kind: "mcp_write", tool: "browser"}` is `approved`; else `act`). So the
+  proxy's checks (the declared effect and Ask me first, the request check,
+  the sign-in refusal, its own tab) are the same for every agent. One MCP
+  session per agent of a thread is kept across its turns (`browserSessions`),
+  so its tab stays its own. The step shows live ("Opening x.com"), and the
+  thread gets "used the browser · opened x.com". An orchestrator gets no
+  `browser_request_signin`: at a sign-in it asks the person with
+  request_human. Convex can't read the snapshot files Playwright saves, so
+  it sends `X-Handoff-Inline-Files: 1` and the proxy puts them in the
+  answer.
+- **Two agents at once.** A "look" call's request check covers the calling
+  agent's own tab (and tabs that open during the call), never another
+  agent's: one agent's look doesn't hold another's allowed change, and one
+  agent's change doesn't end another's moment after. When two tabs are on
+  the same page, the proxy tells them apart by a mark it sets in the
+  agent's tab through Playwright (`TAB_MARK`).
 - **Handoff picks the browser** (`BrowserService.ownBrowser`, checked at most
   every 10 seconds):
   1. **The user's own Chrome or Edge**, with their logins, when it allows

@@ -348,6 +348,7 @@ const COVERED = [
   "approvalHeads",
   "artifactRows",
   "artifactVersions",
+  "browserSessions",
   "artifacts",
   "ciFailures",
   "deletedApps",

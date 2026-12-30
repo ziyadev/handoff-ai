@@ -439,7 +439,15 @@ const noted = (key: string): string | undefined => {
 const resultOf = async (page: Page): Promise<string> => {
   const line = page.getByText(DONE_PREFIX, { exact: false }).first();
   await line.waitFor({ timeout: STEP_TIMEOUT_MS });
-  return (await line.textContent()) ?? "";
+  // The line can still be filling in: read it once it holds still.
+  let said = "";
+  await waitFor("the result line to finish", async () => {
+    const now = ((await line.textContent()) ?? "").trim();
+    const done = now === said && now.length > DONE_PREFIX.length;
+    said = now;
+    return done;
+  });
+  return said;
 };
 
 const shoot = async (page: Page, name: string) => {
