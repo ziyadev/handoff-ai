@@ -25,7 +25,12 @@ export const useTurnSummaries = (
     for (const [id, turn] of placeTurnWork(activities, turns ?? [], viewerId)) {
       before.set(
         id,
-        <WorkSummary endedAt={turn.endedAt} key={turn._id} work={turn} />
+        <WorkSummary
+          agentKey={turn.agentKey}
+          endedAt={turn.endedAt}
+          key={turn._id}
+          work={turn}
+        />
       );
     }
     return before;

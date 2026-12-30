@@ -8,7 +8,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { ReactNode } from "react";
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useId, useMemo, useState } from "react";
 import { Markdown } from "#/components/markdown.tsx";
 import type { QueuedMessageView } from "#/components/sessions/session-queue.tsx";
 import { QueuedMessage } from "#/components/sessions/session-queue.tsx";
@@ -17,8 +17,10 @@ import {
   MentionHandlesProvider,
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
+import { FoldChevron } from "#/components/thread/work-steps.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Collapse } from "#/components/ui/collapse.tsx";
 import {
   Collapsible,
   CollapsibleContent,
@@ -312,6 +314,34 @@ const ThoughtRow = ({ text }: { text: string }) => (
   </p>
 );
 
+/**
+ * A thought on its own between two messages: one quiet "Thought" line,
+ * closed until someone opens it (like the orchestrator's steps).
+ */
+const ThoughtFold = ({ text }: { text: string }) => {
+  const [open, setOpen] = useState(false);
+  const toggle = useCallback(() => setOpen((current) => !current), []);
+  const id = useId();
+  return (
+    <div data-open={open} data-slot="thought-fold">
+      <button
+        aria-controls={id}
+        aria-expanded={open}
+        className="text-fg-3 hover:text-fg-2 focus-visible:text-fg-2 -mx-1 inline-flex min-h-7 items-center gap-1.5 rounded-md px-1 text-sm transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+        onClick={toggle}
+        type="button"
+      >
+        <Icon aria-hidden="true" className="size-3.5" icon={BulbIcon} />
+        Thought
+        <FoldChevron open={open} />
+      </button>
+      <Collapse className="pt-1 pl-5" id={id} open={open}>
+        <p className="text-fg-2 text-sm leading-[1.55] italic">{text}</p>
+      </Collapse>
+    </div>
+  );
+};
+
 /** One icon per kind of step in the group (commands, edits, reads, other). */
 const groupIcons = (summary: GroupSummary) =>
   [
@@ -427,7 +457,7 @@ const TranscriptBlockView = ({
     );
   }
   if (block.type === "thought") {
-    return <ThoughtRow text={block.text} />;
+    return <ThoughtFold text={block.text} />;
   }
   if (block.type === "group") {
     return (

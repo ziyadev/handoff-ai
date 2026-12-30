@@ -19,13 +19,13 @@
  *   the chat and Try again, never endless loading.
  *
  * Run: `bun apps/desktop/e2e/make-app.ts` (after build:resources), with
- * E2E_OUT for the data and screenshots (`make-app-*.png`, `progress-live.png`
- * mid-turn and `progress-done.png`, 2x; E2E_SHOTS puts them elsewhere).
+ * E2E_OUT for the data and screenshots (`make-app-*.png`, `thinking-live-*.png`
+ * mid-turn and `thinking-done-*.png`, folded and open, 2x; E2E_SHOTS puts them elsewhere).
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import { chromium } from "playwright";
 import {
@@ -65,6 +65,8 @@ const FAIL_REPLY = "Here's the classes plan. (after Try again)";
 const ASKS = [APP_ASK, MEMBERS_ASK, FAIL_ASK];
 /** The app turn streams one event this often: slow enough to watch it work. */
 const SLOW_MS = 220;
+/** A fold's slide (200ms) is over. */
+const FOLD_SETTLE_MS = 400;
 const WORKED_FOR = /^Worked for \d+[hms](?: \d+[ms])? · \d+ steps$/u;
 
 /** A long think, streamed in many deltas as a real one is. */
@@ -276,9 +278,27 @@ const liveStep = (page: Page) =>
   page.locator('[data-slot="agent-typing"] [data-slot="agent-step"]').first();
 
 /**
- * Mid-turn, the chat says what Handoff is really doing: its live line names
+ * A fold's toggle is closed, and the list it controls isn't drawn or is
+ * inert (folded away; Collapse keeps it once opened).
+ */
+const expectFolded = async (toggle: Locator, what: string) => {
+  const expanded = await toggle.getAttribute("aria-expanded");
+  const controls = (await toggle.getAttribute("aria-controls")) ?? "";
+  const shown = await toggle.page().evaluate((id) => {
+    const list = document.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
+    return list !== null && !list.inert;
+  }, controls);
+  expect(
+    expanded === "false" && !shown,
+    `${what} is folded (aria-expanded=${expanded}, list shown: ${shown})`
+  );
+};
+
+/**
+ * Mid-turn, the chat says what Handoff is really doing in one folded line:
  * the tool running ("Designing the app", then "Saving records") with the
- * elapsed time, and its step list grows as tools start and finish.
+ * elapsed time. It never opens on its own; a click opens the step list,
+ * which grows as tools start and finish.
  */
 const watchProgress = async (page: Page) => {
   const designing = page
@@ -293,9 +313,15 @@ const watchProgress = async (page: Page) => {
   const toggle = page
     .locator('[data-slot="agent-typing"] [data-slot="steps-toggle"]')
     .first();
-  await toggle.click();
   const steps = page.locator(
     '[data-slot="agent-typing"] [data-slot="work-step"]'
+  );
+  await expectFolded(toggle, "the live line");
+  await page.screenshot({ path: join(SHOTS, "thinking-live-collapsed.png") });
+  await toggle.press("Enter");
+  expect(
+    (await toggle.getAttribute("aria-expanded")) === "true",
+    "Enter on the live line opens it"
   );
   await steps.filter({ hasText: "Designing the app" }).first().waitFor({
     timeout: UI_TIMEOUT_MS,
@@ -305,7 +331,8 @@ const watchProgress = async (page: Page) => {
     labels.some((text) => text.startsWith("Thinking")),
     `the step list shows the thinking before it (${labels.join(" | ")})`
   );
-  await page.screenshot({ path: join(SHOTS, "progress-live.png") });
+  await page.waitForTimeout(FOLD_SETTLE_MS);
+  await page.screenshot({ path: join(SHOTS, "thinking-live-expanded.png") });
   await steps.filter({ hasText: "Saving records" }).first().waitFor({
     timeout: STEP_TIMEOUT_MS,
   });
@@ -316,24 +343,47 @@ const watchProgress = async (page: Page) => {
   expect(done === null, "a finished step stops running as the next one starts");
 };
 
-/** After the turn: one folded "Worked for … · N steps" over the reply, open on a click. */
+/**
+ * After the turn: one folded "Worked for … · N steps" over the reply, open on
+ * a click. The live line was opened by hand, and that stays with this turn:
+ * so close it, check that it is folded, and open it again.
+ */
 const checkSummary = async (page: Page) => {
   const summary = page.locator('[data-slot="work-summary"]').first();
   await summary.waitFor({ timeout: UI_TIMEOUT_MS });
   const toggle = summary.locator('[data-slot="steps-toggle"]');
+  const steps = summary.locator('[data-slot="work-step"]');
   const text = ((await toggle.textContent()) ?? "").trim();
   expect(WORKED_FOR.test(text), `the turn folds into "${text}"`);
+  expect(
+    (await toggle.getAttribute("aria-expanded")) === "true",
+    "the turn opened by hand mid-turn stays open once it's over"
+  );
   await toggle.click();
-  const labels = await summary
-    .locator('[data-slot="work-step"]')
-    .allInnerTexts();
+  await page.waitForTimeout(FOLD_SETTLE_MS);
+  await expectFolded(toggle, "the summary, closed again,");
+  await page.screenshot({ path: join(SHOTS, "thinking-done-collapsed.png") });
+  await toggle.click();
+  await steps.first().waitFor({ timeout: UI_TIMEOUT_MS });
+  const labels = await steps.allInnerTexts();
   expect(
     ["Designing the app", "Saving records"].every((label) =>
       labels.some((item) => item.startsWith(label))
     ),
     `its steps open under it (${labels.join(" | ")})`
   );
-  await page.screenshot({ path: join(SHOTS, "progress-done.png") });
+  await page.waitForTimeout(FOLD_SETTLE_MS);
+  await page.screenshot({ path: join(SHOTS, "thinking-done-expanded.png") });
+};
+
+/** The follow-up's turn was never opened: its summary is folded. */
+const checkFollowUpFolded = async (page: Page) => {
+  const summary = page.locator('[data-slot="work-summary"]').last();
+  await summary.waitFor({ timeout: UI_TIMEOUT_MS });
+  await expectFolded(
+    summary.locator('[data-slot="steps-toggle"]'),
+    "a turn nobody opened"
+  );
 };
 
 const { dataDir, hostEnvironment } = makeFakeComputer(OUT, "path");
@@ -419,6 +469,7 @@ try {
     standin.rejected.length === 0,
     `still no request refused (${standin.rejected.join(" | ")})`
   );
+  await checkFollowUpFolded(page);
   await page.screenshot({ path: join(SHOTS, "make-app-fixed.png") });
 
   step("an API error ends the turn with a message, not endless loading");
