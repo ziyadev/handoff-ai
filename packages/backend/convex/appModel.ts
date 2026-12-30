@@ -294,6 +294,34 @@ const currencyCode = z
   .regex(/^[A-Z]{3}$/u)
   .describe("An ISO 4217 code, e.g. USD, EUR, SAR.");
 
+/**
+ * What a number measures, which says how a column of it is totalled:
+ * an amount adds up (a quantity, money paid, hours); a rate is per unit
+ * or per item (a unit price, an hourly rate) and isn't added up; a score
+ * (a rating, a confidence) is averaged; an id (an order number, a code)
+ * is never totalled.
+ */
+export const MEASURES = ["amount", "rate", "score", "id"] as const;
+export type Measure = (typeof MEASURES)[number];
+
+const measure = z
+  .enum(MEASURES)
+  .optional()
+  .describe(
+    "For number/money: amount (adds up: quantity, money paid, hours; the default), rate (per unit or per item: unit price, hourly rate; not added up), score (a rating or confidence: averaged), id (an order number or code: never totalled)."
+  );
+
+/** How a table's totals row totals a column; none leaves it blank. */
+export const COLUMN_AGGREGATES = [
+  "sum",
+  "avg",
+  "min",
+  "max",
+  "count",
+  "none",
+] as const;
+export type ColumnAggregate = (typeof COLUMN_AGGREGATES)[number];
+
 const field = z.object({
   key: id,
   label,
@@ -301,6 +329,7 @@ const field = z.object({
   options: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   required: z.boolean().optional(),
   currency: currencyCode.optional(),
+  measure,
 });
 
 const collection = z.object({
@@ -333,7 +362,14 @@ const sort = z.object({
 /** How a group's rows are totalled. */
 export const GROUP_AGGREGATES = ["count", "sum", "avg", "min", "max"] as const;
 /** What a date is grouped by. */
-export const GROUP_BUCKETS = ["day", "week", "month", "year"] as const;
+export const GROUP_BUCKETS = [
+  "day",
+  "week",
+  "month",
+  "quarter",
+  "year",
+] as const;
+export type GroupBucket = (typeof GROUP_BUCKETS)[number];
 export const GROUP_VALUES_MAX = 6;
 export const GROUP_TOP_MAX = 50;
 /** The row the groups past `top` are added up into. */
@@ -348,7 +384,7 @@ const groupSpec = z
       .enum(GROUP_BUCKETS)
       .optional()
       .describe(
-        "For a date field: group by its day, week (from Monday), month (YYYY-MM) or year."
+        "For a date field: group by its day, week (from Monday), month (YYYY-MM), quarter (YYYY-Q1) or year. Charts label them in the reader's language (Dec 2026)."
       ),
     values: z
       .record(
@@ -448,6 +484,7 @@ const integrationField = z.object({
       "date reads ISO times and unix seconds or ms; number and money read numeric text."
     ),
   currency: currencyCode.optional(),
+  measure,
   scale: z
     .number()
     .positive()
@@ -731,6 +768,12 @@ const column = z.object({
     .positive()
     .optional()
     .describe("For progress: the full bar (default 100)."),
+  aggregate: z
+    .enum(COLUMN_AGGREGATES)
+    .optional()
+    .describe(
+      "How the totals row totals it (default from its field: money and amounts sum, scores average; rates, percents and ids none; count counts filled values or yeses)."
+    ),
 });
 
 const ROW_ACTIONS_MAX = 8;
@@ -866,7 +909,12 @@ const component = z.discriminatedUnion("type", [
       ),
     title: label.optional(),
     empty_text: label.optional(),
-    totals: z.boolean().optional().describe("A totals row for number/money."),
+    totals: z
+      .boolean()
+      .optional()
+      .describe(
+        "A totals row: each column by its aggregate (money and amounts summed; unit prices, percents, scores and ids are not)."
+      ),
     search: z
       .union([z.boolean(), label])
       .optional()

@@ -3,13 +3,16 @@ import type {
   AppGroup,
   AppJoin,
   AppSource,
+  ColumnAggregate,
   ComputerView,
   Condition,
   ConditionOp,
   DatabaseSource,
   Expression,
+  GroupBucket,
   IntegrationField,
   IntegrationSource,
+  Measure,
   Scalar,
   Value,
   ValueFormat,
@@ -211,6 +214,78 @@ const evalExpression = (expr: Expression, ctx: EvalContext): Scalar => {
   }
 };
 
+// ---- Column totals ------------------------------------------------------------------------
+
+/** What a column's values mean, as its field (or a group's value) says. */
+export interface ColumnMeaning {
+  /** A group's value: how it was worked out from the rows. */
+  groupAgg?: AppGroup["values"][string]["agg"];
+  measure?: Measure;
+  type?: string;
+}
+
+const MEASURE_AGGREGATES: Record<Measure, ColumnAggregate> = {
+  amount: "sum",
+  rate: "none",
+  score: "avg",
+  id: "none",
+};
+
+const ADDITIVE_FORMATS = new Set<ValueFormat>(["money", "number", "integer"]);
+const ADDITIVE_TYPES = new Set(["money", "number"]);
+
+/**
+ * How a totals row totals a column: as the column says, else from what its
+ * values mean. Amounts and money add up; a rate (a unit price), a percent,
+ * a score and an id don't (a score is averaged); a group's count or sum adds
+ * up, its average, min or max doesn't.
+ */
+export const columnAggregate = (
+  column: { aggregate?: ColumnAggregate; format?: ValueFormat },
+  meaning: ColumnMeaning | null
+): ColumnAggregate => {
+  if (column.aggregate) {
+    return column.aggregate;
+  }
+  if (meaning?.measure) {
+    return MEASURE_AGGREGATES[meaning.measure];
+  }
+  if (column.format === "percent") {
+    return "none";
+  }
+  if (meaning?.groupAgg) {
+    return meaning.groupAgg === "count" || meaning.groupAgg === "sum"
+      ? "sum"
+      : "none";
+  }
+  if (meaning?.type) {
+    return ADDITIVE_TYPES.has(meaning.type) &&
+      (column.format === undefined || ADDITIVE_FORMATS.has(column.format))
+      ? "sum"
+      : "none";
+  }
+  return column.format && ADDITIVE_FORMATS.has(column.format) ? "sum" : "none";
+};
+
+const isFilled = (item: Scalar | undefined): boolean =>
+  item !== null && item !== undefined && item !== "" && item !== false;
+
+/** A column's total over the rows by its aggregate (null: nothing to show). */
+export const totalOf = (
+  rows: readonly Row[],
+  field: string,
+  aggregate: ColumnAggregate
+): number | null => {
+  if (aggregate === "none") {
+    return null;
+  }
+  if (aggregate === "count") {
+    return rows.filter((row) => isFilled(row[field])).length;
+  }
+  const items = numbers(rows, field);
+  return items.length > 0 ? AGGREGATES[aggregate](items) : null;
+};
+
 /** A value as it is now. */
 export const resolveValue = (
   raw: Value | undefined,
@@ -405,6 +480,9 @@ const groupKey = (item: Scalar, bucket: AppGroup["bucket"]): Scalar => {
   }
   if (bucket === "year") {
     return day.slice(0, 4);
+  }
+  if (bucket === "quarter") {
+    return `${day.slice(0, 4)}-Q${Math.ceil(Number(day.slice(5, 7)) / 3)}`;
   }
   if (bucket === "week") {
     const weekday = new Date(`${day}T12:00:00Z`).getUTCDay();
@@ -911,6 +989,142 @@ export const relativeDay = (day: string, today: string): string => {
     return "Yesterday";
   }
   return diff > 0 ? `In ${diff} days` : `${-diff} days ago`;
+};
+
+// ---- Date buckets -------------------------------------------------------------------------
+
+const MONTH_KEY = /^\d{4}-(?:0[1-9]|1[0-2])$/u;
+const QUARTER_KEY = /^(?<year>\d{4})-Q(?<quarter>[1-4])$/u;
+const YEAR_KEY = /^\d{4}$/u;
+
+/**
+ * The bucket a group key is in, from its shape (2026-12-07 a day, 2026-12 a
+ * month, 2026-Q4 a quarter); a bare year only when the group says so.
+ */
+export const bucketOf = (
+  key: Scalar | undefined,
+  declared?: GroupBucket
+): GroupBucket | undefined => {
+  if (typeof key !== "string") {
+    return;
+  }
+  if (declared) {
+    return declared;
+  }
+  if (DATE.test(key)) {
+    return "day";
+  }
+  if (MONTH_KEY.test(key)) {
+    return "month";
+  }
+  return QUARTER_KEY.test(key) ? "quarter" : undefined;
+};
+
+/** "Q4 2026" in a few languages; others fall back to Q. */
+const QUARTER_WORDS: Record<string, string> = {
+  en: "Q{q} {year}",
+  ar: "الربع {q} {year}",
+  fr: "T{q} {year}",
+  es: "T{q} {year}",
+  de: "Q{q} {year}",
+  it: "T{q} {year}",
+  pt: "T{q} {year}",
+  tr: "Ç{q} {year}",
+};
+
+const noonOf = (day: string): Date => new Date(`${day}T12:00:00Z`);
+
+const dateText = (
+  locale: string,
+  day: string,
+  options: Intl.DateTimeFormatOptions
+): string =>
+  new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(
+    noonOf(day)
+  );
+
+const quarterText = (key: string, locale: string): string | null => {
+  const found = QUARTER_KEY.exec(key)?.groups;
+  if (!found) {
+    return null;
+  }
+  const digits = new Intl.NumberFormat(locale, { useGrouping: false });
+  const pattern =
+    QUARTER_WORDS[locale.split("-")[0]?.toLowerCase() ?? ""] ?? "Q{q} {year}";
+  return pattern
+    .replace("{q}", digits.format(Number(found.quarter)))
+    .replace("{year}", digits.format(Number(found.year)));
+};
+
+interface LabelOptions {
+  long?: boolean;
+  withYear?: boolean;
+}
+
+const dayLabel = (
+  text: string,
+  locale: string,
+  options: LabelOptions,
+  week: boolean
+): string | null => {
+  if (!DATE.test(text)) {
+    return null;
+  }
+  const shape: Intl.DateTimeFormatOptions = {
+    day: "numeric",
+    month: options.long ? "long" : "short",
+    ...(options.withYear || options.long ? { year: "numeric" } : {}),
+  };
+  if (week && options.long) {
+    return new Intl.DateTimeFormat(locale, {
+      ...shape,
+      timeZone: "UTC",
+    }).formatRange(noonOf(text), noonOf(addDays(text, 6)));
+  }
+  return dateText(locale, text, shape);
+};
+
+const BUCKET_LABELS: Record<
+  GroupBucket,
+  (text: string, locale: string, options: LabelOptions) => string | null
+> = {
+  day: (text, locale, options) => dayLabel(text, locale, options, false),
+  week: (text, locale, options) => dayLabel(text, locale, options, true),
+  month: (text, locale, options) =>
+    MONTH_KEY.test(text)
+      ? dateText(locale, `${text}-01`, {
+          month: options.long ? "long" : "short",
+          year: "numeric",
+        })
+      : null,
+  quarter: (text, locale) => quarterText(text, locale),
+  year: (text, locale) =>
+    YEAR_KEY.test(text)
+      ? dateText(locale, `${text}-07-01`, { year: "numeric" })
+      : null,
+};
+
+/**
+ * A date group's key as people read it in `locale`: a day or a week's
+ * Monday "7 Dec" (with the year when `withYear`; a week's long label is its
+ * range), a month "Dec 2026", a quarter "Q4 2026", a year "2026". Anything
+ * else is left as it is.
+ */
+export const bucketLabel = (
+  key: Scalar | undefined,
+  bucket: GroupBucket | undefined,
+  locale: string,
+  options: LabelOptions = {}
+): string => {
+  const text = key === null || key === undefined ? "" : String(key);
+  if (!bucket) {
+    return text;
+  }
+  try {
+    return BUCKET_LABELS[bucket](text, locale, options) ?? text;
+  } catch {
+    return text;
+  }
 };
 
 export interface FormatOptions {

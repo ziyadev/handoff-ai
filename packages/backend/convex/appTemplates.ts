@@ -299,7 +299,13 @@ const shop: SpecApp = {
       fields: [
         { key: "name", label: "Product", type: "text", required: true },
         { key: "sku", label: "SKU", type: "text" },
-        { key: "price", label: "Price", type: "money", currency: "USD" },
+        {
+          key: "price",
+          label: "Price",
+          type: "money",
+          currency: "USD",
+          measure: "rate",
+        },
         { key: "stock", label: "In stock", type: "number", required: true },
       ],
     },

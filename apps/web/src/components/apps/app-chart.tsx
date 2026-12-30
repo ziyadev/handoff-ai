@@ -1,6 +1,14 @@
 import type { Row } from "@handoff/backend/convex/appData";
-import { formatValue } from "@handoff/backend/convex/appData";
-import type { ValueFormat } from "@handoff/backend/convex/appModel";
+import {
+  bucketLabel,
+  bucketOf,
+  formatValue,
+} from "@handoff/backend/convex/appData";
+import type {
+  GroupBucket,
+  ValueFormat,
+} from "@handoff/backend/convex/appModel";
+import { textDirection } from "@handoff/backend/convex/appModel";
 import { cn } from "cn";
 import type { PointerEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -28,6 +36,8 @@ const BAR_RADIUS = 4;
 const X_LABELS_MAX = 6;
 
 export interface ChartProps {
+  /** The x field's date bucket, when the source groups by it. */
+  bucket?: GroupBucket;
   chart: ChartKind;
   /** For money: the ISO currency code. */
   currency?: string;
@@ -35,6 +45,8 @@ export interface ChartProps {
   height?: keyof typeof HEIGHTS;
   /** How each y field is named in the legend and tooltip. */
   labels?: Readonly<Record<string, string>>;
+  /** The reader's language: dates on the axis, and right to left for Arabic. */
+  locale?: string;
   rows: readonly Row[];
   title?: string;
   today: string;
@@ -101,9 +113,11 @@ const Legend = ({ names }: { names: readonly string[] }) =>
   );
 
 const DataTable = ({
+  labels,
   props,
   show,
 }: {
+  labels: readonly string[];
   props: ChartProps;
   show: (raw: Row[string]) => string;
 }) => {
@@ -124,7 +138,7 @@ const DataTable = ({
       <tbody>
         {props.rows.map((row, index) => (
           <tr key={rowKeys[index]}>
-            <td>{String(row[props.x] ?? "")}</td>
+            <td>{labels[index]}</td>
             {props.y.map((name) => (
               <td key={name}>{show(row[name] ?? null)}</td>
             ))}
@@ -164,9 +178,13 @@ const Tooltip = ({
   </div>
 );
 
-const xText = (raw: Row[string] | undefined, today: string): string => {
+const xText = (
+  raw: Row[string] | undefined,
+  today: string,
+  locale: string
+): string => {
   if (typeof raw === "number" && raw > 1e11) {
-    return new Date(raw).toLocaleTimeString("en-US", {
+    return new Date(raw).toLocaleTimeString(locale, {
       hour: "numeric",
       minute: "2-digit",
     });
@@ -174,14 +192,51 @@ const xText = (raw: Row[string] | undefined, today: string): string => {
   return formatValue(raw ?? null, "text", { today });
 };
 
+const yearOf = (key: Row[string] | undefined): string =>
+  typeof key === "string" ? key.slice(0, 4) : "";
+
+/**
+ * The x labels as people read them in `locale`: date buckets ("Dec 2026",
+ * "Q4 2026", "7 Dec") short on the axis and long in the tooltip, with the
+ * year on days when the chart spans more than one.
+ */
+export const chartLabels = (
+  rows: readonly Row[],
+  x: string,
+  options: { bucket?: GroupBucket; locale: string; today: string }
+): { long: string[]; short: string[] } => {
+  const bucket = bucketOf(rows[0]?.[x], options.bucket);
+  if (!bucket) {
+    const plain = rows.map((row) =>
+      xText(row[x], options.today, options.locale)
+    );
+    return { long: plain, short: plain };
+  }
+  const withYear = new Set(rows.map((row) => yearOf(row[x]))).size > 1;
+  return {
+    short: rows.map((row) =>
+      bucketLabel(row[x], bucket, options.locale, { withYear })
+    ),
+    long: rows.map((row) =>
+      bucketLabel(row[x], bucket, options.locale, { long: true })
+    ),
+  };
+};
+
+/** The page's language, when the app has none of its own. */
+const readerLocale = (): string =>
+  typeof navigator === "undefined" ? "en" : navigator.language || "en";
+
 const Axes = ({
   height,
   max,
+  rtl,
   show,
   width,
 }: {
   height: number;
   max: number;
+  rtl: boolean;
   show: (raw: number) => string;
   width: number;
 }) => (
@@ -194,16 +249,16 @@ const Axes = ({
           <line
             stroke="var(--border)"
             strokeDasharray={index === 0 ? undefined : "2 3"}
-            x1={PAD.left}
-            x2={width - PAD.right}
+            x1={rtl ? PAD.right : PAD.left}
+            x2={rtl ? width - PAD.left : width - PAD.right}
             y1={y}
             y2={y}
           />
           <text
             dominantBaseline="middle"
             fill="currentColor"
-            textAnchor="end"
-            x={PAD.left - 6}
+            textAnchor={rtl ? "start" : "end"}
+            x={rtl ? width - PAD.left + 6 : PAD.left - 6}
             y={y}
           >
             {show(value)}
@@ -214,22 +269,34 @@ const Axes = ({
   </g>
 );
 
-/** The first and last labels sit inside the plot, not cut at its edges. */
-const anchorAt = (index: number, count: number): "start" | "middle" | "end" => {
+/**
+ * The first and last labels sit inside the plot, not cut at its edges
+ * (right to left, the first is at the right edge).
+ */
+const anchorAt = (
+  index: number,
+  count: number,
+  rtl: boolean
+): "start" | "middle" | "end" => {
+  const [first, last] = rtl
+    ? (["end", "start"] as const)
+    : (["start", "end"] as const);
   if (count > 1 && index === count - 1) {
-    return "end";
+    return last;
   }
-  return index === 0 && count > 1 ? "start" : "middle";
+  return index === 0 && count > 1 ? first : "middle";
 };
 
 const XLabels = ({
   centers,
   height,
   labels,
+  rtl,
 }: {
   centers: readonly number[];
   height: number;
   labels: readonly string[];
+  rtl: boolean;
 }) => {
   const every = Math.max(1, Math.ceil(labels.length / X_LABELS_MAX));
   return (
@@ -239,7 +306,7 @@ const XLabels = ({
           <text
             fill="currentColor"
             key={`${label}-${centers[index]}`}
-            textAnchor={anchorAt(index, labels.length)}
+            textAnchor={anchorAt(index, labels.length, rtl)}
             x={centers[index]}
             y={height - 8}
           >
@@ -256,7 +323,21 @@ const barPath = (x: number, y: number, w: number, h: number): string => {
   return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
 };
 
-const Cartesian = ({ props, width }: { props: ChartProps; width: number }) => {
+interface XAxis {
+  labels: { long: string[]; short: string[] };
+  rtl: boolean;
+}
+
+const Cartesian = ({
+  axis,
+  props,
+  width,
+}: {
+  axis: XAxis;
+  props: ChartProps;
+  width: number;
+}) => {
+  const { rtl } = axis;
   const height = HEIGHTS[props.height ?? "md"];
   const [hover, setHover] = useState<number | null>(null);
   const show = useCallback(
@@ -288,17 +369,23 @@ const Cartesian = ({ props, width }: { props: ChartProps; width: number }) => {
   const plotH = height - PAD.top - PAD.bottom;
   const band = plotW / Math.max(1, rows.length);
   const isBar = props.chart === "bar";
+  // Laid out left to right, then mirrored for a right-to-left reader: the
+  // first bucket at the right edge, the axis on the right.
+  const flip = (at: number) => (rtl ? width - at : at);
   const centers = rows.map((_, index) =>
-    isBar || rows.length === 1
-      ? PAD.left + band * (index + 0.5)
-      : PAD.left + (plotW / (rows.length - 1)) * index
+    flip(
+      isBar || rows.length === 1
+        ? PAD.left + band * (index + 0.5)
+        : PAD.left + (plotW / (rows.length - 1)) * index
+    )
   );
+  const plotLeft = rtl ? PAD.right : PAD.left;
   const yAt = (value: number) =>
     PAD.top + plotH * (1 - Math.min(value, max) / max);
   const onLeave = useCallback(() => setHover(null), []);
   const onMove = (event: PointerEvent<SVGRectElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
-    const at = ((event.clientX - box.left) / box.width) * plotW + PAD.left;
+    const at = ((event.clientX - box.left) / box.width) * plotW + plotLeft;
     let best = 0;
     for (const [index, center] of centers.entries()) {
       if (Math.abs(center - at) < Math.abs((centers[best] ?? 0) - at)) {
@@ -307,23 +394,29 @@ const Cartesian = ({ props, width }: { props: ChartProps; width: number }) => {
     }
     setHover(best);
   };
-  const labels = rows.map((row) => xText(row[props.x], props.today));
+  const labels = axis.labels.short;
   const barKeys = uniqueKeys(labels);
   const hovered = hover === null ? null : rows[hover];
   const barW = Math.max(2, (band * 0.7 - BAR_GAP * (y.length - 1)) / y.length);
   return (
     <div className="relative">
-      <svg aria-hidden="true" className="block" height={height} width={width}>
-        <Axes height={height} max={max} show={tick} width={width} />
+      <svg
+        aria-hidden="true"
+        className="block"
+        direction="ltr"
+        height={height}
+        width={width}
+      >
+        <Axes height={height} max={max} rtl={rtl} show={tick} width={width} />
         {isBar
           ? rows.map((row, index) =>
               y.map((name, series) => {
                 const value = numberOf(row[name]);
                 const top = yAt(value);
-                const left =
-                  (centers[index] ?? 0) -
-                  (band * 0.7) / 2 +
-                  series * (barW + BAR_GAP);
+                const offset = -(band * 0.7) / 2 + series * (barW + BAR_GAP);
+                const left = rtl
+                  ? (centers[index] ?? 0) - offset - barW
+                  : (centers[index] ?? 0) + offset;
                 return value > 0 ? (
                   <path
                     d={barPath(left, top, barW, PAD.top + plotH - top)}
@@ -380,14 +473,14 @@ const Cartesian = ({ props, width }: { props: ChartProps; width: number }) => {
             ))}
           </g>
         ) : null}
-        <XLabels centers={centers} height={height} labels={labels} />
+        <XLabels centers={centers} height={height} labels={labels} rtl={rtl} />
         <rect
           fill="transparent"
           height={plotH}
           onPointerLeave={onLeave}
           onPointerMove={onMove}
           width={plotW}
-          x={PAD.left}
+          x={plotLeft}
           y={PAD.top}
         />
       </svg>
@@ -399,7 +492,7 @@ const Cartesian = ({ props, width }: { props: ChartProps; width: number }) => {
             name: props.labels?.[name] ?? name,
             value: show(numberOf(hovered[name])),
           }))}
-          title={labels[hover] ?? ""}
+          title={axis.labels.long[hover] ?? ""}
         />
       ) : null}
     </div>
@@ -441,11 +534,11 @@ export const donutSlices = (
 };
 const DONUT_STROKE = 26;
 
-const Donut = ({ props }: { props: ChartProps }) => {
+const Donut = ({ axis, props }: { axis: XAxis; props: ChartProps }) => {
   const field = props.y[0] ?? "";
   const slices = donutSlices(
-    props.rows.map((row) => ({
-      name: xText(row[props.x], props.today),
+    props.rows.map((row, index) => ({
+      name: axis.labels.long[index] ?? "",
       value: numberOf(row[field]),
     }))
   );
@@ -529,8 +622,22 @@ export const AppChart = (props: ChartProps) => {
       }),
     [props.currency, props.format, props.today, props.unit]
   );
+  const locale = props.locale ?? readerLocale();
+  const labels = useMemo(
+    () =>
+      chartLabels(props.rows, props.x, {
+        locale,
+        today: props.today,
+        ...(props.bucket ? { bucket: props.bucket } : {}),
+      }),
+    [locale, props.bucket, props.rows, props.today, props.x]
+  );
+  const axis = useMemo(
+    () => ({ labels, rtl: textDirection(locale) === "rtl" }),
+    [labels, locale]
+  );
   const empty = props.rows.length === 0;
-  let body = <Cartesian props={props} width={width} />;
+  let body = <Cartesian axis={axis} props={props} width={width} />;
   if (empty) {
     body = (
       <div
@@ -541,7 +648,7 @@ export const AppChart = (props: ChartProps) => {
       </div>
     );
   } else if (props.chart === "donut") {
-    body = <Donut props={props} />;
+    body = <Donut axis={axis} props={props} />;
   }
   return (
     <div
@@ -553,7 +660,7 @@ export const AppChart = (props: ChartProps) => {
         <Legend names={props.y.map((name) => props.labels?.[name] ?? name)} />
       )}
       {body}
-      <DataTable props={props} show={show} />
+      <DataTable labels={labels.long} props={props} show={show} />
     </div>
   );
 };

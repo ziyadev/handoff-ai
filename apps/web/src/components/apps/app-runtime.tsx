@@ -6,6 +6,8 @@ import type {
 import { formatValue, resolveValue } from "@handoff/backend/convex/appData";
 import type {
   AppActionRef,
+  AppGroup,
+  Measure,
   Scalar,
   SpecApp,
   Value,
@@ -102,20 +104,58 @@ export const useValue = (raw: Value | undefined, row?: Row): Scalar => {
   return resolveValue(raw, evalContext(runtime, row));
 };
 
-/** The field a source's column reads, if any (for its format and label). */
+type GroupAggregate = AppGroup["values"][string]["agg"];
+
+interface SourceField {
+  currency?: string;
+  /** A group's value: how it is worked out from the rows. */
+  groupAgg?: GroupAggregate;
+  label?: string;
+  measure?: Measure;
+  options?: string[];
+  type?: string;
+}
+
+/** A grouped source's value column, described from the field it totals. */
+const groupValueOf = (
+  app: SpecApp,
+  sourceId: string,
+  key: string
+): SourceField | null => {
+  const source = app.sources?.[sourceId];
+  const group = source && "group" in source ? source.group : undefined;
+  const item = group?.values[key];
+  if (!item) {
+    return null;
+  }
+  if (item.agg === "count") {
+    return { type: "number", groupAgg: "count" };
+  }
+  const from = item.field ? fieldOf(app, sourceId, item.field, false) : null;
+  return {
+    type: from?.type ?? "number",
+    groupAgg: item.agg,
+    ...(from?.currency ? { currency: from.currency } : {}),
+    ...(from?.measure && item.agg === "sum" ? { measure: from.measure } : {}),
+  };
+};
+
 /** A source's field as its collection (or integration) describes it. */
 export const fieldOf = (
   app: SpecApp,
   sourceId: string,
-  key: string
-): {
-  currency?: string;
-  label?: string;
-  options?: string[];
-  type?: string;
-} | null => {
+  key: string,
+  grouped = true
+): SourceField | null => {
   const source = app.sources?.[sourceId];
-  if (source?.kind === "integration" && source.fields) {
+  const value = grouped ? groupValueOf(app, sourceId, key) : null;
+  if (value) {
+    return value;
+  }
+  if (
+    (source?.kind === "integration" || source?.kind === "database") &&
+    source.fields
+  ) {
     return source.fields.find((each) => each.key === key) ?? null;
   }
   if (!(source && "collection" in source && source.collection)) {
