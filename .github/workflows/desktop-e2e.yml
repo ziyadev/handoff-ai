@@ -187,6 +187,10 @@ jobs:
           # Jobs a newcomer hands an agent: a three-step form, downloads
           # and PDFs, popups, hung pages, two agents on one page.
           - browser-jobs
+          # The person's own browser through Handoff's extension (headed,
+          # Xvfb): Settings install/connect/check, the Home chat and a task
+          # in tab groups named after them, with the person's sign-in.
+          - browser-extension
           # An agent uses a real app (Mousepad over AT-SPI, under Xvfb):
           # off by default, turned on from its profile, types, Save asked
           # first, the "Agent is using" bar and Stop.
@@ -234,6 +238,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb dbus-x11 at-spi2-core mousepad xdotool python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0
 
+      - name: A screen for the person's browser (browser-extension)
+        if: matrix.script == 'browser-extension'
+        run: sudo apt-get update && sudo apt-get install -y xvfb imagemagick
+
       - name: Run ${{ matrix.script }}.ts
         env:
           E2E_OUT: ${{ runner.temp }}/handoff-${{ matrix.script }}
@@ -247,6 +255,8 @@ jobs:
             sudo --preserve-env=E2E_OUT,E2E_SHOTS HOME="$HOME" PATH="$PATH" \
               GIT_CONFIG_GLOBAL="$HOME/.gitconfig" \
               "$(command -v bun)" apps/desktop/e2e/real-triggers.ts
+          elif [ "${{ matrix.script }}" = browser-extension ]; then
+            xvfb-run -a -s "-screen 0 2600x1800x24" bun apps/desktop/e2e/browser-extension.ts
           elif [ "${{ matrix.script }}" = desktop-real ]; then
             xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bun apps/desktop/e2e/desktop-real.ts
           else

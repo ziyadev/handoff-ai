@@ -7,6 +7,9 @@ import { log } from "./log.ts";
 export const BROWSER_MCP_CLI =
   "browser-tools/node_modules/@playwright/mcp/cli.js";
 
+/** Under `<resources>`: Handoff's browser extension, unpacked (build-resources.ts). */
+export const BROWSER_EXTENSION_DIR = "browser-extension";
+
 export interface LocalRuntime {
   /** Stop: no agent acts in an app until the person turns it back on. */
   desktopStop: () => { paused: boolean; stopped: boolean; using?: string };
@@ -53,6 +56,13 @@ export const startLocalRuntime = async (opts: {
   const mcpCli = opts.resourcesDir
     ? join(opts.resourcesDir, BROWSER_MCP_CLI)
     : undefined;
+  const extensionDir = opts.resourcesDir
+    ? join(opts.resourcesDir, BROWSER_EXTENSION_DIR)
+    : undefined;
+  const browser = {
+    ...(mcpCli && existsSync(mcpCli) ? { mcpCli } : {}),
+    ...(extensionDir && existsSync(extensionDir) ? { extensionDir } : {}),
+  };
   const runtime = await startRuntime({
     port: RUNTIME_PORT,
     hostname: HOST,
@@ -61,7 +71,7 @@ export const startLocalRuntime = async (opts: {
     credKey: opts.credKey,
     convexSiteUrl: CONVEX_SITE_URL,
     log: (message: string) => log("runtime", message),
-    ...(mcpCli && existsSync(mcpCli) ? { browser: { mcpCli } } : {}),
+    ...(Object.keys(browser).length > 0 ? { browser } : {}),
     ...(opts.extraRoutes ? { extraRoutes: opts.extraRoutes } : {}),
     ...(opts.onDesktopState
       ? { desktop: { onState: opts.onDesktopState } }

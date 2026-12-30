@@ -20,6 +20,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   readSync,
   renameSync,
@@ -169,6 +170,13 @@ export interface DownloadProgress {
   state?: string;
 }
 
+/**
+ * A name Chrome gives a download while it saves it (`allowAndName`): its id,
+ * a UUID, with or without `.crdownload`, whatever the build.
+ */
+const CHROME_TEMP_NAME =
+  /^(?<guid>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.crdownload)?$/iu;
+
 export class BrowserDownloads {
   /** Where the browser saves every download, and agents find theirs. */
   readonly dir: string;
@@ -259,6 +267,7 @@ export class BrowserDownloads {
       download.state = "failed";
       this.reserved.delete(download.path);
       rmSync(join(this.dir, download.guid), { force: true });
+      this.sweep();
       download.finish();
     }
   }
@@ -287,7 +296,28 @@ export class BrowserDownloads {
     download.state = "done";
     this.reserved.delete(download.path);
     this.log(`browser: downloaded ${download.path}`);
+    this.sweep();
     download.finish();
+  }
+
+  /**
+   * Removes Chrome's temporary download files that no download in progress
+   * owns: some builds leave one behind (a second copy, a partial file), and
+   * the folder is the person's to read.
+   */
+  private sweep(): void {
+    let names: string[];
+    try {
+      names = readdirSync(this.dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const guid = CHROME_TEMP_NAME.exec(name)?.groups?.guid;
+      if (guid && this.downloads.get(guid)?.state !== "downloading") {
+        rmSync(join(this.dir, name), { force: true });
+      }
+    }
   }
 
   /**
@@ -301,6 +331,7 @@ export class BrowserDownloads {
       freeName(this.dir, safeFileName(name), this.reserved)
     );
     writeFileSync(path, bytes);
+    this.sweep();
     return path;
   }
 
@@ -335,6 +366,7 @@ export class BrowserDownloads {
 
   /** What the agents weren't told yet: new downloads, and ones that ended. */
   take(): DownloadReport[] {
+    this.sweep();
     const reports: DownloadReport[] = [];
     for (const item of this.downloads.values()) {
       const final = item.state !== "downloading";

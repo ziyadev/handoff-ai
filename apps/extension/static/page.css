@@ -1,0 +1,59 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color-scheme: light dark;
+}
+body {
+  margin: 0;
+  color: #22201c;
+  background: #f6f4ef;
+}
+main {
+  display: grid;
+  gap: 12px;
+  max-width: 440px;
+  padding: 0 24px;
+  margin: 72px auto;
+}
+.popup main {
+  width: 280px;
+  padding: 16px;
+  margin: 0;
+}
+h1 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 0;
+  font-size: 20px;
+}
+h1 img {
+  width: 28px;
+  height: 28px;
+}
+p {
+  margin: 0;
+  line-height: 1.5;
+  color: #4a463f;
+}
+.state {
+  font-weight: 600;
+  color: #22201c;
+}
+.state[data-ok="true"] {
+  color: #2f7d4f;
+}
+.state[data-ok="false"] {
+  color: #a33b2b;
+}
+@media (prefers-color-scheme: dark) {
+  body {
+    color: #eceae5;
+    background: #1d1c1a;
+  }
+  p {
+    color: #b9b5ad;
+  }
+  .state {
+    color: #eceae5;
+  }
+}

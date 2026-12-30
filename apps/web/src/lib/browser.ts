@@ -61,3 +61,115 @@ export const useBrowserActions = () => {
   );
   return { install, open, pending };
 };
+
+// ---- Your own browser, through Handoff's extension (docs/browser.md) ----
+
+export type ExtensionCheck = FunctionReturnType<
+  typeof api.browser.checkExtension
+>;
+
+/** How long Connect waits for the extension before checking anyway. */
+const CONNECT_WAIT_MS = 15_000;
+const CONNECT_POLL_MS = 750;
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+/**
+ * Install, Connect, Check and Disconnect for the person's own browser.
+ * Connect waits for the extension to connect, then runs the check.
+ */
+export const useExtensionActions = () => {
+  const client = useQueryClient();
+  const statusAction = useAction(api.browser.status);
+  const installAction = useAction(api.browser.installExtension);
+  const connectAction = useAction(api.browser.connectExtension);
+  const checkAction = useAction(api.browser.checkExtension);
+  const disconnectAction = useAction(api.browser.disconnectExtension);
+  const [pending, setPending] = useState<
+    "check" | "connect" | "disconnect" | "install" | undefined
+  >();
+  const [check, setCheck] = useState<ExtensionCheck | undefined>();
+  const [folder, setFolder] = useState<string | undefined>();
+
+  const runCheck = useCallback(async () => {
+    const result = await checkAction({});
+    setCheck(result);
+    client.setQueryData(STATUS_KEY, await statusAction({}));
+    return result;
+  }, [checkAction, client, statusAction]);
+
+  const guarded = useCallback(
+    async (
+      kind: "check" | "connect" | "disconnect" | "install",
+      work: () => Promise<void>
+    ) => {
+      setPending(kind);
+      try {
+        await work();
+      } catch (error) {
+        toast.error(errorMessage(error, "Handoff didn't respond."));
+      } finally {
+        setPending(undefined);
+      }
+    },
+    []
+  );
+
+  const install = useCallback(
+    () =>
+      guarded("install", async () => {
+        const result = await installAction({});
+        setFolder(result.folder);
+        if (result.error) {
+          toast.error(result.error);
+        }
+      }),
+    [guarded, installAction]
+  );
+
+  const connect = useCallback(
+    () =>
+      guarded("connect", async () => {
+        setCheck(undefined);
+        const result = await connectAction({});
+        if (result.error) {
+          toast.error(result.error);
+          return;
+        }
+        const deadline = Date.now() + CONNECT_WAIT_MS;
+        while (Date.now() < deadline) {
+          // biome-ignore lint/performance/noAwaitInLoops: waiting for the extension
+          const now = await statusAction({});
+          client.setQueryData(STATUS_KEY, now);
+          if (now.extension.connected) {
+            break;
+          }
+          await sleep(CONNECT_POLL_MS);
+        }
+        await runCheck();
+      }),
+    [client, connectAction, guarded, runCheck, statusAction]
+  );
+
+  const recheck = useCallback(
+    () =>
+      guarded("check", async () => {
+        await runCheck();
+      }),
+    [guarded, runCheck]
+  );
+
+  const disconnect = useCallback(
+    () =>
+      guarded("disconnect", async () => {
+        setCheck(undefined);
+        client.setQueryData(STATUS_KEY, await disconnectAction({}));
+      }),
+    [client, disconnectAction, guarded]
+  );
+
+  return { check, connect, disconnect, folder, install, pending, recheck };
+};

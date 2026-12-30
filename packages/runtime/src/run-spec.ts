@@ -103,6 +103,11 @@ export interface RunStartInput extends Owner {
   /** The role may use the web browser (desktop runtime, docs/browser.md). */
   browser?: boolean;
   /**
+   * The title of the session's tab group in the person's own browser
+   * ("HND-12 Post on X"; docs/browser.md "Your own browser").
+   */
+  browserGroup?: string;
+  /**
    * The person let this agent use apps on their computer (desktop runtime,
    * docs/desktop.md). Off unless turned on.
    */
@@ -351,6 +356,8 @@ const MAX_MESSAGE_ID_LENGTH = 128;
 const SAFE_ID = /^[A-Za-z0-9_-]+$/u;
 /** Convex ids are 32 characters; anything this long is not one. */
 const MAX_THREAD_ID = 64;
+/** A tab group title (the browser shows a short one; groupTitleOf clips it). */
+const MAX_BROWSER_GROUP = 200;
 const FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:[\]/-]*$/u;
 const SNAPSHOT_FILE = /^[A-Za-z0-9_-]+\.tar\.zst$/u;
@@ -577,7 +584,10 @@ const parseContainerSize = (value: unknown): Parsed<ContainerSize> => {
 const parseStartExtras = (
   record: Record<string, unknown>
 ): Parsed<
-  Pick<RunStartInput, "browser" | "desktop" | "skills" | "threadId">
+  Pick<
+    RunStartInput,
+    "browser" | "browserGroup" | "desktop" | "skills" | "threadId"
+  >
 > => {
   const skills = parseRunSkills(record.skills);
   if (!skills.ok) {
@@ -600,11 +610,22 @@ const parseStartExtras = (
   if (!validThread) {
     return fail("Invalid threadId.");
   }
+  const { browserGroup } = record;
+  const validGroup =
+    browserGroup === undefined ||
+    (typeof browserGroup === "string" &&
+      browserGroup.length <= MAX_BROWSER_GROUP);
+  if (!validGroup) {
+    return fail("Invalid browserGroup.");
+  }
   return {
     ok: true,
     value: {
       ...(skills.value.length > 0 ? { skills: skills.value } : {}),
       ...(browser.value ? { browser: true } : {}),
+      ...(typeof browserGroup === "string" && browserGroup.trim()
+        ? { browserGroup: browserGroup.trim() }
+        : {}),
       ...(desktop.value ? { desktop: true } : {}),
       // An id, never a path: files the agent presents are kept under it.
       ...(typeof threadId === "string" ? { threadId } : {}),

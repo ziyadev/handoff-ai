@@ -31,6 +31,13 @@
         "typescript": "catalog:",
       },
     },
+    "apps/extension": {
+      "name": "@handoff/extension",
+      "version": "0.1.0",
+      "devDependencies": {
+        "typescript": "catalog:",
+      },
+    },
     "apps/web": {
       "name": "@handoff/web",
       "dependencies": {
@@ -536,6 +543,8 @@
     "@handoff/desktop-host": ["@handoff/desktop-host@workspace:apps/desktop/host"],
 
     "@handoff/env": ["@handoff/env@workspace:packages/env"],
+
+    "@handoff/extension": ["@handoff/extension@workspace:apps/extension"],
 
     "@handoff/runtime": ["@handoff/runtime@workspace:packages/runtime"],
 

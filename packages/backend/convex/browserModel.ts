@@ -25,6 +25,27 @@ export const PERSON_APPROVED_MARK = "[Handoff: a person approved this step.]";
 export const withoutApprovalMark = (text: string): string =>
   text.replaceAll(PERSON_APPROVED_MARK, "").trim();
 
+const GROUP_TITLE_MAX = 48;
+const WHITESPACE = /\s+/gu;
+
+/**
+ * The title of a task's tab group in the person's own browser (docs/browser.md
+ * "Your own browser"): the task's key and title ("HND-12 Post on X"); a Home
+ * chat's is "Handoff · <title>".
+ */
+export const browserGroupTitle = (thread: {
+  key?: string;
+  title: string;
+}): string => {
+  const flat = thread.title.replace(WHITESPACE, " ").trim();
+  const title =
+    flat.length > GROUP_TITLE_MAX
+      ? `${flat.slice(0, GROUP_TITLE_MAX - 1).trimEnd()}…`
+      : flat;
+  const prefix = thread.key ?? "Handoff ·";
+  return title ? `${prefix} ${title}` : (thread.key ?? "Handoff");
+};
+
 /** The bare Playwright tool name of a tool call, whatever the CLI calls it. */
 const PLAYWRIGHT_TOOL = /(?:^|__|[./:])(?<name>browser_[a-z]+(?:_[a-z]+)*)$/u;
 const CLAUDE_CHROME_TOOL = /claude-in-chrome__(?<name>[a-z_]+)$/u;

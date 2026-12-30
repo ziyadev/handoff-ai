@@ -6,6 +6,7 @@ import type { AgentSays } from "./agentSays";
 import { agentSaysValidator, signInSays } from "./agentSays";
 import { artifactRefsField } from "./artifactModel";
 import { askAnswerValidator, askQuestionValidator } from "./askFormModel";
+import { browserGroupTitle } from "./browserModel";
 import { signinCardValidator } from "./browserSigninModel";
 import { harnessIdValidator } from "./harnessProtocol";
 import { presentedFilesField } from "./presentedFileModel";
@@ -1666,6 +1667,15 @@ export const threadError = (code: ThreadErrorCode, message: string) =>
 // ---- Pure helpers ---------------------------------------------------------------------------
 
 export const threadKey = (number: number) => `${THREAD_KEY_PREFIX}${number}`;
+
+/** A thread's tab group title in the person's own browser (browserGroupTitle). */
+export const threadBrowserGroup = (
+  thread: Pick<Doc<"threads">, "kind" | "number" | "title">
+): string =>
+  browserGroupTitle({
+    title: thread.title,
+    ...(isChatThread(thread) ? {} : { key: threadKey(thread.number) }),
+  });
 
 const THREAD_KEY = /^HND-(?<number>\d{1,9})$/iu;
 
