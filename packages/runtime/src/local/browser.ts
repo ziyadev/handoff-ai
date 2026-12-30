@@ -67,9 +67,11 @@ import type { PageProbe, SigninEvent, SigninState } from "../browser-signin.ts";
 import {
   PAGE_FIELDS_SCRIPT,
   SECRET_PAGE_REFUSAL,
+  SIGNIN_FINAL_STATES,
   SIGNIN_NOTE,
   signinAnswerText,
   signinFinished,
+  signinRepeatRefusal,
   signinRequestOf,
   signinResult,
 } from "../browser-signin.ts";
@@ -222,6 +224,8 @@ export const browserToken = (
 const SIGNIN_POLL_MS = 1500;
 /** A comment on the waiting call's stream, so no client gives up on it. */
 const SIGNIN_BEAT_MS = 15_000;
+/** Turned-down sign-in sites remembered (one run asks for a few at most). */
+const SIGNIN_REFUSED_MAX = 200;
 /** Tools that type into a page (refused where it asks for a password). */
 const TYPING_TOOLS = new Set(["browser_type", "browser_fill_form"]);
 
@@ -871,6 +875,12 @@ export class BrowserService {
   private activity: { at: number; words: string } | undefined;
   /** Sign-in requests waiting for the person, by id. */
   private readonly signins = new Map<string, PendingSignin>();
+  /**
+   * Sites a run's request was turned down on (declined, timed out), by
+   * `${mcpSession} ${site}`: asking again in that run is refused
+   * (signinRepeatRefusal). Oldest dropped past SIGNIN_REFUSED_MAX.
+   */
+  private readonly refusedSignins = new Map<string, SigninState>();
   /** Who hears about a Handoff session's sign-in requests (its run). */
   private readonly signinWatchers = new Map<
     string,
@@ -1799,6 +1809,16 @@ export class BrowserService {
     if ("error" in asked) {
       return jsonText(signinResult(call.id, asked.error, true));
     }
+    // Without an MCP session there is no run to remember it for.
+    const refusedKey = mcpSession ? `${mcpSession} ${asked.site}` : undefined;
+    const refused = refusedKey
+      ? this.refusedSignins.get(refusedKey)
+      : undefined;
+    if (refused) {
+      return jsonText(
+        signinResult(call.id, signinRepeatRefusal(asked.site, refused), true)
+      );
+    }
     if (
       [...this.signins.values()].some((item) => item.mcpSession === mcpSession)
     ) {
@@ -1823,8 +1843,12 @@ export class BrowserService {
       }).catch(() => undefined);
       tab = await currentTab(port, mcpSession).catch(() => undefined);
     }
+    // The tab comes to the front alongside the card, never before it: with
+    // another run's tab in front, selecting this one can take Playwright
+    // MCP many seconds (a background tab doesn't render), and the person
+    // would see nothing meanwhile.
     if (mcpSession) {
-      await frontTab(port, mcpSession).catch(() => undefined);
+      frontTab(port, mcpSession).catch(() => undefined);
     }
     const before =
       tab && this.cdpPort
@@ -1853,6 +1877,15 @@ export class BrowserService {
         }
         outcome = { state, ...(detected ? { detected } : {}) };
         this.signins.delete(pending.id);
+        if (refusedKey && SIGNIN_FINAL_STATES.has(state)) {
+          this.refusedSignins.set(refusedKey, state);
+          for (const key of this.refusedSignins.keys()) {
+            if (this.refusedSignins.size <= SIGNIN_REFUSED_MAX) {
+              break;
+            }
+            this.refusedSignins.delete(key);
+          }
+        }
         this.log(`browser: sign-in to ${asked.site}: ${state}`);
         this.activity = {
           at: Date.now(),

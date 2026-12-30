@@ -25,7 +25,7 @@ export const SIGNIN_TOOL = {
   name: BROWSER_SIGNIN_TOOL,
   title: "Ask the person to sign in",
   description:
-    "Call this when a site asks you to sign in or log in (a sign-in page, a password or code field, a login wall in front of what you need). Never type a password or a code, and never ask the person for one in chat: the person signs in in your tab themselves, 2FA included, while this call waits. When it answers, go on in the same tab: the site is signed in, and stays signed in for later runs. If it says the person didn't sign in, stop using that site.",
+    "Call this when a site asks you to sign in or log in (a sign-in page, a password or code field, a login wall in front of what you need), or puts a check in front of the page that only a person can pass (a CAPTCHA, \"confirm you're human\", a block page). Never type a password or a code, never try to solve or get around such a check, and never ask the person for one in chat: the person does it in your tab themselves, 2FA included, while this call waits. When it answers, go on in the same tab: the site stays signed in for later runs. If it says the person didn't, stop using that site; asking again for it in the same run is refused.",
   inputSchema: {
     type: "object",
     properties: {
@@ -183,6 +183,20 @@ export const signinFinished = (before: PageProbe, now: PageProbe): boolean =>
   now.cookies !== before.cookies &&
   !(now.secret || now.code) &&
   (withoutHash(now.url) !== withoutHash(before.url) || before.secret);
+
+/**
+ * Ends after which the same run doesn't ask again for that site: the person
+ * said not now, or nobody came. A run that asked once and was turned down
+ * asking again is a loop (the person gets card after card).
+ */
+export const SIGNIN_FINAL_STATES: ReadonlySet<SigninState> = new Set([
+  "declined",
+  "timed-out",
+]);
+
+/** The refusal of a repeat request for a site this run was turned down on. */
+export const signinRepeatRefusal = (site: string, state: SigninState): string =>
+  `You already asked the person to sign in to ${site} in this run and ${state === "declined" ? "they chose not to" : "nobody answered in time"}: nothing was shown to them again. Stop using ${site}. Finish what you can without it, then end your turn and say in one line that it needs the person in ${site} (a sign-in or a check only they can pass). They can ask you again in a new message.`;
 
 /** Under a tool's answer when the page asks for a password or a code. */
 export const SIGNIN_NOTE =
