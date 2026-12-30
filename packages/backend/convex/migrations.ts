@@ -19,7 +19,7 @@ import { normalizeTheme } from "./preferences";
 import { triggerOf } from "./routineModel";
 import { describeWhen } from "./routineWhenModel";
 import schema from "./schema";
-import { seedMatchFor } from "./teamSeed";
+import { defaultRoleTextPatch, seedMatchFor } from "./teamSeed";
 import { involvedUsers, threadAgents, workspaceMembers } from "./threadCore";
 import { MAX_HUMAN_USERS, MAX_TIMELINE, withLeadTurn } from "./threadModel";
 import { orchestratorDefaultMode } from "./threadPermissions";
@@ -103,6 +103,21 @@ export const fixerPublishingWording = migrations.define({
       revision: doc.revision + 1,
       updatedAt: Date.now(),
     };
+  },
+});
+
+// The default roles were coding helpers (Investigator, Fixer, Reviewer). A
+// role still worded exactly as that seed moves to the business-first wording
+// (teamSeed.defaultRoleTextPatch); anything a person edited stays. The
+// desktop app does the same on every start (refreshDesktopRoleText).
+export const defaultRoleWording = migrations.define({
+  table: "agentRoles",
+  migrateOne: (_ctx, doc) => {
+    const patch = defaultRoleTextPatch(doc);
+    if (!patch) {
+      return;
+    }
+    return { ...patch, revision: doc.revision + 1, updatedAt: Date.now() };
   },
 });
 
@@ -611,6 +626,7 @@ export const runAll = migrations.runner([
   internal.migrations.appearanceThemeToMode,
   internal.migrations.seededRuleMatches,
   internal.migrations.fixerPublishingWording,
+  internal.migrations.defaultRoleWording,
   internal.migrations.threadHumanUsers,
   internal.migrations.orchestratorAutonomyToMode,
   internal.migrations.threadPlanCounts,

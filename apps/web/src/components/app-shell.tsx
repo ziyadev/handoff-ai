@@ -76,6 +76,8 @@ import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { useAppHistory } from "#/hooks/use-app-history.ts";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
+import type { ArtifactId } from "#/lib/artifacts.ts";
+import { artifactIdOfPath, useArtifactPlace } from "#/lib/artifacts.ts";
 import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
 import { useDateFormatSync } from "#/lib/format-date.ts";
 import { useReconcileConnections } from "#/lib/harnesses.ts";
@@ -230,6 +232,22 @@ const RoutineCrumbs = ({ id }: { id: string }) => {
   );
 };
 
+/** An app: "Apps › Stock count". Anything else agents made: its title. */
+const ArtifactCrumbs = ({ id }: { id: ArtifactId }) => {
+  const { isApp, isPending, title } = useArtifactPlace(id);
+  const name = useCrumbName(title, isPending);
+  return (
+    <>
+      {isApp ? (
+        <Crumb>
+          <Link to="/apps">{pageTitle["/apps"]}</Link>
+        </Crumb>
+      ) : null}
+      <PageCrumb>{name}</PageCrumb>
+    </>
+  );
+};
+
 const SessionCrumbs = ({ id }: { id: string }) => {
   const { session } = useSessionDetail(id);
   if (!session) {
@@ -257,8 +275,9 @@ const PageCrumbs = ({ pathname }: { pathname: string }) => {
   if (CHAT_PATH.test(pathname)) {
     return <PageCrumb>Home</PageCrumb>;
   }
-  if (pathname.startsWith("/artifacts/")) {
-    return <PageCrumb>Made by your agents</PageCrumb>;
+  const artifact = artifactIdOfPath(pathname);
+  if (artifact !== undefined) {
+    return <ArtifactCrumbs id={artifact} />;
   }
   const orchestrator = ORCHESTRATOR_PATH.exec(pathname)?.groups?.slug;
   if (orchestrator !== undefined) {

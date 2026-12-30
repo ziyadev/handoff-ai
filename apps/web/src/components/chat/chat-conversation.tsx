@@ -22,7 +22,13 @@ import { EmptyState } from "#/components/empty-state.tsx";
 import { KnownFilesProvider } from "#/components/files/known-files.tsx";
 import { LeadLogo } from "#/components/orchestrator/lead-logo.tsx";
 import { RoutineProposals } from "#/components/routines/routine-proposal-card.tsx";
+import type { ChatStyle } from "#/components/thread/chat-style.tsx";
 import { ChatStyleContext } from "#/components/thread/chat-style.tsx";
+import {
+  ErrorNote,
+  ErrorNoteActions,
+  turnFailureOf,
+} from "#/components/thread/error-note.tsx";
 import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
 import { liveAgents, TypingRows } from "#/components/thread/live-activity.tsx";
 import {
@@ -241,16 +247,47 @@ const useSettledIdle = (working: boolean | undefined): boolean => {
 
 /** A turn gave up with the person's message unanswered: run it again. */
 const TryAgainRow = ({ onRetry }: { onRetry: () => void }) => (
-  <div className="flex h-8 items-center gap-2.5" data-slot="chat-try-again">
-    <span className="grid w-6 shrink-0 place-items-center">
-      <LeadLogo size={24} state="idle" />
-    </span>
-    <span className="text-fg-3 text-sm">Handoff didn't finish answering.</span>
-    <Button onClick={onRetry} size="sm" variant="secondary">
-      Try again
-    </Button>
+  <div data-slot="chat-try-again">
+    <ErrorNote
+      actions={<ErrorNoteActions onRetry={onRetry} />}
+      title="Handoff didn't finish answering"
+    >
+      Nothing you wrote is lost. Try again to pick up where it stopped.
+    </ErrorNote>
   </div>
 );
+
+/**
+ * The chat's last row when it says a reply couldn't be written, and the
+ * chat is idle: that note carries Try again (the turn's own retry when it
+ * gave up with work queued, else a "Try again" reply, which wakes it).
+ */
+const useRetryNote = ({
+  activities,
+  canRetry,
+  idle,
+  onRetry,
+  resend,
+}: {
+  activities: readonly Activity[];
+  canRetry: boolean;
+  idle: boolean;
+  onRetry?: () => void;
+  resend: () => void;
+}): ChatStyle["retry"] => {
+  const last = activities.at(-1);
+  const failed =
+    idle &&
+    last?.type === "event" &&
+    last.kind === "escalated" &&
+    turnFailureOf(last.text) !== undefined;
+  const activityId = failed ? last.id : undefined;
+  const run = canRetry && onRetry ? onRetry : resend;
+  return useMemo(
+    () => (activityId ? { activityId, onRetry: run } : undefined),
+    [activityId, run]
+  );
+};
 
 /** The viewer wrote last and nobody is answering or asked yet. */
 const unanswered = (
@@ -274,6 +311,7 @@ const TypingSlot = ({
   asked,
   canRetry,
   idle,
+  noted,
   onRetry,
   only,
   ready,
@@ -286,6 +324,8 @@ const TypingSlot = ({
   canRetry: boolean;
   /** The backend says no turn runs or is coming (useSettledIdle). */
   idle: boolean;
+  /** A "Couldn't reply" note already offers Try again (useRetryNote). */
+  noted: boolean;
   onRetry?: () => void;
   only: Parameters<typeof TypingRows>[0]["only"];
   ready: boolean;
@@ -294,7 +334,9 @@ const TypingSlot = ({
   waiting: boolean;
 }) => {
   if (idle) {
-    return canRetry && onRetry ? <TryAgainRow onRetry={onRetry} /> : null;
+    return canRetry && onRetry && !noted ? (
+      <TryAgainRow onRetry={onRetry} />
+    ) : null;
   }
   if (waiting && (after.isFirst || ready)) {
     return <ThinkingRow {...after} />;
@@ -467,7 +509,6 @@ export const ChatConversation = ({
       ),
     [activities]
   );
-  const chatStyle = useMemo(() => ({ viewerId }), [viewerId]);
   // What the chat's tasks made: a line that names one shows it as a chip.
   const taskFiles = useMemo(
     () =>
@@ -490,6 +531,21 @@ export const ChatConversation = ({
     : undefined;
   // The backend says no turn runs or is coming: nothing shows thinking.
   const idle = useSettledIdle(working);
+  const resend = useCallback(() => {
+    followUp.current("Try again").catch(() => undefined);
+  }, [followUp]);
+  // The note is the turn's end: no settling wait before its Try again.
+  const retry = useRetryNote({
+    activities,
+    canRetry: canRetry === true,
+    idle: working === false,
+    onRetry,
+    resend,
+  });
+  const chatStyle = useMemo<ChatStyle>(
+    () => (retry ? { retry, viewerId } : { viewerId }),
+    [retry, viewerId]
+  );
   const typingSlot = (
     <TypingSlot
       after={{
@@ -501,6 +557,7 @@ export const ChatConversation = ({
       asked={asked}
       canRetry={canRetry === true}
       idle={idle}
+      noted={retry !== undefined}
       only={typingKeys}
       onRetry={onRetry}
       ready={ready}

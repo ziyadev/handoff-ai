@@ -36,7 +36,7 @@ const JOB_MARKS: readonly (readonly [RegExp, MarkId])[] = [
   [/research|explor|scout/u, "research"],
   [/investigat|diagnos|debug|\bscan/u, "investigator"],
   [/clean|refactor|tidy|\blint/u, "cleanup"],
-  [/fix|repair|patch|\bbugs?\b|maintain/u, "fixer"],
+  [/fix|repair|patch|\bbugs?\b|maintain|builder/u, "fixer"],
   [/review|audit|inspect|critic/u, "reviewer"],
   [/\bqa\b|quality|verif/u, "qa"],
   [/test|smoke|canary|sanity/u, "tests"],

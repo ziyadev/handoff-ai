@@ -633,6 +633,7 @@ export const ChatHomeBoard = ({
       <ul
         aria-label="Ideas to start with"
         className="animate-rise-in grid grid-cols-4 gap-2 [animation-delay:60ms] max-[860px]:grid-cols-2"
+        data-home-ideas
       >
         {suggestions.map((suggestion) => (
           <SuggestionCard

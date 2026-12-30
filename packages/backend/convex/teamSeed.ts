@@ -22,7 +22,9 @@ import { LEAD_BASE } from "./teamTemplateModel";
 import type { PermissionMode } from "./threadModel";
 
 // The default team a new workspace starts with: one orchestrator, the lead
-// "Handoff", and three roles on Claude Agent (Investigator, Fixer, Reviewer).
+// "Handoff", and three roles on Claude Agent: Researcher, Builder and
+// Reviewer (slugs investigator, fixer, reviewer, kept from when they were
+// coding helpers). Worded for a business first, still fine for code.
 // Onboarding's "What kind of work?" swaps them for another job's starter
 // team while nobody has edited them (teamTemplates.ts).
 // No specialists and no routing rules: people add those when they need them.
@@ -102,6 +104,8 @@ interface SeedRole {
   askFirst: string[];
   /** Research/read-only: basic; coding: standard-1; builds/tests: larger. */
   containerSize: ContainerSize;
+  /** The one-click first job its page offers ("Make a stock sheet…"). */
+  firstJob?: string;
   harnessId: "claude-code" | "cursor" | "github-copilot";
   instructions: string;
   integrationIds: string[];
@@ -135,82 +139,149 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
 const DEFAULT_ROLES: readonly SeedRole[] = [
   {
     slug: "investigator",
-    name: "Investigator",
+    name: "Researcher",
     purpose:
-      "Finds the root cause of an error or regression and writes up the evidence.",
+      "Finds the facts behind a question: why sales dipped, what customers are saying, what a competitor charges, or why something broke.",
     harnessId: "claude-code",
     modelId: "claude-sonnet-5-5",
     instructions:
-      "Reproduce the problem before proposing a cause. Pull the Sentry event, the release diff and the relevant traces. Report: what broke, when it started, the commit that caused it and how confident you are. Do not change code.",
+      "Get the facts before you answer. Check the files, sheets, apps and pages you can reach, and say where each fact came from. Report in plain words: what you found, what it means, what you would do next and how sure you are. If the question is about code or an error, reproduce it first and name the change that caused it. Do not change anything.",
     integrationIds: ["sentry", "posthog", "clickhouse", "github"],
     permission: "read-only",
     containerSize: "basic",
     askFirst: [...DEFAULT_ASK_FIRST],
+    firstJob: "Compare my prices with three competitors",
   },
   {
     slug: "fixer",
-    name: "Fixer",
+    name: "Builder",
     purpose:
-      "Turns a diagnosis into a minimal, tested fix and opens a pull request.",
+      "Does the hands-on work: a price list, a stock sheet, a customer email, a tidy folder or a code fix, in small changes you can check.",
     harnessId: "claude-code",
     modelId: "claude-sonnet-5-5",
     instructions:
-      "Keep the diff small and inside the task. Add a failing test first, then make it pass. Run the full test suite before you commit, and say in your report which test you wrote first and the command you ran. Handoff pushes the branch and opens the draft PR.",
+      "Do what the task asks and keep each change small, so it's easy to check. Say in your report what you made or changed and where it is. Check totals, names and spelling before you finish. For code, add a failing test first, then make it pass; run the full test suite before you commit, and say which test you wrote first and the command you ran. Handoff pushes the branch and opens the draft PR.",
     integrationIds: ["sentry", "github"],
     permission: "open-prs",
     containerSize: "standard-1",
     askFirst: [...DEFAULT_ASK_FIRST],
+    firstJob: "Make a stock sheet for my shop",
   },
   {
     slug: "reviewer",
     name: "Reviewer",
     purpose:
-      "Reviews agent and human PRs for correctness, risk and missing tests.",
+      "Checks work before it goes out: numbers, wording, tone and risk, in a post, an offer, a sheet or a code change.",
     harnessId: "claude-code",
     modelId: "claude-opus-5-5",
     instructions:
-      "Review the diff against the original request (it is in your prompt). Flag behaviour changes, missing tests, risky migrations and changes outside the request, each finding with `path:line`. When a pull request exists, post the review with submit_review; you can't approve on GitHub. Do not change code.",
+      "Check the work against the original request (it is in your prompt). Flag wrong numbers, unclear or off-tone wording, promises the business can't keep and anything outside the request, each with where it is. For a code change, flag behaviour changes, missing tests and risky migrations with `path:line`; when a pull request exists, post the review with submit_review (you can't approve on GitHub). Do not change anything.",
     integrationIds: ["github", "sentry"],
     permission: "read-only",
     containerSize: "standard-2",
     askFirst: [...DEFAULT_ASK_FIRST],
+    firstJob: "Check my price list for mistakes",
   },
 ];
 
 /**
  * The desktop app works on folders on the person's computer: no GitHub and
- * no pull requests. Its roles say what really
- * happens there (Handoff saves the worker's branch in the folder and the
- * lead merges it once a person approves; a plain folder changes in place).
+ * no pull requests. Its roles say what really happens there (Handoff saves
+ * the worker's branch in the folder and the lead merges it once a person
+ * approves; a plain folder changes in place).
  */
 const DESKTOP_ROLE_TEXT: Readonly<
   Record<string, Pick<SeedRole, "instructions" | "purpose">>
 > = {
-  investigator: {
-    purpose:
-      "Finds the root cause of an error or regression and writes up the evidence.",
-    instructions:
-      "Reproduce the problem before proposing a cause. Read the code, the recent commits and any logs or error reports you can reach. Report: what broke, when it started, the change that caused it and how confident you are. Do not change code.",
-  },
   fixer: {
-    purpose: "Turns a diagnosis into a minimal, tested fix in your folder.",
+    purpose:
+      "Does the hands-on work: a price list, a stock sheet, a customer email, a tidy folder or a code fix, in small changes you can check.",
     instructions:
-      "Keep the diff small and inside the task. Add a failing test first, then make it pass. Run the full test suite before you commit, and say in your report which test you wrote first and the command you ran. Handoff saves your branch in the folder; the orchestrator merges it once a person approves.",
+      "Do what the task asks and keep each change small, so it's easy to check. Say in your report what you made or changed and where it is. Check totals, names and spelling before you finish. For code, add a failing test first, then make it pass; run the full test suite before you commit, and say which test you wrote first and the command you ran. Handoff saves your branch in the folder; the orchestrator merges it once a person approves.",
   },
   reviewer: {
     purpose:
-      "Reviews a worker's change for correctness, risk and missing tests.",
+      "Checks work before it goes out: numbers, wording, tone and risk, in a post, an offer, a sheet or a code change.",
     instructions:
-      "Review the diff against the original request (it is in your prompt). Flag behaviour changes, missing tests, risky migrations and changes outside the request, each finding with `path:line`, in report_result. Do not change code.",
+      "Check the work against the original request (it is in your prompt). Flag wrong numbers, unclear or off-tone wording, promises the business can't keep and anything outside the request, each with where it is. For a code change, flag behaviour changes, missing tests and risky migrations with `path:line`, in report_result. Do not change anything.",
   },
 };
+
+type RoleTextField = "instructions" | "name" | "purpose";
+
+/** What a default role says: its name, what it's for and how it works. */
+type RoleText = Pick<SeedRole, RoleTextField>;
+
+/**
+ * The coding-only wording earlier seeds gave the default roles (cloud and
+ * desktop), by slug. A role still worded exactly so was never edited, and
+ * moves to the current wording (defaultRoleTextPatch).
+ */
+const LEGACY_ROLE_TEXT: Readonly<Record<string, readonly RoleText[]>> = {
+  investigator: [
+    {
+      name: "Investigator",
+      purpose:
+        "Finds the root cause of an error or regression and writes up the evidence.",
+      instructions:
+        "Reproduce the problem before proposing a cause. Pull the Sentry event, the release diff and the relevant traces. Report: what broke, when it started, the commit that caused it and how confident you are. Do not change code.",
+    },
+    {
+      name: "Investigator",
+      purpose:
+        "Finds the root cause of an error or regression and writes up the evidence.",
+      instructions:
+        "Reproduce the problem before proposing a cause. Read the code, the recent commits and any logs or error reports you can reach. Report: what broke, when it started, the change that caused it and how confident you are. Do not change code.",
+    },
+  ],
+  fixer: [
+    {
+      name: "Fixer",
+      purpose:
+        "Turns a diagnosis into a minimal, tested fix and opens a pull request.",
+      instructions:
+        "Keep the diff small and inside the task. Add a failing test first, then make it pass. Run the full test suite before you commit, and say in your report which test you wrote first and the command you ran. Handoff pushes the branch and opens the draft PR.",
+    },
+    {
+      name: "Fixer",
+      purpose: "Turns a diagnosis into a minimal, tested fix in your folder.",
+      instructions:
+        "Keep the diff small and inside the task. Add a failing test first, then make it pass. Run the full test suite before you commit, and say in your report which test you wrote first and the command you ran. Handoff saves your branch in the folder; the orchestrator merges it once a person approves.",
+    },
+  ],
+  reviewer: [
+    {
+      name: "Reviewer",
+      purpose:
+        "Reviews agent and human PRs for correctness, risk and missing tests.",
+      instructions:
+        "Review the diff against the original request (it is in your prompt). Flag behaviour changes, missing tests, risky migrations and changes outside the request, each finding with `path:line`. When a pull request exists, post the review with submit_review; you can't approve on GitHub. Do not change code.",
+    },
+    {
+      name: "Reviewer",
+      purpose:
+        "Reviews a worker's change for correctness, risk and missing tests.",
+      instructions:
+        "Review the diff against the original request (it is in your prompt). Flag behaviour changes, missing tests, risky migrations and changes outside the request, each finding with `path:line`, in report_result. Do not change code.",
+    },
+  ],
+};
+
+/** A role still worded as one of the old coding-only seeds. */
+export const isLegacySeedRole = (
+  role: Pick<SeedRole, "instructions" | "purpose" | "slug">
+): boolean =>
+  (LEGACY_ROLE_TEXT[role.slug] ?? []).some(
+    (old) =>
+      old.purpose === role.purpose && old.instructions === role.instructions
+  );
 
 /** The default roles for this deployment (desktop: local-folder wording). */
 export const seedRoles = (desktop = isDesktop()): readonly SeedRole[] =>
   desktop
     ? DEFAULT_ROLES.map((role) => ({
         ...role,
-        ...DESKTOP_ROLE_TEXT[role.slug],
+        ...(DESKTOP_ROLE_TEXT[role.slug] ?? {}),
         integrationIds: role.integrationIds.filter((id) => id !== "github"),
         permission:
           role.permission === "open-prs" ? "edit-code" : role.permission,
@@ -358,6 +429,35 @@ export const desktopTextPatch = (role: {
 };
 
 /**
+ * The current wording for a default role still worded as an old
+ * coding-only seed (LEGACY_ROLE_TEXT): purpose and instructions, the name
+ * unless a person renamed it, and the first job when it has none.
+ * Undefined for anything a person edited.
+ */
+export const defaultRoleTextPatch = (
+  role: Pick<SeedRole, "instructions" | "name" | "purpose" | "slug"> & {
+    firstJob?: string;
+  },
+  desktop = isDesktop()
+): Partial<Pick<SeedRole, "firstJob" | RoleTextField>> | undefined => {
+  const current = seedRoles(desktop).find((item) => item.slug === role.slug);
+  if (!(current && isLegacySeedRole(role))) {
+    return;
+  }
+  const renamed = !(LEGACY_ROLE_TEXT[role.slug] ?? []).some(
+    (old) => old.name === role.name
+  );
+  return {
+    purpose: current.purpose,
+    instructions: current.instructions,
+    ...(renamed ? {} : { name: current.name }),
+    ...(role.firstJob === undefined && current.firstJob
+      ? { firstJob: current.firstJob }
+      : {}),
+  };
+};
+
+/**
  * The approval gates earlier seeds and the "New role" form gave each role
  * (by slug; `pr-ready` is left out everywhere). A role whose gates differ
  * was edited by a person.
@@ -456,16 +556,19 @@ const rolePatch = (
   role: Doc<"agentRoles">,
   desktop: boolean
 ): Record<string, unknown> | undefined => {
+  const reworded = defaultRoleTextPatch(role, desktop);
   const patch = {
-    ...(desktop ? desktopTextPatch(role) : undefined),
+    ...reworded,
+    ...(desktop && !reworded ? desktopTextPatch(role) : undefined),
     ...askFirstPatch(role),
   };
   return Object.keys(patch).length > 0 ? patch : undefined;
 };
 
 /**
- * Desktop app, on every start (host main.ts): rewords default roles that
- * still carry the cloud seed's GitHub / pull request text, gives roles from
+ * Desktop app, on every start (host main.ts): rewords default roles still
+ * worded as an old coding-only seed (defaultRoleTextPatch) or carrying the
+ * cloud seed's GitHub / pull request text, gives roles from
  * before the ask-first list theirs (askFirstPatch) and rewords the old
  * dev-only escalation conditions (escalationsPatch). Never touches what a
  * person wrote. Idempotent.
