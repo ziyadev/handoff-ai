@@ -1,4 +1,5 @@
 import { api } from "@handoff/backend/convex/_generated/api";
+import { isAppKind } from "@handoff/backend/convex/appContent";
 import {
   Cancel01Icon,
   Download04Icon,
@@ -10,6 +11,11 @@ import { useConvex } from "convex/react";
 import { useCallback, useEffect, useMemo } from "react";
 import { toast } from "sonner";
 import { AppIconTile } from "#/components/apps/app-icon.tsx";
+import {
+  AppGoneState,
+  AppHeaderMenu,
+  ArchivedNotice,
+} from "#/components/apps/app-lifecycle-menu.tsx";
 import { ArtifactBody } from "#/components/artifacts/artifact-body.tsx";
 import { useArtifactPanel } from "#/components/artifacts/artifact-panel-context.tsx";
 import { ArtifactKindIcon } from "#/components/artifacts/kind-icon.tsx";
@@ -219,6 +225,9 @@ export const ArtifactHeader = ({
         <VersionPicker onVersion={onVersion} view={view} />
         <CopyButton label="Copy" text={copyText(version.content)} />
         <DownloadMenu view={view} />
+        {isAppKind(artifact.kind) ? (
+          <AppHeaderMenu app={artifact} onClose={onClose} />
+        ) : null}
         {fullPage ? null : (
           <Button asChild className="ml-1" size="sm" variant="secondary">
             {/* The page takes over from the panel, so the panel closes. */}
@@ -255,6 +264,11 @@ export const ArtifactHeader = ({
         {" · "}
         {artifact.thread.chat ? "from a chat" : `for ${artifact.thread.key}`}
       </p>
+      {isAppKind(artifact.kind) ? (
+        <div className="pt-2">
+          <ArchivedNotice app={artifact} />
+        </div>
+      ) : null}
     </header>
   );
 };
@@ -300,10 +314,17 @@ export const ArtifactPanel = () => {
   if (!opened) {
     return null;
   }
-  let body = (
-    <p className="text-fg-3 px-5 py-6 text-sm">
-      {isPending ? "Opening…" : "This is gone, or you can't see it."}
-    </p>
+  let body = isPending ? (
+    <p className="text-fg-3 px-5 py-6 text-sm">Opening…</p>
+  ) : (
+    <AppGoneState
+      artifactId={opened.artifactId}
+      fallback={
+        <p className="text-fg-3 px-5 py-6 text-sm">
+          This is gone, or you can't see it.
+        </p>
+      }
+    />
   );
   if (view) {
     body = (

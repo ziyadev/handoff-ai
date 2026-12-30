@@ -78,6 +78,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
     "An open app reading its live integration sources with the viewer's own connection (read-only tools only); agents call integrations directly.",
   databases:
     "A person connecting a database on their own computer (its password goes to that computer only) and choosing how often an app reads it; agents read through list_databases, read_database_schema and query_database, never connect.",
+  appLifecycle:
+    "A person managing an app from the Apps grid or its menu: rename, change icon, duplicate, archive, restore and delete (with confirmation and Undo). Agents have no tool that deletes or archives an app.",
   apps: "A person using an agent-made app: removing records and pressing its agent buttons (people's clicks); agents use create_app and friends.",
   attachments:
     "Uploading files the member then sends with their own thread messages.",

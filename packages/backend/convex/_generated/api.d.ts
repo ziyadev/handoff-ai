@@ -37,6 +37,8 @@ import type * as appFiles from "../appFiles.js";
 import type * as appGallery from "../appGallery.js";
 import type * as appIntegrationChecks from "../appIntegrationChecks.js";
 import type * as appIntegrations from "../appIntegrations.js";
+import type * as appLifecycle from "../appLifecycle.js";
+import type * as appLifecycleModel from "../appLifecycleModel.js";
 import type * as appModel from "../appModel.js";
 import type * as appTemplates from "../appTemplates.js";
 import type * as approvalAsk from "../approvalAsk.js";
@@ -368,6 +370,8 @@ declare const fullApi: ApiFromModules<{
   appGallery: typeof appGallery;
   appIntegrationChecks: typeof appIntegrationChecks;
   appIntegrations: typeof appIntegrations;
+  appLifecycle: typeof appLifecycle;
+  appLifecycleModel: typeof appLifecycleModel;
   appModel: typeof appModel;
   appTemplates: typeof appTemplates;
   approvalAsk: typeof approvalAsk;

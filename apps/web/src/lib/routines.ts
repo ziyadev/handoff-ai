@@ -107,6 +107,8 @@ export const pauseReasonText: Record<RoutinePauseReason, string> = {
   failures: "Stopped after 3 failed runs in a row.",
   awaiting_approval:
     "An agent suggested this routine. It starts once you turn it on.",
+  app_deleted:
+    "Paused because the app it works with was deleted. Edit it before you resume it.",
 };
 
 export const runStatusLabel: Record<RoutineRunViewStatus, string> = {
