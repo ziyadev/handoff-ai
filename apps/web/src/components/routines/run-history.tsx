@@ -3,10 +3,15 @@ import { useCallback } from "react";
 import { RunStatusBadge } from "#/components/routines/routine-status-badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
-import { formatDateTimeValue, useFormatDate } from "#/lib/format-date.ts";
+import {
+  formatDateTimeValue,
+  formatTimeValue,
+  useFormatDate,
+} from "#/lib/format-date.ts";
 import type { RoutineId, RoutineRunRow } from "#/lib/routines.ts";
 import {
   RUN_PAGE_SIZE,
+  ranLate,
   runReasonText,
   runTriggerLabel,
   useRoutineRuns,
@@ -59,6 +64,26 @@ const RunSummary = ({ run }: { run: RoutineRunRow }) => {
   );
 };
 
+/**
+ * " · late, due 07:00 (Handoff wasn't running)" for a run that started late;
+ * " · was due Dec 31, 07:00" for a slot skipped as missed.
+ */
+const lateText = (run: RoutineRunRow): string => {
+  const missed = run.reason === "missed";
+  if (!(ranLate(run) || missed) || run.scheduledFor === undefined) {
+    return "";
+  }
+  const sameDay =
+    new Date(run.scheduledFor).toDateString() ===
+    new Date(run.firedAt).toDateString();
+  const due = sameDay
+    ? formatTimeValue(run.scheduledFor)
+    : formatDateTimeValue(run.scheduledFor);
+  return missed
+    ? ` · was due ${due}`
+    : ` · late, due ${due} (Handoff wasn't running)`;
+};
+
 const RunItem = ({ run, now }: { now: number; run: RoutineRunRow }) => (
   <li className="border-divider flex items-start gap-3 border-t px-3.5 py-2.5 first:border-t-0">
     <span className="w-[86px] shrink-0 pt-px">
@@ -70,6 +95,7 @@ const RunItem = ({ run, now }: { now: number; run: RoutineRunRow }) => (
         {runTriggerLabel[run.trigger]}
         {run.event ? ` · ${run.event.summary}` : ""} ·{" "}
         {formatDateTimeValue(run.firedAt)}
+        {lateText(run)}
       </p>
     </div>
     <span className="text-fg-3 shrink-0 pt-px text-xs tabular-nums">

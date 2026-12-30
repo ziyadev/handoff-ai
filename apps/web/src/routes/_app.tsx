@@ -9,12 +9,13 @@ import { requireAuth } from "#/lib/auth-guard.ts";
 import { currentUserQuery, useCurrentUser } from "#/lib/auth-user.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { useBrowserNotifications } from "#/lib/desktop-notifications.ts";
+import { useNoteTimezone } from "#/lib/note-timezone.ts";
 import { ONBOARDING_PATH, onboardingStatusQuery } from "#/lib/onboarding.ts";
 import { peekParam } from "#/lib/peek.ts";
 import { storedPreferencesQuery } from "#/lib/preferences.ts";
 import { liveOptions, settle } from "#/lib/route-data.ts";
 import { searchParams } from "#/lib/search-params.ts";
-import { activeWorkspaceQuery } from "#/lib/workspace.ts";
+import { activeWorkspaceQuery, useActiveWorkspace } from "#/lib/workspace.ts";
 
 // Pathless layout: every signed-in page lives under `routes/_app/`.
 // Signed-out visitors are redirected to /sign-in?redirect=<path>.
@@ -64,6 +65,9 @@ function AppLayout() {
   const user = useCurrentUser();
   // Outside the desktop app: queued notifications as Web Notifications.
   useBrowserNotifications();
+  // Clock times said to agents are read in this app's timezone.
+  const { workspace } = useActiveWorkspace();
+  useNoteTimezone(workspace?.id);
   const handleSignOut = useCallback(() => {
     signOut();
   }, []);

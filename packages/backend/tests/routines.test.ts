@@ -85,6 +85,12 @@ const fireNext = async (id: string) => {
   await runJob(job);
 };
 
+/** The brief a routine run's thread opened with (its first message). */
+const briefOf = (threadId: unknown) =>
+  rows("threadActivities").find(
+    (item) => item.threadId === threadId && item.type === "message"
+  )?.body;
+
 const closeThread = async (threadId: unknown, status: string) =>
   await db.patch("threads", String(threadId), { status, closedAt: Date.now() });
 
@@ -414,6 +420,55 @@ describe("fire", () => {
     await run(routines.fire, { routineId: id, scheduledFor: at });
     expect(routine(id).nextRunAt).toBe(at + 6 * 3_600_000);
     expect(routineThreads()).toHaveLength(1);
+  });
+
+  test("a slot missed while the computer slept runs once, late, and its agent is told", async () => {
+    // "Every morning at 7" in Casablanca; the laptop sleeps from 6:00 to 13:40.
+    const id = await createRoutine({
+      schedule: { kind: "daily", hour: 7, minute: 0 },
+      timezone: "Africa/Casablanca",
+    });
+    const due = routine(id).nextRunAt as number;
+    setSystemTime(new Date(due + 6 * 3_600_000 + 40 * 60_000));
+    await run(routines.fire, { routineId: id, scheduledFor: due });
+    const [thread] = routineThreads();
+    const brief = String(briefOf(thread?._id));
+    expect(brief).toStartWith("Triage new Sentry issues.");
+    expect(brief).toContain(
+      "this run was due Wed, Nov 25, 07:00 (Africa/Casablanca)"
+    );
+    expect(brief).toContain("started late, Wed, Nov 25, 13:40.");
+    expect(runsOf(id)).toMatchObject([
+      { status: "started", scheduledFor: due },
+    ]);
+    expect(routine(id).nextRunAt).toBe(due + DAY);
+  });
+
+  test("an on-time fire carries no late note", async () => {
+    const id = await createRoutine();
+    await fireNext(id);
+    expect(briefOf(routineThreads()[0]?._id)).toBe("Triage new Sentry issues.");
+  });
+
+  test("waking just before the next slot skips the missed one: one run, on time", async () => {
+    const id = await createRoutine({
+      schedule: { kind: "daily", hour: 7, minute: 0 },
+      timezone: "Africa/Casablanca",
+    });
+    const due = routine(id).nextRunAt as number;
+    // Asleep for a whole day: wakes at 6:58 the next morning, and the
+    // scheduler delivers the overdue fire.
+    setSystemTime(new Date(due + DAY - 2 * 60_000));
+    const [overdue] = pending("routines:fire");
+    await runJob(overdue as NonNullable<typeof overdue>);
+    expect(routineThreads()).toHaveLength(0);
+    expect(runsOf(id)).toMatchObject([
+      { status: "skipped", reason: "missed", scheduledFor: due },
+    ]);
+    expect(routine(id).nextRunAt).toBe(due + DAY);
+    await fireNext(id);
+    expect(routineThreads()).toHaveLength(1);
+    expect(briefOf(routineThreads()[0]?._id)).toBe("Triage new Sentry issues.");
   });
 
   test("overlap skip records the blocking thread; allow runs anyway", async () => {
