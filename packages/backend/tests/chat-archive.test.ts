@@ -333,6 +333,10 @@ const ownedTables = () => {
 const KEPT = new Map([
   ["orchestratorReflections", "the orchestrator's learning log"],
   ["agentFileChanges", "the history of shared agent files"],
+  [
+    "deletedApps",
+    "a deleted app's tombstone, so links to it elsewhere say it was deleted",
+  ],
 ]);
 
 const COVERED = [
@@ -346,6 +350,7 @@ const COVERED = [
   "artifactVersions",
   "artifacts",
   "ciFailures",
+  "deletedApps",
   "inboxItems",
   "orchestratorEvents",
   "orchestratorReflections",
