@@ -1,3 +1,6 @@
+import { convexQuery } from "@convex-dev/react-query";
+import { api } from "@handoff/backend/convex/_generated/api";
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   ArrowRight02Icon,
   ArrowTurnBackwardIcon,
@@ -10,6 +13,7 @@ import {
   LinkSquare02Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ReactNode } from "react";
@@ -30,6 +34,11 @@ import {
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import type { HandoffCardFooter } from "#/lib/handoff-card-status.ts";
+import {
+  handoffCardFooter,
+  handoffCardOpen,
+} from "#/lib/handoff-card-status.ts";
 import { localPathOf } from "#/lib/presented-files.ts";
 import type {
   AgentParticipant,
@@ -211,41 +220,63 @@ export const PullRequestCard = ({
 };
 
 /** Footer line under a hand-off: where the specialist's work stands now. */
-const HandoffStatus = ({
-  recalled,
-  reportedAt,
-  specialist,
-}: {
-  recalled: boolean;
-  reportedAt: string | undefined;
-  specialist: AgentParticipant | undefined;
-}) => {
-  if (recalled) {
-    return (
-      <span className="text-fg-3 flex items-center gap-1.5">
-        <Icon
-          aria-hidden="true"
-          className="size-3"
-          icon={ArrowTurnBackwardIcon}
-        />
-        Recalled · the work went back to Handoff
-      </span>
-    );
+const HandoffStatus = ({ footer }: { footer: HandoffCardFooter }) => {
+  switch (footer.kind) {
+    case "settled":
+      return (
+        <span className="flex min-w-0 items-center gap-2">
+          <Badge data-handoff-card-status={footer.status} variant={footer.tone}>
+            <span
+              aria-hidden="true"
+              className="size-1.5 rounded-full bg-current"
+            />
+            {footer.label}
+          </Badge>
+          {footer.detail ? (
+            <span className="text-fg-3 min-w-0 truncate" title={footer.detail}>
+              {footer.detail}
+            </span>
+          ) : null}
+        </span>
+      );
+    case "recalled":
+      return (
+        <span className="text-fg-3 flex items-center gap-1.5">
+          <Icon
+            aria-hidden="true"
+            className="size-3"
+            icon={ArrowTurnBackwardIcon}
+          />
+          Recalled · the work went back to Handoff
+        </span>
+      );
+    case "reported":
+      return (
+        <span className="text-fg-3 flex items-center gap-1.5">
+          <Icon
+            aria-hidden="true"
+            className="text-green size-3"
+            icon={CheckmarkCircle02Icon}
+          />
+          Reported back at <time className="tabular-nums">{footer.at}</time>
+        </span>
+      );
+    case "live":
+      return (
+        <span className="contents" data-handoff-card-status={footer.state}>
+          <AgentStateChip state={footer.state} />
+        </span>
+      );
+    default:
+      return null;
   }
-  if (reportedAt) {
-    return (
-      <span className="text-fg-3 flex items-center gap-1.5">
-        <Icon
-          aria-hidden="true"
-          className="text-green size-3"
-          icon={CheckmarkCircle02Icon}
-        />
-        Reported back at <time className="tabular-nums">{reportedAt}</time>
-      </span>
-    );
-  }
-  return specialist ? <AgentStateChip state={specialist.status} /> : null;
 };
+
+/** A real activity id (Convex ids carry no ":"; local placeholders may). */
+const cardStatusArgs = (id: string) =>
+  id.length > 0 && !id.includes(":")
+    ? { activityId: id as Id<"threadActivities"> }
+    : "skip";
 
 interface HandoffCardProps {
   from: AgentParticipant | undefined;
@@ -272,8 +303,18 @@ export const HandoffCard = ({
     () => onRecall?.(handoff.toId),
     [handoff.toId, onRecall]
   );
+  // The card is posted once: how its work ended is read live.
+  const { data: settled } = useQuery(
+    convexQuery(api.agentHandoffs.cardStatus, cardStatusArgs(handoff.id))
+  );
   const recalled = to?.status === "paused";
-  const canRecall = onRecall !== undefined && !(recalled || reportedAt);
+  const footer = handoffCardFooter({
+    recalled,
+    reportedAt,
+    settled,
+    specialistState: to?.status,
+  });
+  const canRecall = onRecall !== undefined && handoffCardOpen(footer);
   const toName = to?.name ?? "the specialist";
   const titleId = `${handoff.id}-title`;
 
@@ -321,11 +362,7 @@ export const HandoffCard = ({
         </ul>
       </div>
       <footer className="border-divider flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 border-t px-3.5 py-1.5 text-xs">
-        <HandoffStatus
-          recalled={recalled}
-          reportedAt={reportedAt}
-          specialist={to}
-        />
+        <HandoffStatus footer={footer} />
         <span className="ml-auto flex items-center gap-1 transition-opacity sm:opacity-0 sm:group-focus-within/handoff:opacity-100 sm:group-hover/handoff:opacity-100">
           {canRecall ? (
             <Button onClick={recall} size="sm" variant="ghost">

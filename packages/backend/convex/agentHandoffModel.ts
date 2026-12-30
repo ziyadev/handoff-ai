@@ -96,6 +96,47 @@ export const AGENT_HANDOFF_STATUS_LABEL: Record<AgentHandoffStatus, string> = {
   cancelled: "Cancelled",
 };
 
+/** How a hand-off card's work ended, read from where it is recorded. */
+export interface SettledHandoffCard {
+  /** The result summary, when the hand-off recorded one. */
+  detail?: string;
+  status: Exclude<AgentHandoffStatus, "working">;
+}
+
+/** Task statuses that end the work handed into the task, as hand-off words. */
+const CLOSED_TASK_OUTCOME: Partial<
+  Record<string, SettledHandoffCard["status"]>
+> = {
+  done: "done",
+  failed: "failed",
+  cancelled: "cancelled",
+};
+
+/**
+ * What a hand-off card in a conversation says once its work is over, from
+ * the sources of truth rather than what was posted: the hand-off between
+ * teams (agentHandoffs, settled by a report, its task closing or the task
+ * that handed it over being cancelled), else the task the work was handed
+ * into, once closed. Null while the work is still open: the card then shows
+ * its agent's live state.
+ */
+export const settledHandoffCard = ({
+  handoff,
+  taskStatus,
+}: {
+  handoff?: { result?: { summary: string }; status: AgentHandoffStatus };
+  taskStatus: string | undefined;
+}): SettledHandoffCard | null => {
+  if (handoff && handoff.status !== "working") {
+    return {
+      status: handoff.status,
+      ...(handoff.result ? { detail: handoff.result.summary } : {}),
+    };
+  }
+  const closed = taskStatus ? CLOSED_TASK_OUTCOME[taskStatus] : undefined;
+  return closed ? { status: closed } : null;
+};
+
 /** A report's verdict as the hand-off's status. */
 export const statusOfVerdict = (
   verdict: AgentHandoffVerdict
