@@ -18,6 +18,15 @@ const READY_DELAY_MS = 500;
 const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * A container whose `start()` leaves it usable at once (the local
+ * HostContainer: the sandbox is a folder). It needs no readiness probe,
+ * and must not get one: the probe runs `true`, which isn't a program on a
+ * Windows computer without Git.
+ */
+const startsReady = (container: Container): boolean =>
+  "startsReady" in container && container.startsReady === true;
+
 /** `start()` returns before the container is ready; poll with a no-op exec. */
 const waitUntilReady = async (
   container: Container,
@@ -55,6 +64,9 @@ export const ensureStarted = async (
     throw new Error(`Image "${HARNESS_IMAGE}" is not bound to this class.`);
   }
   container.start({ image, enableInternet: true, instance });
+  if (startsReady(container)) {
+    return;
+  }
   await waitUntilReady(container);
 };
 

@@ -17,9 +17,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, join } from "node:path";
 import { antigravityCliDirs } from "./google-cli-paths.ts";
 import { resolveCommand, toShellPath } from "./platform/host-env.ts";
+import { windowsToolDirs } from "./windows-tools.ts";
 
 /** Same versions as container/Dockerfile (Gemini CLI runs on the desktop app only). */
 export const PINNED_CLIS = {
@@ -53,6 +54,8 @@ export interface ToolsStatus {
 export interface ToolDirs {
   pathAfter: string[];
   pathBefore: string[];
+  /** Windows: the folders of Handoff's own POSIX tools (windows-tools.ts). */
+  windowsTools?: string[];
 }
 
 const isBun = (): boolean =>
@@ -135,13 +138,17 @@ export const prepareTools = (dataDir: string): ToolDirs => {
       ].join("\n")
     );
   }
-  const windowsBash =
-    process.platform === "win32"
-      ? windowsGitDirs([
-          resolveCommand("git", hostPathEnv()),
-          resolveCommand("sh", hostPathEnv()),
-        ])
-      : [];
+  // Windows: Handoff's own sh, bash, git and coreutils (windows-tools.ts),
+  // never the computer's Git for Windows.
+  const windowsTools =
+    process.platform === "win32" ? windowsToolDirs(dataDir) : undefined;
+  if (windowsTools && !hostHas("git")) {
+    // The runtime runs git itself too (local-repos.ts): its git goes on
+    // this process's own PATH, after the user's.
+    process.env.PATH = [hostPathEnv(), ...windowsTools.slice(0, 1)]
+      .filter(Boolean)
+      .join(delimiter);
+  }
   // The user's own CLIs (on PATH) win; the pinned ones fill the gaps, then
   // where the Antigravity CLI's installer puts `agy` (often not on PATH).
   const agyDirs = antigravityCliDirs({
@@ -150,13 +157,13 @@ export const prepareTools = (dataDir: string): ToolDirs => {
     platform: process.platform,
   });
   return {
-    pathBefore: [pre],
-    pathAfter: [
-      join(toolsDir, "node_modules", ".bin"),
-      post,
-      ...windowsBash,
-      ...agyDirs,
-    ],
+    ...(windowsTools ? { windowsTools } : {}),
+    // Windows: Handoff's tools come first. Its sh must start its own `rm`,
+    // `mkdir`, ...: an MSYS program from another Git (the user's
+    // Git\usr\bin on PATH) next to its own dies with "cygheap base
+    // mismatch", and System32's `find`/`sort` aren't the POSIX ones.
+    pathBefore: [pre, ...(windowsTools ?? [])],
+    pathAfter: [join(toolsDir, "node_modules", ".bin"), post, ...agyDirs],
   };
 };
 
@@ -183,45 +190,6 @@ const run = (cmd: string[], cwd: string, timeoutMs: number): Promise<number> =>
     child.once("error", () => done(-1));
     child.once("close", (code) => done(code ?? -1));
   });
-
-const GIT_CMD_DIR = /[\\/](?:cmd|bin)$/iu;
-const GIT_NESTED_BIN = /[\\/](?:usr|mingw64|mingw32)[\\/]bin$/iu;
-
-/** Git for Windows' install folder from a program in it (git, sh, ...). */
-const gitRoot = (programPath: string): string | undefined => {
-  const dir = dirname(programPath);
-  if (GIT_NESTED_BIN.test(dir)) {
-    return dirname(dirname(dir));
-  }
-  return GIT_CMD_DIR.test(dir) ? dirname(dir) : undefined;
-};
-
-/**
- * Windows: the directories of Git for Windows' bash tools (`sh`, `env`,
- * `tar`, ...), found from the `git` (or `sh`) on PATH. The runtime's git
- * and snapshot scripts run with `sh`; Git's default install only puts
- * `Git\cmd` on PATH, and a PATH with `Git\bin` (what Claude Code asks
- * for) still lacks `env`, `tar` and friends in `Git\usr\bin`. Appended
- * after PATH, so they never shadow the user's own tools.
- */
-export const windowsGitDirs = (
-  programPaths: string[],
-  exists: (dir: string) => boolean = existsSync
-): string[] => {
-  const dirs: string[] = [];
-  for (const programPath of programPaths) {
-    const root = gitRoot(programPath);
-    if (!root) {
-      continue;
-    }
-    for (const dir of [join(root, "usr", "bin"), join(root, "bin")]) {
-      if (!dirs.includes(dir) && exists(dir)) {
-        dirs.push(dir);
-      }
-    }
-  }
-  return dirs;
-};
 
 /**
  * The pinned packages to install: those whose CLI is neither on the host's
