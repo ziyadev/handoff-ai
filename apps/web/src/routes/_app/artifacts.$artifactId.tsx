@@ -105,7 +105,7 @@ function ArtifactRoute() {
         )}
         <ArtifactHeader fullPage onVersion={onVersion} view={view} />
       </div>
-      <ArtifactBody adapt={adapt === true} view={view} />
+      <ArtifactBody adapt={adapt === true} linkPages view={view} />
     </div>
   );
 }

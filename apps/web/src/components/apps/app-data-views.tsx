@@ -348,6 +348,28 @@ const FormField = ({
   );
 };
 
+/**
+ * Defaults for fields the form doesn't show (the member a payment is for),
+ * worked out when it's sent, so they're stored with what was typed.
+ */
+const hiddenDefaults = (
+  runtime: AppRuntime,
+  shown: readonly ArtifactField[],
+  defaults: Of<"form">["defaults"]
+): Record<string, string | number | boolean> => {
+  const out: Record<string, string | number | boolean> = {};
+  const keys = new Set(shown.map((each) => each.key));
+  for (const [key, raw] of Object.entries(defaults ?? {})) {
+    const value = keys.has(key)
+      ? null
+      : resolveValue(raw, evalContext(runtime));
+    if (value !== null && value !== "") {
+      out[key] = value;
+    }
+  }
+  return out;
+};
+
 export const FormView = ({ c }: { c: Of<"form"> }) => {
   const runtime = useRuntime();
   const { app, handlers, run, word } = runtime;
@@ -360,7 +382,10 @@ export const FormView = ({ c }: { c: Of<"form"> }) => {
     defaultValues: defaultsOf(runtime, fields, c.defaults),
     onSubmit: async ({ value, formApi }) => {
       try {
-        await handlers.addRecord(c.collection, entryValues(fields, value));
+        await handlers.addRecord(c.collection, {
+          ...hiddenDefaults(runtime, fields, c.defaults),
+          ...entryValues(fields, value),
+        });
         formApi.reset(defaultsOf(runtime, fields, c.defaults));
         toast.success(word("added"));
         if (c.after_submit) {

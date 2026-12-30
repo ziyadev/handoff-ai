@@ -159,7 +159,15 @@ const FileView = ({
  * An app (a form reads as one): drawn from its definition, or why it
  * can't be. The page's own header names it, so the app's is hidden.
  */
-const AppBody = ({ adapt, view }: { adapt: boolean; view: ArtifactView }) => {
+const AppBody = ({
+  adapt,
+  linkPages,
+  view,
+}: {
+  adapt: boolean;
+  linkPages: boolean;
+  view: ArtifactView;
+}) => {
   const { artifact, version } = view;
   const read = useMemo(
     () => appOfVersion(version.content, artifact.title),
@@ -173,6 +181,7 @@ const AppBody = ({ adapt, view }: { adapt: boolean; view: ArtifactView }) => {
       adapt={adapt}
       app={read.app}
       appId={artifact._id}
+      linkPages={linkPages}
       showHeader={false}
     />
   );
@@ -180,8 +189,11 @@ const AppBody = ({ adapt, view }: { adapt: boolean; view: ArtifactView }) => {
 
 export const ArtifactBody = ({
   adapt = false,
+  linkPages = false,
   view,
 }: {
+  /** Its own page: an app's page and record are kept in the link. */
+  linkPages?: boolean;
   /** An app just made from a template: offer "Ask an agent to adapt it". */
   adapt?: boolean;
   view: ArtifactView;
@@ -222,6 +234,6 @@ export const ArtifactBody = ({
         />
       );
     default:
-      return <AppBody adapt={adapt} view={view} />;
+      return <AppBody adapt={adapt} linkPages={linkPages} view={view} />;
   }
 };

@@ -24,6 +24,7 @@ import type {
   SortingState,
   Table as TableApi,
   Column as TableColumn,
+  Row as TableRowApi,
   Updater,
   VisibilityState,
 } from "@tanstack/react-table";
@@ -181,6 +182,102 @@ export const RowMenu = ({
 
 // ---- Cells ----------------------------------------------------------------------------------
 
+const PERCENT_FULL = 100;
+const SPARK_WIDTH = 72;
+const SPARK_HEIGHT = 20;
+const LIST_SPLIT = /[,;\s]+/u;
+const NAME_SPLIT = /\s+/u;
+
+const initialsOf = (name: string): string =>
+  name
+    .split(NAME_SPLIT)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join("");
+
+/** "12, 15, 9…" as a small line: the points of a trend. */
+export const sparkPoints = (raw: unknown): string => {
+  const values = String(raw ?? "")
+    .split(LIST_SPLIT)
+    .map(Number)
+    .filter((each) => Number.isFinite(each));
+  if (values.length < 2) {
+    return "";
+  }
+  const low = Math.min(...values);
+  const span = Math.max(...values) - low || 1;
+  const step = SPARK_WIDTH / (values.length - 1);
+  return values
+    .map(
+      (each, index) =>
+        `${(index * step).toFixed(1)},${(SPARK_HEIGHT - 2 - ((each - low) / span) * (SPARK_HEIGHT - 4)).toFixed(1)}`
+    )
+    .join(" ");
+};
+
+const ColumnDisplay = ({
+  display,
+  max,
+  raw,
+  shown,
+}: {
+  display: NonNullable<Column["display"]>;
+  max: number | undefined;
+  raw: unknown;
+  shown: string;
+}) => {
+  if (display === "avatar") {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-2">
+        <span
+          aria-hidden="true"
+          className="bg-brand-soft text-brand grid size-6 shrink-0 place-items-center rounded-full text-[10px] font-semibold"
+        >
+          {initialsOf(shown)}
+        </span>
+        <span className="truncate">{shown}</span>
+      </span>
+    );
+  }
+  if (display === "sparkline") {
+    const points = sparkPoints(raw);
+    return points ? (
+      <svg
+        aria-label={String(raw)}
+        className="text-brand overflow-visible"
+        height={SPARK_HEIGHT}
+        role="img"
+        width={SPARK_WIDTH}
+      >
+        <polyline
+          fill="none"
+          points={points}
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="1.5"
+        />
+      </svg>
+    ) : null;
+  }
+  const full = max ?? PERCENT_FULL;
+  const ratio = Math.min(1, Math.max(0, (Number(raw) || 0) / full));
+  return (
+    <span className="inline-flex min-w-28 items-center gap-2">
+      <span className="bg-surface-3 h-1.5 w-full overflow-hidden rounded-full">
+        <span
+          className="bg-brand block h-full rounded-full"
+          style={{ width: `${(ratio * PERCENT_FULL).toFixed(1)}%` }}
+        />
+      </span>
+      <span className="text-fg-2 shrink-0 text-xs tabular-nums">
+        {max ? shown : `${Math.round(ratio * PERCENT_FULL)}%`}
+      </span>
+    </span>
+  );
+};
+
 type Column = Of<"table">["columns"][number];
 
 /** A value as the table shows it: formatted, a choice's label, a toned badge. */
@@ -189,22 +286,35 @@ export const CellValue = ({
   row,
   sourceId,
 }: {
-  column: Pick<Column, "field" | "format" | "tones">;
+  column: Pick<Column, "display" | "field" | "format" | "max" | "tones">;
   row: Row;
   sourceId: string;
 }) => {
   const runtime = useRuntime();
   const raw = row[column.field] ?? null;
+  // A date field shows as a date; other text as written (a choice's label).
+  const format = fieldFormat(
+    runtime.app,
+    sourceId,
+    column.field,
+    column.format
+  );
   let shown: string;
   if (typeof raw === "boolean") {
     shown = runtime.word(raw ? "yes" : "no");
-  } else if (typeof raw === "string" && !column.format) {
+  } else if (typeof raw === "string" && !format.format) {
     shown = runtime.optionLabel(raw);
   } else {
-    shown = showValue(
-      runtime,
-      raw,
-      fieldFormat(runtime.app, sourceId, column.field, column.format)
+    shown = showValue(runtime, raw, format);
+  }
+  if (column.display) {
+    return (
+      <ColumnDisplay
+        display={column.display}
+        max={column.max}
+        raw={raw}
+        shown={shown}
+      />
     );
   }
   if (column.tones && raw !== null && raw !== "") {
@@ -745,6 +855,31 @@ const initialVisibility = (c: Of<"table">): VisibilityState =>
 const resolve = <T,>(updater: Updater<T>, before: T): T =>
   typeof updater === "function" ? (updater as (old: T) => T)(before) : updater;
 
+type GridEntry =
+  | { count: number; kind: "group"; value: string }
+  | { kind: "row"; row: TableRowApi<Row> };
+
+/** Rows under a header per value of a field (first seen first), else as they are. */
+const groupedRows = (
+  rows: TableRowApi<Row>[],
+  field: string | undefined
+): GridEntry[] => {
+  if (!field) {
+    return rows.map((row) => ({ kind: "row", row }));
+  }
+  const groups = new Map<string, TableRowApi<Row>[]>();
+  for (const row of rows) {
+    const value = String(row.original[field] ?? "");
+    const list = groups.get(value) ?? [];
+    list.push(row);
+    groups.set(value, list);
+  }
+  return [...groups].flatMap(([value, list]): GridEntry[] => [
+    { kind: "group", value, count: list.length },
+    ...list.map((row): GridEntry => ({ kind: "row", row })),
+  ]);
+};
+
 const TableGrid = ({
   c,
   extra,
@@ -758,7 +893,7 @@ const TableGrid = ({
   table: TableApi<Row>;
   visibleColumns: Column[];
 }) => {
-  const { word } = useRuntime();
+  const { optionLabel, word } = useRuntime();
   const shown = table.getRowModel().rows;
   return (
     <div className="bg-card overflow-x-auto rounded-xl border">
@@ -794,18 +929,40 @@ const TableGrid = ({
               </TableCell>
             </TableRow>
           ) : (
-            shown.map((row) => (
-              <TableRow
-                data-state={row.getIsSelected() ? "selected" : undefined}
-                key={row.id}
-              >
-                {row.getVisibleCells().map((cell) => (
-                  <TableCell key={cell.id}>
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+            groupedRows(shown, c.group_by).map((entry) =>
+              entry.kind === "group" ? (
+                <TableRow
+                  className="bg-surface-2/70 hover:bg-surface-2/70"
+                  key={`group:${entry.value}`}
+                >
+                  <TableCell
+                    className="py-1.5 text-xs font-semibold"
+                    colSpan={table.getVisibleLeafColumns().length}
+                  >
+                    <span>{entry.value ? optionLabel(entry.value) : "—"}</span>
+                    <span className="text-fg-3 ms-2 tabular-nums">
+                      {entry.count}
+                    </span>
                   </TableCell>
-                ))}
-              </TableRow>
-            ))
+                </TableRow>
+              ) : (
+                <TableRow
+                  data-state={
+                    entry.row.getIsSelected() ? "selected" : undefined
+                  }
+                  key={entry.row.id}
+                >
+                  {entry.row.getVisibleCells().map((cell) => (
+                    <TableCell key={cell.id}>
+                      {flexRender(
+                        cell.column.columnDef.cell,
+                        cell.getContext()
+                      )}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              )
+            )
           )}
         </TableBody>
         {c.totals ? (

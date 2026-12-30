@@ -11,7 +11,6 @@ import type {
   AppActionRef,
   AppActionSpec,
   AppDefinition,
-  AppPage,
   Scalar,
   SpecApp,
 } from "@handoff/backend/convex/appModel";
@@ -84,11 +83,13 @@ import {
   TabsBlock,
   TextBlock,
 } from "./app-blocks.tsx";
+import { BoardView, CalendarView, SheetBlock } from "./app-board.tsx";
 import { ChartView, FormView, ListView } from "./app-data-views.tsx";
 import { DatabasePanel } from "./app-database.tsx";
 import { AppEmptyState } from "./app-empty-state.tsx";
-import { AppIconTile, glyphOf } from "./app-icon.tsx";
+import { AppIconTile } from "./app-icon.tsx";
 import { IntegrationBanner, IntegrationGate } from "./app-integration.tsx";
+import { navSections, PageNav, PageTrail, useAppNav } from "./app-nav.tsx";
 import type { AppHandlers, AppRuntime, RunContext } from "./app-runtime.tsx";
 import {
   blockedSourceOf,
@@ -134,6 +135,9 @@ const BLOCKS: Record<SpecApp["components"][string]["type"], AnyBlock> = {
   image: ImageBlock,
   divider: DividerBlock,
   custom: CustomViewBlock,
+  board: BoardView,
+  calendar: CalendarView,
+  sheet: SheetBlock,
 } as Record<SpecApp["components"][string]["type"], AnyBlock>;
 
 /** Why an app can't be drawn, plainly, with what to do. */
@@ -254,7 +258,8 @@ const resolvedValues = (
 
 interface RunDeps {
   askConfirm: (label: string) => Promise<boolean>;
-  setPage: (page: string) => void;
+  back: () => void;
+  go: (page: string, set?: Record<string, Scalar>) => void;
 }
 
 /**
@@ -310,8 +315,16 @@ const runOne = async (
   }
   const ctx = evalContext(runtime, context.row);
   switch (spec.kind) {
-    case "navigate":
-      deps.setPage(spec.page);
+    case "navigate": {
+      const set: Record<string, Scalar> = {};
+      for (const [key, raw] of Object.entries(spec.set ?? {})) {
+        set[key] = resolveValue(raw, ctx);
+      }
+      deps.go(spec.page, set);
+      return true;
+    }
+    case "back":
+      deps.back();
       return true;
     case "set_state":
       runtime.setState(spec.key, resolveValue(spec.value, ctx));
@@ -366,72 +379,6 @@ const runOne = async (
   }
 };
 
-const PageNav = ({
-  current,
-  layout,
-  onPage,
-  pages,
-}: {
-  current: string;
-  layout: "tabs" | "sidebar";
-  onPage: (page: string) => void;
-  pages: readonly AppPage[];
-}) => (
-  <nav
-    aria-label="App pages"
-    className={cn(
-      "flex gap-1",
-      layout === "sidebar"
-        ? "flex-row overflow-x-auto @3xl:w-48 @3xl:shrink-0 @3xl:flex-col"
-        : "bg-surface-3 w-fit flex-row overflow-x-auto rounded-lg p-0.5"
-    )}
-  >
-    {pages.map((page) => {
-      const on = page.id === current;
-      return (
-        <PageButton
-          key={page.id}
-          layout={layout}
-          on={on}
-          onPage={onPage}
-          page={page}
-        />
-      );
-    })}
-  </nav>
-);
-
-const PageButton = ({
-  layout,
-  on,
-  onPage,
-  page,
-}: {
-  layout: "tabs" | "sidebar";
-  on: boolean;
-  onPage: (page: string) => void;
-  page: AppPage;
-}) => {
-  const onClick = useCallback(() => onPage(page.id), [onPage, page.id]);
-  return (
-    <button
-      aria-current={on ? "page" : undefined}
-      className={cn(
-        "inline-flex shrink-0 items-center gap-2 rounded-md text-sm font-medium transition-colors [&_svg]:size-3.5",
-        layout === "sidebar" ? "h-8 px-2.5" : "h-7 px-3",
-        on && layout === "sidebar" ? "bg-brand-soft text-brand" : null,
-        on && layout === "tabs" ? "bg-card text-foreground shadow-sm" : null,
-        on ? null : "text-fg-2 hover:bg-surface-2 hover:text-foreground"
-      )}
-      onClick={onClick}
-      type="button"
-    >
-      {page.icon ? <Icon icon={glyphOf(page.icon)} /> : null}
-      {page.title}
-    </button>
-  );
-};
-
 const NO_INTEGRATIONS: Record<string, IntegrationSourceState> = {};
 
 export interface SpecAppViewProps {
@@ -449,6 +396,8 @@ export interface SpecAppViewProps {
   integrations?: Record<string, IntegrationSourceState>;
   /** Where the person's language choice is kept (the app's id); absent: not kept. */
   languageKey?: string;
+  /** Keep the page and record shown in the window's link (reload, back). */
+  linkPages?: boolean;
   /** "Ask an agent to fill it" on the empty state; absent: not offered. */
   onAskAgent?: () => void;
   /** Its state changed (filters): database sources read with it. */
@@ -627,6 +576,7 @@ export const SpecAppView = ({
   integrations = NO_INTEGRATIONS,
   initialLanguage,
   languageKey,
+  linkPages = false,
   onAskAgent,
   onStateChange,
   showHeader = true,
@@ -635,15 +585,30 @@ export const SpecAppView = ({
 }: SpecAppViewProps) => {
   const locale = useAppLanguage(app, languageKey, initialLanguage);
   const { language, shown, word } = locale;
-  const firstPage = app.pages[0]?.id ?? "";
-  const [page, setPage] = useState(
-    initialPage && app.pages.some((each) => each.id === initialPage)
-      ? initialPage
-      : firstPage
-  );
   const [state, setStateMap] = useState<Record<string, Scalar>>(
     () => app.state ?? {}
   );
+  const setStates = useCallback(
+    (values: Record<string, Scalar>) =>
+      setStateMap((before) => ({ ...before, ...values })),
+    []
+  );
+  const nav = useAppNav({
+    app,
+    initialPage,
+    linked: linkPages,
+    setStates,
+    state,
+  });
+  const { page } = nav;
+  const navRef = useRef(nav);
+  navRef.current = nav;
+  const go = useCallback(
+    (next: string, set?: Record<string, Scalar>) =>
+      navRef.current.go(next, set),
+    []
+  );
+  const goBack = useCallback(() => navRef.current.back(), []);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const setState = useCallback(
     (key: string, value: Scalar) =>
@@ -689,7 +654,7 @@ export const SpecAppView = ({
           // biome-ignore lint/performance/noAwaitInLoops: actions run in order; one may stop the rest.
           const ok = await runOne(
             runtime,
-            { askConfirm, setPage },
+            { askConfirm, back: goBack, go },
             entry,
             context
           );
@@ -701,7 +666,7 @@ export const SpecAppView = ({
         toast.error(threadErrorMessage(error, "That didn't work. Try again."));
       }
     },
-    [app, askConfirm]
+    [app, askConfirm, go, goBack]
   );
   const render = useCallback((id: string): ReactNode => {
     const runtime = runtimeRef.current;
@@ -727,6 +692,13 @@ export const SpecAppView = ({
   const current =
     shown.pages.find((each) => each.id === page) ?? shown.pages[0];
   const layout = app.nav ?? "tabs";
+  const headingRaw = current?.heading
+    ? resolveValue(current.heading, evalContext(runtime))
+    : null;
+  const pageHeading =
+    headingRaw === null || headingRaw === "" || headingRaw === undefined
+      ? (current?.title ?? "")
+      : String(headingRaw);
   const onConfirm = useCallback(
     (ok: boolean) => {
       confirm?.resolve(ok);
@@ -759,7 +731,7 @@ export const SpecAppView = ({
     if (!form) {
       return;
     }
-    setPage(form.pageId);
+    go(form.pageId);
     // Once the form's page is drawn, put the cursor in its first field.
     window.requestAnimationFrame(() => {
       document
@@ -768,7 +740,7 @@ export const SpecAppView = ({
         )
         ?.focus();
     });
-  }, [form]);
+  }, [form, go]);
   return (
     <RuntimeProvider value={runtime}>
       <div
@@ -798,18 +770,27 @@ export const SpecAppView = ({
             layout === "sidebar" ? "flex-col @3xl:flex-row" : "flex-col"
           )}
         >
-          {app.pages.length > 1 ? (
+          {navSections(app.pages).flatMap((each) => each.items).length > 1 ? (
             <PageNav
+              app={shown}
               current={current?.id ?? ""}
+              label={word("pages")}
               layout={layout}
-              onPage={setPage}
-              pages={shown.pages}
+              onPage={go}
             />
           ) : null}
           <main
             aria-label={current?.title}
             className="flex min-w-0 flex-1 flex-col gap-4"
           >
+            <PageTrail
+              app={shown}
+              backLabel={word("back")}
+              current={current?.id ?? ""}
+              heading={pageHeading}
+              label={word("breadcrumb")}
+              nav={nav}
+            />
             {(current?.children ?? []).map((id) => render(id))}
           </main>
         </div>
@@ -928,12 +909,15 @@ export const AppView = ({
   adapt = false,
   app,
   appId,
+  linkPages = false,
   showHeader = true,
 }: {
   /** Offer "Ask an agent to adapt it" right away (just made from a template). */
   adapt?: boolean;
   app: AppDefinition;
   appId: AppId;
+  /** Keep the page and record shown in the window's link (its own page). */
+  linkPages?: boolean;
   showHeader?: boolean;
 }) => {
   const collections = useMemo(() => collectionsRead(app), [app]);
@@ -1067,6 +1051,7 @@ export const AppView = ({
         inputs={inputs}
         integrations={liveStates}
         languageKey={appId}
+        linkPages={linkPages}
         onAskAgent={onAskAgent}
         onStateChange={setViewState}
         showHeader={showHeader}
