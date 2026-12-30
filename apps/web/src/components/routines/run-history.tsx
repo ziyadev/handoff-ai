@@ -64,9 +64,13 @@ const RunSummary = ({ run }: { run: RoutineRunRow }) => {
   );
 };
 
-/** " · late, due 07:00 (Handoff wasn't running)" for a run that started late. */
+/**
+ * " · late, due 07:00 (Handoff wasn't running)" for a run that started late;
+ * " · was due Dec 31, 07:00" for a slot skipped as missed.
+ */
 const lateText = (run: RoutineRunRow): string => {
-  if (!ranLate(run) || run.scheduledFor === undefined) {
+  const missed = run.reason === "missed";
+  if (!(ranLate(run) || missed) || run.scheduledFor === undefined) {
     return "";
   }
   const sameDay =
@@ -75,7 +79,9 @@ const lateText = (run: RoutineRunRow): string => {
   const due = sameDay
     ? formatTimeValue(run.scheduledFor)
     : formatDateTimeValue(run.scheduledFor);
-  return ` · late, due ${due} (Handoff wasn't running)`;
+  return missed
+    ? ` · was due ${due}`
+    : ` · late, due ${due} (Handoff wasn't running)`;
 };
 
 const RunItem = ({ run, now }: { now: number; run: RoutineRunRow }) => (

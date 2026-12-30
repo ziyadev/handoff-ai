@@ -65,6 +65,8 @@ const CHAT_REPLY = "Set up: turn it on below and I'll text you each morning.";
 const RUN_NOTE = "Missed 3 in a row: Karim, Salma.";
 /** Run history's late line, in the browser's 12- or 24-hour clock. */
 const LATE_DUE = /late, due 0?7:00/u;
+/** The missed slot's row: "was due Dec 31, 7:00 AM". */
+const MISSED_DUE = /was due .*0?7:00/u;
 const TITLE_PROMPT_START = "You name chat conversations.";
 
 const OUT =
@@ -373,6 +375,10 @@ const earlyWake = async (page: Page, routineId: string) => {
   }
   await runHistory(page)
     .getByText("Handoff wasn't running at this time")
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  // The skipped row names the slot it stood for, not when it was noticed.
+  await runHistory(page)
+    .getByText(MISSED_DUE)
     .waitFor({ timeout: UI_TIMEOUT_MS });
   await shot(page, "03-missed-then-on-time");
   note("ok: the missed slot skipped, one run at 7:00");
