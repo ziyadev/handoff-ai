@@ -37,6 +37,12 @@
 // through the run's `desktop` MCP server: opens it, reads it, types the
 // line after `DESKTOP-TEXT:` into its text area, and tries to save (a
 // change on its Ask me first list, which Handoff must stop).
+// `STUB-APPROVAL` (approval-restart.ts) asks a person first with the Handoff
+// MCP `request_approval` tool (honouring STUB-HOLD after the ask, so the
+// host can be killed mid-turn), then ends its turn with report_result
+// needs_input; the person's yes (its next prompt) writes APPROVED.md and
+// reports done; a no writes nothing. A turn the runtime continued after a
+// restart (no yes in it) asks again.
 
 import { spawn } from "node:child_process";
 import {
@@ -44,6 +50,7 @@ import {
   existsSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -366,6 +373,15 @@ const STUB_TOOLS = /STUB-TOOLS:(?<count>\d+)/u;
 const STUB_HOLD = /STUB-HOLD:(?<name>[\w.-]+)/u;
 const HOLD_MAX_MS = 10 * 60 * 1000;
 const HOLD_POLL_MS = 250;
+const STUB_APPROVAL = "STUB-APPROVAL";
+/** backend stepAnswerText: the person's answer to the step. */
+const STEP_YES = "said yes to:";
+const STEP_NO = "said no to:";
+/** runtime run-spec.ts RECOVERY_PROMPT: a turn a restart cut, continued. */
+const RECOVERED_TURN = "interrupted by an infrastructure restart";
+const APPROVED_FILE = "APPROVED.md";
+const APPROVAL_ABOUT_TO =
+  "I'm about to publish APPROVED.md to the shared folder.";
 const STRESS_HEAVY = /STRESS-HEAVY:(?<seconds>\d+)/u;
 const STRESS_CRASH = "STRESS-CRASH";
 /** argv of the CPU-bound child (stress.ts looks for it to find leftovers). */
@@ -1264,6 +1280,125 @@ const callMcp = async (server, id, method, params) => {
   return text;
 };
 
+/** Calls one Handoff MCP tool (initialize first); its response text. */
+const handoffCall = async (name, args) => {
+  const server = mcpServer();
+  if (!server) {
+    throw new Error(`${name} without the Handoff MCP server`);
+  }
+  await callMcp(server, 1, "initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "e2e-stub", version: "1" },
+  });
+  return await callMcp(server, 2, "tools/call", { name, arguments: args });
+};
+
+/** Ends the turn (report_result, then the CLI's result event). */
+const endTurn = async (report, text) => {
+  await handoffCall("report_result", report);
+  emit({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text }],
+      usage: { input_tokens: 10, output_tokens: 5 },
+    },
+  });
+  emit({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: text,
+    num_turns: 1,
+    duration_ms: 10,
+    total_cost_usd: 0,
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+};
+
+/** STUB-APPROVAL: ask first, hold if asked to, end the turn waiting. */
+const askFirst = async (prompt) => {
+  const asked = await handoffCall("request_approval", {
+    about_to: APPROVAL_ABOUT_TO,
+    changes: "Everyone who opens the shared folder sees it.",
+    can_undo: false,
+    ask_first: "sending anything to people outside",
+  });
+  note(`approval asked: ${asked.slice(0, 400).replaceAll("\n", " ")}`);
+  const hold = STUB_HOLD.exec(prompt)?.groups?.name;
+  if (hold) {
+    note(`holding the turn for ${hold}`);
+    await holdFor(join(dirname(LOG), hold));
+  }
+  await endTurn(
+    {
+      status: "needs_input",
+      summary: "Waiting for a yes before publishing APPROVED.md.",
+      forPerson: "I asked before publishing APPROVED.md.",
+      kind: "question",
+      ready: false,
+    },
+    "Asked first; waiting for the answer."
+  );
+};
+
+/** The person's answer to STUB-APPROVAL: a yes publishes, a no doesn't. */
+const answerApproval = async (prompt) => {
+  if (prompt.includes(STEP_NO)) {
+    await endTurn(
+      {
+        status: "done",
+        summary: "Left APPROVED.md unpublished, as asked.",
+        forPerson: "I didn't publish it.",
+        kind: "done",
+        ready: true,
+      },
+      "Not published."
+    );
+    return;
+  }
+  writeFileSync(
+    join(process.cwd(), APPROVED_FILE),
+    "# Approved\n\nPublished after a person said yes.\n"
+  );
+  note(`approved: wrote ${APPROVED_FILE}`);
+  await endTurn(
+    {
+      status: "done",
+      summary: `Published ${APPROVED_FILE} after the yes.`,
+      facts: [{ label: "Added", value: APPROVED_FILE }],
+      forPerson: `Published ${APPROVED_FILE}.`,
+      kind: "done",
+      ready: true,
+    },
+    `Created ${APPROVED_FILE}.`
+  );
+};
+
+/** STUB-APPROVAL's ask, kept for a turn a restart cut (not in the work tree). */
+const marker = join(dirname(LOG), "stub-approval-asked");
+
+/** Whether this turn is STUB-APPROVAL's (asking, or answered). */
+const approvalTurn = async (prompt) => {
+  if (prompt.includes(STEP_YES) || prompt.includes(STEP_NO)) {
+    rmSync(marker, { force: true });
+    await answerApproval(prompt);
+    return true;
+  }
+  if (prompt.includes(STUB_APPROVAL)) {
+    writeFileSync(marker, prompt);
+    await askFirst(prompt);
+    return true;
+  }
+  if (prompt.includes(RECOVERED_TURN) && existsSync(marker)) {
+    // Its conversation says it was waiting on a yes: ask again.
+    await askFirst(readFileSync(marker, "utf8"));
+    return true;
+  }
+  return false;
+};
+
 const HEADING_MARK = /^#+\s*/u;
 const NEWCOMER_RESULT = /NEWCOMER-RESULT:(?<name>[\w.-]+)/u;
 
@@ -1530,6 +1665,9 @@ const main = async () => {
   note(`prompt: ${JSON.stringify(prompt)}`);
   emit({ type: "system", subtype: "init", cwd: process.cwd(), tools: [] });
   await keepTodos(prompt);
+  if (await approvalTurn(prompt)) {
+    return;
+  }
   const newcomer = NEWCOMER_RESULT.exec(prompt)?.groups?.name;
   if (newcomer) {
     await runTools(0, Number(STRESS_SLOW.exec(prompt)?.groups?.ms ?? 0));

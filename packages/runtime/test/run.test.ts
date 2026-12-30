@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { browserAccessOf, PERSON_APPROVED_MARK } from "../src/browser-spec.ts";
 import { callbackOutcome, sendRunCallback } from "../src/callback.ts";
 import type { Env } from "../src/env.ts";
 import type { SyncState } from "../src/git-sync.ts";
@@ -1698,6 +1699,27 @@ describe("turns lost to a runtime restart", () => {
       queueAfterInterruption({ prompt: "fix it", recorded: false }, ["next"])
     ).toEqual(["fix it", "next"]);
     expect(queueAfterInterruption(undefined, [])).toEqual([RECOVERY_PROMPT]);
+  });
+
+  test("a turn a person's yes started keeps the yes when it continues", () => {
+    const yes = `Dana said yes to: "post it". Go ahead. ${PERSON_APPROVED_MARK}`;
+    const [next] = queueAfterInterruption({ prompt: yes, recorded: true }, []);
+    expect(next?.startsWith(RECOVERY_PROMPT)).toBe(true);
+    expect(browserAccessOf({ lookOnly: false, prompt: next ?? "" })).toBe(
+      "approved"
+    );
+    // Not started yet: the yes itself runs again, mark and all.
+    expect(
+      queueAfterInterruption({ prompt: yes, recorded: false }, [])
+    ).toEqual([yes]);
+    // A continued turn nobody approved still asks.
+    const [plain] = queueAfterInterruption(
+      { prompt: "fix it", recorded: true },
+      []
+    );
+    expect(browserAccessOf({ lookOnly: false, prompt: plain ?? "" })).toBe(
+      "act"
+    );
   });
 
   const waitFor = async (check: () => boolean): Promise<void> => {

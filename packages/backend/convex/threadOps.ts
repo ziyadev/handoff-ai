@@ -1038,6 +1038,8 @@ export const messageWorkerSession = async (
   ctx: MutationCtx,
   input: {
     agentKey: string;
+    /** The worker's own step this answers (threads.ts answerApproval). */
+    approvalId?: Id<"threadActivities">;
     /** A person said yes to the worker's own step (threads.ts). */
     approved?: boolean;
     fromKey?: string;
@@ -1065,6 +1067,7 @@ export const messageWorkerSession = async (
     authorKey: fromKey,
     text,
     ...(input.approved ? { approved: true } : {}),
+    ...(input.approvalId ? { approvalId: input.approvalId } : {}),
   });
   if (result === "paused" && session.suspendedBy) {
     const name = await memberName(
@@ -1122,6 +1125,7 @@ export const messageWorker = internalMutation({
     text: v.string(),
     fromKey: v.optional(v.string()),
     approved: v.optional(v.boolean()),
+    approvalId: v.optional(v.id("threadActivities")),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
