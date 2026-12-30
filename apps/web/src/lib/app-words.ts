@@ -8,6 +8,10 @@ import { translateText } from "@handoff/backend/convex/appModel";
  * English word are used, else English.
  */
 const ENGLISH = {
+  moveTo: "Move to",
+  back: "Back",
+  breadcrumb: "Where you are",
+  pages: "App pages",
   optional: "(optional)",
   add: "Add",
   added: "Added.",
@@ -54,6 +58,10 @@ export type AppWord = keyof typeof ENGLISH;
 type Words = Record<AppWord, string>;
 
 const ARABIC: Words = {
+  moveTo: "نقل إلى",
+  back: "رجوع",
+  breadcrumb: "موقعك",
+  pages: "صفحات التطبيق",
   optional: "(اختياري)",
   add: "إضافة",
   added: "تمت الإضافة.",
@@ -97,6 +105,10 @@ const ARABIC: Words = {
 };
 
 const FRENCH: Words = {
+  moveTo: "Déplacer vers",
+  back: "Retour",
+  breadcrumb: "Vous êtes ici",
+  pages: "Pages de l’app",
   optional: "(facultatif)",
   add: "Ajouter",
   added: "Ajouté.",
@@ -140,6 +152,10 @@ const FRENCH: Words = {
 };
 
 const SPANISH: Words = {
+  moveTo: "Mover a",
+  back: "Atrás",
+  breadcrumb: "Dónde estás",
+  pages: "Páginas de la app",
   optional: "(opcional)",
   add: "Añadir",
   added: "Añadido.",
