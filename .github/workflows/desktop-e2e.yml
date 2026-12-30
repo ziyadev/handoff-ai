@@ -120,6 +120,9 @@ jobs:
           - apps
           # Live integration data in an app, against a fake OAuth + MCP server.
           - apps-integrations
+          # Managing apps: two from templates, duplicate, archive with Undo,
+          # restore, delete (records and versions gone from the database).
+          - app-lifecycle
           - todo-progress
           # A Claude subscription through the real gateway and pi-ai to a
           # stand-in API that enforces the extended-thinking rules:
