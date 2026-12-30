@@ -96,8 +96,15 @@ export const records = query({
     }
     const out: Record<string, (typeof recordViewValidator.type)[]> = {};
     for (const name of [...new Set(args.collections)].slice(0, 20)) {
+      // A collection shared with an app that was deleted reads as empty.
       // biome-ignore lint/performance/noAwaitInLoops: a few collections, one index read each.
-      const home = await recordHome(ctx, found.artifact, name);
+      const home = await recordHome(ctx, found.artifact, name).catch(
+        () => null
+      );
+      if (!home) {
+        out[name] = [];
+        continue;
+      }
       const rows = await collectionRecords(
         ctx,
         home.artifact._id,

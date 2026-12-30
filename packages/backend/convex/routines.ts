@@ -30,10 +30,12 @@ import {
   EVENT_RUNS_PER_HOUR_MAX,
   FAILURE_LIMIT,
   isWatchedTrigger,
+  LATE_RUN_MS,
   MAX_OPEN_RUNS,
   MAX_ROUTINES,
   MAX_SETTLE_RUNS,
   MAX_SWEEP_FIRES,
+  MISSED_RUN_NEXT_SHARE,
   ROUTINE_NAME_MAX,
   ROUTINE_RUN_ERROR_MAX,
   routineEventValidator,
@@ -568,6 +570,46 @@ const runDate = (at: number, timezone: string) => {
 const runError = (error: unknown) =>
   errorMessage(error).slice(0, ROUTINE_RUN_ERROR_MAX);
 
+/** "Tue, Dec 29, 07:00" in the routine's timezone (late-run notes). */
+const runClock = (at: number, timezone: string) =>
+  new Intl.DateTimeFormat("en-US", {
+    timeZone: isTimeZone(timezone) ? timezone : "UTC",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(at);
+
+/** Whether a scheduled fire for `scheduledFor` happening at `at` is late. */
+const isLate = (scheduledFor: number | undefined, at: number) =>
+  scheduledFor !== undefined && at - scheduledFor >= LATE_RUN_MS;
+
+/**
+ * What a late scheduled run's agent is told: when it was due and when it
+ * really started, so "this morning" or "since yesterday" are read from the
+ * slot, not from whenever the computer woke up.
+ */
+const lateNote = (scheduledFor: number, at: number, timezone: string) => {
+  const zone = isTimeZone(timezone) ? timezone : "UTC";
+  return `Note: this run was due ${runClock(scheduledFor, zone)} (${zone}), but Handoff wasn't running then (the computer was off or asleep), so it started late, ${runClock(at, zone)}.`;
+};
+
+/** The routine's instruction, with the late note when the run started late. */
+const scheduledBrief = (
+  prompt: string,
+  scheduledFor: number | undefined,
+  at: number,
+  timezone: string
+) => {
+  if (scheduledFor === undefined || !isLate(scheduledFor, at)) {
+    return prompt;
+  }
+  const note = lateNote(scheduledFor, at, timezone);
+  return `${prompt.slice(0, BRIEF_MAX - note.length - 2)}\n\n${note}`;
+};
+
 /**
  * Opens a run's thread on the owner's behalf (todo, source `routine`, on
  * their Claude subscription) and records a `started` run. Throws when the
@@ -602,7 +644,12 @@ const startRoutineRun = async (
       title: `${routine.name} · ${label}`.slice(0, 120),
       brief: run.event
         ? eventBrief(routine.prompt, run.event, trigger, BRIEF_MAX)
-        : routine.prompt,
+        : scheduledBrief(
+            routine.prompt,
+            run.trigger === "schedule" ? run.scheduledFor : undefined,
+            now,
+            routine.timezone
+          ),
       repositoryId,
       orchestratorId: routine.orchestratorId,
       priority: routine.priority,
@@ -1169,6 +1216,34 @@ const noticeRepeatedSkips = async (
 };
 
 /**
+ * Whether a late fire (Handoff wasn't running at `scheduledFor`) is dropped:
+ * the next slot is nearer than MISSED_RUN_NEXT_SHARE of the gap between
+ * slots, so that run covers it rather than two runs back to back. Otherwise
+ * the late fire runs once (missed slots are never backfilled one by one).
+ */
+const missedSlot = (
+  routine: Pick<Doc<"routines">, "schedule" | "timezone">,
+  scheduledFor: number,
+  nextRunAt: number | undefined
+) => {
+  const now = Date.now();
+  if (nextRunAt === undefined || !isLate(scheduledFor, now)) {
+    return false;
+  }
+  const [following] = nextRuns(
+    routine.schedule,
+    routine.timezone,
+    scheduledFor,
+    1
+  );
+  if (following === undefined) {
+    return false;
+  }
+  const gap = following - scheduledFor;
+  return nextRunAt - now < gap * MISSED_RUN_NEXT_SHARE;
+};
+
+/**
  * One scheduled fire (docs/plans/routines.md 4): idempotent on
  * `nextRunAt`; pauses when the owner can't run it any more; settles open
  * runs; errors out after FAILURE_LIMIT failures; schedules the next fire
@@ -1212,6 +1287,14 @@ const fireRoutine = async (
   });
   if (next.status === "error") {
     await notifyRoutineStopped(ctx, routine, "schedule_invalid");
+    return;
+  }
+  if (missedSlot(routine, scheduledFor, next.nextRunAt)) {
+    await recordEndedRun(ctx, routine, {
+      scheduledFor,
+      status: "skipped",
+      reason: "missed",
+    });
     return;
   }
   const [newestOpen] = open;

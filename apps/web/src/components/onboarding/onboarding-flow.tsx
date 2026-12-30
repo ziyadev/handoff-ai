@@ -495,7 +495,7 @@ const WorkStepBody = ({
 const teamsReadyLine = (works: readonly TeamTemplateId[]): string => {
   const [first] = works;
   if (!first) {
-    return "Your team is ready: shape it on the Agents page";
+    return "Your team is ready: shape it on the Team page";
   }
   if (works.length === 1) {
     return `Your ${TEAM_TEMPLATES[first].label.toLowerCase()} team is ready`;

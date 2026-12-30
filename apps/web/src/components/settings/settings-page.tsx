@@ -190,17 +190,20 @@ interface SettingsNoteProps {
   className?: string;
 }
 
-/** Info alert (DESIGN.md 5.18) for "stored on this device" / mock notices. */
+/**
+ * Note alert (DESIGN.md 5.18) for "stored on this device" / how-it-works
+ * explanations: neutral, so a passing remark never reads as a warning.
+ */
 export const SettingsNote = ({ className, children }: SettingsNoteProps) => (
   <div
     className={cn(
-      "bg-brand-soft text-fg-2 flex gap-2.5 rounded-lg px-3 py-2.5 text-sm",
+      "bg-surface-2 text-fg-2 flex gap-2.5 rounded-lg px-3 py-2.5 text-sm",
       className
     )}
     role="note"
   >
     <Icon
-      className="text-primary mt-0.5 size-3.5"
+      className="text-fg-3 mt-0.5 size-3.5 shrink-0"
       icon={InformationCircleIcon}
     />
     <span>{children}</span>

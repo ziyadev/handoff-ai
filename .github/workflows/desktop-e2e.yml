@@ -130,6 +130,9 @@ jobs:
           - apps
           # Live integration data in an app, against a fake OAuth + MCP server.
           - apps-integrations
+          # Managing apps: two from templates, duplicate, archive with Undo,
+          # restore, delete (records and versions gone from the database).
+          - app-lifecycle
           - todo-progress
           # A Claude subscription through the real gateway and pi-ai to a
           # stand-in API that enforces the extended-thinking rules:
@@ -152,6 +155,10 @@ jobs:
           # and builds the page; the shop's data unchanged afterwards.
           - db-analytics
           - when-routines
+          # A morning routine on a laptop that sleeps (libfaketime): set up
+          # from chat in the owner's zone, a missed 7:00 runs once late and
+          # says so, a wake just before the next 7:00 skips the missed one.
+          - routine-sleep
           # Handoff on your phone: pairing, chat, approvals and apps from an
           # emulated iPhone through the HTTPS gateway; unpaired/removed refused.
           - phone
@@ -202,6 +209,10 @@ jobs:
       - name: Network tools and libfaketime (real-triggers)
         if: matrix.script == 'real-triggers'
         run: sudo apt-get update && sudo apt-get install -y iproute2 faketime
+
+      - name: libfaketime (routine-sleep)
+        if: matrix.script == 'routine-sleep'
+        run: sudo apt-get update && sudo apt-get install -y faketime
 
       - name: A desktop with an accessibility bus and Mousepad (desktop-real)
         if: matrix.script == 'desktop-real'

@@ -7,6 +7,7 @@ import {
   setSystemTime,
   test,
 } from "bun:test";
+import { getFunctionName } from "convex/server";
 import type { Doc, Id } from "../convex/_generated/dataModel";
 import type { RoutineEvent, RoutineTrigger } from "../convex/routineModel";
 import { ROUTINE_NAME_SOFT_MAX, routineNameOf } from "../convex/routineModel";
@@ -18,6 +19,7 @@ import {
   fileTypeName,
 } from "../convex/routineTriggers";
 import {
+  as,
   ctx,
   db,
   errorText,
@@ -41,6 +43,23 @@ const routineEvents = await import("../convex/routineEvents");
 const routineAgentTools = await import("../convex/routineAgentTools");
 const routineWhenModel = await import("../convex/routineWhenModel");
 const routineFiles = await import("../convex/routineFiles");
+const memberProfiles = await import("../convex/memberProfiles");
+
+type Call = (ref: unknown, args: unknown) => Promise<unknown>;
+type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
+
+/** routineAgentTools' own internal functions, run against the shared db. */
+const agentToolCall = (ref: unknown, args: unknown) => {
+  const name = getFunctionName(ref as never);
+  const [module, fn = ""] = name.split(":");
+  if (module !== "routineAgentTools") {
+    return null;
+  }
+  const registered = (routineAgentTools as Record<string, unknown>)[fn] as {
+    _handler: Handler;
+  };
+  return registered._handler(ctx, args);
+};
 
 const NOW = Date.UTC(2026, 11, 28, 12, 0);
 const HOURLY = { kind: "hourly", minute: 0 } as const;
@@ -572,6 +591,53 @@ describe("agent-proposed routines", () => {
       schedule: { kind: "daily", hour: 8, minute: 0 },
     });
     expect(row("routines", id).triggerKind).toBeUndefined();
+  });
+
+  test("create_routine reads clock times in the person's zone, not UTC", async () => {
+    // A gym owner in Casablanca says "every morning at 7" in chat; the lead
+    // names no timezone. Their app noted its zone on their profile.
+    as(OWNER);
+    await run(memberProfiles.noteTimezone, { timezone: "Africa/Casablanca" });
+    const thread = await fakeThread({ createdBy: OWNER, status: "progress" });
+    const toolCtx = {
+      ...ctx,
+      runQuery: (ref: unknown, args: unknown) =>
+        agentToolCall(ref, args) ?? (ctx.runQuery as Call)(ref, args),
+      runMutation: (ref: unknown, args: unknown) =>
+        agentToolCall(ref, args) ?? (ctx.runMutation as Call)(ref, args),
+    };
+    const tools = routineAgentTools.buildRoutineAgentTools(
+      toolCtx as never,
+      {
+        threadId: thread._id,
+        turn: { toolCalls: [], actions: [] },
+        report: () => undefined,
+      } as never
+    );
+    const result = (await tools.create_routine?.execute?.(
+      {
+        instruction: "Text me who missed 3 classes in a row.",
+        when: "every morning at 7",
+      },
+      { toolCallId: "call_1", messages: [] }
+    )) as { ok: boolean; routine_id: Id<"routines"> };
+    expect(result.ok).toBe(true);
+    expect(row("routines", result.routine_id)).toMatchObject({
+      timezone: "Africa/Casablanca",
+      schedule: { kind: "daily", hour: 7, minute: 0 },
+    });
+  });
+
+  test("the app's zone fills an empty profile once and never replaces a typed one", async () => {
+    as(OWNER);
+    await run(memberProfiles.noteTimezone, { timezone: "Europe/Paris" });
+    await run(memberProfiles.noteTimezone, { timezone: "Asia/Tokyo" });
+    await run(memberProfiles.noteTimezone, { timezone: "Not/AZone" });
+    const profiles = rows("memberProfiles").filter(
+      (item) => item.userId === OWNER
+    );
+    expect(profiles).toHaveLength(1);
+    expect(profiles[0]?.timezone).toBe("Europe/Paris");
   });
 
   test("a thread nobody opened can't own a routine", async () => {

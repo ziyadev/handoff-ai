@@ -485,7 +485,7 @@ Set `--sidebar-width: 276px; --sidebar-width-icon: 58px`. Use `collapsible="icon
 - Empty: `flex flex-col items-center text-center px-6 py-14 gap-1.5`. Glyph is a lucide icon at 22px in `text-fg-4` (no illustration and no circle behind it). Title `text-md font-semibold`. Body `text-sm text-fg-2 max-w-[340px] mb-2.5`. Optional button (secondary or primary sm). The compact version is `py-7 px-4`. The error variant uses a `text-red` glyph.
 - Skeleton: the shimmer gradient (§3.6) with `rounded-pill`. Match real row heights.
 - Full-page states (404, offline): centred `max-w-[420px]`, a mono code `text-xs text-fg-3 tracking-[0.08em]`, an H1 `text-xl font-semibold`, a paragraph in `text-fg-2`, then actions.
-- Alert: `flex gap-2.5 px-3 py-2.5 rounded-lg border text-sm bg-background` with variants warn (`bg-amber-soft`, amber icon), danger, info (`bg-brand-soft`) and ok. Tinted variants drop the border.
+- Alert: `flex gap-2.5 px-3 py-2.5 rounded-lg border text-sm bg-background` with variants warn (`bg-amber-soft`, amber icon), danger, info (`bg-brand-soft`, for something new to act on), note (`bg-surface-2`, `fg-3` icon: passive how-it-works remarks such as settings notes, so they never read as a warning; dark `brand-soft` looks like an error) and ok. Tinted variants drop the border.
 - Offline bar: `px-3.5 py-[7px] bg-amber-soft text-sm border-b` with an amber icon.
 
 ### 5.19 Toasts (`sonner`)

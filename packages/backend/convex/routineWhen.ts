@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { action, internalMutation, internalQuery } from "./_generated/server";
+import { isListed } from "./appLifecycleModel";
 import { isDesktop } from "./harnessFallback";
 import {
   routineComputerRequest,
@@ -120,7 +121,8 @@ export const findForm = internalQuery({
           q.eq("organizationId", organizationId).eq("kind", kind)
         )
         .order("desc")
-        .take(FORMS_SCANNED);
+        .take(FORMS_SCANNED)
+        .then((scanned) => scanned.filter(isListed));
       const found =
         rows.find((row) => row.title.toLowerCase() === wanted) ??
         rows.find((row) => row.title.toLowerCase().includes(wanted));

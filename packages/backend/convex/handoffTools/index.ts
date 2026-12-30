@@ -218,6 +218,8 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
     "Background refresh of GitHub metadata the Repositories page runs on open; nothing for an agent to decide.",
   "memberProfiles:upsert":
     "A member's ownership, capacity and availability: edited by that member (or a member:manage holder) in Settings; routing input agents read, never write.",
+  "memberProfiles:noteTimezone":
+    "The app reports the zone it runs in, kept on the member's own profile when they never set one; nothing for an agent to decide.",
   "inbox:markRead": PER_USER,
   "inbox:markUnread": PER_USER,
   "inbox:markAllRead": PER_USER,

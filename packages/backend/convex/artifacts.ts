@@ -17,6 +17,7 @@ import {
 } from "./appContent";
 import { fileListText } from "./appFiles";
 import { bindingErrors } from "./appIntegrationChecks";
+import { isListed, isLive } from "./appLifecycleModel";
 import { collectionOf, DEFAULT_COLLECTION } from "./appModel";
 import type {
   AppCard,
@@ -130,6 +131,11 @@ export const agentArtifact = async (
   if (!artifact || artifact.organizationId !== thread.organizationId) {
     return refuse(
       `No artifact "${rawId}". read_artifact with no id lists them.`
+    );
+  }
+  if (!isLive(artifact)) {
+    return refuse(
+      `"${artifact.title}" was deleted by a person; it can't be read or changed.`
     );
   }
   return artifact;
@@ -433,8 +439,10 @@ export const workspaceApps = async (
           .take(limit)
     )
   );
+  // Archived and deleted apps aren't listed (Apps › Archived lists the former).
   return byKind
     .flat()
+    .filter(isListed)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, limit);
 };
@@ -524,7 +532,8 @@ export const readForAgent = internalQuery({
           q.eq("threadId", thread._id)
         )
         .order("desc")
-        .take(THREAD_LIST_MAX);
+        .take(THREAD_LIST_MAX)
+        .then((rows) => rows.filter(isLive));
       const apps = (
         await workspaceApps(ctx, thread.organizationId, THREAD_LIST_MAX)
       ).filter((app) => app.threadId !== thread._id);
@@ -772,7 +781,11 @@ export const viewable = async (
     return null;
   }
   const artifact = await ctx.db.get("artifacts", artifactId);
-  if (!artifact || artifact.organizationId !== viewer.organizationId) {
+  if (
+    !artifact ||
+    artifact.organizationId !== viewer.organizationId ||
+    !isLive(artifact)
+  ) {
     return null;
   }
   const thread = await ctx.db.get("threads", artifact.threadId);
@@ -951,7 +964,9 @@ export const forThread = query({
       .order("desc")
       .take(THREAD_LIST_MAX);
     return await Promise.all(
-      rows.map((artifact) => summarize(ctx, artifact, thread, viewer))
+      rows
+        .filter(isLive)
+        .map((artifact) => summarize(ctx, artifact, thread, viewer))
     );
   },
 });
@@ -959,11 +974,12 @@ export const forThread = query({
 const listFor = async (
   ctx: QueryCtx,
   viewer: Viewer,
-  rows: readonly Doc<"artifacts">[]
+  rows: readonly Doc<"artifacts">[],
+  keep: (artifact: Doc<"artifacts">) => boolean = isListed
 ) => {
   const threads = new Map<Id<"threads">, Doc<"threads"> | null>();
   const views = await Promise.all(
-    rows.map(async (artifact) => {
+    rows.filter(keep).map(async (artifact) => {
       if (!threads.has(artifact.threadId)) {
         threads.set(
           artifact.threadId,
@@ -1010,6 +1026,33 @@ export const apps = query({
     }
     const rows = await workspaceApps(ctx, viewer.organizationId, LIST_MAX);
     return await listFor(ctx, viewer, rows);
+  },
+});
+
+/** The workspace's archived apps, the last archived first (Apps › Archived). */
+export const archivedApps = query({
+  args: {},
+  returns: v.array(summaryValidator.extend({ archivedAt: v.number() })),
+  handler: async (ctx) => {
+    const viewer = await threadReader(ctx);
+    if (!viewer) {
+      return [];
+    }
+    const rows = (
+      await ctx.db
+        .query("artifacts")
+        .withIndex("by_organizationId_and_archivedAt", (q) =>
+          q.eq("organizationId", viewer.organizationId).gt("archivedAt", 0)
+        )
+        .order("desc")
+        .take(LIST_MAX)
+    ).filter(isLive);
+    const views = await listFor(ctx, viewer, rows, isLive);
+    return views.map((view) => ({
+      ...view,
+      archivedAt:
+        rows.find((row) => row._id === view._id)?.archivedAt ?? Date.now(),
+    }));
   },
 });
 
@@ -1096,7 +1139,8 @@ const linkedApp = async (
   if (
     !target ||
     target.organizationId !== organizationId ||
-    !isAppKind(target.kind)
+    !isAppKind(target.kind) ||
+    !isLive(target)
   ) {
     return refuse(`No app "${rawId}" to share records with.`);
   }

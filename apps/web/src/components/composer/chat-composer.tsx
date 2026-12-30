@@ -120,8 +120,10 @@ export const ComposerKeyHint = ({ action, className }: KeyHintProps) => (
   <span
     aria-hidden="true"
     className={cn(
-      // A narrow strip (a small window) keeps its room for the pickers.
-      "text-fg-3 text-2xs inline-flex items-center gap-1 whitespace-nowrap max-sm:hidden @max-[44rem]/strip:hidden",
+      // The pickers come first: the hint (also in the send tooltip) only
+      // shows when the strip has room to spare, so no picker gets cut to
+      // "No fol…" in the default window.
+      "text-fg-3 text-2xs inline-flex items-center gap-1 whitespace-nowrap max-sm:hidden @max-[54rem]/strip:hidden",
       className
     )}
   >

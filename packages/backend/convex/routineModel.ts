@@ -30,6 +30,19 @@ export const MAX_OPEN_RUNS = 3;
 export const MAX_SWEEP_FIRES = 50;
 /** A fire later than this behind `nextRunAt` is re-fired by the sweep. */
 export const SWEEP_GRACE_MS = 2 * 60 * 1000;
+/**
+ * A scheduled fire this far past its slot means Handoff wasn't running at
+ * that time (the computer was off or asleep): longer than a fire ever waits
+ * while the app runs (its job, else the sweep: SWEEP_GRACE_MS + 10 minutes).
+ * 15 minutes, written out so the web app can check its copy by type.
+ */
+export const LATE_RUN_MS = 900_000;
+/**
+ * A late fire is dropped (skipped as `missed`) when the next slot is closer
+ * than this share of the gap between slots: the next run covers it, instead
+ * of two runs minutes apart ("woke at 6:58, 7:00 routine": one run, at 7:00).
+ */
+export const MISSED_RUN_NEXT_SHARE = 0.1;
 /** A scheduled thread start must be at least this far ahead... */
 export const SCHEDULED_START_MIN_MS = 60 * 1000;
 /** ...and at most this far ahead. */
@@ -101,7 +114,9 @@ export const routinePauseReasonValidator = v.union(
   v.literal("failures"),
   v.literal("schedule_invalid"),
   /** An agent set it up (create_routine / update_routine): a person turns it on. */
-  v.literal("awaiting_approval")
+  v.literal("awaiting_approval"),
+  /** The app it watched (or wrote to) was deleted (appLifecycle.ts). */
+  v.literal("app_deleted")
 );
 export type RoutinePauseReason = Infer<typeof routinePauseReasonValidator>;
 
@@ -427,7 +442,8 @@ export type RoutineRunViewStatus = Infer<typeof routineRunViewStatusValidator>;
 /**
  * Why a run was skipped or failed: `previous_run_open` (overlap `skip`),
  * `too_many_open` (overlap `allow` with MAX_OPEN_RUNS still open),
- * `start_error`, `timed_out` (the run's thread stalled). `over_budget` is
+ * `start_error`, `timed_out` (the run's thread stalled), `missed` (Handoff
+ * wasn't running at the slot and the next one was due soon). `over_budget` is
  * deprecated (budgets are gone): only old runs carry it.
  */
 export const routineRunReasonValidator = v.union(
@@ -437,7 +453,8 @@ export const routineRunReasonValidator = v.union(
   v.literal("start_error"),
   v.literal("timed_out"),
   /** Over EVENT_RUNS_PER_HOUR_MAX (or the folder's per-minute cap). */
-  v.literal("rate_limited")
+  v.literal("rate_limited"),
+  v.literal("missed")
 );
 export type RoutineRunReason = Infer<typeof routineRunReasonValidator>;
 

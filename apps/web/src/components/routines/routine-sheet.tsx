@@ -19,7 +19,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useAction, useMutation } from "convex/react";
 import type { ChangeEvent } from "react";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   EditSheet,
@@ -643,6 +643,13 @@ export const RoutineSheet = ({
     []
   );
 
+  // Clock times in new words are read in the routine's zone (the one it was
+  // saved in, or picked under Details), not this browser's: rewording
+  // "at 7" to "at 8" from another zone, or after picking the gym's zone,
+  // must not move the routine to this computer's zone.
+  const zoneRef = useRef(draft.timezone);
+  zoneRef.current = draft.timezone;
+
   /** Asks Handoff what it would do for these words; stale answers are dropped. */
   const ask = useCallback(
     async (text: string) => {
@@ -659,7 +666,7 @@ export const RoutineSheet = ({
       let result: WhenResult | null = null;
       let failure: string | null = null;
       try {
-        result = await understand({ text: words, timezone: browserTimeZone() });
+        result = await understand({ text: words, timezone: zoneRef.current });
       } catch (error) {
         failure = routineErrorMessage(
           error,

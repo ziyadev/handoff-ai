@@ -131,7 +131,11 @@ const ComposerDockFooter = ({ children }: ComposerDockFooterProps) => (
     className={cn(STRIP, "@container/strip -mt-3 rounded-b-2xl px-1.5 pt-3")}
     data-slot="composer-dock-footer"
   >
-    <div className="flex h-7.5 min-w-0 items-center gap-1.5">{children}</div>
+    {/* Too narrow for every picker (a phone): the row scrolls sideways
+        instead of running past the card's edge. */}
+    <div className="flex h-7.5 min-w-0 scrollbar-none items-center gap-1.5 overflow-x-auto">
+      {children}
+    </div>
   </div>
 );
 
