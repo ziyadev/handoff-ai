@@ -1,4 +1,10 @@
 import { describe, expect, mock, test } from "bun:test";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { renderToReadableStream } from "react-dom/server";
 
@@ -17,15 +23,6 @@ mock.module("convex/react", () => ({
   ...realConvex,
   useMutation: () => () => Promise.resolve(null),
 }));
-const realRouter = await import("@tanstack/react-router");
-const PlainLink = ({ children, to }: { children: ReactNode; to: string }) => (
-  <a href={to}>{children}</a>
-);
-mock.module("@tanstack/react-router", () => ({
-  ...realRouter,
-  Link: PlainLink,
-}));
-
 const { appJson, collectionCsv, deleteLine, exportDownload, pausedLine } = real;
 const { AppGoneState, ArchivedNotice } = await import(
   "../src/components/apps/app-lifecycle-menu.tsx"
@@ -58,8 +55,16 @@ const records = [
   },
 ];
 
+/** Renders inside a router (Go to Apps is a link). */
 const html = async (node: ReactNode): Promise<string> => {
-  const stream = await renderToReadableStream(node);
+  const router = createRouter({
+    routeTree: createRootRoute({ component: () => node }),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  await router.load();
+  const stream = await renderToReadableStream(
+    <RouterProvider router={router} />
+  );
   await stream.allReady;
   return await new Response(stream).text();
 };
