@@ -68,7 +68,9 @@ type FollowUp = (text: string) => Promise<boolean>;
 /** Until the conversation has mounted, nothing can be sent. */
 const notReady: FollowUp = () => Promise.resolve(false);
 
-const COLUMN = "mx-auto w-full max-w-[800px] px-6 max-nav:px-4";
+// A big screen (1600px and up) gets a wider column, so Home doesn't look lost.
+const COLUMN =
+  "mx-auto w-full max-w-[800px] px-6 max-nav:px-4 min-[1600px]:max-w-[880px]";
 const NO_TASKS: readonly never[] = [];
 
 /**
@@ -113,10 +115,9 @@ const useFocusOnOpen = (
   }, [enabled, ref]);
 };
 
-/** How much of the board shows above the window's bottom edge at first. */
-const FOLD_PEEK_PX = 104;
 const MIN_TOP_PX = 16;
-const MIN_GAP_PX = 24;
+/** The first screen sits a little above the middle (optical centre). */
+const OPTICAL_CENTRE = 0.44;
 /** What stays of the hero once it sticks: from just above the question. */
 const STUCK_HERO_LEAD_PX = 12;
 /** Below this height only the composer sticks (the hero would crowd it). */
@@ -135,8 +136,6 @@ interface FoldParts {
 interface Fold {
   /** The composer's sticky offset: under what stays of the hero. */
   dockTop: number;
-  /** Space between the composer and the board. */
-  gap: number;
   /** The hero's sticky offset (negative: the mark scrolls away). */
   heroTop: number;
   /** The board's least height, so the hero can reach the top. */
@@ -149,7 +148,6 @@ interface Fold {
 
 const NO_FOLD: Fold = {
   dockTop: 0,
-  gap: MIN_GAP_PX,
   heroTop: 0,
   rest: 0,
   stuck: false,
@@ -162,8 +160,21 @@ const paddingTopOf = (node: HTMLElement): number => {
 };
 
 /**
- * The empty screen as two sections. First: the hero and the composer in
- * the middle of the window, the board peeking FOLD_PEEK_PX from the bottom.
+ * How far down the board its first row (the ideas to start with) reaches:
+ * the first screen shows all of it. Offsets, not boxes, so the row's
+ * entrance animation doesn't move the fold.
+ */
+const ideasBottomOf = (board: HTMLElement | null): number => {
+  const row = board?.querySelector<HTMLElement>("[data-home-ideas]");
+  if (!(board && row) || row.offsetParent !== board.offsetParent) {
+    return 0;
+  }
+  return row.offsetTop + row.offsetHeight - board.offsetTop;
+};
+
+/**
+ * The empty screen as two sections. First: the hero, the composer and the
+ * ideas to start with, together a little above the middle of the window.
  * Scrolled: hero (from its question down) and composer stick to the top
  * (CSS sticky) and the board slides up under them. Re-measured when the
  * window or a part changes size; `stuck` follows the scroll.
@@ -190,10 +201,10 @@ const useFold = ({
       }
       const padding = paddingTopOf(heroBox);
       const heroHeight = heroBox.offsetHeight - padding;
-      const first = heroHeight + dockBox.offsetHeight;
-      const room = scroller.clientHeight - FOLD_PEEK_PX - first;
-      const top = Math.max(MIN_TOP_PX, Math.round(room / 2));
-      const gap = Math.max(MIN_GAP_PX, Math.round(room - top));
+      const first =
+        heroHeight + dockBox.offsetHeight + ideasBottomOf(board.current);
+      const room = scroller.clientHeight - first;
+      const top = Math.max(MIN_TOP_PX, Math.round(room * OPTICAL_CENTRE));
       // What scrolls away: the space above, the mark, the greeting's margin.
       const greetingTop = greeting.current
         ? greeting.current.getBoundingClientRect().top -
@@ -213,13 +224,12 @@ const useFold = ({
       const stuck = scroller.scrollTop >= away + 1;
       setFold((current) =>
         current.top === top &&
-        current.gap === gap &&
         current.heroTop === heroTop &&
         current.dockTop === dockTop &&
         current.rest === rest &&
         current.stuck === stuck
           ? current
-          : { dockTop, gap, heroTop, rest, stuck, top }
+          : { dockTop, heroTop, rest, stuck, top }
       );
     };
     measure();
@@ -263,7 +273,7 @@ const foldLayout = (docked: boolean, fold: Fold) => {
     };
   }
   return {
-    boardStyle: { marginTop: fold.gap - MIN_GAP_PX, minHeight: fold.rest },
+    boardStyle: { minHeight: fold.rest },
     dockClass: cn(COLUMN, STICKY_BAND, STUCK_DOCK, "shrink-0"),
     dockStyle: { top: fold.dockTop },
     heroClass: cn(STICKY_BAND, "flex shrink-0 flex-col"),

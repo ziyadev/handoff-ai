@@ -10,6 +10,7 @@
  *
  * Run: `E2E_SHOTS=<dir> bun apps/desktop/e2e/design-shots.ts` (after
  * `bun run build:resources`). Shots are named `<screen>-<light|dark>.png`.
+ * `E2E_SCALE=2` shoots at device scale 2 (sharper, for reviews).
  */
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,6 +42,13 @@ const SETTLE_MS = 900;
 /** The Tauri windows' sizes (src-tauri/src/startup.rs). */
 const WINDOW = { width: 1280, height: 820 };
 const ONBOARDING = { width: 440, height: 600 };
+const SCALE = Number(process.env.E2E_SCALE ?? "1") || 1;
+/** Home at other window sizes: a short laptop, a small window, a big screen. */
+const HOME_SIZES = [
+  { name: "1280x800", width: 1280, height: 800 },
+  { name: "1024x700", width: 1024, height: 700 },
+  { name: "1920x1080", width: 1920, height: 1080 },
+] as const;
 
 const GYM_ASK = "build me a gym membership app";
 const GYM_REPLY = "Your gym app is ready in Apps. Open it from the sidebar.";
@@ -183,6 +191,7 @@ const windowContext = async (
   const context = await browser.newContext({
     viewport: WINDOW,
     colorScheme: scheme,
+    deviceScaleFactor: SCALE,
   });
   await context.addInitScript(() => {
     Object.assign(window, {
@@ -302,7 +311,7 @@ const makeContent = async (page: Page, origin: string): Promise<Made> => {
   made.appPath =
     (await card.getAttribute("href").catch(() => null)) ?? undefined;
   await page.goto(`${origin}/teams`);
-  const agent = page.getByText("Investigator", { exact: true }).first();
+  const agent = page.getByText("Researcher", { exact: true }).first();
   if (
     await agent.waitFor({ timeout: UI_TIMEOUT_MS }).then(
       () => true,
@@ -325,6 +334,12 @@ const screens = async (
 ) => {
   step(`screens, ${scheme}`);
   await visit(page, origin, "/dashboard", `home-${scheme}`);
+  for (const size of HOME_SIZES) {
+    // biome-ignore lint/performance/noAwaitInLoops: one size after the other.
+    await page.setViewportSize(size);
+    await visit(page, origin, "/dashboard", `home-${size.name}-${scheme}`);
+  }
+  await page.setViewportSize(WINDOW);
   await visit(
     page,
     origin,
@@ -404,6 +419,9 @@ const phoneShots = async (browser: Browser, window: Page, origin: string) => {
   await gatewayListening(code);
   const context = await browser.newContext({
     ...devices["iPhone 15"],
+    deviceScaleFactor: process.env.E2E_SCALE
+      ? SCALE
+      : devices["iPhone 15"].deviceScaleFactor,
     ignoreHTTPSErrors: true,
     colorScheme: "light",
   });
@@ -450,7 +468,11 @@ try {
 
   step("onboarding");
   const first = await (
-    await chrome.newContext({ viewport: ONBOARDING, colorScheme: "light" })
+    await chrome.newContext({
+      viewport: ONBOARDING,
+      colorScheme: "light",
+      deviceScaleFactor: SCALE,
+    })
   ).newPage();
   await onboard(first, openUrl);
   await first.context().close();

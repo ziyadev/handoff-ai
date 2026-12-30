@@ -40,6 +40,7 @@ import {
   SelectValue,
 } from "#/components/ui/select.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
+import { useMediaQuery } from "#/hooks/use-media-query.ts";
 import { CHECK_CONNECTION_AND_RELOAD, IS_DESKTOP } from "#/lib/desktop.ts";
 import { useThreadSearch } from "#/lib/recent-threads.ts";
 import { repositoriesOverviewQuery, useRepoLabel } from "#/lib/repositories.ts";
@@ -392,6 +393,21 @@ const useScopedThreads = (scope: ThreadsScope | undefined) => {
   return { threads: scoped, isPending: isPending || idsPending, isError };
 };
 
+/** DESIGN.md 4.2: below 640px rows stack and the board gives way. */
+const NARROW_QUERY = "(max-width: 639px)";
+
+/**
+ * A phone's width can't hold the board's columns: the list (one band per
+ * status, stacked) instead, and no switch. The choice is kept for wider.
+ */
+const useFittingView = (chosen: ThreadsViewMode, embedded: boolean) => {
+  const narrow = useMediaQuery(NARROW_QUERY);
+  return {
+    showSwitch: !(embedded || narrow),
+    view: narrow ? ("list" as const) : chosen,
+  };
+};
+
 interface ThreadsViewProps {
   /** Default true; false hides the "+" on list bands and board columns. */
   allowAdd?: boolean;
@@ -414,8 +430,9 @@ export const ThreadsView = ({
   embedded = false,
   onViewChange,
   scope,
-  view,
+  view: chosen,
 }: ThreadsViewProps) => {
+  const { showSwitch, view } = useFittingView(chosen, embedded);
   const { threads, isPending, isError } = useScopedThreads(scope);
   const scopeId = scope?.orchestratorId;
   const { data: overview } = useQuery(repositoriesOverviewQuery);
@@ -625,7 +642,9 @@ export const ThreadsView = ({
             Cancelled
           </Button>
         ) : null}
-        {embedded ? null : <ViewSwitch onChange={onViewChange} value={view} />}
+        {showSwitch ? (
+          <ViewSwitch onChange={onViewChange} value={view} />
+        ) : null}
       </div>
       {body}
       <NewThreadDialog
