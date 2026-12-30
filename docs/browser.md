@@ -5,7 +5,10 @@ Status: built (desktop app only). Code: `packages/runtime/src/browser-spec.ts`
 lets through), `packages/runtime/src/local/browser.ts` (the window, the
 MCP server, the routes), `packages/runtime/src/local/browser-network.ts`
 (the request check), `packages/runtime/src/local/browser-start-page.ts`
-(the start page and the agent banner), `packages/backend/convex/browser.ts` and
+(the start page and the agent banner), `packages/runtime/src/local/browser-downloads.ts`
+(downloads and PDF text), `packages/runtime/src/browser-notes.ts` (what the
+agent is told when a page hangs, opens a tab, downloads or is a PDF),
+`packages/backend/convex/browser.ts` and
 `browserModel.ts` (status, prompt line, thread line), and the web UI in
 `apps/web/src/components/connections/browser-section.tsx`.
 
@@ -160,6 +163,85 @@ The call waits up to 10 minutes. Codex (`tool_timeout_sec`) and Gemini
 defaults; a harness that gives up first just sees the call fail, and the
 card ends when the run does.
 
+## Pages that hang, popups, downloads and PDFs
+
+Pages don't always behave like pages. The proxy handles four cases in
+code, with general rules (no site lists), on top of what Playwright MCP
+already does, and adds a plain note to the call's answer so the agent can
+go on. The words are in `browser-notes.ts`.
+
+- **A page that never loads.** Playwright MCP gives up on a navigation
+  after 30 s (`--timeout-navigation`, `NAVIGATION_TIMEOUT_MS`; its default
+  is 60 s). Its "TimeoutError … navigating to" becomes "### Page didn't
+  load: … didn't finish loading within 30 s, so Handoff stopped it", and
+  the load really is stopped (CDP `Page.stopLoading` on the agent's tab,
+  over the request check's connection: Playwright can't act on a tab
+  mid-navigation), so the tab stays on the page before and doesn't change
+  under the agent later. A page whose main document came but whose images
+  or scripts never finish is already fine: Playwright waits 5 s for `load`
+  and answers.
+- **A click whose page never loads** went through: Playwright's "waiting
+  for scheduled navigations to finish" timeout becomes a result, not an
+  error: "The click went through, but the page it opened hasn't finished
+  loading … Don't do it again" (so an order isn't placed twice).
+- **A page that freezes** (a script that never yields). A click it never
+  answers says so ("it's unknown whether the click counted: take a
+  snapshot to check"). Every call has a deadline in the proxy
+  (`CALL_DEADLINE_MS`, 60 s, longer for a `browser_wait_for` that asks
+  for more): past it, or when Playwright's own wait runs out with no call
+  log, the frozen tab is closed (`Target.closeTarget` works on a hung
+  renderer; only ever one of the agent's own tabs, found by its address),
+  the session gets a fresh tab (`browser_tabs new`), and the agent is told
+  "it froze. Handoff closed that tab and gave you a new, empty one". Without
+  that, Playwright's calls on the frozen tab, and every later call of the
+  session, would wait behind each other. The proxy's own calls to
+  Playwright (tab lists, the PDF check) time out after 10 s.
+- **Popups and new tabs.** Playwright MCP already tracks every page of the
+  context and lists it, and `browser_tabs select` switches to it; the
+  network check already treats a tab opened during an agent's call as the
+  agent's. What was missing is telling the agent: Playwright doesn't switch
+  to a popup, and its list is easy to miss. The proxy remembers the tabs
+  each session last saw, and when a call's answer lists more (a page's tab
+  opens last), it adds "### New tab: 3: Popup page (url). Your tab is still
+  the one before. To read or use the new one, switch to it with
+  browser_tabs (action "select", its index)". A tab another agent opened at
+  the same moment would be named too (the list has no ids).
+- **Downloads.** Playwright MCP attached over CDP leaves downloads to the
+  browser (`acceptDownloads: "internal-browser-default"`), so a download
+  landed in the person's Downloads folder, a navigation to a file failed
+  with "Download is starting", and the agent got nothing. Now the request
+  check's DevTools connection sets `Browser.setDownloadBehavior`
+  (`allowAndName`, events on) for the browser it watches, the Handoff window
+  or the person's own Chrome, for as long as it is connected (Chrome drops
+  the setting with the connection). Each download is saved under
+  `<dataDir>/presented/browser/downloads/` by its id, then:
+  - **an agent's** (it started in one of its tabs or frames, or during one
+    of its calls) gets its own name there (`safeFileName`: no folders or
+    reserved signs; `report (2).csv` when taken), and the call's answer
+    says "### Downloads: report.csv (8 bytes): saved to <path>. Read it from
+    there; link that path in your reply to show it". The answer waits up to
+    15 s for a download the call started; a longer one is reported as still
+    downloading, with the path it will have, and its end with the agent's
+    next call. A navigation that turned into a download answers "… is a
+    file, not a page: the browser downloaded it". Being under `presented/`,
+    a file the agent links shows in the thread like its screenshots, and
+    Playwright's 1 GB cap on its output folder (`--output-max-size`) covers
+    downloads too.
+  - **the person's** (their own tab in the Handoff window) is moved on to
+    their Downloads folder (`~/Downloads`), where Chrome would have put it,
+    and no agent hears of it.
+- **PDFs.** Chrome shows a PDF in its viewer, which has nothing for a
+  snapshot, so an agent saw an empty page. After each call whose page
+  changed, the proxy asks the tab for `document.contentType`; on
+  `application/pdf` it fetches the PDF again inside the tab (the page's own
+  cookies; Playwright MCP's `browser_evaluate`, up to 30 MB), keeps it with
+  the downloads, and reads its text with pdf.js (`unpdf`, lazily loaded;
+  neither Playwright nor Pi reads PDFs). The answer gets "### PDF: … PDF,
+  3 pages. All of its text is in <path>.txt" and the first 8000 characters.
+  A PDF that downloads (an attachment) gets the same text in its Downloads
+  note. A PDF with no text (scanned images) says so, and the agent can take
+  a screenshot. PDFs read are remembered by address (50).
+
 ## Migration
 
 - The per-agent switch (`agentRoles.browser`) is ignored and cleared by the
@@ -285,6 +367,19 @@ through the MCP plumbing it already has.** Why:
   sign-in page and types in it, searches Google and opens BBC News; each
   shows in the thread with its screenshot. Google answered with its "unusual
   traffic" CAPTCHA from a data-centre address; Instagram and BBC loaded.
+- `packages/runtime/test/browser-robust.test.ts` drives the real Playwright
+  MCP server and Chrome through the runtime's proxy against a local HTTP
+  site that misbehaves: a page that never answers (a plain answer within
+  the bounded wait, the tab back on the page before), a link whose page
+  never answers (the click went through, not an error), a `target=_blank`
+  link and a `window.open` (named with their index, switched to and read),
+  a CSV attachment by click and by address (saved in Handoff's folder under
+  its own name, `report (2).csv` the second time, no temporary files left),
+  a PDF link (its text in the answer and in a `.txt`), a PDF attachment
+  (downloaded and read), a page whose script freezes (the click and the
+  next call answer in bounded time, the frozen tab is closed, the agent
+  goes on in a fresh one), and a download in a tab of the person's (moved to
+  their Downloads folder, nothing told to the agent).
 - `packages/runtime/test/browser*.test.ts`: the real Playwright MCP + Chrome
   path (the declared fields in `tools/list`, type, click, an order stopped
   at the network, asked first, approved), and with a stand-in DevTools
@@ -319,7 +414,19 @@ through the MCP plumbing it already has.** Why:
   calls run).
 - **The user's own Chrome:** the check connects through its
   `DevToolsActivePort`; when it can't, acting calls that said "look" are
-  refused ("the browser's safety check isn't ready").
+  refused ("the browser's safety check isn't ready"). Downloads then stay
+  with Chrome (the agent is told it couldn't get the file), and a load that
+  never ends isn't stopped (the agent still gets the plain answer).
+- **Downloads and PDFs:** a download in a tab of the person's that starts
+  while an agent's call runs counts as the agent's (as a tab opened then
+  does). While Handoff is connected to the person's own Chrome, their own
+  downloads there go to `~/Downloads` even when Chrome is set to another
+  folder. A PDF in a tab is fetched again to read it, so a PDF that only a
+  POST, or a one-time link, gives can't be read (the note says so); a PDF
+  inside a page (an `<embed>` or `<iframe>`) isn't looked for. Scanned
+  PDFs have no text (no OCR). Frozen-page recovery and stopping a load need
+  to tell the agent's tab by its address: with two of its tabs on the same
+  address, the agent only gets the plain answer.
 
 ## Sources
 
