@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ensureStarted } from "../src/container.ts";
 import {
   applyEnvPrefix,
   cmdLine,
@@ -19,12 +20,17 @@ import { HostContainer } from "../src/local/platform/host-container.ts";
 import { resolveCommand, resolveNode } from "../src/local/platform/host-env.ts";
 import { pipeExec, windowsLaunch } from "../src/local/platform/pipe-exec.ts";
 import type { ToolsStatus } from "../src/local/tools.ts";
+import { ensureClis, missingClis, shimScripts } from "../src/local/tools.ts";
 import {
-  ensureClis,
-  missingClis,
-  shimScripts,
-  windowsGitDirs,
-} from "../src/local/tools.ts";
+  installWindowsTools,
+  WINDOWS_TOOLS,
+  windowsToolDirs,
+  windowsToolsFailure,
+  windowsToolsInstalled,
+  windowsToolsInstaller,
+  windowsToolsRoot,
+  windowsToolsUrl,
+} from "../src/local/windows-tools.ts";
 import { errorMessage } from "../src/types.ts";
 
 const root = mkdtempSync(join(tmpdir(), "handoff-tools-test-"));
@@ -98,20 +104,75 @@ test("cmd.exe quoting escapes quotes, backslashes and metacharacters", () => {
   expect(cmdLine("C:\\a b\\x.cmd", ["1"])).toBe('"C:\\a^ b\\x.cmd ^"1^""');
 });
 
-test("Git for Windows' tool folders come from git or sh", () => {
-  const exists = () => true;
-  const git = "C:/Program Files/Git/cmd/git.exe";
-  const sh = "C:/Program Files/Git/bin/sh.exe";
-  const usrSh = "C:/Program Files/Git/usr/bin/sh.exe";
-  const want = [
-    join("C:/Program Files/Git", "usr", "bin"),
-    join("C:/Program Files/Git", "bin"),
-  ];
-  expect(windowsGitDirs([git], exists)).toEqual(want);
-  expect(windowsGitDirs([sh], exists)).toEqual(want);
-  expect(windowsGitDirs([usrSh, git], exists)).toEqual(want);
-  expect(windowsGitDirs(["git", "C:/scoop/shims/git.exe"], exists)).toEqual([]);
-  expect(windowsGitDirs([git], () => false)).toEqual([]);
+test("Windows agents get Handoff's own POSIX tools, in its data folder", () => {
+  const dataDir = join(root, "tools-data");
+  const toolsRoot = windowsToolsRoot(dataDir);
+  expect(toolsRoot.startsWith(dataDir)).toBe(true);
+  expect(windowsToolDirs(dataDir)).toEqual([
+    join(toolsRoot, "cmd"),
+    join(toolsRoot, "usr", "bin"),
+    join(toolsRoot, "bin"),
+  ]);
+  expect(windowsToolsInstalled(dataDir)).toBe(false);
+});
+
+test("Handoff's Windows tools are checked before unpacking, retried after a failure", async () => {
+  const dataDir = join(root, "tools-install");
+  const logs: string[] = [];
+  const payload = new TextEncoder().encode("not the real PortableGit");
+  let fetches = 0;
+  const fetchOk = () => {
+    fetches += 1;
+    return Promise.resolve(new Response(payload));
+  };
+  // The bytes don't match the pinned checksum: nothing is unpacked.
+  const damaged = await installWindowsTools(dataDir, (m) => logs.push(m), {
+    fetch: fetchOk,
+    extract: () => {
+      throw new Error("must not unpack a damaged download");
+    },
+  });
+  expect(damaged).toContain("checksum");
+  expect(windowsToolsInstalled(dataDir)).toBe(false);
+
+  const offline = windowsToolsInstaller(dataDir, (m) => logs.push(m), {
+    fetch: () => Promise.reject(new Error("offline")),
+  });
+  expect(await offline()).toContain("couldn't be downloaded");
+  // The next run tries again (not a remembered failure).
+  expect(await offline()).toContain("couldn't be downloaded");
+  const text = windowsToolsFailure(
+    "sh",
+    "it couldn't be downloaded from github.com."
+  );
+  expect(text).toContain("Handoff sets up its own command-line tools");
+  expect(text).toContain("tries again on the next run");
+  expect(text).not.toContain("Git for Windows");
+  expect(text).not.toContain("support");
+  expect(windowsToolsUrl(WINDOWS_TOOLS.builds.x64.file)).toBe(
+    `https://github.com/git-for-windows/git/releases/download/${WINDOWS_TOOLS.tag}/${WINDOWS_TOOLS.builds.x64.file}`
+  );
+  expect(fetches).toBe(1);
+});
+
+test("the host container needs no readiness probe (no `true` on Windows)", async () => {
+  const container = new HostContainer({
+    root: join(root, "ready-box"),
+    pathBefore: [],
+    pathAfter: [],
+  });
+  const execs: string[][] = [];
+  const spy = container as unknown as {
+    exec: (cmd: string[]) => Promise<never>;
+  };
+  spy.exec = (cmd: string[]) => {
+    execs.push(cmd);
+    return Promise.reject(new Error("no exec expected"));
+  };
+  await ensureStarted(container as unknown as Container);
+  expect(container.running).toBe(true);
+  expect(execs).toEqual([]);
+  await container.destroy();
 });
 
 test("only CLIs missing on this computer get installed", async () => {
