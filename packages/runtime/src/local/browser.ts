@@ -948,7 +948,7 @@ const checkPageResponse = (request: Request): Response => {
   );
 };
 
-/** The extensions page of the browser the person picked. */
+/** The extensions page of a browser, by its name. */
 const extensionsPageOf = (browser: string | undefined): string => {
   const name = browser?.toLowerCase() ?? "";
   if (name.includes("edge")) {
@@ -961,21 +961,31 @@ const extensionsPageOf = (browser: string | undefined): string => {
 };
 
 /**
- * Opens `url` in the person's browser: the one they picked (by name), else
- * the first installed (Chrome, Edge, Brave). A running browser takes the
- * address into its open window.
+ * The person's browser, picked by Handoff (nothing to choose in Settings):
+ * the one the extension connected from, else the first installed (Chrome,
+ * Edge, Brave).
+ */
+const personBrowserOf = (
+  connected: string | undefined
+): { name: string; path: string } | undefined => {
+  const installed = browserCandidates(process.platform, process.env).filter(
+    (item) => isFile(item.path)
+  );
+  const wanted = connected?.toLowerCase().split(" ").at(-1);
+  return (
+    installed.find(
+      (item) => wanted && item.name.toLowerCase().includes(wanted)
+    ) ?? installed[0]
+  );
+};
+
+/**
+ * Opens `url` in the person's browser (personBrowserOf). A running browser
+ * takes the address into its open window.
  */
 const openInPersonBrowser =
-  (browser: string | undefined) =>
+  (picked: { path: string } | undefined) =>
   (url: string): Promise<boolean> => {
-    const installed = browserCandidates(process.platform, process.env).filter(
-      (item) => isFile(item.path)
-    );
-    const wanted = browser?.toLowerCase();
-    const picked =
-      installed.find(
-        (item) => wanted && item.name.toLowerCase().includes(wanted)
-      ) ?? installed[0];
     if (!picked) {
       return Promise.resolve(false);
     }
@@ -2929,17 +2939,16 @@ export class BrowserService {
 
   /**
    * Connect your browser (Settings): a fresh pairing, opened in the
-   * person's browser (`browser`: the one they picked), where the extension
-   * takes it. The pairing page's addresses come back too (to open by hand).
+   * person's browser (personBrowserOf), where the extension takes it. The
+   * pairing page's addresses come back too (to open by hand).
    */
-  async pairExtension(
-    browser: string | undefined
-  ): Promise<{ opened: boolean; urls: string[] }> {
+  async pairExtension(): Promise<{ opened: boolean; urls: string[] }> {
     const { urls } = await this.extension.pair();
     const [url] = urls;
     if (!url) {
       return { opened: false, urls };
     }
+    const browser = personBrowserOf(this.extension.status().browser);
     const opened = await (
       this.options.openInBrowser ?? openInPersonBrowser(browser)
     )(url).catch(() => false);
@@ -2951,10 +2960,9 @@ export class BrowserService {
    * the browser's extensions page, where the person turns on Developer
    * mode and loads the unpacked copy, shown in the file manager.
    */
-  async installExtension(
-    browser: string | undefined
-  ): Promise<{ folder?: string; opened: boolean }> {
-    const page = extensionsPageOf(browser);
+  async installExtension(): Promise<{ folder?: string; opened: boolean }> {
+    const browser = personBrowserOf(this.extension.status().browser);
+    const page = extensionsPageOf(browser?.name);
     const opened = await (
       this.options.openInBrowser ?? openInPersonBrowser(browser)
     )(page).catch(() => false);
@@ -2975,24 +2983,13 @@ export class BrowserService {
 
   /** `/browser/extension/*`: pair, check, forget the person's browser. */
   private async extensionRoute(
-    pathname: string,
-    record: Record<string, unknown>
+    pathname: string
   ): Promise<Response | undefined> {
     if (pathname === "/browser/extension/pair") {
-      const browser =
-        typeof record.browser === "string" ? record.browser : undefined;
-      return Response.json({
-        ok: true,
-        ...(await this.pairExtension(browser)),
-      });
+      return Response.json({ ok: true, ...(await this.pairExtension()) });
     }
     if (pathname === "/browser/extension/install") {
-      const browser =
-        typeof record.browser === "string" ? record.browser : undefined;
-      return Response.json({
-        ok: true,
-        ...(await this.installExtension(browser)),
-      });
+      return Response.json({ ok: true, ...(await this.installExtension()) });
     }
     if (pathname === "/browser/extension/check") {
       return Response.json({ ok: true, check: await this.checkExtension() });
@@ -3045,7 +3042,7 @@ export class BrowserService {
       if (pathname === "/browser/signin") {
         return await this.signinRoute(record);
       }
-      const extension = await this.extensionRoute(pathname, record);
+      const extension = await this.extensionRoute(pathname);
       if (extension) {
         return extension;
       }

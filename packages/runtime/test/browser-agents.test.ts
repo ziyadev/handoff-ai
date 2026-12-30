@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { refNames } from "../src/browser-guard.ts";
 import { BROWSER_MCP_PATH } from "../src/browser-spec.ts";
-import { browserCandidates, browserToken } from "../src/local/browser.ts";
+import {
+  BrowserService,
+  browserCandidates,
+  browserToken,
+} from "../src/local/browser.ts";
 import { startRuntime } from "../src/local/index.ts";
 
 // Two agents in the browser at once, on the same page (docs/browser.md):
@@ -207,6 +211,11 @@ describe("two agents in the browser at once (real Chrome)", () => {
         expect(benNext).not.toContain("### Held back");
       } finally {
         await runtime.stop();
+        // The Handoff window outlives the runtime: close it.
+        await new BrowserService({
+          dataDir: join(root, "data"),
+          serviceSecret: secret,
+        }).closeWindow();
       }
     },
     { timeout: 120_000 }

@@ -37,6 +37,9 @@ jobs:
           SKIP_ENV_VALIDATION: "1"
       - run: bun run --filter @handoff/backend test
       - run: bun run --filter @handoff/web test
+      # The extension test needs a Chrome that loads unpacked extensions:
+      # the runner's Google Chrome (137+) ignores --load-extension.
+      - run: bun run --filter @handoff/runtime install:test-chrome
       - run: bun run --filter @handoff/runtime test
         env:
           HANDOFF_TEST_MYSQL_URL: mysql://root:root-pass-1@127.0.0.1:3306/

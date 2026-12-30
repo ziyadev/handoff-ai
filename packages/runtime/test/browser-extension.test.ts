@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -78,14 +79,49 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const findChrome = (): string => {
-  const found = browserCandidates(process.platform, process.env).find(
-    (candidate) => existsSync(candidate.path)
-  );
-  if (!found) {
-    throw new Error("This test needs Chrome, Edge or Chromium installed.");
+/** Playwright's own Chromium (Chrome for Testing), as `@playwright/mcp` pins it. */
+const playwrightChromium = (): string | undefined => {
+  try {
+    const load = createRequire(
+      import.meta.resolve("@playwright/mcp/package.json")
+    );
+    const core = load("playwright-core") as {
+      chromium: { executablePath: () => string };
+    };
+    return core.chromium.executablePath();
+  } catch {
+    // No Playwright here: the installed browsers below.
   }
-  return found.path;
+};
+
+const BRANDED = /^(?:Google Chrome|Microsoft Edge|Brave Browser) \d/u;
+
+/**
+ * A Chrome that loads an unpacked extension from the command line. Branded
+ * Google Chrome and Edge 137+ ignore `--load-extension` (people still load it
+ * from the extensions page, which a test can't click), so: the browser in
+ * HANDOFF_TEST_EXTENSION_CHROME, else Playwright's Chrome for Testing, else
+ * an installed Chromium or Chrome for Testing. None: the test fails and says
+ * how to get one (CI installs it, .github/workflows/ci.yml).
+ */
+const findChrome = (): string => {
+  const candidates = [
+    process.env.HANDOFF_TEST_EXTENSION_CHROME,
+    playwrightChromium(),
+    ...browserCandidates(process.platform, process.env).map(
+      (candidate) => candidate.path
+    ),
+  ].filter((path): path is string => Boolean(path) && existsSync(path ?? ""));
+  const found = candidates.find((path) => {
+    const version = spawnSync(path, ["--version"], { encoding: "utf8" });
+    return !BRANDED.test((version.stdout ?? "").trim());
+  });
+  if (!found) {
+    throw new Error(
+      "This test needs a Chrome that loads unpacked extensions (Chromium or Chrome for Testing): run `bun run --filter @handoff/runtime install:test-chrome`, or set HANDOFF_TEST_EXTENSION_CHROME."
+    );
+  }
+  return found;
 };
 
 /** The test's own handle on the person's Chrome (DevTools, not the agent's way). */
@@ -311,6 +347,9 @@ describe("Handoff's extension: the person's own browser (real Chrome)", () => {
             `--remote-debugging-port=${debugPort}`,
             "--no-first-run",
             "--no-default-browser-check",
+            // As Playwright launches Chromium: CI runners (Ubuntu 24.04) and
+            // root in dev containers leave Chrome for Testing no sandbox.
+            "--no-sandbox",
             "about:blank",
           ],
           { stdio: "ignore" }
@@ -328,9 +367,7 @@ describe("Handoff's extension: the person's own browser (real Chrome)", () => {
 
         // 2. Connect your browser: the pairing page opens there, the
         // extension connects, the check passes.
-        const paired = await route("/browser/extension/pair", {
-          browser: "Chrome",
-        });
+        const paired = await route("/browser/extension/pair");
         expect(paired.opened).toBe(true);
         let status: { extension?: { connected?: boolean } } = {};
         for (

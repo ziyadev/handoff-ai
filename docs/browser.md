@@ -29,8 +29,11 @@ a person would, through the extension.
    `apps/desktop/scripts/build-resources.ts` from `apps/extension`; the
    store-ready `resources/handoff-extension.zip` comes with it). "Open
    extensions page" opens `chrome://extensions` (or `edge://`, `brave://`)
-   in the browser the person picked and shows the folder: Developer mode,
-   Load unpacked, that folder. The manifest's `key` gives the unpacked copy
+   in the person's browser and shows the folder: Developer mode, Load
+   unpacked, that folder. There is nothing to pick: Handoff uses the
+   browser the extension connected from, else the first installed of
+   Chrome, Edge and Brave; agents use the person's browser whenever it is
+   connected, else the Handoff browser. The manifest's `key` gives the unpacked copy
    a fixed id (`akedahibbieakggafecdbklnnbhfbfij`); a store listing's id
    joins `EXTENSION_IDS`.
 2. **Turn it on** in the extensions list.

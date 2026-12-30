@@ -226,13 +226,15 @@ let person: ChildProcess | undefined;
 /**
  * `google-chrome` on the computer's PATH is the person's browser: the same
  * binary and profile (their home's), on the screen. Handoff opens pages in
- * it this way; a running browser takes them into its window.
+ * it this way; a running browser takes them into its window. Started as
+ * Playwright starts Chromium (`--no-sandbox`): CI runners (Ubuntu 24.04)
+ * leave Chrome for Testing no sandbox ("No usable sandbox!").
  */
 const writeBrowserCommand = () => {
   const command = join(bin, "google-chrome");
   writeFileSync(
     command,
-    `#!/bin/sh\nexport DISPLAY=${display}\nexport HOME=${home}\nexec "${personBrowser}" --force-device-scale-factor=2 --no-first-run --no-default-browser-check${process.getuid?.() === 0 ? " --no-sandbox" : ""} "$@"\n`
+    `#!/bin/sh\nexport DISPLAY=${display}\nexport HOME=${home}\nexec "${personBrowser}" --force-device-scale-factor=2 --no-first-run --no-default-browser-check --no-sandbox "$@"\n`
   );
   chmodSync(command, 0o755);
   return command;

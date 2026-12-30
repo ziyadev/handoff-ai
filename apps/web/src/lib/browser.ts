@@ -64,7 +64,6 @@ export const useBrowserActions = () => {
 
 // ---- Your own browser, through Handoff's extension (docs/browser.md) ----
 
-export type BrowserName = "Brave" | "Chrome" | "Edge";
 export type ExtensionCheck = FunctionReturnType<
   typeof api.browser.checkExtension
 >;
@@ -120,9 +119,9 @@ export const useExtensionActions = () => {
   );
 
   const install = useCallback(
-    (browser: BrowserName) =>
+    () =>
       guarded("install", async () => {
-        const result = await installAction({ browser });
+        const result = await installAction({});
         setFolder(result.folder);
         if (result.error) {
           toast.error(result.error);
@@ -132,10 +131,10 @@ export const useExtensionActions = () => {
   );
 
   const connect = useCallback(
-    (browser: BrowserName) =>
+    () =>
       guarded("connect", async () => {
         setCheck(undefined);
-        const result = await connectAction({ browser });
+        const result = await connectAction({});
         if (result.error) {
           toast.error(result.error);
           return;

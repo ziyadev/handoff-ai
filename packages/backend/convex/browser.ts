@@ -171,10 +171,6 @@ export const install = action({
 // (pair) it, and the check (connected, a tab in a named group, reads the
 // page, keeps sign-ins). docs/browser.md "Your own browser".
 
-const browserNameArg = v.optional(
-  v.union(v.literal("Chrome"), v.literal("Edge"), v.literal("Brave"))
-);
-
 /** The runtime's answer, or why there is none. */
 const extensionCall = async (
   route: "extension/check" | "extension/install" | "extension/pair",
@@ -196,21 +192,20 @@ const messageOf = (json: Record<string, unknown>): string | undefined =>
     : undefined;
 
 /**
- * Install: the browser's extensions page opens, and the folder to load
+ * Install: the extensions page of the person's browser (Handoff picks it:
+ * Chrome, else Edge, else Brave) opens, and the folder to load
  * (Developer mode > Load unpacked) shows in the file manager.
  */
 export const installExtension = action({
-  args: { browser: browserNameArg },
+  args: {},
   returns: v.object({
     opened: v.boolean(),
     folder: v.optional(v.string()),
     error: v.optional(v.string()),
   }),
-  handler: async (ctx, args) => {
+  handler: async (ctx) => {
     await requireMember(ctx, true);
-    const json = await extensionCall("extension/install", {
-      ...(args.browser ? { browser: args.browser } : {}),
-    });
+    const json = await extensionCall("extension/install", {});
     const error = messageOf(json);
     return {
       opened: json.opened === true,
@@ -222,13 +217,11 @@ export const installExtension = action({
 
 /** Connect: a fresh pairing opens in the person's browser, where the extension takes it. */
 export const connectExtension = action({
-  args: { browser: browserNameArg },
+  args: {},
   returns: v.object({ opened: v.boolean(), error: v.optional(v.string()) }),
-  handler: async (ctx, args) => {
+  handler: async (ctx) => {
     await requireMember(ctx, true);
-    const json = await extensionCall("extension/pair", {
-      ...(args.browser ? { browser: args.browser } : {}),
-    });
+    const json = await extensionCall("extension/pair", {});
     const error = messageOf(json);
     return { opened: json.opened === true, ...(error ? { error } : {}) };
   },

@@ -10,6 +10,7 @@
     "deploy": "alchemy deploy",
     "destroy": "alchemy destroy",
     "dev": "alchemy dev",
+    "install:test-chrome": "bun scripts/install-test-chrome.ts",
     "start:local": "bun src/local/main.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"

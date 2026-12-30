@@ -7,18 +7,13 @@ import {
   RefreshIcon,
   Unlink02Icon,
 } from "@hugeicons/core-free-icons";
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { toast } from "sonner";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
-import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
-import type {
-  BrowserName,
-  BrowserStatus,
-  ExtensionCheck,
-} from "#/lib/browser.ts";
+import type { BrowserStatus, ExtensionCheck } from "#/lib/browser.ts";
 import { useExtensionActions } from "#/lib/browser.ts";
 
 // Settings > Connections > Web browser > Your browser (docs/browser.md
@@ -26,8 +21,6 @@ import { useExtensionActions } from "#/lib/browser.ts";
 // with their sign-ins, through Handoff's extension. Three steps: install
 // the extension, turn it on, connect; then a check says it works, or the
 // one thing to fix.
-
-const BROWSERS: BrowserName[] = ["Chrome", "Edge", "Brave"];
 
 const Dot = () => (
   <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
@@ -141,35 +134,22 @@ const copyText = (text: string) => {
 };
 
 const SetupSteps = ({
-  browser,
   canManage,
   folder,
-  onBrowser,
   actions,
 }: {
   actions: ReturnType<typeof useExtensionActions>;
-  browser: BrowserName;
   canManage: boolean;
   folder: string | undefined;
-  onBrowser: (browser: BrowserName) => void;
 }) => {
   const busy = actions.pending !== undefined;
   const { connect, install } = actions;
-  const pick = useCallback(
-    (value: string) => {
-      const picked = BROWSERS.find((name) => name === value);
-      if (picked) {
-        onBrowser(picked);
-      }
-    },
-    [onBrowser]
-  );
   const openPage = useCallback(() => {
-    install(browser).catch(() => undefined);
-  }, [browser, install]);
+    install().catch(() => undefined);
+  }, [install]);
   const pair = useCallback(() => {
-    connect(browser).catch(() => undefined);
-  }, [browser, connect]);
+    connect().catch(() => undefined);
+  }, [connect]);
   const copyFolder = useCallback(() => {
     if (folder) {
       copyText(folder);
@@ -178,21 +158,10 @@ const SetupSteps = ({
   return (
     <ol className="border-divider flex flex-col gap-3.5 border-t px-3.5 py-3">
       <Step number={1} title="Install the Handoff extension">
-        <ToggleGroup
-          aria-label="Your browser"
-          onValueChange={pick}
-          type="single"
-          value={browser}
-        >
-          {BROWSERS.map((name) => (
-            <ToggleGroupItem key={name} value={name}>
-              {name}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
         <span className="text-fg-3 text-sm">
-          Open the extensions page, turn on Developer mode, click Load unpacked
-          and pick the Handoff extension folder (it opens with the page).
+          Works with Chrome, Edge and Brave. Open the extensions page, turn on
+          Developer mode, click Load unpacked and pick the Handoff extension
+          folder (it opens with the page).
         </span>
         <span className="flex flex-wrap items-center gap-2">
           <Button
@@ -255,7 +224,6 @@ export const BrowserExtensionCard = ({
   status: BrowserStatus | undefined;
 }) => {
   const actions = useExtensionActions();
-  const [browser, setBrowser] = useState<BrowserName>("Chrome");
   const extension: Extension = status?.extension ?? {
     paired: false,
     connected: false,
@@ -313,13 +281,7 @@ export const BrowserExtensionCard = ({
       </div>
       {actions.check ? <CheckResult check={actions.check} /> : null}
       {showSetup ? (
-        <SetupSteps
-          actions={actions}
-          browser={browser}
-          canManage={canManage}
-          folder={folder}
-          onBrowser={setBrowser}
-        />
+        <SetupSteps actions={actions} canManage={canManage} folder={folder} />
       ) : null}
     </div>
   );
