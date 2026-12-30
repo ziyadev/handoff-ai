@@ -135,7 +135,7 @@
   --amber: oklch(0.52 0.115 72); /* #915d00 */
   --red: oklch(0.5 0.19 15); /* #b6143f */
   --blue: oklch(0.54 0.15 258); /* #306dc4 */
-  --violet: oklch(0.5 0.06 70); /* bronze: this theme has no purple */
+  --violet: oklch(0.52 0.14 300); /* #7652ac, a muted purple */
   --teal: oklch(0.55 0.09 190); /* #16827d */
   --rose: oklch(0.56 0.16 0); /* #bb4271 */
   --orange: oklch(0.6 0.115 56); /* copper: apart from the brand */
@@ -214,7 +214,7 @@
   --amber: oklch(0.78 0.14 80); /* #e6ac3d */
   --red: oklch(0.72 0.15 12); /* #f3798b */
   --blue: oklch(0.73 0.12 256); /* #74aaf2 */
-  --violet: oklch(0.76 0.06 75); /* bronze */
+  --violet: oklch(0.73 0.14 296); /* #b094f5 */
   --teal: oklch(0.76 0.1 187); /* #5ac6bc */
   --rose: oklch(0.75 0.12 357); /* #ea8daf */
   --orange: oklch(0.76 0.1 60); /* copper */

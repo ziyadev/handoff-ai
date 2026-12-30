@@ -14,7 +14,12 @@ import { appOfContent, isAppKind, storedApp } from "./appContent";
 import type { ComputerSnapshot } from "./appData";
 import type { FileEdit } from "./appFiles";
 import { applyFileEdits, fileEditSchema } from "./appFiles";
-import type { AppActionSpec, AppDefinition, PatchOp } from "./appModel";
+import type {
+  AppActionSpec,
+  AppComponent,
+  AppDefinition,
+  PatchOp,
+} from "./appModel";
 import {
   applyPatch,
   collectionOf,
@@ -403,6 +408,60 @@ const asInputError = (run: () => unknown): unknown => {
 };
 
 /**
+ * An app with file edits applied: an older custom app's own files, or one
+ * custom component's (`component`, or the app's only one).
+ */
+const withFileEdits = (
+  app: AppDefinition,
+  edits: readonly FileEdit[],
+  component: string | undefined
+): AppDefinition => {
+  if (app.kind === "custom") {
+    return applyFileEdits(app, edits);
+  }
+  const customs = Object.entries(app.components).filter(
+    ([, entry]) => entry.type === "custom"
+  );
+  const only = customs.length === 1 ? customs[0] : undefined;
+  const found = component ? customs.find(([key]) => key === component) : only;
+  if (!found) {
+    const ids = customs.map(([key]) => key).join(", ");
+    throw new Error(
+      customs.length === 0
+        ? "File edits are for a custom component, and this app has none; patch its definition instead."
+        : `Say which custom component the files are in (component: ${ids}).`
+    );
+  }
+  const [id, item] = found;
+  return {
+    ...app,
+    components: {
+      ...app.components,
+      [id]: applyFileEdits(
+        item as Extract<AppComponent, { type: "custom" }>,
+        edits
+      ),
+    },
+  };
+};
+
+/**
+ * Custom code is an extension of a spec app (a custom component), never a
+ * new app of its own: an app becomes kind custom only if it already was.
+ */
+const refuseNewCustomApp = (before: unknown, next: unknown): void => {
+  const kindOf = (raw: unknown) =>
+    typeof raw === "object" && raw !== null && "kind" in raw
+      ? (raw as { kind: unknown }).kind
+      : undefined;
+  if (kindOf(next) === "custom" && kindOf(before) !== "custom") {
+    throw new Error(
+      'An app stays a spec app: put your own HTML in a custom component ({"type": "custom", "html": ...}) on one of its pages.'
+    );
+  }
+};
+
+/**
  * update_app: a new version of an app from patch operations (JSON pointers
  * into its current definition) or a whole new definition, checked in full.
  */
@@ -414,8 +473,10 @@ export const updateAppForAgent = internalMutation({
     patch: v.optional(v.string()),
     /** ... a whole definition (JSON). */
     definition: v.optional(v.string()),
-    /** A custom app's file edits (JSON), after any patch. */
+    /** A custom component's (or an older custom app's) file edits (JSON), after any patch. */
     files: v.optional(v.string()),
+    /** With files: the custom component they edit (default: the only one). */
+    component: v.optional(v.string()),
     note: v.optional(v.string()),
     onRowAdded: v.optional(
       v.union(v.literal("nothing"), v.literal("tell_agent"))
@@ -442,11 +503,16 @@ export const updateAppForAgent = internalMutation({
     if (!(definition || patch || files)) {
       return refuse("Pass a patch (operations), file edits or the whole app.");
     }
+    const read = appOfContent(
+      await latestContent(ctx, artifact),
+      artifact.title
+    );
+    const before = read.ok ? read.app : null;
     let next: unknown;
     if (definition) {
       next = validInput(() => asInputError(() => JSON.parse(definition)));
     } else {
-      next = await definitionOf(ctx, artifact);
+      next = before ?? refuse("This app can't be read right now.");
     }
     if (patch) {
       const ops = validInput(() =>
@@ -461,16 +527,10 @@ export const updateAppForAgent = internalMutation({
       ) as FileEdit[];
       const current = next as AppDefinition;
       next = validInput(() =>
-        asInputError(() => {
-          if (current.kind !== "custom") {
-            throw new Error(
-              "File edits are for a custom app; patch a spec app instead."
-            );
-          }
-          return applyFileEdits(current, edits);
-        })
+        asInputError(() => withFileEdits(current, edits, args.component))
       );
     }
+    validInput(() => asInputError(() => refuseNewCustomApp(before, next)));
     const stored = validInput(() => storedApp(next));
     const result = await updateAsAgent(ctx, {
       actor: args.actor,

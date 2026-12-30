@@ -62,7 +62,7 @@ Neutrals are **slightly warm** (hue 85–107, chroma at most 0.013). Do not add 
 
 Never put text on `brand` itself: white and ink both stop at about 4.1:1 there. Use `brand-strong`.
 
-Semantic hues (also `chart-2…5` = green, amber, blue, teal; `chart-1` = `brand`). Red is a cool crimson, `orange` a copper and `violet` a bronze, so none of them can be taken for the brand:
+Semantic hues (also `chart-2…5` = green, amber, blue, teal; `chart-1` = `brand`). Red is a cool crimson and `orange` a copper, so neither can be taken for the brand; `violet` is a muted purple (an app's violet accent must read as violet):
 
 | Name | Light | Dark |
 |---|---|---|
@@ -70,7 +70,7 @@ Semantic hues (also `chart-2…5` = green, amber, blue, teal; `chart-1` = `brand
 | amber | `#915c00` | `#e6ac3d` |
 | red | `#b6143f` | `#f3798b` |
 | blue | `#306dc4` | `#74aaf2` |
-| violet | `#795d3c` | `#c8ac87` |
+| violet | `#7652ac` | `#b094f5` |
 | teal | `#16827d` | `#5ac6bc` |
 | rose | `#bb4271` | `#ea8daf` |
 | orange | `#b46c35` | `#e0a26f` |

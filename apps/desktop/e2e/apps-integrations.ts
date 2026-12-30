@@ -51,6 +51,8 @@ import {
 
 const FAKE_LLM_PORT = 14_989;
 const FAKE_STRIPE_PORT = 14_990;
+/** Views that show "Connect Stripe" when it isn't connected. */
+const GATED_VIEWS = 5;
 const STEP_TIMEOUT_MS = 180_000;
 const UI_TIMEOUT_MS = 60_000;
 const SETTLE_MS = 800;
@@ -223,8 +225,15 @@ const notConnected = async (page: Page) => {
   const gates = page.locator('[data-integration-gate="not_connected"]');
   await gates.first().waitFor();
   // The three stats, the payments chart and the customers table: no zeros.
-  if ((await gates.count()) !== 5) {
-    throw new Error(`expected 5 gated views, saw ${await gates.count()}`);
+  // The stats mount first; the chart and table can follow a moment later.
+  await gates
+    .nth(GATED_VIEWS - 1)
+    .waitFor({ timeout: UI_TIMEOUT_MS })
+    .catch(() => undefined);
+  if ((await gates.count()) !== GATED_VIEWS) {
+    throw new Error(
+      `expected ${GATED_VIEWS} gated views, saw ${await gates.count()}`
+    );
   }
   if (await page.getByText("Maya Haddad").count()) {
     throw new Error("Stripe data showed without a connection");

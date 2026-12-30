@@ -35,10 +35,10 @@ const entriesLine = (app: ArtifactSummary, now: number): string => {
 };
 
 const AppCard = ({ app, now }: { app: ArtifactSummary; now: number }) => (
-  <li className="flex">
+  <li className="flex min-w-0">
     {/* The whole card is one link: click, Enter or a new tab open the app. */}
     <Link
-      className="group/app bg-card hover:border-border-strong flex flex-1 flex-col gap-3 rounded-xl border p-3.5 transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:shadow-[0_4px_12px_-6px_rgba(0,0,0,.1)] focus-visible:shadow-[0_0_0_2px_var(--ring)] focus-visible:outline-none motion-reduce:hover:translate-y-0"
+      className="group/app bg-card hover:border-border-strong flex min-w-0 flex-1 flex-col gap-3 rounded-xl border p-3.5 transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:shadow-[0_4px_12px_-6px_rgba(0,0,0,.1)] focus-visible:shadow-[0_0_0_2px_var(--ring)] focus-visible:outline-none motion-reduce:hover:translate-y-0"
       data-app-card
       params={{ artifactId: app._id }}
       to="/artifacts/$artifactId"
@@ -46,9 +46,11 @@ const AppCard = ({ app, now }: { app: ArtifactSummary; now: number }) => (
       <div className="flex items-start gap-2.5">
         <AppIconTile accent={app.app?.accent} icon={app.app?.icon} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 className="truncate text-base font-semibold">{app.title}</h2>
+          <h2 className="truncate text-base font-semibold" title={app.title}>
+            {app.title}
+          </h2>
           {app.app?.description ? (
-            <p className="text-fg-2 line-clamp-2 text-sm">
+            <p className="text-fg-2 line-clamp-2 text-sm break-words">
               {app.app.description}
             </p>
           ) : null}

@@ -48,6 +48,9 @@ export const STATE_MAX = 40;
 export const CHILDREN_MAX = 40;
 export const STATIC_ROWS_MAX = 200;
 export const CUSTOM_HTML_MAX = 300_000;
+export const LANGUAGES_MAX = 6;
+const LANGUAGE_LABEL_MAX = 30;
+const LANGUAGE_CODE = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/u;
 export const PATCH_OPS_MAX = 100;
 /** Rows one records source reads at most (newest first). */
 export const SOURCE_ROWS_MAX = 1000;
@@ -281,7 +284,7 @@ const condition = z.object({
     .union([value, z.array(scalar).max(50)])
     .optional()
     .describe(
-      "Compared value. A state value that is empty skips the condition."
+      'Compared value. A state value that is empty skips the condition. Another field of the same row: {"expr": "row", "field": "reorder_at"} (e.g. stock lte reorder_at).'
     ),
 });
 export type Condition = z.infer<typeof condition>;
@@ -327,6 +330,55 @@ const sort = z.object({
   dir: z.enum(["asc", "desc"]).optional(),
 });
 
+/** How a group's rows are totalled. */
+export const GROUP_AGGREGATES = ["count", "sum", "avg", "min", "max"] as const;
+/** What a date is grouped by. */
+export const GROUP_BUCKETS = ["day", "week", "month", "year"] as const;
+export const GROUP_VALUES_MAX = 6;
+export const GROUP_TOP_MAX = 50;
+/** The row the groups past `top` are added up into. */
+export const GROUP_OTHER = "Other";
+
+const groupSpec = z
+  .object({
+    by: z
+      .string()
+      .describe("The field rows are grouped by: one row per value."),
+    bucket: z
+      .enum(GROUP_BUCKETS)
+      .optional()
+      .describe(
+        "For a date field: group by its day, week (from Monday), month (YYYY-MM) or year."
+      ),
+    values: z
+      .record(
+        id,
+        z.object({
+          agg: z.enum(GROUP_AGGREGATES),
+          field: z
+            .string()
+            .optional()
+            .describe("The number field totalled (not for count)."),
+        })
+      )
+      .describe(
+        'Each group\'s totals, by the name its rows get, e.g. {"revenue": {"agg": "sum", "field": "amount"}, "orders": {"agg": "count"}}.'
+      ),
+    top: z
+      .number()
+      .int()
+      .min(1)
+      .max(GROUP_TOP_MAX)
+      .optional()
+      .describe(
+        `Keep the N biggest groups (by the first value) and add the rest up as one "${GROUP_OTHER}" row.`
+      ),
+  })
+  .describe(
+    "Totals per group, worked out from the rows (after where): revenue per month, orders per status, stock per category. Charts, tables and stats read the groups as rows. Without sort: dates in order, else biggest first."
+  );
+export type AppGroup = z.infer<typeof groupSpec>;
+
 // ---- Data sources -------------------------------------------------------------------------
 
 const recordsSource = z
@@ -335,10 +387,13 @@ const recordsSource = z
     collection: id,
     where: z.array(condition).max(10).optional(),
     derive: z.record(id, derived).optional(),
+    group: groupSpec.optional(),
     sort: sort.optional(),
     limit: z.number().int().min(1).max(SOURCE_ROWS_MAX).optional(),
   })
-  .describe("Rows of one of the app's collections, filtered and sorted.");
+  .describe(
+    "Rows of one of the app's collections, filtered, derived, grouped and sorted."
+  );
 
 const computerSource = z
   .object({
@@ -432,6 +487,7 @@ const integrationSource = z
       .optional()
       .describe("Synced: what to fetch, for the agent that syncs it."),
     where: z.array(condition).max(10).optional(),
+    group: groupSpec.optional(),
     sort: sort.optional(),
   })
   .describe(
@@ -530,6 +586,7 @@ const staticSource = z
   .object({
     kind: z.literal("static"),
     rows: z.array(z.record(z.string(), scalar)).max(STATIC_ROWS_MAX),
+    group: groupSpec.optional(),
   })
   .describe("Fixed rows written into the app.");
 
@@ -615,7 +672,30 @@ const column = z.object({
     .record(z.string(), tone)
     .optional()
     .describe("Shown as a badge, toned by value."),
+  sortable: z
+    .boolean()
+    .optional()
+    .describe("Click its header to sort (default true)."),
+  hidden: z
+    .boolean()
+    .optional()
+    .describe("Hidden at first; people can show it from Columns."),
 });
+
+const ROW_ACTIONS_MAX = 8;
+
+const rowAction = z.object({
+  label,
+  action: actionValue,
+  icon: icon.optional(),
+  destructive: z
+    .boolean()
+    .optional()
+    .describe("Drawn in red, apart from the others (delete, cancel)."),
+});
+export type AppRowAction = z.infer<typeof rowAction>;
+
+const bulkAction = rowAction;
 
 const component = z.discriminatedUnion("type", [
   z.object({
@@ -630,6 +710,12 @@ const component = z.discriminatedUnion("type", [
     type: z.literal("grid"),
     children,
     columns: z.number().int().min(1).max(4),
+    spans: z
+      .record(id, z.number().int().min(1).max(4))
+      .optional()
+      .describe(
+        'Children wider than one column, e.g. {"orders_table": 2} beside a one-column card in a 3-column grid.'
+      ),
     ...base,
   }),
   z.object({
@@ -710,11 +796,50 @@ const component = z.discriminatedUnion("type", [
     title: label.optional(),
     empty_text: label.optional(),
     totals: z.boolean().optional().describe("A totals row for number/money."),
-    selectable: id.optional().describe("A state key holding the picked _ids."),
+    search: z
+      .union([z.boolean(), label])
+      .optional()
+      .describe("A search box over every column (true, or its placeholder)."),
+    filters: z
+      .array(id)
+      .max(6)
+      .optional()
+      .describe(
+        "Fields people filter by from a dropdown of their values (pick several), e.g. status, plan."
+      ),
+    sort: sort
+      .optional()
+      .describe("The order it starts in (people can re-sort by a header)."),
+    page_size: z
+      .number()
+      .int()
+      .min(5)
+      .max(200)
+      .optional()
+      .describe("Rows per page, with page buttons (default: all rows)."),
+    column_picker: z
+      .boolean()
+      .optional()
+      .describe("A Columns menu to show and hide columns."),
+    selectable: z
+      .union([z.literal(true), id])
+      .optional()
+      .describe(
+        "Rows get checkboxes (and pick-all) to select several: true, or a state key that holds the picked _ids (comma-separated) for other components to read."
+      ),
+    bulk_actions: z
+      .array(bulkAction)
+      .min(1)
+      .max(ROW_ACTIONS_MAX)
+      .optional()
+      .describe(
+        "Shown in a floating bar while rows are selected (turns selection on). update_record and delete_record without record apply to every selected row; ask_agent with records: selected sends them."
+      ),
     row_actions: z
-      .array(z.object({ label, action: actionValue, icon: icon.optional() }))
-      .max(3)
-      .optional(),
+      .array(rowAction)
+      .max(ROW_ACTIONS_MAX)
+      .optional()
+      .describe("One shows as a button on the row; two or more as its ⋯ menu."),
     on_row_click: actionValue.optional(),
     ...base,
   }),
@@ -725,6 +850,11 @@ const component = z.discriminatedUnion("type", [
     subtitle: z.string().optional(),
     meta: z.string().optional(),
     meta_format: z.enum(FORMATS).optional(),
+    detail: z
+      .string()
+      .optional()
+      .describe("A second line under meta, e.g. a reservation's time."),
+    detail_format: z.enum(FORMATS).optional(),
     badge: z
       .object({
         field: z.string(),
@@ -734,9 +864,10 @@ const component = z.discriminatedUnion("type", [
     icon: icon.optional(),
     empty_text: label.optional(),
     item_actions: z
-      .array(z.object({ label, action: actionValue, icon: icon.optional() }))
-      .max(3)
-      .optional(),
+      .array(rowAction)
+      .max(ROW_ACTIONS_MAX)
+      .optional()
+      .describe("One shows as a button; two or more as the item's ⋯ menu."),
     on_item_click: actionValue.optional(),
     ...base,
   }),
@@ -795,6 +926,37 @@ const component = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("image"), url: z.url(), alt: label, ...base }),
   z.object({ type: z.literal("divider"), ...base }),
+  z
+    .object({
+      type: z.literal("custom"),
+      html: z
+        .string()
+        .min(1)
+        .max(CUSTOM_HTML_MAX)
+        .optional()
+        .describe("One page: HTML with inline CSS/JS."),
+      // Per-file limit: fileErrors (CUSTOM_FILE_MAX, with a clearer message).
+      files: z
+        .record(z.string(), z.string().max(CUSTOM_FILES_TOTAL_MAX))
+        .optional()
+        .describe(
+          `Several files instead of html, by relative path (.html, .css, .js modules, .svg, .json; .png/.jpg/.woff2 as base64). At most ${CUSTOM_FILES_MAX} files.`
+        ),
+      entry: z
+        .string()
+        .optional()
+        .describe(`With files: the first page (default ${DEFAULT_ENTRY}).`),
+      height: z
+        .enum(["sm", "md", "lg", "full"])
+        .optional()
+        .describe(
+          "The least its frame is tall: it grows to fit its content, no scroll inside (default: just its content; full: the page's height, for a kiosk or a canvas)."
+        ),
+      ...base,
+    })
+    .describe(
+      "Your own HTML/CSS/JS in a sandboxed frame on the page (no network), only for what no component can draw: a canvas, a game, a floor plan, a kiosk screen. Plain <button>, <input>, <select>, <table>, <h1>... already look like Handoff (tokens as CSS variables, light and dark, the app's language and direction); don't restyle them. window.handoff: records.list/add/update/remove(collection...), source(id), run(actionId, {recordIds, text}), onChange(fn), lang; with files also navigate(href), page, asset(path)."
+    ),
 ]);
 export type AppComponent = z.infer<typeof component>;
 export type AppComponentType = AppComponent["type"];
@@ -834,9 +996,44 @@ const identity = {
   actions: z.record(id, actionSpec).optional(),
 };
 
+const languageCode = z
+  .string()
+  .regex(LANGUAGE_CODE, "a language code like en, ar, fr or pt-BR")
+  .describe("A language code, e.g. en, ar, fr, pt-BR.");
+
+const language = z.object({
+  code: languageCode,
+  label: z
+    .string()
+    .trim()
+    .min(1)
+    .max(LANGUAGE_LABEL_MAX)
+    .describe('Its name in itself, e.g. "English", "العربية", "Français".'),
+});
+export type AppLanguage = z.infer<typeof language>;
+
+const languagesSchema = z
+  .array(language)
+  .min(2)
+  .max(LANGUAGES_MAX)
+  .describe(
+    "Languages people switch between with a toggle in the app's header; the first is the one the app is written in. Right-to-left ones (Arabic, Hebrew, Persian, Urdu) flip the whole layout."
+  );
+
+const translationsSchema = z
+  .record(
+    languageCode,
+    z.record(z.string().max(TEXT_MAX), z.string().max(TEXT_MAX))
+  )
+  .describe(
+    "For each language after the first: every text the app shows, exactly as written in the first language -> its translation (name, description, page titles, collection and field labels, choice options, titles, buttons, placeholders, empty texts). A missing one is refused and named. Handoff's own words (optional, Add, errors) are already translated."
+  );
+
 export const specAppSchema = z.object({
   kind: z.literal("spec"),
   ...identity,
+  languages: languagesSchema.optional(),
+  translations: translationsSchema.optional(),
   state: z
     .record(id, scalar)
     .optional()
@@ -1005,7 +1202,7 @@ const collectionFields = (
 };
 
 /** The fields a source's rows have (null: unknown, e.g. static rows vary). */
-const fieldsOfSource = (
+const rowFieldsOfSource = (
   ctx: RefContext,
   sourceId: string,
   item: AppSource
@@ -1042,6 +1239,54 @@ const fieldsOfSource = (
     fields.add(key);
   }
   return fields;
+};
+
+/** A grouped source's fields: its group field and totals (checked against the rows'). */
+const groupFields = (
+  ctx: RefContext,
+  at: string,
+  group: AppGroup,
+  fields: Set<string> | null
+): Set<string> => {
+  const known = (name: string, where: string) => {
+    if (fields && !fields.has(name)) {
+      ctx.errors.push(
+        `${at}.group.${where}: no field "${name}" (there are: ${listOf(fields)})`
+      );
+    }
+  };
+  known(group.by, "by");
+  const entries = Object.entries(group.values);
+  if (entries.length === 0 || entries.length > GROUP_VALUES_MAX) {
+    ctx.errors.push(
+      `${at}.group.values: 1 to ${GROUP_VALUES_MAX} totals (has ${entries.length})`
+    );
+  }
+  for (const [key, item] of entries) {
+    if (item.agg === "count") {
+      continue;
+    }
+    if (item.field === undefined) {
+      ctx.errors.push(
+        `${at}.group.values.${key}: ${item.agg} needs the number field it totals`
+      );
+    } else {
+      known(item.field, `values.${key}.field`);
+    }
+  }
+  return new Set([group.by, ...entries.map(([key]) => key)]);
+};
+
+/** The fields a source's rows have, grouped when it groups them. */
+const fieldsOfSource = (
+  ctx: RefContext,
+  sourceId: string,
+  item: AppSource
+): Set<string> | null => {
+  const fields = rowFieldsOfSource(ctx, sourceId, item);
+  return "group" in item && item.group
+    ? groupFields(ctx, `sources.${sourceId}`, item.group, fields)
+    : fields;
 };
 
 /** A database source's columns; its database must be one the app declares. */
@@ -1202,6 +1447,32 @@ const checkActionValue = (
 const sourceRef = (ctx: RefContext, at: string, sourceId: string) =>
   want(ctx, `${at}.source`, "source", sourceId);
 
+const checkTable = (
+  ctx: RefContext,
+  at: string,
+  item: Extract<AppComponent, { type: "table" }>
+): void => {
+  for (const [index, col] of item.columns.entries()) {
+    wantField(ctx, `${at}.columns.${index}`, item.source, col.field);
+  }
+  if (typeof item.selectable === "string") {
+    want(ctx, `${at}.selectable`, "state key", item.selectable);
+  }
+  for (const [index, each] of (item.row_actions ?? []).entries()) {
+    checkActionValue(ctx, `${at}.row_actions.${index}.action`, each.action);
+  }
+  for (const [index, each] of (item.bulk_actions ?? []).entries()) {
+    checkActionValue(ctx, `${at}.bulk_actions.${index}.action`, each.action);
+  }
+  for (const [index, name] of (item.filters ?? []).entries()) {
+    wantField(ctx, `${at}.filters.${index}`, item.source, name);
+  }
+  if (item.sort) {
+    wantField(ctx, `${at}.sort`, item.source, item.sort.field);
+  }
+  checkActionValue(ctx, `${at}.on_row_click`, item.on_row_click);
+};
+
 const checkDataComponent = (
   ctx: RefContext,
   at: string,
@@ -1211,16 +1482,7 @@ const checkDataComponent = (
     return;
   }
   if (item.type === "table") {
-    for (const [index, col] of item.columns.entries()) {
-      wantField(ctx, `${at}.columns.${index}`, item.source, col.field);
-    }
-    if (item.selectable) {
-      want(ctx, `${at}.selectable`, "state key", item.selectable);
-    }
-    for (const [index, each] of (item.row_actions ?? []).entries()) {
-      checkActionValue(ctx, `${at}.row_actions.${index}.action`, each.action);
-    }
-    checkActionValue(ctx, `${at}.on_row_click`, item.on_row_click);
+    checkTable(ctx, at, item);
     return;
   }
   if (item.type === "list") {
@@ -1228,6 +1490,7 @@ const checkDataComponent = (
       item.title,
       item.subtitle,
       item.meta,
+      item.detail,
       item.badge?.field,
     ]) {
       if (name) {
@@ -1274,6 +1537,18 @@ const valuesOf = (item: AppComponent): [string, unknown][] => {
   return found;
 };
 
+const checkSpans = (
+  ctx: RefContext,
+  at: string,
+  item: Extract<AppComponent, { type: "grid" }>
+): void => {
+  for (const key of Object.keys(item.spans ?? {})) {
+    if (!item.children.includes(key)) {
+      ctx.errors.push(`${at}.spans.${key}: not one of the grid's children`);
+    }
+  }
+};
+
 const checkComponent = (
   ctx: RefContext,
   componentId: string,
@@ -1312,6 +1587,12 @@ const checkComponent = (
       return;
     case "button":
       checkActionValue(ctx, `${at}.action`, item.action);
+      return;
+    case "grid":
+      checkSpans(ctx, at, item);
+      return;
+    case "custom":
+      ctx.errors.push(...fileErrors(item).map((error) => `${at}.${error}`));
       return;
     case "chat_input":
       if (want(ctx, `${at}.action`, "action", item.action)) {
@@ -1455,6 +1736,7 @@ const crossErrors = (app: AppDefinition): string[] => {
       (name, index) => pageIds.indexOf(name) !== index
     );
     ctx.errors.push(...twice.map((name) => `pages: "${name}" is there twice`));
+    ctx.errors.push(...languageErrors(app));
   } else {
     ctx.errors.push(...fileErrors(app));
   }
@@ -1489,6 +1771,334 @@ export const parseAppJson = (json: string): AppCheck => {
     return { ok: false, error: "The app's definition isn't valid JSON." };
   }
   return checkApp(raw);
+};
+
+// ---- Selection ------------------------------------------------------------------------------
+
+/**
+ * The state key a table's picked rows live in (comma-separated _ids): its
+ * own `selectable` key, a key of its own when selection is just turned on
+ * (true, or bulk actions), or none.
+ */
+export const selectionKey = (
+  componentId: string,
+  item: Pick<
+    Extract<AppComponent, { type: "table" }>,
+    "bulk_actions" | "selectable"
+  >
+): string | null => {
+  if (typeof item.selectable === "string") {
+    return item.selectable;
+  }
+  return item.selectable || item.bulk_actions?.length
+    ? `_picked_${componentId}`
+    : null;
+};
+
+// ---- Languages -------------------------------------------------------------------------------
+//
+// A spec app written in one language can be shown in others: `languages`
+// (the first is the one it's written in) and `translations` (per other
+// language, each text as written -> its translation). Drawing it in another
+// language is the same definition with its texts swapped (localizeApp), so
+// every component is translated without knowing about languages. Choice
+// options are records' values: they keep their value and only their label
+// is translated (optionLabel).
+
+/** Languages written right to left (by their primary subtag). */
+const RTL_LANGUAGES: ReadonlySet<string> = new Set([
+  "ar",
+  "arc",
+  "ckb",
+  "dv",
+  "fa",
+  "he",
+  "ks",
+  "ku",
+  "ps",
+  "sd",
+  "syr",
+  "ug",
+  "ur",
+  "yi",
+]);
+
+/** The direction a language is written in. */
+export const textDirection = (code: string): "ltr" | "rtl" =>
+  RTL_LANGUAGES.has(code.split("-")[0]?.toLowerCase() ?? "") ? "rtl" : "ltr";
+
+const HAS_LETTER = /\p{L}/u;
+
+type Translate = (text: string) => string;
+
+const swap = (t: Translate, phrase: string): string =>
+  HAS_LETTER.test(phrase) ? t(phrase) : phrase;
+
+const trValue = <V>(t: Translate, raw: V): V =>
+  typeof raw === "string" ? (swap(t, raw) as V) : raw;
+
+const trOptional = (
+  t: Translate,
+  phrase: string | undefined
+): string | undefined => (phrase === undefined ? undefined : swap(t, phrase));
+
+type ComponentOf<T extends AppComponentType> = Extract<
+  AppComponent,
+  { type: T }
+>;
+
+const trActions = <A extends { label: string }>(
+  t: Translate,
+  items: A[] | undefined
+): A[] | undefined =>
+  items?.map((each) => ({ ...each, label: swap(t, each.label) }));
+
+const trOptions = <O extends { label: string }>(t: Translate, items: O[]) =>
+  items.map((each) => ({ ...each, label: swap(t, each.label) }));
+
+/** Texts of the components that only have a label, title or text. */
+const COMPONENT_TEXTS: {
+  [T in AppComponentType]?: (t: Translate, c: ComponentOf<T>) => ComponentOf<T>;
+} = {
+  card: (t, c) => ({
+    ...c,
+    title: trOptional(t, c.title),
+    description: trOptional(t, c.description),
+  }),
+  tabs: (t, c) => ({
+    ...c,
+    tabs: c.tabs.map((tab) => ({ ...tab, label: swap(t, tab.label) })),
+  }),
+  heading: (t, c) => ({
+    ...c,
+    text: trValue(t, c.text),
+    subtitle: trValue(t, c.subtitle),
+  }),
+  text: (t, c) => ({ ...c, text: trValue(t, c.text) }),
+  markdown: (t, c) => ({ ...c, text: swap(t, c.text) }),
+  stat: (t, c) => ({ ...c, label: swap(t, c.label), hint: trValue(t, c.hint) }),
+  progress: (t, c) => ({ ...c, label: swap(t, c.label) }),
+  badge: (t, c) => ({ ...c, text: trValue(t, c.text) }),
+  alert: (t, c) => ({
+    ...c,
+    title: swap(t, c.title),
+    text: trValue(t, c.text),
+  }),
+  key_value: (t, c) => ({
+    ...c,
+    items: c.items.map((each) => ({
+      ...each,
+      label: swap(t, each.label),
+      value: trValue(t, each.value),
+    })),
+  }),
+  table: (t, c) => ({
+    ...c,
+    title: trOptional(t, c.title),
+    empty_text: trOptional(t, c.empty_text),
+    search: typeof c.search === "string" ? swap(t, c.search) : c.search,
+    columns: c.columns.map((each) => ({
+      ...each,
+      label: trOptional(t, each.label),
+    })),
+    row_actions: trActions(t, c.row_actions),
+    bulk_actions: trActions(t, c.bulk_actions),
+  }),
+  list: (t, c) => ({
+    ...c,
+    empty_text: trOptional(t, c.empty_text),
+    item_actions: trActions(t, c.item_actions),
+  }),
+  chart: (t, c) => ({ ...c, title: trOptional(t, c.title) }),
+  form: (t, c) => ({
+    ...c,
+    title: trOptional(t, c.title),
+    description: trOptional(t, c.description),
+    submit_label: trOptional(t, c.submit_label),
+  }),
+  input: (t, c) => ({
+    ...c,
+    label: swap(t, c.label),
+    placeholder: trOptional(t, c.placeholder),
+  }),
+  select: (t, c) => ({
+    ...c,
+    label: swap(t, c.label),
+    options: trOptions(t, c.options),
+  }),
+  segmented: (t, c) => ({ ...c, options: trOptions(t, c.options) }),
+  button: (t, c) => ({ ...c, label: swap(t, c.label) }),
+  chat_input: (t, c) => ({ ...c, placeholder: trOptional(t, c.placeholder) }),
+  image: (t, c) => ({ ...c, alt: swap(t, c.alt) }),
+};
+
+/** Drops keys left undefined (an optional text that wasn't there). */
+const defined = <O extends object>(item: O): O =>
+  Object.fromEntries(
+    Object.entries(item).filter(([, each]) => each !== undefined)
+  ) as O;
+
+const componentTexts = (t: Translate, item: AppComponent): AppComponent => {
+  const texts = COMPONENT_TEXTS[item.type] as
+    | ((t: Translate, c: AppComponent) => AppComponent)
+    | undefined;
+  return texts ? defined(texts(t, item)) : item;
+};
+
+const actionTexts = (t: Translate, action: AppActionSpec): AppActionSpec => {
+  if (action.kind === "delete_record" && action.confirm) {
+    return { ...action, confirm: swap(t, action.confirm) };
+  }
+  if (action.kind === "ask_agent" && action.done_message) {
+    return { ...action, done_message: swap(t, action.done_message) };
+  }
+  return action;
+};
+
+const mapValues = <V>(
+  record: Record<string, V> | undefined,
+  map: (item: V) => V
+): Record<string, V> | undefined =>
+  record
+    ? Object.fromEntries(
+        Object.entries(record).map(([key, item]) => [key, map(item)])
+      )
+    : undefined;
+
+/**
+ * The app with every text it shows run through `t`; choice options too when
+ * `withOptions` (to list them), never when drawing (they're records' values).
+ */
+const mapAppTexts = (
+  app: SpecApp,
+  t: Translate,
+  withOptions: boolean
+): SpecApp =>
+  defined({
+    ...app,
+    name: swap(t, app.name),
+    description: swap(t, app.description),
+    pages: app.pages.map((each) => ({ ...each, title: swap(t, each.title) })),
+    collections: mapValues(app.collections, (item) => ({
+      ...item,
+      label: swap(t, item.label),
+      fields: item.fields.map((each) =>
+        defined({
+          ...each,
+          label: swap(t, each.label),
+          options:
+            withOptions && each.options
+              ? each.options.map((option) => swap(t, option))
+              : each.options,
+        })
+      ),
+    })),
+    actions: mapValues(app.actions, (action) => actionTexts(t, action)),
+    components: mapValues(app.components, (item) =>
+      componentTexts(t, item)
+    ) as SpecApp["components"],
+  });
+
+/** Every text a spec app shows, once each (what translations must cover). */
+export const appTexts = (app: SpecApp): string[] => {
+  const found = new Set<string>();
+  mapAppTexts(
+    app,
+    (phrase) => {
+      found.add(phrase);
+      return phrase;
+    },
+    true
+  );
+  return [...found];
+};
+
+/** The language the app is written in (its first), if it has several. */
+export const baseLanguage = (app: AppDefinition): string | null =>
+  app.kind === "spec" && app.languages
+    ? (app.languages[0]?.code ?? null)
+    : null;
+
+/** The language to draw in: `wanted` when the app has it, else its first. */
+export const languageOf = (
+  app: AppDefinition,
+  wanted: string | null | undefined
+): string | null => {
+  const languages = app.kind === "spec" ? (app.languages ?? []) : [];
+  return (
+    languages.find((each) => each.code === wanted)?.code ??
+    languages[0]?.code ??
+    null
+  );
+};
+
+/** One text in `code` (itself when it isn't translated). */
+export const translateText = (
+  app: AppDefinition,
+  code: string | null,
+  phrase: string
+): string => {
+  if (!code || app.kind !== "spec" || code === baseLanguage(app)) {
+    return phrase;
+  }
+  return app.translations?.[code]?.[phrase] ?? phrase;
+};
+
+/** The app drawn in `code`: the same definition with its texts swapped. */
+export const localizeApp = (app: SpecApp, code: string | null): SpecApp => {
+  if (!code || code === baseLanguage(app)) {
+    return app;
+  }
+  const words = app.translations?.[code] ?? {};
+  return mapAppTexts(app, (phrase) => words[phrase] ?? phrase, false);
+};
+
+const MISSING_SHOWN = 5;
+
+const quoted = (texts: readonly string[]): string => {
+  const shown = texts
+    .slice(0, MISSING_SHOWN)
+    .map((phrase) =>
+      JSON.stringify(phrase.length > 60 ? `${phrase.slice(0, 57)}...` : phrase)
+    );
+  const more = texts.length - shown.length;
+  return more > 0 ? `${shown.join(", ")} and ${more} more` : shown.join(", ");
+};
+
+/** Languages listed once each, and every text translated in every other one. */
+const languageErrors = (app: SpecApp): string[] => {
+  const languages = app.languages ?? [];
+  const translations = app.translations ?? {};
+  if (languages.length === 0) {
+    return Object.keys(translations).length > 0
+      ? ["translations: list the app's languages too (languages)"]
+      : [];
+  }
+  const errors: string[] = [];
+  const codes = languages.map((each) => each.code);
+  const twice = codes.filter((code, index) => codes.indexOf(code) !== index);
+  errors.push(...twice.map((code) => `languages: "${code}" is there twice`));
+  const [firstCode, ...others] = codes;
+  for (const code of Object.keys(translations)) {
+    if (code === firstCode) {
+      errors.push(
+        `translations.${code}: the app is written in ${code}; translate into the other languages only`
+      );
+    } else if (!codes.includes(code)) {
+      errors.push(
+        `translations.${code}: not one of the app's languages (${codes.join(", ")})`
+      );
+    }
+  }
+  const texts = appTexts(app);
+  for (const code of new Set(others)) {
+    const words = translations[code] ?? {};
+    const missing = texts.filter((phrase) => !words[phrase]?.trim());
+    if (missing.length > 0) {
+      errors.push(`translations.${code}: missing ${quoted(missing)}`);
+    }
+  }
+  return errors;
 };
 
 // ---- Patches (RFC 6902: add / replace / remove) ---------------------------------------------
@@ -1598,6 +2208,85 @@ export const applyPatch = (
     doc = applyOp(doc, op);
   }
   return doc;
+};
+
+// ---- A form app in one call (create_app's form_app) -------------------------------------------
+
+export const formAppSchema = z
+  .object({
+    name: identity.name,
+    description: identity.description,
+    icon: icon.optional(),
+    accent: z.enum(APP_ACCENTS).optional(),
+    records_label: label.describe(
+      'What the entries are called, plural, e.g. "Contacts".'
+    ),
+    fields: z.array(field).min(1).max(COLLECTION_FIELDS_MAX),
+    form_title: label.optional(),
+    submit_label: label.optional(),
+    languages: languagesSchema.optional(),
+    translations: translationsSchema.optional(),
+  })
+  .describe(
+    "A form app in one call: a form from these fields (checked as typed: required, email, phone, number, date, choice) that adds a record, and the records below it. Drawn with Handoff's own components; change it later with update_app."
+  );
+export type FormAppInput = z.infer<typeof formAppSchema>;
+
+/** The collection, source and components a form app is made of. */
+const FORM_APP_IDS = {
+  collection: "entries",
+  page: "home",
+  form: "form",
+  records: "records",
+} as const;
+
+/** create_app's form_app as a whole spec app (not yet checked). */
+export const formApp = (input: FormAppInput): SpecApp => {
+  const ids = FORM_APP_IDS;
+  return {
+    kind: "spec",
+    schema: APP_SCHEMA_VERSION,
+    name: input.name,
+    description: input.description,
+    icon: input.icon ?? "note",
+    accent: input.accent ?? "brand",
+    ...(input.languages ? { languages: input.languages } : {}),
+    ...(input.translations ? { translations: input.translations } : {}),
+    collections: {
+      [ids.collection]: { label: input.records_label, fields: input.fields },
+    },
+    sources: {
+      [ids.collection]: {
+        kind: "records",
+        collection: ids.collection,
+        sort: { field: "_created", dir: "desc" },
+      },
+    },
+    pages: [
+      {
+        id: ids.page,
+        title: input.name,
+        children: [ids.form, ids.records],
+      },
+    ],
+    components: {
+      [ids.form]: {
+        type: "form",
+        collection: ids.collection,
+        ...(input.form_title ? { title: input.form_title } : {}),
+        ...(input.submit_label ? { submit_label: input.submit_label } : {}),
+      },
+      [ids.records]: {
+        type: "table",
+        source: ids.collection,
+        title: input.records_label,
+        columns: [
+          ...input.fields.map((each) => ({ field: each.key })),
+          { field: "_created" },
+        ],
+      },
+    },
+  };
 };
 
 // ---- Forms become apps ---------------------------------------------------------------------
