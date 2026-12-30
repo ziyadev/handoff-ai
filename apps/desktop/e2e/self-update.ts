@@ -3,7 +3,7 @@
  * feedback" and the lead changes its own files in that turn (fake-llm.ts
  * SELF_UPDATE_ASK: USER.md written then edited, a new skill, its fixer's
  * AGENT.md), never by delegating, then says what changed. The thread shows
- * one "Handoff updated USER.md · added skill … · updated Fixer" line that
+ * one "Handoff updated USER.md · added skill … · updated Builder" line that
  * opens to each change's diff with Undo; Undo on the skill takes it off.
  * The fixer's peek (Team page): AGENT.md (its instructions, with the new
  * line), what it has learned (MEMORY.md, USER.md); "Add skill" puts the

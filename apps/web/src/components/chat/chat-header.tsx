@@ -1,28 +1,21 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
-  Delete02Icon,
+  Archive02Icon,
   Folder01Icon,
   MoreHorizontalIcon,
-  PencilEdit02Icon,
   PlusSignIcon,
 } from "@hugeicons/core-free-icons";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
 import type { ChangeEvent, KeyboardEvent } from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useModKey } from "#/components/chat/chat-list.tsx";
-import { ChatTasksMenu } from "#/components/chat/chat-tasks.tsx";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "#/components/ui/alert-dialog.tsx";
+  ChatMenuItems,
+  useChatManager,
+} from "#/components/chat/chat-manage.tsx";
+import { ChatTasksMenu } from "#/components/chat/chat-tasks.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -35,7 +28,6 @@ import { Kbd } from "#/components/ui/kbd.tsx";
 import { chatLabel } from "#/lib/chats.ts";
 import type { ChatTask } from "#/lib/chats-api.ts";
 import { chatsApi } from "#/lib/chats-api.ts";
-import { useAskOrRun } from "#/lib/confirm-delete.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 
 const TITLE_MAX = 120;
@@ -105,47 +97,69 @@ const TitleField = ({
 };
 
 interface ChatHeaderProps {
+  /** When the chat was archived; null or undefined when it isn't. */
+  archivedAt?: number | null;
   chatId?: Id<"threads">;
   /** The folder the chat looks at, by name. */
   folder?: string;
+  pinned?: boolean;
   /** Tasks this chat started (the "Tasks · N" list). */
   tasks: readonly ChatTask[];
   /** Undefined while the chat loads. */
   title?: string;
+  /** Handoff is replying in it (archiving asks first). */
+  working?: boolean;
 }
 
 /**
  * Over the conversation, with no rule under it: the chat's name (click to
- * rename; a new name fades in), its folder and tasks, New chat and a menu.
- * The conversation's scroller fades it in once the messages move under it.
+ * rename; a new name fades in), its folder and tasks, New chat and a menu
+ * (Rename, Pin, Archive or Restore, Delete). An archived chat says so, with
+ * Restore. The conversation's scroller fades it in once the messages move
+ * under it.
  */
 export const ChatHeader = ({
+  archivedAt,
   chatId,
   folder,
+  pinned = false,
   tasks,
   title,
+  working = false,
 }: ChatHeaderProps) => {
-  const navigate = useNavigate();
   const mod = useModKey();
-  const remove = useMutation(chatsApi.remove);
   const [renaming, setRenaming] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const manager = useChatManager();
+  const { askArchive, askDelete, restore, setPinned } = manager;
   const label = title === undefined ? "" : chatLabel(title);
+  const archived = archivedAt !== null && archivedAt !== undefined;
+  const target = useMemo(
+    () =>
+      chatId ? { ids: [chatId], title: label, working: working ? 1 : 0 } : null,
+    [chatId, label, working]
+  );
   const startRename = useCallback(() => setRenaming(true), []);
   const stopRename = useCallback(() => setRenaming(false), []);
-  const doRemove = useCallback(async () => {
-    if (!chatId) {
-      return;
+  const pin = useCallback(() => {
+    if (chatId) {
+      setPinned(chatId, !pinned).catch(() => undefined);
     }
-    try {
-      await remove({ chatId });
-      await navigate({ to: "/dashboard" });
-    } catch (error) {
-      toast.error(threadErrorMessage(error, "Couldn't delete the chat."));
+  }, [chatId, pinned, setPinned]);
+  const archive = useCallback(() => {
+    if (target) {
+      askArchive(target);
     }
-  }, [chatId, navigate, remove]);
-  const ask = useCallback(() => setAsking(true), []);
-  const askOrRemove = useAskOrRun(ask, doRemove);
+  }, [askArchive, target]);
+  const bringBack = useCallback(() => {
+    if (target) {
+      restore(target).catch(() => undefined);
+    }
+  }, [restore, target]);
+  const remove = useCallback(() => {
+    if (target) {
+      askDelete(target);
+    }
+  }, [askDelete, target]);
 
   let heading = (
     <h1 className="min-w-0">
@@ -184,6 +198,22 @@ export const ChatHeader = ({
       </span>
       <div className="relative flex min-w-0 flex-1 items-center gap-1">
         {heading}
+        {archived ? (
+          <span
+            className="text-fg-2 bg-surface-2 rounded-pill flex h-6 shrink-0 items-center gap-1 pr-0.5 pl-2 text-xs font-medium"
+            data-testid="chat-archived"
+          >
+            <Icon className="size-3.5" icon={Archive02Icon} />
+            Archived
+            <button
+              className="hover:bg-surface-3 focus-visible:ring-ring text-foreground rounded-pill ml-0.5 h-5 px-1.5 outline-none focus-visible:ring-2"
+              onClick={bringBack}
+              type="button"
+            >
+              Restore
+            </button>
+          </span>
+        ) : null}
         {folder ? (
           <span className="text-fg-3 bg-surface-2/70 rounded-pill flex h-6 min-w-0 shrink items-center gap-1 px-2 text-xs max-sm:hidden">
             <Icon className="size-3.5 shrink-0" icon={Folder01Icon} />
@@ -206,37 +236,22 @@ export const ChatHeader = ({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={startRename}>
-                <Icon icon={PencilEdit02Icon} />
-                Rename
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                className="text-red data-[highlighted]:text-red [&_svg]:text-red"
-                onSelect={askOrRemove}
-              >
-                <Icon icon={Delete02Icon} />
-                Delete chat
-              </DropdownMenuItem>
+              <ChatMenuItems
+                archived={archived}
+                Item={DropdownMenuItem}
+                onArchive={archive}
+                onDelete={remove}
+                onPin={pin}
+                onRename={startRename}
+                onRestore={bringBack}
+                pinned={pinned}
+                Separator={DropdownMenuSeparator}
+              />
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}
       </div>
-      <AlertDialog onOpenChange={setAsking} open={asking}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this chat?</AlertDialogTitle>
-            <AlertDialogDescription>
-              “{label}” and its messages go away. Tasks it started stay under
-              Tasks.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={doRemove}>Delete</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {manager.dialogs}
     </header>
   );
 };

@@ -129,6 +129,8 @@ const FAKE_LLM_PORT = 14_999;
 const TASK_URL = /\/threads\/hnd-\d+/u;
 const FAKE_SKILLS_PORT = 14_998;
 const ROLE = process.env.E2E_ROLE ?? "fixer";
+/** The role's name as people see it (teamSeed.ts: the `fixer` slug is the Builder). */
+const ROLE_NAME = process.env.E2E_ROLE_NAME ?? "Builder";
 /** The avatar saves in the background; a reload checks it was kept. */
 const AVATAR_SAVE_WAIT_MS = 1500;
 const AVATAR_SAVE_ATTEMPTS = 3;
@@ -620,7 +622,7 @@ try {
   await expectSheetClearOfCaptionButtons(page);
   await page.getByRole("button", { name: "Add to…" }).click();
   await page
-    .getByRole("checkbox", { name: new RegExp(`^${ROLE}`, "iu") })
+    .getByRole("checkbox", { name: new RegExp(`^${ROLE_NAME}`, "u") })
     .click();
   await shot("03c-skill-add-to");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -1158,7 +1160,7 @@ try {
   await talk.fill("@");
   const menu = page.getByRole("listbox", { name: "Talk to" });
   await menu.getByRole("option", { name: SECOND }).waitFor({ timeout: 30_000 });
-  await menu.getByRole("option", { name: "Fixer" }).first().waitFor();
+  await menu.getByRole("option", { name: "Builder" }).first().waitFor();
   await page.getByText("Orchestrators", { exact: true }).first().waitFor();
   await page.getByText("Agents", { exact: true }).first().waitFor();
   await page.waitForTimeout(400);
@@ -1192,25 +1194,25 @@ try {
   step("Handoff hands the chat to the fixer; it answers from then on");
   await talk.fill(`${CHAT_TALK_TO_ASK} ${ROLE}`);
   await talk.press("Enter");
-  await page.getByText("Here's Fixer.").first().waitFor({
+  await page.getByText("Here's Builder.").first().waitFor({
     timeout: STEP_TIMEOUT_MS,
   });
-  const switcher = page.getByRole("button", { name: /^Talking to Fixer/u });
+  const switcher = page.getByRole("button", { name: /^Talking to Builder/u });
   await switcher.waitFor({ timeout: 30_000 });
   await talk.fill("hello");
-  // Sampled while Fixer answers: one typing row at most, and it's Fixer's
+  // Sampled while Builder answers: one typing row at most, and it's Builder's
   // (never a stale Handoff row from before the handover).
   const typingRows = page.locator('[data-slot="agent-typing"]');
   const seen: string[][] = [];
   const hints = new Set<string>();
-  const fixerReply = page.getByText(chatHiFrom("Fixer")).first();
+  const fixerReply = page.getByText(chatHiFrom("Builder")).first();
   await talk.press("Enter");
   const sampleUntilAnswered = async (deadline: number): Promise<void> => {
     if (await fixerReply.isVisible()) {
       return;
     }
     if (Date.now() > deadline) {
-      throw new Error("Fixer never answered");
+      throw new Error("Builder never answered");
     }
     seen.push(await typingRows.allInnerTexts());
     // The composer names who answers, too (its rotating hints included).
@@ -1223,7 +1225,7 @@ try {
   await page.waitForTimeout(2500);
   seen.push(await typingRows.allInnerTexts());
   const bad = seen.find(
-    (rows) => rows.length > 1 || rows.some((row) => !row.includes("Fixer"))
+    (rows) => rows.length > 1 || rows.some((row) => !row.includes("Builder"))
   );
   if (bad) {
     throw new Error(
@@ -1235,7 +1237,7 @@ try {
     throw new Error(`the composer still names Handoff: ${[...hints]}`);
   }
   step(
-    `  typing rows sampled ${seen.length}x, ${seen.filter((rows) => rows.length > 0).length} showing: only Fixer's`
+    `  typing rows sampled ${seen.length}x, ${seen.filter((rows) => rows.length > 0).length} showing: only Builder's`
   );
   await shot("12c-talking-to-fixer");
   const handoffItem = page
@@ -1265,7 +1267,7 @@ try {
   await shot("12a-mention-menu-dark");
   await talk.fill("");
   await page.goto(otherChat);
-  await page.getByText(chatHiFrom("Fixer")).first().waitFor({
+  await page.getByText(chatHiFrom("Builder")).first().waitFor({
     timeout: 30_000,
   });
   await shot("12e-chat-dark");
@@ -1275,7 +1277,7 @@ try {
   await page.goto(`${WEB}/agents/${ROLE}`);
   await page.getByRole("link", { name: "Chat", exact: true }).click();
   await page
-    .getByRole("button", { name: /^Talking to Fixer/u })
+    .getByRole("button", { name: /^Talking to Builder/u })
     .waitFor({ timeout: 30_000 });
   await shot("12f-new-chat-with-fixer");
 
@@ -1286,7 +1288,7 @@ try {
   // opens the picker, and picking saves at once (no Edit, no Save).
   await page.goto(`${WEB}/teams`);
   await page
-    .getByRole("link", { name: /^Fixer$/u })
+    .getByRole("link", { name: /^Builder$/u })
     .first()
     .click();
   await page.waitForURL(
@@ -1333,7 +1335,7 @@ try {
     openUrl,
     out: OUT,
     role: ROLE,
-    roleName: "Fixer",
+    roleName: "Builder",
     threadUrl: directThreadUrl,
   });
   if (!llm.calls.includes("draw_mark")) {

@@ -387,6 +387,58 @@ describe("ask first", () => {
   });
 });
 
+describe("default roles worded for a business", () => {
+  test("the start-up refresh rewords only untouched old coding defaults", async () => {
+    const lead = await bySlug("handoff");
+    const oldReviewer = {
+      purpose:
+        "Reviews agent and human PRs for correctness, risk and missing tests.",
+      instructions:
+        "Review the diff against the original request (it is in your prompt). Flag behaviour changes, missing tests, risky migrations and changes outside the request, each finding with `path:line`. When a pull request exists, post the review with submit_review; you can't approve on GitHub. Do not change code.",
+    };
+    const insert = (slug: string, fields: Record<string, unknown>) =>
+      db.insert("agentRoles", {
+        organizationId: OTHER_ORG,
+        orchestratorId: lead?._id,
+        slug,
+        revision: 1,
+        askFirst: [],
+        ...fields,
+      });
+    const untouched = await insert("investigator", {
+      name: "Investigator",
+      purpose:
+        "Finds the root cause of an error or regression and writes up the evidence.",
+      instructions:
+        "Reproduce the problem before proposing a cause. Read the code, the recent commits and any logs or error reports you can reach. Report: what broke, when it started, the change that caused it and how confident you are. Do not change code.",
+    });
+    const renamed = await insert("reviewer", { name: "Sam", ...oldReviewer });
+    const edited = await insert("fixer", {
+      name: "Fixer",
+      purpose: "Fixes our checkout.",
+      instructions: "Only touch the checkout code.",
+    });
+    const rowOf = (id: string) =>
+      db.rows("agentRoles").find((item) => item._id === id);
+
+    await run(refreshDesktopRoleText);
+
+    expect(rowOf(untouched)).toMatchObject({
+      name: "Researcher",
+      firstJob: "Compare my prices with three competitors",
+      revision: 2,
+    });
+    expect(rowOf(untouched)?.purpose).toContain("why sales dipped");
+    expect(rowOf(renamed)).toMatchObject({ name: "Sam", revision: 2 });
+    expect(rowOf(renamed)?.purpose).toContain("before it goes out");
+    expect(rowOf(edited)).toMatchObject({
+      name: "Fixer",
+      purpose: "Fixes our checkout.",
+      revision: 1,
+    });
+  });
+});
+
 describe("write limits", () => {
   const createSecurity = () =>
     run(orchestrators.create, {
@@ -468,7 +520,7 @@ describe("slugs", () => {
     const copies = (await run<RoleView[]>(agentRoles.list)).filter(
       (role) => role.orchestratorId === created.id
     );
-    expect(copies.map((role) => role.slug)).toEqual(["fixer-2"]);
+    expect(copies.map((role) => role.slug)).toEqual(["builder"]);
     expect((await roleBySlug("fixer"))?.orchestratorId).not.toBe(created.id);
   });
 
