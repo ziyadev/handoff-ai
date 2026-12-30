@@ -13,7 +13,13 @@
  * 2. A loop is blocked: on "Check stock for order #7", Ops tries to hand
  *    the work back to Sales and is refused ("makes a loop"); nothing opens,
  *    Ops reports instead and Sales gets that result.
- * Screenshots (light, 2x) in E2E_SHOTS: handoff-working.png, handoff-done.png.
+ * 3. Cancelled stops the chain: on "Confirm order #30", Sales hands
+ *    "Ship order #30" to Ops; while Ops works, the person moves the Sales
+ *    task to Cancelled ("Stop agents and move to Cancelled"). The Ops task
+ *    it opened is cancelled too and the hand-off shows Cancelled, instead
+ *    of Ops working on for a task nobody wants.
+ * Screenshots (light, 2x) in E2E_SHOTS: handoff-working.png, handoff-done.png,
+ * handoff-cancelled.png, handoff-cancelled-ops.png.
  *
  * Run: bun apps/desktop/e2e/agent-handoff.ts (after `bun run build:resources`).
  */
@@ -77,11 +83,21 @@ const OPS_SHIPPED = `Shipped order #12: tracking ${TRACKING}.`;
 const OPS_STOCK = "Stock for order #7 is fine: 4 left.";
 const LEAD_DONE = "All set: the team finished this.";
 const LOOP_TEXT = "makes a loop";
+const CANCEL_MARK = "ORDER-30";
+const CANCEL_SHIP_MARK = "SHIP-30";
+const CANCEL_TASK = "Ship order #30";
+const STATUS_BUTTON = /^Status: .*Change status$/u;
+const CANCELLED_ITEM = /Cancelled/u;
 
 /** Ops's first step waits here, so the chain can be seen Working. */
 let releaseOps: () => void = () => undefined;
 const opsGate = new Promise<void>((resolve) => {
   releaseOps = resolve;
+});
+/** Ops's work on order #30 waits here until the test lets it go. */
+let releaseCancelled: () => void = () => undefined;
+const cancelledGate = new Promise<void>((resolve) => {
+  releaseCancelled = resolve;
 });
 /** Tool results the model saw that refused a loop. */
 const loopRefusals: string[] = [];
@@ -100,7 +116,9 @@ const toolResults = (messages: ChatMessage[]) =>
 const opsScript = async (request: ChatRequest, asked: string) => {
   const all = calledTools(request.messages);
   const stock = asked.includes(STOCK_MARK);
-  if (!stock && all.length === 0) {
+  if (asked.includes(CANCEL_SHIP_MARK) && all.length === 0) {
+    await cancelledGate;
+  } else if (!stock && all.length === 0) {
     await opsGate;
   }
   if (stock && !all.includes("handoff_to_agent")) {
@@ -138,6 +156,15 @@ const salesScript = (request: ChatRequest, asked: string): Step => {
   const all = calledTools(request.messages);
   const turn = turnTools(request.messages);
   const cycle = asked.includes(CYCLE_MARK);
+  if (asked.includes(CANCEL_MARK) && !all.includes("handoff_to_agent")) {
+    return toolCall("handoff_to_agent", {
+      agent: "ops",
+      task: CANCEL_TASK,
+      context: `${CANCEL_SHIP_MARK}: one phone case to Omar, 3 Palm Street, Jeddah.`,
+      expectedResult: "The tracking number.",
+      wait: true,
+    });
+  }
   if (!all.includes("handoff_to_agent")) {
     return toolCall("handoff_to_agent", {
       agent: "ops",
@@ -180,8 +207,14 @@ const nextCall = async (request: ChatRequest): Promise<Step> => {
     return toolCall("wait", { on: "person", reason: "your next ask" });
   }
   if (
-    (asked.includes(SHIP_MARK) || asked.includes(STOCK_MARK)) &&
-    !(asked.includes(ORDER_MARK) || asked.includes(CYCLE_MARK))
+    (asked.includes(SHIP_MARK) ||
+      asked.includes(STOCK_MARK) ||
+      asked.includes(CANCEL_SHIP_MARK)) &&
+    !(
+      asked.includes(ORDER_MARK) ||
+      asked.includes(CYCLE_MARK) ||
+      asked.includes(CANCEL_MARK)
+    )
   ) {
     return await opsScript(request, asked);
   }
@@ -393,6 +426,99 @@ const loopBlocked = async (
   );
 };
 
+// ---- 3. cancelling stops the chain ------------------------------------------------
+const threadStatus = async (adminKey: string, threadId: string) =>
+  String(
+    (await tableRows(adminKey, "threads", 100)).find(
+      (item) => item._id === threadId
+    )?.status ?? ""
+  );
+
+const cancelStopsChain = async (
+  page: Page,
+  adminKey: string,
+  seeded: { organizationId: string; userId: string }
+) => {
+  const task = (await runFunction(adminKey, "devSeed:teamTask", {
+    ...seeded,
+    team: "sales",
+    title: "Confirm order #30",
+    brief: `${CANCEL_MARK}: the customer confirmed order #30 (one phone case). Get it shipped.`,
+  })) as { key: string; threadId: string };
+  const row = await waitFor("Sales's hand-off of order #30", async () =>
+    (await handoffRows(adminKey)).find(
+      (item) => item.fromThreadId === task.threadId
+    )
+  );
+  check(row.status === "working", "Ops works on order #30");
+  await page.goto(`${WEB}/threads/${task.key.toLowerCase()}`);
+  await chainSection(page)
+    .locator('[data-handoff-status="working"]')
+    .first()
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  step("the person cancels the Sales task while Ops works");
+  await page.getByRole("button", { name: STATUS_BUTTON }).click();
+  await page.getByRole("menuitem", { name: CANCELLED_ITEM }).click();
+  const confirm = page.getByRole("button", {
+    name: "Stop agents and move to Cancelled",
+  });
+  if (await confirm.isVisible({ timeout: 3000 }).catch(() => false)) {
+    await confirm.click();
+  }
+  await waitFor(
+    "the Sales task cancelled",
+    async () =>
+      (await threadStatus(adminKey, task.threadId)) === "cancelled"
+        ? true
+        : undefined,
+    UI_TIMEOUT_MS
+  );
+  const opsStatus = await waitFor(
+    "the Ops task to close",
+    async () => {
+      const status = await threadStatus(adminKey, row.toThreadId);
+      return status === "cancelled" ? status : undefined;
+    },
+    UI_TIMEOUT_MS
+  ).catch(async () => await threadStatus(adminKey, row.toThreadId));
+  check(
+    opsStatus === "cancelled",
+    `the Ops task it handed work to is cancelled too (${opsStatus})`
+  );
+  const settled = (await handoffRows(adminKey)).find(
+    (item) => item.fromThreadId === task.threadId
+  );
+  check(
+    settled?.status === "cancelled",
+    `the hand-off shows Cancelled (${settled?.status})`
+  );
+  await page
+    .locator('[data-handoff-status="cancelled"]')
+    .first()
+    .waitFor({ timeout: UI_TIMEOUT_MS })
+    .catch(() => undefined);
+  await settle(page);
+  await page.screenshot({ path: join(SHOTS, "handoff-cancelled.png") });
+  const opsTask = (await tableRows(adminKey, "threads", 100)).find(
+    (item) => item._id === row.toThreadId
+  );
+  await page.goto(`${WEB}/threads/hnd-${String(opsTask?.number ?? "")}`);
+  await page
+    .getByRole("button", { name: STATUS_BUTTON })
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  await settle(page);
+  await page.screenshot({
+    path: join(SHOTS, "handoff-cancelled-ops.png"),
+  });
+  // Ops's model answer comes back late: the task stays cancelled.
+  releaseCancelled();
+  await page.waitForTimeout(3000);
+  check(
+    (await threadStatus(adminKey, row.toThreadId)) === "cancelled",
+    "a late answer from Ops doesn't reopen its task"
+  );
+};
+
 // ---- run ---------------------------------------------------------------------------
 let exitCode = 1;
 const browser = await chromium.launch();
@@ -430,6 +556,8 @@ try {
   await handOffAndBack(page, adminKey, seeded);
   step("Ops tries to hand work back to Sales: blocked as a loop");
   await loopBlocked(adminKey, seeded);
+  step("Sales hands order #30 to Ops, then the person cancels the Sales task");
+  await cancelStopsChain(page, adminKey, seeded);
   exitCode = failures.length === 0 ? 0 : 1;
   step(
     exitCode === 0

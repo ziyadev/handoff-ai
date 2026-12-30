@@ -42,7 +42,9 @@ const { checkChatMessage, CHAT_MESSAGE_MAX } = await import(
   "../convex/orchestratorChat"
 );
 const { effectivePermissionMode } = await import("../convex/threadPermissions");
-const { toolNamesFor } = await import("../convex/orchestratorTools");
+const { newTurnState, runTool, toolNamesFor } = await import(
+  "../convex/orchestratorTools"
+);
 const { buildInspectTools } = await import(
   "../convex/orchestratorInspectTools"
 );
@@ -226,6 +228,42 @@ describe("chat prompt and tools", () => {
     expect(checkChatMessage(answer)).toBe(answer.trim());
     expect(() => checkChatMessage(" ")).toThrow();
     expect(() => checkChatMessage("y".repeat(CHAT_MESSAGE_MAX + 1))).toThrow();
+  });
+
+  test("post_message in a chat takes the whole answer, as a reply does", async () => {
+    const chatId = await openChat();
+    const answer = `## What the log says\n- Most requests were fast.\n- None failed.\n\n${"The slowest were the order lookups. ".repeat(40)}`;
+    const post = (threadId: string, chat: boolean, text: string) =>
+      runTool(
+        "post_message",
+        ctx as never,
+        {
+          threadId,
+          turn: newTurnState(),
+          describeState: () => Promise.resolve(""),
+          ...(chat ? { chat: true } : {}),
+        } as never,
+        { text } as never
+      );
+    expect(await post(chatId, true, answer)).toMatchObject({
+      ok: true,
+      posted: true,
+    });
+    const posted = rows("threadActivities").findLast(
+      (row) => row.threadId === chatId && row.type === "message"
+    );
+    expect(String(posted?.body)).toContain("## What the log says");
+    expect(String(posted?.body).length).toBeGreaterThan(1000);
+    // A task's line stays short.
+    const { threadId: taskId } = await run<{ threadId: string }>(
+      threads.create,
+      { title: "Task", brief: "Do it." }
+    );
+    const refused = await post(taskId, false, answer);
+    expect(refused).toMatchObject({ ok: false });
+    expect(String((refused as { error: string }).error)).toContain(
+      "the limit is 280"
+    );
   });
 
   test("chats default to asking before big steps; tasks keep the lead's default", () => {

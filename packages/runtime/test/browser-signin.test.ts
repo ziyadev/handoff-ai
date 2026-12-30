@@ -269,6 +269,9 @@ const held = <T>(promise: Promise<T>): Promise<T> => {
   return promise;
 };
 
+/** How soon the person sees the card after the agent asks. */
+const CARD_SHOWS_MS = 3000;
+
 const until = async (what: string, ready: () => boolean, ms = 20_000) => {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
@@ -425,9 +428,28 @@ describe("the sign-in hand-off (real Chrome + Playwright MCP)", () => {
           found: false,
         });
 
-        // "I'm signed in" on the card answers at once.
+        // No loop: asking again for the site in the same run is refused,
+        // and the person sees no new card.
+        const cards = events.length;
+        const repeat = await agent.call(BROWSER_SIGNIN_TOOL, {
+          site: "127.0.0.1",
+          reason: "please, once more",
+        });
+        expect(repeat).toContain("You already asked the person to sign in");
+        expect(repeat).toContain("they chose not to");
+        expect(events).toHaveLength(cards);
+
+        // A new run (the person's next message) may ask again; "I'm signed
+        // in" on the card answers at once.
+        const next = client(
+          `${runtime.url}${BROWSER_MCP_PATH}`,
+          browserToken(secret),
+          "sess_a"
+        );
+        await next.init();
+        await next.call("browser_navigate", { url: `${shop}/orders` });
         const third = held(
-          agent.call(BROWSER_SIGNIN_TOOL, {
+          next.call(BROWSER_SIGNIN_TOOL, {
             site: "127.0.0.1",
             reason: "once more",
           })
@@ -451,12 +473,18 @@ describe("the sign-in hand-off (real Chrome + Playwright MCP)", () => {
 
         // The run ends while one waits: it is cancelled.
         const left = held(
-          agent.call(BROWSER_SIGNIN_TOOL, {
+          next.call(BROWSER_SIGNIN_TOOL, {
             site: "127.0.0.1",
             reason: "left",
           })
         );
-        await until("the last card", () => events.at(-1)?.state === "waiting");
+        // Another run's tab is in front now: the card still shows at once
+        // (bringing this tab forward can take Playwright many seconds).
+        await until(
+          "the last card",
+          () => events.at(-1)?.state === "waiting",
+          CARD_SHOWS_MS
+        );
         stop();
         expect(await left).toContain("cancelled");
         expect(events.at(-1)?.state).toBe("cancelled");

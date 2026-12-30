@@ -1995,6 +1995,46 @@ const closeDraftPrsOfCancelled = async (
   return stillOpen;
 };
 
+/** Hand-offs one task's cancel reaches at most (MAX_OPEN_AGENT_HANDOFFS, with room). */
+const CANCEL_HANDOFFS_MAX = 20;
+
+/**
+ * A cancelled task's open hand-offs (handoff_to_agent): each team's task it
+ * opened is cancelled the way a person closing it is (workers stopped,
+ * queued turns dropped, plan items cancelled), which settles the hand-off
+ * and goes on down the chain. Without this, the teams it handed work to
+ * kept working, and spending, for a task nobody wanted any more.
+ */
+const cancelHandedOnWork = async (
+  ctx: MutationCtx,
+  source: Doc<"threads">
+): Promise<void> => {
+  const open = (
+    await ctx.db
+      .query("agentHandoffs")
+      .withIndex("by_fromThreadId_and_createdAt", (q) =>
+        q.eq("fromThreadId", source._id)
+      )
+      .take(CANCEL_HANDOFFS_MAX)
+  ).filter((row) => row.status === "working");
+  for (const row of open) {
+    // biome-ignore lint/performance/noAwaitInLoops: few per task, in order.
+    const target = await ctx.db.get("threads", row.toThreadId);
+    if (!target || CLOSED_THREAD_STATUSES.has(target.status)) {
+      continue;
+    }
+    const actor = await leadKey(ctx, target);
+    await postEvent(ctx, target, {
+      actorId: actor,
+      kind: "status",
+      text: `stopped this: ${threadKey(source.number)}, which handed it over, was cancelled`,
+    });
+    await setThreadStatus(ctx, target, "cancelled", actor);
+    await settleTodosOnClose(ctx, target._id, "cancelled");
+    await haltThreadWork(ctx, target._id, actor, "stop", true);
+  }
+};
+
 /**
  * Sets the thread's status with a `status` event (no-op when unchanged).
  * Closing it stamps `closedAt`; reopening clears it.
@@ -2031,6 +2071,10 @@ export const setThreadStatus = async (
   // A task another team handed over closed before its agent reported.
   if (CLOSED_THREAD_STATUSES.has(status)) {
     await settleFromThreadClosed(ctx, { ...thread, status }, status);
+  }
+  // The work it handed to other teams was for it: that stops too.
+  if (status === "cancelled") {
+    await cancelHandedOnWork(ctx, thread);
   }
   if (status === "done") {
     await followSignalStatus(ctx, thread, "resolved");
