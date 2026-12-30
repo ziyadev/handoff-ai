@@ -57,6 +57,12 @@ export const toShellPath = (
 };
 
 export interface HostEnvInput {
+  /**
+   * The app's shared cache folder (in its data folder): package managers'
+   * and browsers' downloads go there, kept across runs, never in the
+   * user's own caches.
+   */
+  cache?: string;
   extra: Record<string, string>;
   home: string;
   pathAfter: string[];
@@ -65,6 +71,48 @@ export interface HostEnvInput {
 }
 
 const hostPath = (): string => process.env.PATH ?? process.env.Path ?? "";
+
+/**
+ * Where tools write when told nothing else, pointed into the app's folder:
+ * the run's home (HOME, USERPROFILE and, on Windows, AppData) and temp
+ * folder are its sandbox; caches are shared in `cache`. A folder the person
+ * attached is the run's work folder and is used where it is.
+ */
+export const confinedEnv = (input: {
+  cache?: string;
+  home: string;
+  platform?: NodeJS.Platform;
+  tmp: string;
+}): Record<string, string> => {
+  const paths =
+    (input.platform ?? process.platform) === "win32" ? win32 : posix;
+  const { cache, home, tmp } = input;
+  return {
+    HOME: home,
+    USERPROFILE: home,
+    TMPDIR: tmp,
+    TEMP: tmp,
+    TMP: tmp,
+    // Windows: per-user app data (npm's prefix and cache, pip, uv, ...).
+    APPDATA: paths.join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: paths.join(home, "AppData", "Local"),
+    XDG_CONFIG_HOME: paths.join(home, ".config"),
+    XDG_DATA_HOME: paths.join(home, ".local", "share"),
+    XDG_STATE_HOME: paths.join(home, ".local", "state"),
+    // `npm install -g` lands in the run's home, never the user's global npm.
+    npm_config_prefix: paths.join(home, ".npm-global"),
+    ...(cache
+      ? {
+          XDG_CACHE_HOME: cache,
+          npm_config_cache: paths.join(cache, "npm"),
+          BUN_INSTALL_CACHE_DIR: paths.join(cache, "bun"),
+          PIP_CACHE_DIR: paths.join(cache, "pip"),
+          UV_CACHE_DIR: paths.join(cache, "uv"),
+          PLAYWRIGHT_BROWSERS_PATH: paths.join(cache, "ms-playwright"),
+        }
+      : { XDG_CACHE_HOME: paths.join(home, ".cache") }),
+  };
+};
 
 export const hostEnv = (input: HostEnvInput): Record<string, string> => {
   const env: Record<string, string> = {};
@@ -79,11 +127,11 @@ export const hostEnv = (input: HostEnvInput): Record<string, string> => {
     .join(delimiter);
   return {
     ...env,
-    HOME: input.home,
-    USERPROFILE: input.home,
-    TMPDIR: input.tmp,
-    TEMP: input.tmp,
-    TMP: input.tmp,
+    ...confinedEnv({
+      home: input.home,
+      tmp: input.tmp,
+      ...(input.cache ? { cache: input.cache } : {}),
+    }),
     TERM: "xterm-256color",
     ...input.extra,
     PATH: input.extra.PATH ? `${input.extra.PATH}${delimiter}${path}` : path,
