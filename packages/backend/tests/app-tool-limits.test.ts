@@ -9,7 +9,7 @@ import {
   sanitizeMessage,
   TOOL_INPUT_STRING_MAX,
 } from "../convex/orchestratorHistory";
-import { kioskApp } from "./fixtures/apps";
+import { kioskApp, kioskSpecApp } from "./fixtures/apps";
 
 // create_app / update_app as the orchestrator calls them: the AI SDK checks
 // the input against the tool's schema, then guardToolInputs (limits from
@@ -69,10 +69,18 @@ const refusal = (result: unknown): string =>
     ? String(result.error)
     : "";
 
-describe("create_app with a large custom app", () => {
-  test("a 50 KB custom app is accepted and reaches create_app whole", async () => {
-    const html = pageOf(50_000);
-    const app = { ...kioskApp("artifacts:1"), html };
+/** The kiosk as a spec app whose one custom component is `screen`. */
+const kioskWith = (screen: Record<string, unknown>) => {
+  const app = kioskSpecApp("artifacts:1");
+  return {
+    ...app,
+    components: { screen: { type: "custom", height: "full", ...screen } },
+  };
+};
+
+describe("create_app with a large custom component", () => {
+  test("a 50 KB custom component is accepted and reaches create_app whole", async () => {
+    const app = kioskWith({ html: pageOf(50_000) });
     expect(checkApp(app).ok).toBe(true);
     calls.length = 0;
     const { valid, result } = await call("create_app", { app });
@@ -80,8 +88,10 @@ describe("create_app with a large custom app", () => {
     expect(refusal(result)).toBe("");
     expect(calls).toHaveLength(1);
     const [first] = calls;
-    const sent = first?.input as { app?: { html?: string } } | undefined;
-    expect(sent?.app?.html?.length).toBe(50_000);
+    const sent = first?.input as
+      | { app?: { components?: { screen?: { html?: string } } } }
+      | undefined;
+    expect(sent?.app?.components?.screen?.html?.length).toBe(50_000);
   });
 
   test("one over the real max (CUSTOM_HTML_MAX) is still refused", async () => {
@@ -97,20 +107,20 @@ describe("create_app with a large custom app", () => {
     expect(calls).toHaveLength(0);
   });
 
-  test("multi-file apps: files far over 4 KB; none over the whole app's max", async () => {
-    const { html: _page, ...rest } = kioskApp("artifacts:1");
+  test("multi-file components: files far over 4 KB; none over the whole app's max", async () => {
     const files = { "index.html": pageOf(60_000), "app.js": "x".repeat(9000) };
     calls.length = 0;
-    const ok = await call("create_app", { app: { ...rest, files } });
+    const ok = await call("create_app", { app: kioskWith({ files }) });
     expect(ok.valid).toBe(true);
     expect(refusal(ok.result)).toBe("");
     const tooBig = await call("create_app", {
-      app: {
-        ...rest,
+      app: kioskWith({
         files: { "index.html": pageOf(CUSTOM_FILES_TOTAL_MAX + 1) },
-      },
+      }),
     });
-    expect(refusal(tooBig.result)).toContain("app.files.index.html");
+    expect(refusal(tooBig.result)).toContain(
+      "app.components.screen.files.index.html"
+    );
     expect(calls).toHaveLength(1);
   });
 });

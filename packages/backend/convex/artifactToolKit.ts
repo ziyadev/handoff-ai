@@ -5,9 +5,10 @@ import {
   fileEditSchema,
 } from "./appFiles";
 import {
-  appDefinitionSchema,
   CUSTOM_HTML_MAX,
+  formAppSchema,
   patchOpSchema,
+  specAppSchema,
 } from "./appModel";
 import { APP_TEMPLATE_IDS } from "./appTemplates";
 import type {
@@ -118,7 +119,7 @@ const contentFields = {
     .array(field)
     .optional()
     .describe(
-      "form: what people fill in each time (types: text, number, money, date, choice, yesno, phone, photo)."
+      "form: what people fill in each time (types: text, number, money, date, choice, yesno, phone, email, photo)."
     ),
   note: z
     .string()
@@ -181,9 +182,16 @@ export const artifactToolSchemas = {
       .describe("An app's collection (default: its first)."),
   }),
   create_app: z.object({
-    app: appDefinitionSchema
+    form_app: formAppSchema
       .optional()
-      .describe("The whole definition (omit when starting from a template)."),
+      .describe(
+        "For a form people fill in and the records it collects (sign-ups, contacts, orders, requests): just its fields; Handoff lays it out."
+      ),
+    app: specAppSchema
+      .optional()
+      .describe(
+        "The whole definition, for anything more (pages, lists, stats, charts, actions). Custom code only as a custom component on a page."
+      ),
     template: z
       .enum(APP_TEMPLATE_IDS)
       .optional()
@@ -194,6 +202,13 @@ export const artifactToolSchemas = {
       .string()
       .optional()
       .describe('With template: the app\'s name, e.g. "Iron House Members".'),
+    description: z
+      .string()
+      .max(160)
+      .optional()
+      .describe(
+        "With template and name: one plain sentence on what it's for, in this business's words."
+      ),
     tell_me_on_new_entry: z
       .boolean()
       .optional()
@@ -217,15 +232,19 @@ export const artifactToolSchemas = {
           .optional(),
       })
       .optional()
-      .describe(
-        "Or a whole new definition, same shape as create_app's app (e.g. kind custom)."
-      ),
+      .describe("Or a whole new definition, same shape as create_app's app."),
     files: z
       .array(fileEditSchema)
       .max(FILE_EDITS_MAX)
       .optional()
       .describe(
-        "A custom app's files, one at a time without resending the rest: write (add or replace a file), edit (replace exact text found once), delete, rename. A one-page app becomes files with its page as index.html."
+        "A custom component's files, one at a time without resending the rest: write (add or replace a file), edit (replace exact text found once), delete, rename. A one-page component becomes files with its page as index.html."
+      ),
+    component: z
+      .string()
+      .optional()
+      .describe(
+        "With files: the custom component they're in (default: the app's only one)."
       ),
     change: z.string().optional().describe("What changed, in a few words."),
     tell_me_on_new_entry: z.boolean().optional(),
@@ -301,11 +320,11 @@ export const ARTIFACT_TOOL_DESCRIPTIONS = {
   query_artifact_rows:
     "An app's records (a form's entries) between two dates, with totals of its number, money and yes/no fields and each record's _id.",
   create_app:
-    "Build an app people use from Apps, full page: records they keep (members, orders, stock), forms, tables, lists, charts, stats, pages with navigation and state, buttons that ask you to do work with the records, and data from this computer or an integration. Default kind spec: it is drawn with Handoff's own components and colours, light and dark; pick its icon and accent. Use kind custom (your own HTML/CSS/JS, sandboxed; one page as html, or several pages, CSS, JS modules and images as files) only when the person wants a look or interaction the components can't give. For a common business app, start from a template (list_app_templates) and adapt it.",
+    "Build an app people use from Apps, full page, drawn with Handoff's own components and colours (light and dark): records they keep, forms (validated as typed: email, phone, numbers, dates, choices), tables, lists, charts, stats, pages with navigation and state, buttons that ask you to do work with the records, data from this computer or an integration, and several languages with a switcher (right-to-left too). A form and its records: form_app, one call. A common business app: a template (list_app_templates). Anything else: app. Your own HTML/CSS/JS goes only in a custom component on one of its pages, for what no component can draw.",
   list_app_templates:
     "Starting apps for common businesses (gym members, shop orders and stock, leads, bookings): their pages and records. Start from one with create_app's template when it fits what people asked for.",
   update_app:
-    "Change or redesign an app: patch its definition (layout, colours, components, pages, actions), edit a custom app's files one at a time, or replace it whole, including turning it into a custom app. Its records stay. A new version people can step back through.",
+    "Change or redesign an app: patch its definition (layout, colours, components, pages, actions, languages), edit a custom component's files one at a time, or replace it whole. Its records stay. A new version people can step back through.",
   write_app_records:
     "Add, change or remove an app's records, e.g. results of an ask (drafted messages) or rows synced from an integration.",
   show_ui:

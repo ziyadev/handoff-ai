@@ -82,9 +82,31 @@ const GRID_COLUMNS: Record<number, string> = {
   4: "@md:grid-cols-2 @4xl:grid-cols-4",
 };
 
+/** How many of the grid's columns a child takes, once the grid has them. */
+const GRID_SPANS: Record<number, string> = {
+  2: "@xl:col-span-2",
+  3: "@xl:col-span-2 @4xl:col-span-3",
+  4: "@md:col-span-2 @4xl:col-span-4",
+};
+
+const GridChild = ({ id, span }: { id: string; span: number }) => {
+  const { render } = useRuntime();
+  return <div className={cn("min-w-0", GRID_SPANS[span])}>{render(id)}</div>;
+};
+
 export const GridBlock = ({ c }: { c: Of<"grid"> }) => (
   <div className={cn("grid min-w-0 gap-3.5", GRID_COLUMNS[c.columns])}>
-    <Children ids={c.children} />
+    {c.spans ? (
+      c.children.map((id) => (
+        <GridChild
+          id={id}
+          key={id}
+          span={Math.min(c.spans?.[id] ?? 1, c.columns)}
+        />
+      ))
+    ) : (
+      <Children ids={c.children} />
+    )}
   </div>
 );
 
@@ -245,12 +267,21 @@ export const ProgressBlock = ({ c }: { c: Of<"progress"> }) => {
   const value = typeof raw === "number" ? raw : 0;
   const max = typeof maxRaw === "number" && maxRaw > 0 ? maxRaw : 100;
   const percent = Math.max(0, Math.min(100, (value / max) * 100));
+  // A money value reads its field's currency, as a stat does.
+  const shape = valueFormat(
+    runtime.app,
+    c.value,
+    c.format ? { format: c.format } : {}
+  );
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <div className="flex items-baseline justify-between gap-2 text-sm">
         <span className="text-fg-2">{c.label}</span>
         <span className="font-medium tabular-nums">
-          {showValue(runtime, raw, { format: c.format ?? "number" })}
+          {showValue(runtime, raw, {
+            format: shape.format ?? "number",
+            ...(shape.currency ? { currency: shape.currency } : {}),
+          })}
         </span>
       </div>
       <Progress aria-label={c.label} className="h-1.5" value={percent} />
@@ -294,11 +325,18 @@ const ALERT_VARIANTS = {
   danger: "danger",
 } as const;
 
+/** An app's warning reads amber, not beige, on the warm page. */
+const WARNING_TONE =
+  "border-[color-mix(in_srgb,var(--amber)_40%,transparent)] bg-[color-mix(in_srgb,var(--amber)_16%,transparent)]";
+
 export const AlertBlock = ({ c }: { c: Of<"alert"> }) => {
   const text = useValue(c.text);
   return (
     <Alert
-      className="flex-col items-start gap-0.5"
+      className={cn(
+        "flex-col items-start gap-0.5",
+        c.tone === "warning" && WARNING_TONE
+      )}
       variant={ALERT_VARIANTS[c.tone ?? "info"]}
     >
       <AlertTitle className="font-medium">{c.title}</AlertTitle>
