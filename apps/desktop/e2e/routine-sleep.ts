@@ -15,6 +15,11 @@
  *    ("Handoff wasn't running at this time and the next run was due soon")
  *    and the next 7:00 runs on time, two minutes later: one run, not two.
  *
+ * 4. Edit: the gym's zone is picked under Details (America/New_York, the
+ *    laptop stays in Paris), then the words become "every morning at 8".
+ *    Saved at 8:00 in the gym's zone: new words don't move the routine to
+ *    the browser's zone.
+ *
  * Screenshots (dark, 2x) go to E2E_SHOTS (or E2E_OUT): sleep-*.png.
  *
  * Run: bun apps/desktop/e2e/routine-sleep.ts (after `bun run
@@ -67,6 +72,9 @@ const RUN_NOTE = "Missed 3 in a row: Karim, Salma.";
 const LATE_DUE = /late, due 0?7:00/u;
 /** The missed slot's row: "was due Dec 31, 7:00 AM". */
 const MISSED_DUE = /was due .*0?7:00/u;
+/** The gym's own zone, picked under Details (the laptop stays in ZONE). */
+const GYM_ZONE = "America/New_York";
+const REWORDED = "every morning at 8";
 const TITLE_PROMPT_START = "You name chat conversations.";
 
 const OUT =
@@ -384,6 +392,44 @@ const earlyWake = async (page: Page, routineId: string) => {
   note("ok: the missed slot skipped, one run at 7:00");
 };
 
+const rewordInGymZone = async (page: Page, routineId: string) => {
+  step(`4. Edit: the gym is in ${GYM_ZONE}; then "${REWORDED}"`);
+  await page.goto(`${origin(page)}/routines/${routineId}`);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByTestId("when-details").locator("summary").click();
+  await sheet.getByRole("combobox", { name: "Time zone" }).click();
+  // The search box has the focus: type, Enter picks the first match.
+  await page.keyboard.type("New_York");
+  await page.keyboard.press("Enter");
+  await until("the zone to be picked", async () =>
+    (
+      (await sheet
+        .getByRole("combobox", { name: "Time zone" })
+        .textContent()) ?? ""
+    ).includes(GYM_ZONE)
+  );
+  await sheet.getByTestId("when-input").fill(REWORDED);
+  await until("the new words' preview", async () =>
+    ((await sheet.getByTestId("when-preview").textContent()) ?? "").includes(
+      "8:00"
+    )
+  );
+  await shot(page, "04-reworded");
+  await sheet.getByRole("button", { name: "Save changes" }).click();
+  await until("the routine to save", async () => {
+    const saved = await routineOf(routineId);
+    return (saved?.schedule as { hour?: number } | undefined)?.hour === 8;
+  });
+  const saved = await routineOf(routineId);
+  if (saved?.timezone !== GYM_ZONE) {
+    throw new Error(
+      `rewording moved the routine from ${GYM_ZONE} to ${String(saved?.timezone)}`
+    );
+  }
+  note(`ok: still ${GYM_ZONE}, now at 8:00`);
+};
+
 // ---- run --------------------------------------------------------------------------
 let exitCode = 1;
 const chrome = await chromium.launch();
@@ -402,6 +448,7 @@ try {
   const routineId = await chatRoutine(page);
   await lateWake(page, routineId);
   await earlyWake(page, routineId);
+  await rewordInGymZone(page, routineId);
   exitCode = 0;
   step(`PASS (screenshots in ${SHOTS})`);
 } catch (error) {
