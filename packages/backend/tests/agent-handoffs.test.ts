@@ -566,6 +566,110 @@ describe("handoff_to_agent", () => {
     expect(said.length).toBeGreaterThan(0);
   });
 
+  test("the hand-off card in the conversation reads the hand-off's live status", async () => {
+    const sales = await makeTeam("Sales");
+    const ops = await makeTeam("Ops");
+    const shipping = await makeTeam("Shipping");
+    const cardStatus = (activityId: string) =>
+      (agentHandoffs.cardStatus as unknown as { _handler: Handler })._handler(
+        ctx,
+        { activityId }
+      ) as Promise<{ detail?: string; status: string } | null>;
+    /** The card posted in `threadId` for the hand-off to its team's agent. */
+    const cardIn = (threadId: string) => {
+      const row = handoffRows().find((r) => r.toThreadId === threadId);
+      const card = (
+        rows("threadActivities") as (Row & { toId?: string; type: string })[]
+      ).find(
+        (r) =>
+          r.threadId === threadId &&
+          r.type === "handoff" &&
+          r.toId === row?.toAgentKey
+      );
+      expect(card).toBeDefined();
+      return card?._id as string;
+    };
+
+    // Cancelled: Sales's task is cancelled while Ops works on order #30.
+    const source = await teamTask(sales.slug, "Confirm order #30");
+    await handOff(source, sales.slug, ops.slug, "Ship order #30");
+    const opsTask = handoffRows()[0]?.toThreadId as string;
+    const opsCard = cardIn(opsTask);
+    expect(await cardStatus(opsCard)).toBeNull();
+    const sourceRow = rows("threads").find((r) => r._id === source) as never;
+    await threads.moveThreadStatus(
+      ctx as never,
+      actor as never,
+      sourceRow,
+      "cancelled"
+    );
+    expect(await cardStatus(opsCard)).toMatchObject({ status: "cancelled" });
+
+    // Done: Ops reports on another order; the card says Done with the result.
+    const second = await teamTask(sales.slug, "Confirm order #31");
+    await handOff(second, sales.slug, ops.slug, "Ship order #31");
+    const doneRow = handoffRows().find((r) => r.fromThreadId === second);
+    const doneCard = cardIn(doneRow?.toThreadId as string);
+    await report(
+      doneRow?.toThreadId as string,
+      doneRow?.toAgentKey as string,
+      "Shipped: tracking RX31."
+    );
+    expect(await cardStatus(doneCard)).toEqual({
+      status: "done",
+      detail: "Shipped: tracking RX31.",
+    });
+
+    // Failed: the target task fails before reporting.
+    const third = await teamTask(sales.slug, "Confirm order #32");
+    await handOff(third, sales.slug, shipping.slug, "Ship order #32");
+    const failedRow = handoffRows().find((r) => r.fromThreadId === third);
+    const failedCard = cardIn(failedRow?.toThreadId as string);
+    const failedTask = rows("threads").find(
+      (r) => r._id === failedRow?.toThreadId
+    ) as never;
+    await threadOps.setThreadStatus(
+      ctx as never,
+      failedTask,
+      "failed",
+      undefined
+    );
+    expect(await cardStatus(failedCard)).toMatchObject({ status: "failed" });
+
+    // A card with no hand-off between teams follows its task closing.
+    const plain = await teamTask(ops.slug, "Count the stock");
+    const plainCard = (
+      rows("threadActivities") as (Row & { type: string })[]
+    ).find((r) => r.threadId === plain && r.type === "handoff")?._id as string;
+    expect(await cardStatus(plainCard)).toBeNull();
+    const plainRow = rows("threads").find((r) => r._id === plain) as never;
+    await threadOps.setThreadStatus(ctx as never, plainRow, "done", undefined);
+    expect(await cardStatus(plainCard)).toEqual({ status: "done" });
+  });
+
+  test("settledHandoffCard: the hand-off first, then a closed task, else open", () => {
+    expect(
+      model.settledHandoffCard({
+        handoff: { status: "working" },
+        taskStatus: "progress",
+      })
+    ).toBeNull();
+    expect(
+      model.settledHandoffCard({
+        handoff: { status: "cancelled", result: { summary: "Stopped." } },
+        taskStatus: "progress",
+      })
+    ).toEqual({ status: "cancelled", detail: "Stopped." });
+    expect(
+      model.settledHandoffCard({
+        handoff: { status: "working" },
+        taskStatus: "cancelled",
+      })
+    ).toEqual({ status: "cancelled" });
+    expect(model.settledHandoffCard({ taskStatus: "review" })).toBeNull();
+    expect(model.settledHandoffCard({ taskStatus: undefined })).toBeNull();
+  });
+
   test("a task closed as done leaves work it handed on without waiting running", async () => {
     const sales = await makeTeam("Sales");
     const ops = await makeTeam("Ops");

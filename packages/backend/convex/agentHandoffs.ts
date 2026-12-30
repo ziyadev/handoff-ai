@@ -14,6 +14,7 @@ import {
   handoffBrief,
   MAX_AGENT_HANDOFF_CHAIN,
   nextChain,
+  settledHandoffCard,
   teammatesOf,
 } from "./agentHandoffModel";
 import { taskPath } from "./orchestratorChat";
@@ -41,7 +42,8 @@ import { createManualThread } from "./threads";
 // (its agent picks it up with its own roles and permissions, under the
 // source task's permission mode), links both tasks and records the
 // hand-off. The way back is agentHandoffFinish.ts. `chain` is the whole
-// chain a task is part of, for the thread page.
+// chain a task is part of, for the thread page; `cardStatus` is how the work
+// behind a hand-off card in a conversation ended, live.
 
 /** Teams of a workspace the guard reads (archived ones too, for a clear error). */
 const MAX_TEAMS = 100;
@@ -383,5 +385,54 @@ export const chain = query({
     return await Promise.all(
       rows.map(({ depth: at, row }) => toHop(ctx, row, at))
     );
+  },
+});
+
+// ---- A hand-off card's live outcome ---------------------------------------------------
+
+const settledCardValidator = v.union(
+  v.null(),
+  v.object({
+    status: v.union(
+      v.literal("done"),
+      v.literal("blocked"),
+      v.literal("failed"),
+      v.literal("cancelled")
+    ),
+    detail: v.optional(v.string()),
+  })
+);
+
+/**
+ * How the work a hand-off card in a conversation stands for ended, read
+ * live from the sources of truth (settledHandoffCard): the card itself is
+ * posted once and never edited, so without this it kept saying "Working"
+ * after the hand-off was cancelled, failed or done. Null while the work is
+ * open (the card shows its agent's live state), or for a card the reader
+ * can't see.
+ */
+export const cardStatus = query({
+  args: { activityId: v.id("threadActivities") },
+  returns: settledCardValidator,
+  handler: async (ctx, { activityId }) => {
+    const card = await ctx.db.get("threadActivities", activityId);
+    if (card?.type !== "handoff") {
+      return null;
+    }
+    const actor = await threadReader(ctx);
+    if (!(await ownsThread(ctx, actor, card.threadId))) {
+      return null;
+    }
+    const task = await ctx.db.get("threads", card.threadId);
+    const handoff = (
+      await ctx.db
+        .query("agentHandoffs")
+        .withIndex("by_toThreadId", (q) => q.eq("toThreadId", card.threadId))
+        .take(AGENT_HANDOFF_LIST_MAX)
+    ).find((row) => row.toAgentKey === card.toId);
+    return settledHandoffCard({
+      ...(handoff ? { handoff } : {}),
+      taskStatus: task?.status,
+    });
   },
 });

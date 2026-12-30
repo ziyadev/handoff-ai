@@ -17,9 +17,12 @@
  *    "Ship order #30" to Ops; while Ops works, the person moves the Sales
  *    task to Cancelled ("Stop agents and move to Cancelled"). The Ops task
  *    it opened is cancelled too and the hand-off shows Cancelled, instead
- *    of Ops working on for a task nobody wants.
+ *    of Ops working on for a task nobody wants. The hand-off cards in both
+ *    conversations say Cancelled too (read live, not as they were posted),
+ *    never Working.
  * Screenshots (light, 2x) in E2E_SHOTS: handoff-working.png, handoff-done.png,
- * handoff-cancelled.png, handoff-cancelled-ops.png.
+ * handoff-cancelled.png, handoff-cancelled-ops.png,
+ * handoff-cancelled-ops-card.png.
  *
  * Run: bun apps/desktop/e2e/agent-handoff.ts (after `bun run build:resources`).
  */
@@ -88,6 +91,7 @@ const CANCEL_SHIP_MARK = "SHIP-30";
 const CANCEL_TASK = "Ship order #30";
 const STATUS_BUTTON = /^Status: .*Change status$/u;
 const CANCELLED_ITEM = /Cancelled/u;
+const HANDOFF_CARD_LABEL = /Hand-off/u;
 
 /** Ops's first step waits here, so the chain can be seen Working. */
 let releaseOps: () => void = () => undefined;
@@ -305,6 +309,24 @@ const chainSection = (page: Page) =>
   page.getByRole("region", { name: "Hand-offs" });
 
 const settle = (page: Page) => page.waitForTimeout(SETTLE_MS);
+/** The hand-off card in the conversation (timeline-cards.tsx HandoffCard). */
+const handoffCard = (page: Page) =>
+  page.locator("article").filter({ hasText: HANDOFF_CARD_LABEL }).first();
+/** What the hand-off card's footer says once it reads `status`, else now. */
+const cardSays = async (page: Page, status: string) => {
+  const card = handoffCard(page);
+  await card
+    .locator(`[data-handoff-card-status="${status}"]`)
+    .waitFor({ timeout: UI_TIMEOUT_MS })
+    .catch(() => undefined);
+  return (
+    (await card
+      .locator("[data-handoff-card-status]")
+      .first()
+      .getAttribute("data-handoff-card-status")
+      .catch(() => null)) ?? "missing"
+  );
+};
 
 // ---- 1. hand off and come back --------------------------------------------------
 const handOffAndBack = async (
@@ -497,6 +519,11 @@ const cancelStopsChain = async (
     .first()
     .waitFor({ timeout: UI_TIMEOUT_MS })
     .catch(() => undefined);
+  const salesCard = await cardSays(page, "cancelled");
+  check(
+    salesCard === "cancelled",
+    `the cancelled task's hand-off card says Cancelled (${salesCard})`
+  );
   await settle(page);
   await page.screenshot({ path: join(SHOTS, "handoff-cancelled.png") });
   const opsTask = (await tableRows(adminKey, "threads", 100)).find(
@@ -506,9 +533,24 @@ const cancelStopsChain = async (
   await page
     .getByRole("button", { name: STATUS_BUTTON })
     .waitFor({ timeout: UI_TIMEOUT_MS });
+  const opsCard = await cardSays(page, "cancelled");
+  const opsCardText =
+    (await handoffCard(page)
+      .locator("footer")
+      .textContent()
+      .catch(() => null)) ?? "";
+  check(
+    opsCard === "cancelled" &&
+      opsCardText.includes("Cancelled") &&
+      !opsCardText.includes("Working"),
+    `the Ops task's hand-off card says Cancelled, not Working (${opsCard}: "${opsCardText.trim()}")`
+  );
   await settle(page);
   await page.screenshot({
     path: join(SHOTS, "handoff-cancelled-ops.png"),
+  });
+  await handoffCard(page).screenshot({
+    path: join(SHOTS, "handoff-cancelled-ops-card.png"),
   });
   // Ops's model answer comes back late: the task stays cancelled.
   releaseCancelled();
