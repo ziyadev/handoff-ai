@@ -3,30 +3,24 @@ import { resolveValue } from "@handoff/backend/convex/appData";
 import type { AppActionRef, Tone } from "@handoff/backend/convex/appModel";
 import { collectionOf } from "@handoff/backend/convex/appModel";
 import type { ArtifactField } from "@handoff/backend/convex/artifactModel";
+import { checkFieldValue } from "@handoff/backend/convex/artifactModel";
 import { Tick02Icon } from "@hugeicons/core-free-icons";
+import type { AnyFieldApi } from "@tanstack/react-form";
+import { useForm, useStore } from "@tanstack/react-form";
 import { cn } from "cn";
 import type { FormEvent } from "react";
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo } from "react";
 import { toast } from "sonner";
 import { FieldControl } from "#/components/artifacts/form-view.tsx";
 import { Button } from "#/components/ui/button.tsx";
-import { Checkbox } from "#/components/ui/checkbox.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableFooter,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "#/components/ui/table.tsx";
+import type { AppWord, WordOf } from "#/lib/app-words.ts";
 import { isBlocked } from "#/lib/apps.ts";
-import { blankEntry, entryValues, missingRequired } from "#/lib/artifacts.ts";
+import { blankEntry, entryValues } from "#/lib/artifacts.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 import type { Of } from "./app-blocks.tsx";
 import { ToneBadge } from "./app-blocks.tsx";
-import { AppChart, uniqueKeys } from "./app-chart.tsx";
+import { AppChart } from "./app-chart.tsx";
 import { glyphOf } from "./app-icon.tsx";
 import { IntegrationGate } from "./app-integration.tsx";
 import type { AppRuntime } from "./app-runtime.tsx";
@@ -34,10 +28,10 @@ import {
   evalContext,
   fieldFormat,
   fieldLabel,
-  selectedIds,
   showValue,
   useRuntime,
 } from "./app-runtime.tsx";
+import { RowMenu } from "./app-table.tsx";
 
 // The components of spec apps that show a source's rows (table, list,
 // chart) and the form that adds a record to a collection.
@@ -67,12 +61,6 @@ const SourceGate = ({ sourceId }: { sourceId: string }) => {
 const isGated = (runtime: AppRuntime, sourceId: string): boolean =>
   isBlocked(runtime.integrations[sourceId]);
 
-interface RowAction {
-  action: AppActionRef;
-  icon?: string;
-  label: string;
-}
-
 /** A button that runs an action for a row. */
 const RunButton = ({
   action,
@@ -91,284 +79,6 @@ const RunButton = ({
     <button className={className} onClick={onClick} type="button">
       {children}
     </button>
-  );
-};
-
-const RowActionButton = ({ item, row }: { item: RowAction; row: Row }) => {
-  const { run } = useRuntime();
-  const [busy, setBusy] = useState(false);
-  const onClick = useCallback(async () => {
-    setBusy(true);
-    try {
-      await run(item.action, { row });
-    } finally {
-      setBusy(false);
-    }
-  }, [item.action, row, run]);
-  return (
-    <Button disabled={busy} onClick={onClick} size="xs" variant="ghost">
-      {item.icon ? <Icon icon={glyphOf(item.icon)} /> : null}
-      {item.label}
-    </Button>
-  );
-};
-
-const RowActions = ({
-  actions,
-  row,
-}: {
-  actions: readonly RowAction[] | undefined;
-  row: Row;
-}) => {
-  if (!actions?.length) {
-    return null;
-  }
-  return (
-    <div className="flex items-center justify-end gap-1">
-      {actions.map((item) => (
-        <RowActionButton item={item} key={item.label} row={row} />
-      ))}
-    </div>
-  );
-};
-
-// ---- Table ----------------------------------------------------------------------------------
-
-type Column = Of<"table">["columns"][number];
-
-const Cell = ({
-  column,
-  row,
-  sourceId,
-}: {
-  column: Column;
-  row: Row;
-  sourceId: string;
-}) => {
-  const runtime = useRuntime();
-  const raw = row[column.field] ?? null;
-  const shown = showValue(
-    runtime,
-    raw,
-    fieldFormat(runtime.app, sourceId, column.field, column.format)
-  );
-  if (column.tones && raw !== null && raw !== "") {
-    return (
-      <ToneBadge tone={column.tones[String(raw)] as Tone | undefined}>
-        {shown}
-      </ToneBadge>
-    );
-  }
-  return <>{shown}</>;
-};
-
-const NUMERIC = new Set(["money", "number", "integer", "percent"]);
-
-const Totals = ({
-  columns,
-  rows,
-  sourceId,
-  extra,
-}: {
-  columns: readonly Column[];
-  extra: number;
-  rows: readonly Row[];
-  sourceId: string;
-}) => {
-  const runtime = useRuntime();
-  return (
-    <TableFooter>
-      <TableRow>
-        {extra > 0 ? <TableCell /> : null}
-        {columns.map((column, index) => {
-          const shape = fieldFormat(
-            runtime.app,
-            sourceId,
-            column.field,
-            column.format
-          );
-          if (!(shape.format && NUMERIC.has(shape.format))) {
-            return (
-              <TableCell className="font-medium" key={column.field}>
-                {index === 0 ? "Total" : ""}
-              </TableCell>
-            );
-          }
-          const total = rows.reduce((sum, row) => {
-            const item = row[column.field];
-            return typeof item === "number" ? sum + item : sum;
-          }, 0);
-          return (
-            <TableCell
-              className="font-semibold tabular-nums"
-              key={column.field}
-            >
-              {showValue(runtime, Math.round(total * 100) / 100, shape)}
-            </TableCell>
-          );
-        })}
-        {extra > 1 ? <TableCell /> : null}
-      </TableRow>
-    </TableFooter>
-  );
-};
-
-const RowClick = ({
-  action,
-  children,
-  row,
-}: {
-  action: AppActionRef | undefined;
-  children: React.ReactNode;
-  row: Row;
-}) => {
-  if (!action) {
-    return <>{children}</>;
-  }
-  return (
-    <RunButton
-      action={action}
-      className="text-left font-medium underline-offset-3 hover:underline"
-      row={row}
-    >
-      {children}
-    </RunButton>
-  );
-};
-
-const PickBox = ({
-  checked,
-  id,
-  label,
-  onPick,
-}: {
-  checked: boolean;
-  id: string;
-  label: string;
-  onPick: (id: string, on: boolean) => void;
-}) => {
-  const onChange = useCallback(
-    (on: boolean | "indeterminate") => onPick(id, on === true),
-    [id, onPick]
-  );
-  return (
-    <Checkbox aria-label={label} checked={checked} onCheckedChange={onChange} />
-  );
-};
-
-export const TableView = ({ c }: { c: Of<"table"> }) => {
-  const runtime = useRuntime();
-  const rows = runtime.sources[c.source] ?? [];
-  const picked = c.selectable ? selectedIds(runtime.state[c.selectable]) : [];
-  const toggle = (id: string, on: boolean) => {
-    if (!c.selectable) {
-      return;
-    }
-    const next = on
-      ? [...new Set([...picked, id])]
-      : picked.filter((each) => each !== id);
-    runtime.setState(c.selectable, next.join(","));
-  };
-  const allOn =
-    rows.length > 0 && rows.every((row) => picked.includes(rowId(row)));
-  const toggleAll = (_id: string, on: boolean) => {
-    if (c.selectable) {
-      runtime.setState(c.selectable, on ? rows.map(rowId).join(",") : "");
-    }
-  };
-  const rowKeys = uniqueKeys(
-    rows.map((row) => rowId(row) || JSON.stringify(row))
-  );
-  const extra = (c.selectable ? 1 : 0) + (c.row_actions?.length ? 1 : 0);
-  return (
-    <section
-      aria-label={c.title ?? "Records"}
-      className="flex min-w-0 flex-col gap-2"
-    >
-      {c.title ? <h3 className="text-base font-semibold">{c.title}</h3> : null}
-      {isComputer(runtime, c.source) ? <ComputerNote /> : null}
-      <SourceGate sourceId={c.source} />
-      {rows.length === 0 && !isGated(runtime, c.source) ? (
-        <Empty text={c.empty_text ?? "Nothing here yet."} />
-      ) : null}
-      {rows.length === 0 ? null : (
-        <div className="bg-card overflow-x-auto rounded-xl border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                {c.selectable ? (
-                  <TableHead className="w-9">
-                    <PickBox
-                      checked={allOn}
-                      id=""
-                      label="Pick all"
-                      onPick={toggleAll}
-                    />
-                  </TableHead>
-                ) : null}
-                {c.columns.map((column) => (
-                  <TableHead key={column.field}>
-                    {column.label ??
-                      fieldLabel(runtime.app, c.source, column.field)}
-                  </TableHead>
-                ))}
-                {c.row_actions?.length ? <TableHead /> : null}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((row, index) => {
-                const id = rowId(row);
-                return (
-                  <TableRow
-                    data-state={picked.includes(id) ? "selected" : undefined}
-                    key={rowKeys[index]}
-                  >
-                    {c.selectable ? (
-                      <TableCell>
-                        <PickBox
-                          checked={picked.includes(id)}
-                          id={id}
-                          label="Pick"
-                          onPick={toggle}
-                        />
-                      </TableCell>
-                    ) : null}
-                    {c.columns.map((column, place) => (
-                      <TableCell key={column.field}>
-                        {place === 0 ? (
-                          <RowClick action={c.on_row_click} row={row}>
-                            <Cell
-                              column={column}
-                              row={row}
-                              sourceId={c.source}
-                            />
-                          </RowClick>
-                        ) : (
-                          <Cell column={column} row={row} sourceId={c.source} />
-                        )}
-                      </TableCell>
-                    ))}
-                    {c.row_actions?.length ? (
-                      <TableCell>
-                        <RowActions actions={c.row_actions} row={row} />
-                      </TableCell>
-                    ) : null}
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-            {c.totals ? (
-              <Totals
-                columns={c.columns}
-                extra={extra}
-                rows={rows}
-                sourceId={c.source}
-              />
-            ) : null}
-          </Table>
-        </div>
-      )}
-    </section>
   );
 };
 
@@ -395,6 +105,13 @@ const ListItem = ({ c, row }: { c: Of<"list">; row: Row }) => {
         fieldFormat(runtime.app, c.source, c.meta, c.meta_format)
       )
     : null;
+  const detail = c.detail
+    ? showValue(
+        runtime,
+        row[c.detail] ?? null,
+        fieldFormat(runtime.app, c.source, c.detail, c.detail_format)
+      )
+    : null;
   const badgeRaw = c.badge ? (row[c.badge.field] ?? null) : null;
   const body = (
     <>
@@ -416,8 +133,11 @@ const ListItem = ({ c, row }: { c: Of<"list">; row: Row }) => {
           {String(badgeRaw)}
         </ToneBadge>
       ) : null}
-      {meta ? (
-        <span className="text-fg-2 shrink-0 text-xs tabular-nums">{meta}</span>
+      {meta || detail ? (
+        <span className="flex shrink-0 flex-col items-end text-xs tabular-nums">
+          {meta ? <span className="text-fg-2">{meta}</span> : null}
+          {detail ? <span className="text-fg-3">{detail}</span> : null}
+        </span>
       ) : null}
     </>
   );
@@ -435,7 +155,7 @@ const ListItem = ({ c, row }: { c: Of<"list">; row: Row }) => {
       ) : (
         <div className="flex min-w-0 flex-1 items-center gap-3">{body}</div>
       )}
-      <RowActions actions={c.item_actions} row={row} />
+      <RowMenu actions={c.item_actions} row={row} />
     </li>
   );
 };
@@ -493,7 +213,10 @@ export const ChartView = ({ c }: { c: Of<"chart"> }) => {
         <AppChart
           chart={c.chart}
           labels={Object.fromEntries(
-            c.y.map((name) => [name, fieldLabel(runtime.app, c.source, name)])
+            c.y.map((name) => [
+              name,
+              fieldLabel(runtime.app, c.source, name, runtime.word),
+            ])
           )}
           rows={rows}
           today={runtime.today}
@@ -510,7 +233,7 @@ export const ChartView = ({ c }: { c: Of<"chart"> }) => {
   );
 };
 
-// ---- Form -----------------------------------------------------------------------------------
+// ---- Form (TanStack Form) -----------------------------------------------------------------------
 
 const yesNo = (value: boolean): string => (value ? "yes" : "no");
 
@@ -529,51 +252,141 @@ const defaultsOf = (
   return draft;
 };
 
+const ERROR_WORDS: Partial<Record<ArtifactField["type"], AppWord>> = {
+  email: "invalidEmail",
+  phone: "invalidPhone",
+  number: "invalidNumber",
+  money: "invalidNumber",
+  date: "invalidDate",
+  choice: "invalidChoice",
+};
+
+/**
+ * What's wrong with what was typed, in the app's language, or nothing: the
+ * same check the server runs when the record is added (artifactModel).
+ */
+export const fieldProblem = (
+  field: ArtifactField,
+  typed: string,
+  word: WordOf
+): string | undefined => {
+  const value = entryValues([field], { [field.key]: typed })[field.key];
+  if (value === undefined) {
+    return field.required ? word("required") : undefined;
+  }
+  try {
+    checkFieldValue(field, value);
+  } catch {
+    return word(ERROR_WORDS[field.type] ?? "invalid");
+  }
+};
+
+const selectSubmitting = (state: { isSubmitting: boolean }) =>
+  state.isSubmitting;
+const selectAttempts = (state: { submissionAttempts: number }) =>
+  state.submissionAttempts;
+
+const FormField = ({
+  api,
+  attempts,
+  baseId,
+  field,
+}: {
+  api: AnyFieldApi;
+  attempts: number;
+  baseId: string;
+  field: ArtifactField;
+}) => {
+  const { optionLabel, word } = useRuntime();
+  const id = `${baseId}-${field.key}`;
+  const shown = api.state.meta.isBlurred || attempts > 0;
+  // Worked out again as it's drawn, so a language switch translates it too.
+  const problem =
+    shown && api.state.meta.errors.length > 0
+      ? fieldProblem(field, String(api.state.value ?? ""), word)
+      : undefined;
+  const onChange = useCallback(
+    (_key: string, value: string) => api.handleChange(value),
+    [api]
+  );
+  const labels = useMemo(
+    () => ({ choose: word("choose"), yes: word("yes"), no: word("no") }),
+    [word]
+  );
+  return (
+    <div
+      className="flex flex-col gap-1.5"
+      data-invalid={problem ? true : undefined}
+    >
+      <label className="text-sm font-medium" htmlFor={id} id={`${id}-label`}>
+        {field.label}
+        {field.required ? null : (
+          <span className="text-fg-3 font-normal"> {word("optional")}</span>
+        )}
+      </label>
+      <FieldControl
+        describedBy={problem ? `${id}-error` : undefined}
+        field={field}
+        id={id}
+        invalid={Boolean(problem)}
+        labels={labels}
+        onBlur={api.handleBlur}
+        onChange={onChange}
+        optionLabel={optionLabel}
+        value={String(api.state.value ?? "")}
+      />
+      {problem ? (
+        <p
+          className="text-red flex items-center gap-1 text-xs"
+          id={`${id}-error`}
+          role="alert"
+        >
+          {problem}
+        </p>
+      ) : null}
+    </div>
+  );
+};
+
 export const FormView = ({ c }: { c: Of<"form"> }) => {
   const runtime = useRuntime();
-  const { app, handlers, run } = runtime;
+  const { app, handlers, run, word } = runtime;
   const fields = useMemo(() => {
     const all = collectionOf(app, c.collection)?.fields ?? [];
     return c.fields ? all.filter((each) => c.fields?.includes(each.key)) : all;
   }, [app, c.collection, c.fields]);
-  const [draft, setDraft] = useState(() =>
-    defaultsOf(runtime, fields, c.defaults)
-  );
-  const [saving, setSaving] = useState(false);
   const baseId = useId();
-  const onChange = useCallback(
-    (key: string, value: string) =>
-      setDraft((current) => ({ ...current, [key]: value })),
-    []
-  );
-  const onSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    const values = entryValues(fields, draft);
-    const missing = missingRequired(fields, values);
-    if (missing.length > 0) {
-      toast.error(`Fill in ${missing.map((field) => field.label).join(", ")}.`);
-      return;
-    }
-    setSaving(true);
-    try {
-      await handlers.addRecord(c.collection, values);
-      setDraft(defaultsOf(runtime, fields, c.defaults));
-      toast.success("Added.");
-      if (c.after_submit) {
-        await run(c.after_submit);
+  const form = useForm({
+    defaultValues: defaultsOf(runtime, fields, c.defaults),
+    onSubmit: async ({ value, formApi }) => {
+      try {
+        await handlers.addRecord(c.collection, entryValues(fields, value));
+        formApi.reset(defaultsOf(runtime, fields, c.defaults));
+        toast.success(word("added"));
+        if (c.after_submit) {
+          await run(c.after_submit);
+        }
+      } catch (error) {
+        toast.error(threadErrorMessage(error, word("couldntAdd")));
       }
-    } catch (error) {
-      toast.error(threadErrorMessage(error, "Couldn't add it. Try again."));
-    } finally {
-      setSaving(false);
-    }
-  };
+    },
+  });
+  const submitting = useStore(form.store, selectSubmitting);
+  const attempts = useStore(form.store, selectAttempts);
+  const onSubmit = useCallback(
+    (event: FormEvent) => {
+      event.preventDefault();
+      form.handleSubmit().catch(() => undefined);
+    },
+    [form]
+  );
   return (
     <form
-      aria-label={c.title ?? "New entry"}
+      aria-label={c.title ?? word("newEntry")}
       className={cn(
         "bg-card flex min-w-0 flex-col gap-3.5 rounded-xl border p-4"
       )}
+      noValidate
       onSubmit={onSubmit}
     >
       {c.title ? <h3 className="text-base font-semibold">{c.title}</h3> : null}
@@ -581,33 +394,36 @@ export const FormView = ({ c }: { c: Of<"form"> }) => {
         <p className="text-fg-2 text-sm">{c.description}</p>
       ) : null}
       <div className="grid gap-3.5 @xl:grid-cols-2">
-        {fields.map((field) => {
-          const id = `${baseId}-${field.key}`;
-          return (
-            <div className="flex flex-col gap-1.5" key={field.key}>
-              <label
-                className="text-sm font-medium"
-                htmlFor={id}
-                id={`${id}-label`}
-              >
-                {field.label}
-                {field.required ? null : (
-                  <span className="text-fg-3 font-normal"> (optional)</span>
-                )}
-              </label>
-              <FieldControl
+        {fields.map((field) => (
+          <form.Field
+            key={field.key}
+            name={field.key}
+            validators={{
+              onChange: ({ value }) =>
+                fieldProblem(field, String(value ?? ""), word),
+              onSubmit: ({ value }) =>
+                fieldProblem(field, String(value ?? ""), word),
+            }}
+          >
+            {(api) => (
+              <FormField
+                api={api}
+                attempts={attempts}
+                baseId={baseId}
                 field={field}
-                id={id}
-                onChange={onChange}
-                value={draft[field.key] ?? ""}
               />
-            </div>
-          );
-        })}
+            )}
+          </form.Field>
+        ))}
       </div>
-      <Button className="self-start" disabled={saving} size="lg" type="submit">
+      <Button
+        className="self-start"
+        disabled={submitting}
+        size="lg"
+        type="submit"
+      >
         <Icon icon={Tick02Icon} />
-        {c.submit_label ?? "Add"}
+        {c.submit_label ?? word("add")}
       </Button>
     </form>
   );

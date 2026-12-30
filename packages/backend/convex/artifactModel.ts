@@ -81,6 +81,7 @@ export const FIELD_TYPES = [
   "choice",
   "yesno",
   "phone",
+  "email",
   "photo",
 ] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
@@ -93,6 +94,7 @@ export const fieldTypeValidator = v.union(
   v.literal("choice"),
   v.literal("yesno"),
   v.literal("phone"),
+  v.literal("email"),
   v.literal("photo")
 );
 
@@ -293,6 +295,16 @@ const EDGE_UNDERSCORES = /^_+|_+$/gu;
 const LEADING_DIGITS = /^[0-9]+/u;
 const DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const PHONE = /^[+()\d\s.-]{3,30}$/u;
+const PHONE_DIGITS_MIN = 6;
+const NOT_DIGIT = /\D/gu;
+const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)*\.[^\s@.]{2,}$/u;
+
+/** A phone number people can call: digits, spaces, + ( ) . - and enough digits. */
+export const isPhone = (text: string): boolean =>
+  PHONE.test(text) && text.replaceAll(NOT_DIGIT, "").length >= PHONE_DIGITS_MIN;
+
+/** An email address: name@domain.tld, no spaces. */
+export const isEmail = (text: string): boolean => EMAIL.test(text);
 const CURRENCY = /^[A-Z]{3}$/u;
 
 export class ArtifactInputError extends Error {}
@@ -460,10 +472,12 @@ const TEXT_CHECKS: Partial<
       `${field.label} must be one of: ${field.options?.join(", ")}.`
     ),
   phone: (field, raw) =>
+    textValue(raw, isPhone, `${field.label} must be a phone number.`),
+  email: (field, raw) =>
     textValue(
       raw,
-      (text) => PHONE.test(text),
-      `${field.label} must be a phone number.`
+      isEmail,
+      `${field.label} must be an email address like name@example.com.`
     ),
   photo: (field, raw) =>
     textValue(

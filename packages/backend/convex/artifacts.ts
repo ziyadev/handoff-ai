@@ -479,7 +479,13 @@ const appReadText = async (
       ? [
           `Files: ${fileListText(app)}. update_app's files edits one file at a time.`,
         ]
-      : [];
+      : Object.entries(app.components).flatMap(([id, item]) =>
+          item.type === "custom"
+            ? [
+                `Custom component "${id}" files: ${fileListText(item)}. update_app's files (with component "${id}") edits one file at a time.`,
+              ]
+            : []
+        );
   return [
     `${head} A ${app.kind} app. update_app patches this definition (JSON pointers) or replaces it.`,
     ...files,

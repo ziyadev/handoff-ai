@@ -109,7 +109,8 @@ describe("live integration sources", () => {
     // 120 + 30 + 165 + 210 + 30 succeeded; the failed $30 is filtered out.
     // Money takes the amount field's currency (USD), in the stat and the chart.
     expect(html).toContain("$555.00");
-    expect(html).toContain("$400.00");
+    // The chart axis, short (compact) but in the field's currency.
+    expect(html).toContain(">$400<");
     expect(html).not.toContain("data-integration-gate");
     expect(html).not.toContain("Connect Stripe");
   });
@@ -169,7 +170,8 @@ describe("live integration sources", () => {
     );
     expect(html).toContain("€555.00");
     // The chart still reads the field's own currency.
-    expect(html).toContain("$400.00");
+    // The chart axis, short (compact) but in the field's currency.
+    expect(html).toContain(">$400<");
   });
 
   test('a live app is never "not synced yet": Connect says what\'s missing', () => {

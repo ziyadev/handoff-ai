@@ -3,6 +3,7 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { ArtifactField } from "@handoff/backend/convex/artifactModel";
 import { totalsOf } from "@handoff/backend/convex/artifactModel";
 import { Delete02Icon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import { useMutation } from "convex/react";
 import type { ChangeEvent, FormEvent } from "react";
 import { useCallback, useId, useMemo, useState } from "react";
@@ -35,40 +36,90 @@ import { formatClock, threadErrorMessage } from "#/lib/threads.ts";
 // field per line, big labels, today's date already filled in, one button.
 
 export interface FieldInputProps {
+  /** The id of the text that says what's wrong, when it is. */
+  describedBy?: string;
   field: ArtifactField;
   id: string;
+  invalid?: boolean;
+  /** The words around the value, in the app's language (default English). */
+  labels?: { choose: string; no: string; yes: string };
+  onBlur?: () => void;
   onChange: (key: string, value: string) => void;
+  /** A choice option's label (its value stays the option). */
+  optionLabel?: (option: string) => string;
   value: string;
 }
+
+const ENGLISH_LABELS = { choose: "Choose…", yes: "Yes", no: "No" };
+const sameText = (text: string) => text;
 
 const INPUT_TYPES: Partial<Record<ArtifactField["type"], string>> = {
   date: "date",
   phone: "tel",
+  email: "email",
   number: "text",
   money: "text",
 };
+
+const INPUT_MODES: Partial<
+  Record<ArtifactField["type"], "decimal" | "email" | "tel">
+> = {
+  number: "decimal",
+  money: "decimal",
+  phone: "tel",
+  email: "email",
+};
+
+const AUTOCOMPLETE: Partial<Record<ArtifactField["type"], string>> = {
+  phone: "tel",
+  email: "email",
+};
+
+/** Written left to right whatever the page's direction. */
+const LTR_TYPES: ReadonlySet<ArtifactField["type"]> = new Set([
+  "phone",
+  "email",
+  "number",
+  "money",
+  "photo",
+]);
 
 const PLACEHOLDERS: Partial<Record<ArtifactField["type"], string>> = {
   money: "0.00",
   number: "0",
   phone: "+1 555 0100",
+  email: "name@example.com",
   photo: "Paste a link to the photo, or its file path",
 };
 
-const ChoiceInput = ({ field, id, onChange, value }: FieldInputProps) => {
+const ChoiceInput = ({
+  describedBy,
+  field,
+  id,
+  invalid,
+  labels = ENGLISH_LABELS,
+  onChange,
+  optionLabel = sameText,
+  value,
+}: FieldInputProps) => {
   const onValue = useCallback(
     (next: string) => onChange(field.key, next),
     [field.key, onChange]
   );
   return (
     <Select onValueChange={onValue} value={value}>
-      <SelectTrigger className="h-9 w-full" id={id}>
-        <SelectValue placeholder="Choose…" />
+      <SelectTrigger
+        aria-describedby={describedBy}
+        aria-invalid={invalid || undefined}
+        className="h-9 w-full"
+        id={id}
+      >
+        <SelectValue placeholder={labels.choose} />
       </SelectTrigger>
       <SelectContent>
         {(field.options ?? []).map((option) => (
           <SelectItem key={option} value={option}>
-            {option}
+            {optionLabel(option)}
           </SelectItem>
         ))}
       </SelectContent>
@@ -76,7 +127,13 @@ const ChoiceInput = ({ field, id, onChange, value }: FieldInputProps) => {
   );
 };
 
-const YesNoInput = ({ field, id, onChange, value }: FieldInputProps) => {
+const YesNoInput = ({
+  field,
+  id,
+  labels = ENGLISH_LABELS,
+  onChange,
+  value,
+}: FieldInputProps) => {
   const onValue = useCallback(
     (next: string) => onChange(field.key, next),
     [field.key, onChange]
@@ -90,36 +147,51 @@ const YesNoInput = ({ field, id, onChange, value }: FieldInputProps) => {
       value={value}
     >
       <ToggleGroupItem className="h-8 px-4 text-sm" value="yes">
-        Yes
+        {labels.yes}
       </ToggleGroupItem>
       <ToggleGroupItem className="h-8 px-4 text-sm" value="no">
-        No
+        {labels.no}
       </ToggleGroupItem>
     </ToggleGroup>
   );
 };
 
-const TextInput = ({ field, id, onChange, value }: FieldInputProps) => {
+const TextInput = ({
+  describedBy,
+  field,
+  id,
+  invalid,
+  onBlur,
+  onChange,
+  value,
+}: FieldInputProps) => {
   const onInput = useCallback(
     (event: ChangeEvent<HTMLInputElement>) =>
       onChange(field.key, event.target.value),
     [field.key, onChange]
   );
-  const numeric = field.type === "number" || field.type === "money";
+  const withCurrency = field.type === "money" && field.currency;
   return (
     <div className="relative">
-      {field.type === "money" && field.currency ? (
-        <span className="text-fg-3 pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-sm">
+      {withCurrency ? (
+        <span className="text-fg-3 pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-sm">
           {field.currency}
         </span>
       ) : null}
       <Input
-        className={
-          field.type === "money" && field.currency ? "h-9 pl-12" : "h-9"
-        }
+        aria-describedby={describedBy}
+        aria-invalid={invalid || undefined}
+        autoComplete={AUTOCOMPLETE[field.type]}
+        className={cn(
+          "h-9",
+          withCurrency && "ps-12",
+          LTR_TYPES.has(field.type) && "rtl:text-right"
+        )}
+        dir={LTR_TYPES.has(field.type) ? "ltr" : undefined}
         id={id}
-        inputMode={numeric ? "decimal" : undefined}
+        inputMode={INPUT_MODES[field.type]}
         name={field.key}
+        onBlur={onBlur}
         onChange={onInput}
         placeholder={PLACEHOLDERS[field.type]}
         required={field.required}

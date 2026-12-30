@@ -52,6 +52,26 @@ const HUE_VARS: Record<Exclude<AppAccent, "brand">, string> = {
   gray: "var(--gray)",
 };
 
+/** The chart series after the accent: never the accent's own hue again. */
+const CHART_HUES: readonly Exclude<AppAccent, "brand" | "gray">[] = [
+  "green",
+  "amber",
+  "blue",
+  "teal",
+  "rose",
+  "violet",
+];
+const CHART_SERIES = 4;
+
+const chartSeries = (accent: Exclude<AppAccent, "brand">) => {
+  const rest = CHART_HUES.filter((hue) => hue !== accent);
+  const series: Record<string, string> = { "--chart-1": HUE_VARS[accent] };
+  for (const [index, hue] of rest.slice(0, CHART_SERIES - 1).entries()) {
+    series[`--chart-${index + 2}`] = HUE_VARS[hue];
+  }
+  return series;
+};
+
 /**
  * An app's accent as theme tokens on its root: everything inside that uses
  * the brand (focus rings, progress, the first chart series, tinted tiles)
@@ -68,7 +88,7 @@ export const accentStyle = (accent: AppAccent): CSSProperties => {
     "--brand-soft": `color-mix(in oklch, ${hue} 11%, transparent)`,
     "--brand-line": `color-mix(in oklch, ${hue} 38%, transparent)`,
     "--ring": hue,
-    "--chart-1": hue,
+    ...chartSeries(accent),
   } as CSSProperties;
 };
 
