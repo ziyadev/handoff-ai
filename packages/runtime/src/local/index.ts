@@ -44,9 +44,12 @@ export interface RuntimeOptions {
     BrowserServiceOptions,
     | "callDeadlineMs"
     | "executablePath"
+    | "extensionDir"
+    | "extensionIds"
     | "headless"
     | "mcpCli"
     | "navigationTimeoutMs"
+    | "openInBrowser"
     | "ownBrowsers"
     | "personDownloadsDir"
   >;

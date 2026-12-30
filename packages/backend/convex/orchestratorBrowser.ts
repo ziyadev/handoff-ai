@@ -13,6 +13,7 @@ import type { McpBridgeOptions, McpToolResult } from "./orchestratorMcp";
 import { clipText, isMcpWriteApproval } from "./orchestratorMcp";
 import { toolErrorMessage } from "./orchestratorTools";
 import { threadPermissionOf } from "./threadCore";
+import { threadBrowserGroup } from "./threadModel";
 import { permissionGate } from "./threadPermissions";
 
 // The web browser for Handoff's own agents in Convex (the lead of a chat or
@@ -44,6 +45,13 @@ const SESSION_HEADER = "X-Handoff-Session";
  * snapshot files Playwright saves, so the proxy puts them in the answer.
  */
 const INLINE_HEADER = "X-Handoff-Inline-Files";
+/**
+ * Same as the runtime's BROWSER_GROUP_*_HEADER: the thread's tab group in
+ * the person's own browser (docs/browser.md "Your own browser"), the same
+ * one its task agents use (the runtime keys theirs by thread too).
+ */
+const GROUP_KEY_HEADER = "X-Handoff-Group-Key";
+const GROUP_TITLE_HEADER = "X-Handoff-Group-Title";
 
 /** The proxy gives up on a call after 60 s (CALL_DEADLINE_MS); room past it. */
 const CALL_TIMEOUT_MS = 90_000;
@@ -174,6 +182,19 @@ export const accessOf = (gated: BrowserGate): BrowserAccess => {
 
 // ---- The session kept across turns ----------------------------------------------------
 
+/** The thread's tab group title (browserGroupTitle), or null when it's gone. */
+export const groupTitle = internalQuery({
+  args: { threadId: v.id("threads") },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, { threadId }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return null;
+    }
+    return threadBrowserGroup(thread);
+  },
+});
+
 export const savedSession = internalQuery({
   args: { threadId: v.id("threads"), agentKey: v.string() },
   returns: v.union(v.string(), v.null()),
@@ -258,10 +279,12 @@ class BrowserClient {
   private nextId = 1;
   private readonly url: string;
   private readonly clientKey: string;
+  private readonly group: Record<string, string>;
   private readonly onSession: (session: string) => Promise<void>;
 
   constructor(input: {
     clientKey: string;
+    group: { key: string; title: string } | null;
     onSession: (session: string) => Promise<void>;
     session: string | null;
   }) {
@@ -269,6 +292,12 @@ class BrowserClient {
     this.url = `${base}${BROWSER_MCP_PATH}`;
     this.session = input.session;
     this.clientKey = input.clientKey;
+    this.group = input.group
+      ? {
+          [GROUP_KEY_HEADER]: encodeURIComponent(input.group.key),
+          [GROUP_TITLE_HEADER]: encodeURIComponent(input.group.title),
+        }
+      : {};
     this.onSession = input.onSession;
   }
 
@@ -292,6 +321,7 @@ class BrowserClient {
         accept: "application/json, text/event-stream",
         [SESSION_HEADER]: this.clientKey,
         [INLINE_HEADER]: "1",
+        ...this.group,
         ...(session ? { "mcp-session-id": session } : {}),
       },
       body: JSON.stringify({ jsonrpc: "2.0", ...body }),
@@ -404,12 +434,19 @@ export const buildBrowserTools = async (
   let client: BrowserClient;
   let listed: ListedTool[];
   try {
-    client = new BrowserClient({
-      clientKey: `orchestrator:${bridge.threadId}:${agentKey}`,
-      session: await ctx.runQuery(internal.orchestratorBrowser.savedSession, {
+    const [session, title] = await Promise.all([
+      ctx.runQuery(internal.orchestratorBrowser.savedSession, {
         threadId: bridge.threadId,
         agentKey,
       }),
+      ctx.runQuery(internal.orchestratorBrowser.groupTitle, {
+        threadId: bridge.threadId,
+      }),
+    ]);
+    client = new BrowserClient({
+      clientKey: `orchestrator:${bridge.threadId}:${agentKey}`,
+      group: title ? { key: bridge.threadId, title } : null,
+      session,
       onSession: async (mcpSession) => {
         await ctx.runMutation(internal.orchestratorBrowser.saveSession, {
           threadId: bridge.threadId,

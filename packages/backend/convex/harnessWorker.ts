@@ -426,6 +426,8 @@ export const deleteRepoPrep = async (
 export interface RunStart {
   /** The role may use the web browser (desktop runtime, docs/browser.md). */
   browser?: boolean;
+  /** Its tab group's title in the person's own browser (browserGroupTitle). */
+  browserGroup?: string;
   /** A person let the role use apps on the computer (docs/desktop.md). */
   desktop?: boolean;
   env: Record<string, string>;
@@ -1028,11 +1030,20 @@ const BROWSER_TIMEOUT_MS = 10 * 60_000;
 
 /**
  * The Handoff browser's routes on the desktop runtime (`/browser/status`,
- * `open`, `install`; packages/runtime/src/local/browser.ts).
+ * `open`, `install`, and `extension/*` for the person's own browser;
+ * packages/runtime/src/local/browser.ts).
  * Answers the runtime's JSON (`ok`, the status fields or `message`).
  */
 export const browserRequest = async (
-  route: "install" | "open" | "signin" | "status",
+  route:
+    | "extension/check"
+    | "extension/install"
+    | "extension/pair"
+    | "extension/unpair"
+    | "install"
+    | "open"
+    | "signin"
+    | "status",
   body: Record<string, unknown> = {}
 ): Promise<Record<string, unknown>> => {
   const json = await callWorker(

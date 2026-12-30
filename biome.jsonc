@@ -26,6 +26,11 @@
       // `betterAuth/generatedSchema.ts`). Keep kebab-case everywhere else.
       "includes": ["packages/backend/convex/**"],
       "linter": { "rules": { "style": { "useFilenamingConvention": "off" } } }
+    },
+    {
+      // Handoff's browser extension runs with the extension APIs' global.
+      "includes": ["apps/extension/src/**"],
+      "javascript": { "globals": ["chrome"] }
     }
   ]
 }

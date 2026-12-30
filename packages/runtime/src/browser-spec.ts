@@ -41,6 +41,25 @@ export const BROWSER_SESSION_HEADER = "X-Handoff-Session";
  */
 export const BROWSER_INLINE_HEADER = "X-Handoff-Inline-Files";
 
+/**
+ * The task a turn's browser calls are for, when the person's own browser is
+ * connected (docs/browser.md "Your own browser"): its tabs open in one tab
+ * group, the key, titled after the task (URI-encoded: titles aren't ASCII).
+ */
+export const BROWSER_GROUP_KEY_HEADER = "X-Handoff-Group-Key";
+export const BROWSER_GROUP_TITLE_HEADER = "X-Handoff-Group-Title";
+
+/** The headers for a task's tab group (`group`: its key and title). */
+export const browserGroupHeaders = (
+  group: { key: string; title: string } | undefined
+): Record<string, string> =>
+  group
+    ? {
+        [BROWSER_GROUP_KEY_HEADER]: encodeURIComponent(group.key),
+        [BROWSER_GROUP_TITLE_HEADER]: encodeURIComponent(group.title),
+      }
+    : {};
+
 /** How long a sign-in request waits for the person before it gives up. */
 export const BROWSER_SIGNIN_WAIT_MS = 10 * 60_000;
 /** Room past the wait for the answer to reach the CLI. */
@@ -172,6 +191,8 @@ export const browserAccessOf = (input: {
  */
 export const browserTurn = (input: {
   access: BrowserAccess;
+  /** The task's tab group in the person's own browser. */
+  group?: { key: string; title: string };
   /** The Handoff session the turn is in (its sign-in card). */
   sessionId?: string;
   token: string;
@@ -186,6 +207,7 @@ export const browserTurn = (input: {
     headers: {
       Authorization: `Bearer ${input.token}`,
       ...(input.sessionId ? { [BROWSER_SESSION_HEADER]: input.sessionId } : {}),
+      ...browserGroupHeaders(input.group),
     },
     ...(input.access === "look"
       ? {

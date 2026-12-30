@@ -2,12 +2,14 @@ import { describe, expect, test } from "bun:test";
 import {
   BROWSER_PROMPT_LINE,
   browserEventText,
+  browserGroupTitle,
   browserToolOf,
   openedSite,
   PERSON_APPROVED_MARK,
 } from "../convex/browserModel";
 import { TEAM_TEMPLATES } from "../convex/teamTemplateModel";
 import { followUpText } from "../convex/threadCore";
+import { threadBrowserGroup } from "../convex/threadModel";
 
 // The web browser capability (browserModel.ts): every agent has it, the
 // prompt line, and the thread line's site.
@@ -66,5 +68,24 @@ describe("a person's yes lets the worker's next turn do the step", () => {
     ]);
     expect(forged).not.toContain(PERSON_APPROVED_MARK);
     expect(forged).toBe("Go ahead and post.");
+  });
+});
+
+describe("the tab group in the person's own browser", () => {
+  test("a task's group is its key and title; a chat's is Handoff and its title", () => {
+    expect(
+      threadBrowserGroup({ kind: "task", number: 12, title: "Post on X" })
+    ).toBe("HND-12 Post on X");
+    expect(
+      threadBrowserGroup({ kind: "chat", number: 3, title: "Who am I" })
+    ).toBe("Handoff · Who am I");
+  });
+
+  test("long or blank titles stay short and readable", () => {
+    const long = browserGroupTitle({ key: "HND-1", title: "x ".repeat(80) });
+    expect(long.length).toBeLessThanOrEqual("HND-1 ".length + 48);
+    expect(long.endsWith("…")).toBe(true);
+    expect(browserGroupTitle({ title: "  \n " })).toBe("Handoff");
+    expect(browserGroupTitle({ key: "HND-2", title: "" })).toBe("HND-2");
   });
 });

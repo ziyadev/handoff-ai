@@ -25,6 +25,18 @@ const statusValidator = v.object({
   running: v.boolean(),
   installing: v.boolean(),
   profileDir: v.string(),
+  /**
+   * The person's own browser through Handoff's extension (docs/browser.md
+   * "Your own browser"): paired once in Settings, connected while it's on.
+   */
+  extension: v.object({
+    paired: v.boolean(),
+    connected: v.boolean(),
+    /** "Google Chrome", "Microsoft Edge", "Brave", while connected. */
+    browser: v.optional(v.string()),
+    /** The unpacked extension Settings points to ("Load unpacked"). */
+    folder: v.optional(v.string()),
+  }),
   /** What went wrong last, in plain words. */
   error: v.optional(v.string()),
 });
@@ -37,8 +49,22 @@ const unavailable = (error?: string): BrowserStatusView => ({
   running: false,
   installing: false,
   profileDir: "",
+  extension: { paired: false, connected: false },
   ...(error ? { error } : {}),
 });
+
+const extensionOf = (raw: unknown): BrowserStatusView["extension"] => {
+  const record =
+    typeof raw === "object" && raw !== null
+      ? (raw as Record<string, unknown>)
+      : {};
+  return {
+    paired: record.paired === true,
+    connected: record.connected === true,
+    ...(typeof record.browser === "string" ? { browser: record.browser } : {}),
+    ...(typeof record.folder === "string" ? { folder: record.folder } : {}),
+  };
+};
 
 const statusOf = (json: Record<string, unknown>): BrowserStatusView => {
   const browser =
@@ -59,6 +85,7 @@ const statusOf = (json: Record<string, unknown>): BrowserStatusView => {
     running: json.running === true,
     installing: json.installing === true,
     profileDir: typeof json.profileDir === "string" ? json.profileDir : "",
+    extension: extensionOf(json.extension),
     ...(error ? { error } : {}),
   };
 };
@@ -136,6 +163,134 @@ export const install = action({
   handler: async (ctx) => {
     await requireMember(ctx, true);
     return await call("install");
+  },
+});
+
+// ---- Your own browser, through Handoff's extension ----------------------------------
+// Settings > Connections > Web browser: install the extension, connect
+// (pair) it, and the check (connected, a tab in a named group, reads the
+// page, keeps sign-ins). docs/browser.md "Your own browser".
+
+const browserNameArg = v.optional(
+  v.union(v.literal("Chrome"), v.literal("Edge"), v.literal("Brave"))
+);
+
+/** The runtime's answer, or why there is none. */
+const extensionCall = async (
+  route: "extension/check" | "extension/install" | "extension/pair",
+  body: Record<string, unknown>
+): Promise<Record<string, unknown>> => {
+  if (!(isDesktop() && workerConfigured())) {
+    return { ok: false, message: "Only on the Handoff desktop app." };
+  }
+  try {
+    return await browserRequest(route, body);
+  } catch (error) {
+    return { ok: false, message: attemptErrorOf(error).message };
+  }
+};
+
+const messageOf = (json: Record<string, unknown>): string | undefined =>
+  json.ok === false && typeof json.message === "string"
+    ? json.message
+    : undefined;
+
+/**
+ * Install: the browser's extensions page opens, and the folder to load
+ * (Developer mode > Load unpacked) shows in the file manager.
+ */
+export const installExtension = action({
+  args: { browser: browserNameArg },
+  returns: v.object({
+    opened: v.boolean(),
+    folder: v.optional(v.string()),
+    error: v.optional(v.string()),
+  }),
+  handler: async (ctx, args) => {
+    await requireMember(ctx, true);
+    const json = await extensionCall("extension/install", {
+      ...(args.browser ? { browser: args.browser } : {}),
+    });
+    const error = messageOf(json);
+    return {
+      opened: json.opened === true,
+      ...(typeof json.folder === "string" ? { folder: json.folder } : {}),
+      ...(error ? { error } : {}),
+    };
+  },
+});
+
+/** Connect: a fresh pairing opens in the person's browser, where the extension takes it. */
+export const connectExtension = action({
+  args: { browser: browserNameArg },
+  returns: v.object({ opened: v.boolean(), error: v.optional(v.string()) }),
+  handler: async (ctx, args) => {
+    await requireMember(ctx, true);
+    const json = await extensionCall("extension/pair", {
+      ...(args.browser ? { browser: args.browser } : {}),
+    });
+    const error = messageOf(json);
+    return { opened: json.opened === true, ...(error ? { error } : {}) };
+  },
+});
+
+const checkStepValidator = v.object({
+  id: v.union(
+    v.literal("connected"),
+    v.literal("group"),
+    v.literal("read"),
+    v.literal("signins")
+  ),
+  ok: v.boolean(),
+  text: v.string(),
+});
+type CheckStep = typeof checkStepValidator.type;
+const CHECK_STEPS = new Set(["connected", "group", "read", "signins"]);
+
+const stepsOf = (raw: unknown): CheckStep[] =>
+  (Array.isArray(raw) ? raw : []).flatMap((item: unknown) => {
+    const step = item as Partial<CheckStep> | null;
+    return step &&
+      typeof step.id === "string" &&
+      CHECK_STEPS.has(step.id) &&
+      typeof step.text === "string"
+      ? [{ id: step.id, ok: step.ok === true, text: step.text }]
+      : [];
+  });
+
+/** The check: green "Connected · working", or one line on what to fix. */
+export const checkExtension = action({
+  args: {},
+  returns: v.object({
+    ok: v.boolean(),
+    problem: v.optional(v.string()),
+    steps: v.array(checkStepValidator),
+  }),
+  handler: async (ctx) => {
+    await requireMember(ctx, false);
+    const json = await extensionCall("extension/check", {});
+    const check =
+      typeof json.check === "object" && json.check !== null
+        ? (json.check as Record<string, unknown>)
+        : {};
+    const problem =
+      messageOf(json) ??
+      (typeof check.problem === "string" ? check.problem : undefined);
+    return {
+      ok: check.ok === true,
+      ...(problem ? { problem } : {}),
+      steps: stepsOf(check.steps),
+    };
+  },
+});
+
+/** Disconnect: the browser is forgotten; agents use the Handoff browser. */
+export const disconnectExtension = action({
+  args: {},
+  returns: statusValidator,
+  handler: async (ctx) => {
+    await requireMember(ctx, true);
+    return await call("extension/unpair");
   },
 });
 

@@ -7,6 +7,8 @@
  *   resources/convex-local-backend  Convex local backend for the target ([.exe])
  *   resources/convex-push.json      prebuilt Convex functions (replayed by the host)
  *   resources/browser-tools/        @playwright/mcp + playwright(-core), the agents' web browser
+ *   resources/browser-extension/    Handoff's browser extension, unpacked (apps/extension), and its
+ *                                   store-ready handoff-extension.zip
  *   resources/manifest.json         versions, for support/debugging
  *   binaries/handoff-bun-<target-triple> the bun sidecar (Tauri `externalBin` naming, [.exe])
  *
@@ -502,6 +504,26 @@ const copyBrowserTools = (): string => {
   return version;
 };
 
+/**
+ * Builds Handoff's browser extension (apps/extension) into
+ * resources/browser-extension: the unpacked copy Settings points the
+ * person to ("Load unpacked"), and its store-ready zip.
+ */
+const copyBrowserExtension = (): void => {
+  say("building the browser extension");
+  const extension = join(ROOT, "apps", "extension");
+  run(process.execPath, ["scripts/build.ts"], { cwd: extension });
+  const target = join(RESOURCES, "browser-extension");
+  cpSync(join(extension, "dist"), target, { recursive: true });
+  cpSync(
+    join(extension, "handoff-extension.zip"),
+    join(target, "..", "handoff-extension.zip")
+  );
+  if (!existsSync(join(target, "manifest.json"))) {
+    fail("the browser extension was not built");
+  }
+};
+
 const main = async (): Promise<void> => {
   const { values } = parseArgs({
     options: {
@@ -524,6 +546,7 @@ const main = async (): Promise<void> => {
   buildWeb();
   await bundleHost(values["without-runtime"]);
   const playwrightMcp = copyBrowserTools();
+  copyBrowserExtension();
 
   const targetBackend = await convexBackendFor(triple);
   cpSync(targetBackend, join(RESOURCES, `convex-local-backend${target.exe}`));

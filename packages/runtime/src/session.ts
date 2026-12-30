@@ -347,6 +347,8 @@ interface SuspendSnapshot {
 interface SessionState {
   /** The role may use the web browser (`env.BROWSER`, docs/browser.md). */
   browser?: boolean;
+  /** Its tab group's title in the person's own browser (RunStartInput). */
+  browserGroup?: string;
   /**
    * The CLI's cumulative `total_cost_usd` after the last turn of the
    * current CLI conversation (Claude Code carries it across `--resume`).
@@ -1112,6 +1114,7 @@ export class RunSession {
       ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
       ...(input.readOnly ? { readOnly: true } : {}),
       ...(input.browser ? { browser: true } : {}),
+      ...(input.browserGroup ? { browserGroup: input.browserGroup } : {}),
       ...(input.desktop ? { desktop: true } : {}),
       ...(input.snapshotKey ? { snapshotKey: input.snapshotKey } : {}),
       ...(input.threadId ? { threadId: input.threadId } : {}),
@@ -3345,9 +3348,14 @@ export class RunSession {
     // A plan turn or a read-only role's agents may only look; a turn a
     // person's yes started may do the step they approved (the runtime's
     // proxy enforces both, browser-guard.ts).
+    // Its task's tabs share one group in the person's browser (the thread's).
     const turn = binding.turn(
       browserAccessOf({ lookOnly: plan || state.readOnly === true, prompt }),
-      state.sessionId
+      state.sessionId,
+      {
+        key: state.threadId ?? state.sessionId,
+        title: state.browserGroup ?? "Handoff",
+      }
     );
     if (turn.server) {
       secretList.push(turn.token);

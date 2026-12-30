@@ -10,7 +10,77 @@ MCP server, the routes), `packages/runtime/src/local/browser-network.ts`
 agent is told when a page hangs, opens a tab, downloads or is a PDF),
 `packages/backend/convex/browser.ts` and
 `browserModel.ts` (status, prompt line, thread line), and the web UI in
-`apps/web/src/components/connections/browser-section.tsx`.
+`apps/web/src/components/connections/browser-section.tsx`. The person's own
+browser: the extension in `apps/extension` (MV3), the bridge and relay in
+`packages/runtime/src/local/browser-extension.ts`, and Settings in
+`apps/web/src/components/connections/browser-extension-card.tsx`.
+
+## Your own browser (Handoff's extension)
+
+Agents can use the person's own Chrome, Edge or Brave, with their sign-ins,
+instead of the separate Handoff browser. Handoff never reads their
+passwords and never copies or reads their cookies: pages are driven the way
+a person would, through the extension.
+
+**Setup (Settings > Connections > Web browser > Your browser).**
+
+1. **Install the Handoff extension.** Until it is in the Chrome Web Store,
+   the desktop app bundles it (`resources/browser-extension`, built by
+   `apps/desktop/scripts/build-resources.ts` from `apps/extension`; the
+   store-ready `resources/handoff-extension.zip` comes with it). "Open
+   extensions page" opens `chrome://extensions` (or `edge://`, `brave://`)
+   in the browser the person picked and shows the folder: Developer mode,
+   Load unpacked, that folder. The manifest's `key` gives the unpacked copy
+   a fixed id (`akedahibbieakggafecdbklnnbhfbfij`); a store listing's id
+   joins `EXTENSION_IDS`.
+2. **Turn it on** in the extensions list.
+3. **Connect your browser.** The runtime makes a fresh pairing token
+   (`<dataDir>/browser/extension.json`, owner-only) and opens the
+   extension's pairing page in the person's browser with the token in the
+   address's fragment (never sent to a server). The extension keeps it
+   only when Handoff on this computer welcomes it; a page that opens the
+   pairing page with made-up values changes nothing.
+4. **The check** (`ExtensionBridge.check`): connected; opens a tab in a
+   group named "Handoff check"; reads that page; and the profile keeps
+   sign-ins (the check page's own cookie comes back from the browser by
+   itself; nothing reads the browser's cookies). It shows "Connected ·
+   working", or one line on what to fix (connect it, turn it on, a private
+   window, a profile that keeps no sign-ins). The check tab closes.
+
+**Pairing and the local connection.** The runtime listens on 127.0.0.1
+only, on the first free port of 47811–47815. `/extension` takes only the
+extension's `chrome-extension://<id>` origin with the paired token (any
+website's origin is refused before a WebSocket opens; a wrong token is
+closed). Playwright MCP reaches the person's browser at `/relay/<group>`,
+which takes only local programs (a page always sends an Origin) with a
+token made fresh each run. Pairing again stops the old token.
+
+**Tab groups.** Every agent of a thread, the Home chat's or a task's lead
+(Convex, `X-Handoff-Group-*` headers from `orchestratorBrowser.ts`) and its
+worker sessions (`RunStartInput.browserGroup`, set by `threadRuns.ts`), uses
+one tab group for that thread, titled after it: "HND-12 Post on X", or
+"Handoff · <chat title>". One Playwright MCP server runs per group, and the
+relay answers for that group's tabs only: an agent never sees or touches
+the person's other tabs (the extension refuses any tab it didn't open for
+an agent, and tabs those open). A popup or `target=_blank` tab an agent's
+page opens joins its group. A group nobody used for ten minutes is folded
+and its server stopped; its tabs stay for the person to look at. The relay
+refuses `Storage.*` (cookies) and never closes the browser or changes its
+settings.
+
+**The same gate.** Every call still goes through the proxy: its declared
+effect and Ask me first, the access level (look, act, approved), and the
+refusal to type on a page that asks for a password (checked in the agent's
+tab through the extension). What the person's browser doesn't have: the
+request check that holds what a "look" call's page sends (it is reached
+through the extension, not DevTools), the agent banner, Handoff's sign-in
+detection (the person presses "I'm signed in"), and downloads to Handoff's
+folder (files go to the person's Downloads).
+
+**When it's off.** While the person's browser isn't connected (the
+extension off, the browser closed), agents use the Handoff browser, and
+Settings shows "Off" with the fix. The extension connects again by itself
+when the browser starts or within half a minute.
 
 ## What the user gets
 

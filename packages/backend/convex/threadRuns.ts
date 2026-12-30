@@ -99,6 +99,7 @@ import {
   buildScratchHarnessPrompt,
   clipLine,
   isTerminalSession,
+  threadBrowserGroup,
   threadKey,
   WORKSPACE_RUN_AS,
   workerPermissionModeValidator,
@@ -202,6 +203,8 @@ const runTargetValidator = v.object({
   secretsWithheld: v.boolean(),
   /** The agent gets the web browser (desktop app: every agent). */
   browser: v.boolean(),
+  /** Its tab group's title in the person's own browser (browserGroupTitle). */
+  browserGroup: v.optional(v.string()),
   /** A person let this agent use apps on their computer (desktopModel.ts). */
   desktop: v.optional(v.boolean()),
   permission: v.union(
@@ -358,6 +361,7 @@ const loadTarget = async (
     secretsWithheld: false,
     workerPermissionMode: workerPermissionMode(threadPermission),
     browser: agentsHaveBrowser(),
+    browserGroup: threadBrowserGroup(thread),
     desktop: roleUsesDesktopApps(role, isDesktop()),
   };
   const askFirst = await askFirstFor(ctx, role, threadPermission);
@@ -876,10 +880,16 @@ const gitTargetOf = async (
 
 /** The browser and the person's apps a start gets: run flags and prompt lines. */
 const computerTools = (
-  target: Pick<RunTarget, "browser" | "desktop">
-): { flags: { browser?: true; desktop?: true }; lines: string[] } => ({
+  target: Pick<RunTarget, "browser" | "browserGroup" | "desktop">
+): {
+  flags: { browser?: true; browserGroup?: string; desktop?: true };
+  lines: string[];
+} => ({
   flags: {
     ...(target.browser ? { browser: true } : {}),
+    ...(target.browser && target.browserGroup
+      ? { browserGroup: target.browserGroup }
+      : {}),
     ...(target.desktop ? { desktop: true } : {}),
   },
   lines: [
