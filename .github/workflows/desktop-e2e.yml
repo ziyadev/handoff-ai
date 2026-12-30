@@ -42,6 +42,7 @@ jobs:
       matrix:
         os: [ windows-latest, ubuntu-latest ]
         cli: [ path, pinned ]
+        git: [ runner ]
         include:
           - os: windows-latest
             name: Windows (x64)
@@ -49,6 +50,14 @@ jobs:
           - os: ubuntu-latest
             name: Linux (x64)
             target: x86_64-unknown-linux-gnu
+          # A shop owner's Windows: no Git for Windows (nor any sh, bash,
+          # true or env) on the host's PATH. Agents must still run, on the
+          # tools Handoff sets up itself (packages/runtime/src/local/windows-tools.ts).
+          - os: windows-latest
+            cli: path
+            git: none
+            name: Windows (x64) without Git
+            target: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v4
 
@@ -84,6 +93,7 @@ jobs:
         env:
           E2E_OUT: ${{ runner.temp }}/handoff-e2e
           E2E_CLI: ${{ matrix.cli }}
+          E2E_NO_GIT: ${{ matrix.git == 'none' && '1' || '' }}
         run: |
           mkdir -p "$E2E_OUT"
           bun apps/desktop/e2e/run.ts
@@ -92,7 +102,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: desktop-e2e-${{ matrix.target }}-${{ matrix.cli }}
+          name: desktop-e2e-${{ matrix.target }}-${{ matrix.cli }}-${{ matrix.git }}
           path: |
             ${{ runner.temp }}/handoff-e2e/*.png
             ${{ runner.temp }}/handoff-e2e/*.log
