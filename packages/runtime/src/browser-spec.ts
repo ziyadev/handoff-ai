@@ -34,6 +34,13 @@ export const BROWSER_SIGNIN_TOOL = "browser_request_signin";
  */
 export const BROWSER_SESSION_HEADER = "X-Handoff-Session";
 
+/**
+ * Sent by a client that can't read this computer's files (Handoff's own
+ * agents in Convex): the proxy puts the page snapshots Playwright saved to
+ * files into the answer itself.
+ */
+export const BROWSER_INLINE_HEADER = "X-Handoff-Inline-Files";
+
 /** How long a sign-in request waits for the person before it gives up. */
 export const BROWSER_SIGNIN_WAIT_MS = 10 * 60_000;
 /** Room past the wait for the answer to reach the CLI. */

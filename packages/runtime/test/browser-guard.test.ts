@@ -13,6 +13,7 @@ import {
   toolCallsOf,
   toolError,
   withDeclaredFields,
+  withInlinedFiles,
   withNote,
   withoutDeclaredFields,
 } from "../src/browser-guard.ts";
@@ -335,5 +336,36 @@ describe("what the browser proxy lets through", () => {
       browserTurn({ access: "approved", token: "t", url: "u" }).server
         ?.deniedTools
     ).toEqual(["browser_run_code_unsafe"]);
+  });
+});
+
+describe("withInlinedFiles", () => {
+  const answer = (text: string) =>
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 3,
+      result: { content: [{ type: "text", text }] },
+    });
+  const saved = "/data/presented/browser/ab12/page-1.yml";
+  const read = (path: string) =>
+    path === saved ? '- button "Show order" [ref=e4]\n' : undefined;
+
+  test("puts a linked snapshot file in the answer (plain and SSE)", () => {
+    const body = answer(`### Snapshot r1\n- [Snapshot](${saved})`);
+    const plain = responseText(withInlinedFiles(body, read));
+    expect(plain).toContain('button "Show order" [ref=e4]');
+    expect(plain).toContain("```yaml");
+    expect(plain).not.toContain(`](${saved})`);
+    const sse = responseText(
+      withInlinedFiles(`event: message\ndata: ${body}\n\n`, read)
+    );
+    expect(sse).toContain('button "Show order" [ref=e4]');
+  });
+
+  test("leaves a link it may not read as it was", () => {
+    const body = answer("- [Snapshot](/etc/passwd.yml)");
+    expect(responseText(withInlinedFiles(body, read))).toBe(
+      "- [Snapshot](/etc/passwd.yml)"
+    );
   });
 });

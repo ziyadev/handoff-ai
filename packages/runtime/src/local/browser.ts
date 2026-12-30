@@ -45,7 +45,13 @@ import {
 import { createRequire } from "node:module";
 import { createConnection, createServer } from "node:net";
 import { homedir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import {
+  delimiter,
+  dirname,
+  join,
+  resolve as resolvePath,
+  sep,
+} from "node:path";
 import type { BrowserToolCall, ListedTab } from "../browser-guard.ts";
 import {
   asksToolList,
@@ -60,6 +66,7 @@ import {
   toolCallsOf,
   toolError,
   withDeclaredFields,
+  withInlinedFiles,
   withNote,
   withoutDeclaredFields,
   withResult,
@@ -95,6 +102,7 @@ import type { BrowserAccess, BrowserTurn } from "../browser-spec.ts";
 import {
   BROWSER_ACCESS,
   BROWSER_ACTING_TOOLS,
+  BROWSER_INLINE_HEADER,
   BROWSER_MCP_PATH,
   BROWSER_SESSION_HEADER,
   BROWSER_SIGNIN_TOOL,
@@ -110,7 +118,7 @@ import {
   safeFileName,
 } from "./browser-downloads.ts";
 import type { NetworkWatch } from "./browser-network.ts";
-import { NetworkGate } from "./browser-network.ts";
+import { NetworkGate, TAB_MARK } from "./browser-network.ts";
 import {
   activityWords,
   agentBannerScript,
@@ -269,6 +277,8 @@ const BEARER = /^Bearer\s+/iu;
 
 /** The longest one of the proxy's own calls to the MCP server may take. */
 const INTERNAL_CALL_MS = 10_000;
+/** Marking an agent's tab: quick, or the tab is frozen (then not told apart). */
+const MARK_CALL_MS = 2000;
 /** How long an answer waits for a download the call started to finish. */
 const DOWNLOAD_WAIT_MS = 15_000;
 /** The longest a PDF open in a tab is fetched for its text. */
@@ -749,6 +759,33 @@ const mcpCall = async (
   };
 };
 
+/**
+ * Marks the tab an MCP session acts on (through Playwright, so it is that
+ * session's tab), to tell it apart from another tab on the same page.
+ */
+const markTab = async (
+  port: number,
+  sessionId: string
+): Promise<string | undefined> => {
+  const mark = randomUUID();
+  const answer = await mcpCall(
+    port,
+    sessionId,
+    {
+      id: "handoff-mark",
+      method: "tools/call",
+      params: {
+        name: "browser_evaluate",
+        arguments: { function: `() => (window.${TAB_MARK} = "${mark}")` },
+      },
+    },
+    MARK_CALL_MS
+  ).catch(() => undefined);
+  return answer && evaluateResult(responseText(answer.text)) === mark
+    ? mark
+    : undefined;
+};
+
 /** The tab an MCP session acts on (`browser_tabs` list). */
 const currentTab = async (
   port: number,
@@ -952,7 +989,13 @@ export class BrowserService {
    */
   private readonly sessions = new Map<
     string,
-    { page?: string; pdfChecked?: string; tabs?: ListedTab[] }
+    {
+      page?: string;
+      pdfChecked?: string;
+      /** Its tab's page target ids, as the request check last found them. */
+      tabIds?: string[];
+      tabs?: ListedTab[];
+    }
   >();
   /** Files the browser downloads (agents get theirs with their next answer). */
   private readonly downloads: BrowserDownloads;
@@ -1737,18 +1780,27 @@ export class BrowserService {
   /** Starts watching the page's requests, or a refusal when it can't. */
   private async watchRequests(
     call: BrowserToolCall,
-    sessionId: string | undefined
+    sessionId: string | undefined,
+    port: number
   ): Promise<NetworkWatch | Response> {
     try {
       await this.connectNetwork();
-      const page = sessionId ? this.sessions.get(sessionId)?.page : undefined;
-      if (!(await this.network.coverAgentTab(page))) {
+      const session = sessionId ? this.sessions.get(sessionId) : undefined;
+      const tabIds = await this.network.coverAgentTab(
+        session?.page,
+        sessionId ? () => markTab(port, sessionId) : undefined
+      );
+      if (session) {
+        session.tabIds = tabIds;
+      }
+      if (!tabIds) {
         return this.refusal(
           call,
           "Handoff can't tell which tab is yours (another tab is on the same page), so it can't check what this sends. Open the page in a new tab (browser_tabs new, then navigate) and do it there."
         );
       }
-      return this.network.open();
+      // Only its own tabs: another agent's requests meanwhile go on.
+      return this.network.open(tabIds.length > 0 ? tabIds : undefined);
     } catch (error) {
       this.log(
         `browser: can't check requests: ${error instanceof Error ? error.message : String(error)}`
@@ -1915,6 +1967,19 @@ export class BrowserService {
     return notes;
   }
 
+  /** A file the browser tools saved (a page snapshot), never one elsewhere. */
+  private savedFile(path: string): string | undefined {
+    const full = resolvePath(path);
+    if (!full.startsWith(`${resolvePath(this.outputDir)}${sep}`)) {
+      return undefined;
+    }
+    try {
+      return readFileSync(full, "utf8");
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * A tool result is one message: read it to learn the page's element
    * names (for the banner), what the agent did and where. A "look" call
@@ -1927,7 +1992,8 @@ export class BrowserService {
     port: number,
     upstream: Response,
     headers: Headers,
-    watch: NetworkWatch | undefined
+    watch: NetworkWatch | undefined,
+    inlineFiles = false
   ): Promise<Response> {
     const raw = await this.plainResult(
       call,
@@ -1947,7 +2013,11 @@ export class BrowserService {
     }
     this.noteActivity(call, text);
     // Held while it ran, or after the agent's last call answered.
-    const held = [...this.network.takeLate(), ...(watch?.held ?? [])];
+    const tabIds = sessionId ? this.sessions.get(sessionId)?.tabIds : undefined;
+    const held = [
+      ...this.network.takeLate(tabIds?.length ? tabIds : undefined),
+      ...(watch?.held ?? []),
+    ];
     if (held.length > 0) {
       this.activity = {
         at: Date.now(),
@@ -1960,7 +2030,10 @@ export class BrowserService {
       // A sign-in page: the person signs in, never the agent.
       ...((await this.asksSecret(page)) ? [SIGNIN_NOTE] : []),
     ];
-    const answer = notes.reduce((body, note) => withNote(body, note), raw);
+    const noted = notes.reduce((body, note) => withNote(body, note), raw);
+    const answer = inlineFiles
+      ? withInlinedFiles(noted, (path) => this.savedFile(path))
+      : noted;
     return new Response(answer, { status: upstream.status, headers });
   }
 
@@ -1991,11 +2064,12 @@ export class BrowserService {
     }
     if (!watching) {
       if (BROWSER_ACTING_TOOLS.includes(call.name)) {
-        this.network.disarm();
+        const tabIds = this.sessions.get(sessionId ?? "")?.tabIds;
+        this.network.disarm(tabIds?.length ? tabIds : undefined);
       }
       return { port };
     }
-    const watch = await this.watchRequests(call, sessionId);
+    const watch = await this.watchRequests(call, sessionId, port);
     return watch instanceof Response ? watch : { port, watch };
   }
 
@@ -2301,7 +2375,8 @@ export class BrowserService {
         port,
         upstream,
         answerHeaders(upstream),
-        watch
+        watch,
+        request.headers.get(BROWSER_INLINE_HEADER) === "1"
       );
     } catch (error) {
       if (!deadline.aborted || request.signal.aborted) {
