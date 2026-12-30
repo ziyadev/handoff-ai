@@ -129,6 +129,8 @@ const FAKE_LLM_PORT = 14_999;
 const TASK_URL = /\/threads\/hnd-\d+/u;
 const FAKE_SKILLS_PORT = 14_998;
 const ROLE = process.env.E2E_ROLE ?? "fixer";
+/** The role's name as people see it (teamSeed.ts: the `fixer` slug is the Builder). */
+const ROLE_NAME = process.env.E2E_ROLE_NAME ?? "Builder";
 /** The avatar saves in the background; a reload checks it was kept. */
 const AVATAR_SAVE_WAIT_MS = 1500;
 const AVATAR_SAVE_ATTEMPTS = 3;
@@ -620,7 +622,7 @@ try {
   await expectSheetClearOfCaptionButtons(page);
   await page.getByRole("button", { name: "Add to…" }).click();
   await page
-    .getByRole("checkbox", { name: new RegExp(`^${ROLE}`, "iu") })
+    .getByRole("checkbox", { name: new RegExp(`^${ROLE_NAME}`, "u") })
     .click();
   await shot("03c-skill-add-to");
   await page.getByRole("button", { name: "Save", exact: true }).click();
