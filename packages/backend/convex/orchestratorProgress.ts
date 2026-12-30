@@ -7,6 +7,9 @@ import { clipLine } from "./threadModel";
 // a tool call starting to stream, a tool starting and ending), never from
 // what the model says it will do. Each tool's label comes from its own
 // definition (`activityOf`), so a new tool gets one without a word list.
+// A step also keeps the model's own reasoning text that streamed during it
+// (pi turns Claude thinking, OpenAI/Codex reasoning summaries and Gemini
+// thoughts into the same reasoning deltas), bounded per step and per turn.
 // Pure module; orchestratorAgent.ts feeds it and writes `snapshot()` to the
 // agent's live row (agentLive.ts), then to `turnWork` when the turn ends.
 
@@ -17,6 +20,35 @@ export const THINKING_STEP_LABEL = "Thinking";
 export const WRITING_STEP_LABEL = "Writing";
 /** A turn's last thinking step shorter than this is left out of its summary. */
 const TRAILING_THINK_MS = 1500;
+/** Reasoning text kept per step (the start of it). */
+export const REASONING_STEP_MAX = 4000;
+/** Reasoning text kept per turn snapshot, newest steps first. */
+export const REASONING_TURN_MAX = 12_000;
+const ELLIPSIS = "…";
+const BLANK_LINES = /\n{3,}/gu;
+const TRAILING_SPACES = /[ \t]+\n/gu;
+
+/**
+ * Reasoning as it is shown: trimmed, no runs of blank lines, at most `max`
+ * characters (cut ones end in "…"). Empty when there is nothing to read.
+ */
+export const tidyReasoning = (
+  text: string,
+  max: number,
+  cut = false
+): string => {
+  const tidy = text
+    .replace(TRAILING_SPACES, "\n")
+    .replace(BLANK_LINES, "\n\n")
+    .trim();
+  if (!tidy || max <= ELLIPSIS.length) {
+    return "";
+  }
+  if (tidy.length <= max && !cut) {
+    return tidy;
+  }
+  return `${tidy.slice(0, max - ELLIPSIS.length).trimEnd()}${ELLIPSIS}`;
+};
 
 /** Where a tool's own progress label lives in its definition. */
 export interface ToolActivity {
@@ -74,6 +106,10 @@ export const activityOf = (
 interface StepState extends WorkStep {
   /** Tool calls of this step still running. */
   running: Set<string>;
+  /** Reasoning streamed during this step (at most REASONING_STEP_MAX). */
+  thought?: string;
+  /** More reasoning came than `thought` keeps. */
+  thoughtCut?: boolean;
   /** The tool name a tool step is for (back-to-back calls fold into it). */
   tool?: string;
 }
@@ -97,6 +133,28 @@ export const refusedOutput = (output: unknown): boolean => {
     output !== null &&
     (output as { ok?: unknown }).ok === false
   );
+};
+
+/**
+ * Each step's reasoning as shown, within REASONING_TURN_MAX for them all:
+ * the newest steps get theirs first, older ones what is left.
+ */
+const reasoningOf = (
+  steps: readonly Pick<StepState, "thought" | "thoughtCut">[]
+): string[] => {
+  const out: string[] = steps.map(() => "");
+  let left = REASONING_TURN_MAX;
+  for (let at = steps.length - 1; at >= 0 && left > 0; at -= 1) {
+    const step = steps[at];
+    const text = tidyReasoning(
+      step?.thought ?? "",
+      Math.min(REASONING_STEP_MAX, left),
+      step?.thoughtCut
+    );
+    out[at] = text;
+    left -= text.length;
+  }
+  return out;
 };
 
 /** How a tool call's label is worked out (orchestratorAgent.ts). */
@@ -201,10 +259,35 @@ export const createTurnProgress = (options: {
     close(step, now());
     changed();
   };
-  const thinking = () => stretch("thinking", THINKING_STEP_LABEL);
+  /** Reasoning text joins the step it streamed in, up to its cap. */
+  const think = (text: string | undefined) => {
+    if (finished || !text) {
+      return;
+    }
+    const step = last();
+    if (!step) {
+      return;
+    }
+    const kept = step.thought ?? "";
+    const room = REASONING_STEP_MAX - kept.length;
+    if (room <= 0) {
+      step.thoughtCut = true;
+      return;
+    }
+    step.thought = kept + text.slice(0, room);
+    if (text.length > room) {
+      step.thoughtCut = true;
+    }
+  };
+  // No write of its own: the text rides on the next step change's
+  // throttled live write, so streaming stays as light as before.
+  const thinking = (text?: string) => {
+    stretch("thinking", THINKING_STEP_LABEL);
+    think(text);
+  };
   const writing = () => stretch("writing", WRITING_STEP_LABEL);
   return {
-    /** A reasoning delta arrived. */
+    /** A reasoning delta arrived (its text, when the provider sent any). */
     thinking,
     /** A text delta arrived (the reply or narration streaming). */
     writing,
@@ -212,7 +295,7 @@ export const createTurnProgress = (options: {
     chunk: (chunk: ProgressChunk) => {
       switch (chunk.type) {
         case "reasoning-delta":
-          thinking();
+          thinking(chunk.text);
           return;
         case "text-delta":
           if (chunk.text?.trim()) {
@@ -329,18 +412,26 @@ export const createTurnProgress = (options: {
     },
     /** Whether any step was a tool doing something (not only thinking or writing). */
     didWork: () => steps.some((step) => step.phase === "tool"),
-    snapshot: (): TurnWork => ({
-      startedAt,
-      total: steps.length,
-      steps: steps.slice(-WORK_STEPS_MAX).map((step) => ({
-        label: step.label,
-        phase: step.phase,
-        startedAt: step.startedAt,
-        ...(step.endedAt === undefined ? {} : { endedAt: step.endedAt }),
-        ...(step.count === undefined ? {} : { count: step.count }),
-        ...(step.failed ? { failed: true } : {}),
-      })),
-    }),
+    snapshot: (): TurnWork => {
+      const shown = steps.slice(-WORK_STEPS_MAX);
+      const reasoning = reasoningOf(shown);
+      return {
+        startedAt,
+        total: steps.length,
+        steps: shown.map((step, at) => {
+          const text = reasoning[at];
+          return {
+            label: step.label,
+            phase: step.phase,
+            startedAt: step.startedAt,
+            ...(step.endedAt === undefined ? {} : { endedAt: step.endedAt }),
+            ...(step.count === undefined ? {} : { count: step.count }),
+            ...(step.failed ? { failed: true } : {}),
+            ...(text ? { reasoning: text } : {}),
+          };
+        }),
+      };
+    },
   };
 };
 

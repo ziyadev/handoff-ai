@@ -1,8 +1,12 @@
+import { convexQuery } from "@convex-dev/react-query";
+import { api } from "@handoff/backend/convex/_generated/api";
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   ArrowRight01Icon,
   Cancel01Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
+import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useId, useState } from "react";
@@ -15,7 +19,9 @@ import type { LivePhase, TurnWork, WorkStep } from "#/lib/thread-types.ts";
 // 6 steps" once its turn is over. Every step comes from a real event (the
 // model thinking, a tool starting and ending), never from its own words.
 // Both stay folded until someone opens them, like a thinking block: nothing
-// ever opens on its own.
+// ever opens on its own. A step the model reasoned through (Claude thinking,
+// OpenAI/Codex reasoning summaries, Gemini thoughts) folds that reasoning
+// under its line the same way.
 
 const SECOND_MS = 1000;
 const MINUTE_S = 60;
@@ -129,7 +135,104 @@ const StepMark = ({ step }: { step: WorkStep }) => {
   return <Icon aria-hidden className="text-fg-4 size-3" icon={Tick02Icon} />;
 };
 
-/** The steps, oldest first; a running one has a pulsing dot and no time yet. */
+/** The chevron of a fold: points right, turns down when open. */
+export const FoldChevron = ({ open }: { open: boolean }) => (
+  <Icon
+    aria-hidden
+    className={cn(
+      "ease-out-quint text-fg-4 size-3 shrink-0 transition-transform duration-200",
+      open && "rotate-90"
+    )}
+    icon={ArrowRight01Icon}
+  />
+);
+
+/**
+ * The steps whose reasoning someone opened (by stepKey), for this page load:
+ * one stays open as the live list folds into "Worked for …". Every other
+ * step's reasoning starts closed.
+ */
+export const openThoughts = new Set<string>();
+
+/** One step of one turn (the turn's and the step's start, and its kind). */
+export const stepKey = (
+  work: Pick<TurnWork, "startedAt">,
+  step: Pick<WorkStep, "phase" | "startedAt">
+): string => `${work.startedAt}:${step.startedAt}:${step.phase}`;
+
+/** One step: its mark, what it was, how long it took. */
+const StepLine = ({ step }: { step: WorkStep }) => (
+  <>
+    <span className="grid w-3 shrink-0 place-items-center">
+      <StepMark step={step} />
+    </span>
+    <span
+      className={cn(
+        "min-w-0 truncate",
+        step.endedAt === undefined && "text-foreground"
+      )}
+    >
+      {stepText(step)}
+    </span>
+  </>
+);
+
+const StepTime = ({ now, step }: { now: number; step: WorkStep }) => (
+  <span className="text-fg-4 ml-auto shrink-0 pl-2 text-xs tabular-nums">
+    {formatElapsed((step.endedAt ?? now) - step.startedAt)}
+  </span>
+);
+
+/**
+ * A step with the model's reasoning behind it: the line is a fold, closed
+ * until someone opens it, like a thinking block; the reasoning reads under
+ * it as the model wrote it.
+ */
+const ReasonedStep = ({
+  now,
+  reasoning,
+  step,
+  turn,
+}: {
+  now: number;
+  reasoning: string;
+  step: WorkStep;
+  turn: Pick<TurnWork, "startedAt">;
+}) => {
+  const [open, toggle] = useToggle(openThoughts, stepKey(turn, step));
+  const id = useId();
+  return (
+    <>
+      <button
+        aria-controls={id}
+        aria-expanded={open}
+        className="hover:text-fg-1 focus-visible:text-fg-1 -mx-1 flex min-h-6 w-[calc(100%+0.5rem)] min-w-0 items-center gap-2 rounded-md px-1 text-left transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+        data-slot="step-reasoning-toggle"
+        onClick={toggle}
+        type="button"
+      >
+        <StepLine step={step} />
+        <span className="sr-only">, reasoning</span>
+        <FoldChevron open={open} />
+        <StepTime now={now} step={step} />
+      </button>
+      <Collapse className="pt-0.5 pb-1.5 pl-5" id={id} open={open}>
+        <p
+          className="text-fg-2 border-border border-l pl-3 text-sm leading-[1.55] whitespace-pre-line italic"
+          data-slot="step-reasoning"
+        >
+          {reasoning}
+        </p>
+      </Collapse>
+    </>
+  );
+};
+
+/**
+ * The steps, oldest first; a running one has a pulsing dot and no time yet.
+ * A step the model reasoned through opens to show that reasoning; a step
+ * without any (or from a provider that sends none) is just its line.
+ */
 export const WorkStepList = ({
   now,
   work,
@@ -150,42 +253,68 @@ export const WorkStepList = ({
       ) : null}
       {work.steps.map((step) => (
         <li
-          className="flex min-h-6 items-center gap-2"
+          className="flex min-w-0 flex-col"
           data-running={step.endedAt === undefined || undefined}
           data-slot="work-step"
-          key={`${step.startedAt}:${step.label}`}
+          key={stepKey(work, step)}
         >
-          <span className="grid w-3 shrink-0 place-items-center">
-            <StepMark step={step} />
-          </span>
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate",
-              step.endedAt === undefined && "text-foreground"
-            )}
-          >
-            {stepText(step)}
-          </span>
-          <span className="text-fg-4 shrink-0 text-xs tabular-nums">
-            {formatElapsed((step.endedAt ?? now) - step.startedAt)}
-          </span>
+          {step.reasoning ? (
+            <ReasonedStep
+              now={now}
+              reasoning={step.reasoning}
+              step={step}
+              turn={work}
+            />
+          ) : (
+            <span className="flex min-h-6 min-w-0 items-center gap-2">
+              <StepLine step={step} />
+              <StepTime now={now} step={step} />
+            </span>
+          )}
         </li>
       ))}
     </ol>
   );
 };
 
-/** The chevron of a fold: points right, turns down when open. */
-export const FoldChevron = ({ open }: { open: boolean }) => (
-  <Icon
-    aria-hidden
-    className={cn(
-      "ease-out-quint text-fg-4 size-3 shrink-0 transition-transform duration-200",
-      open && "rotate-90"
-    )}
-    icon={ArrowRight01Icon}
-  />
-);
+/** A turn's steps with each step's reasoning, by position (null = none). */
+export const withReasoning = (
+  work: TurnWork,
+  reasoning: readonly (string | null)[] | null | undefined
+): TurnWork =>
+  reasoning
+    ? {
+        ...work,
+        steps: work.steps.map((step, at) => {
+          const text = reasoning[at];
+          return text ? { ...step, reasoning: text } : step;
+        }),
+      }
+    : work;
+
+/**
+ * A finished turn's steps, once its fold opened: their reasoning is read
+ * then (threads.turnReasoningFor), only for a turn that had any.
+ */
+const FinishedSteps = ({
+  endedAt,
+  turnId,
+  work,
+}: {
+  endedAt: number;
+  turnId?: string;
+  work: TurnWork;
+}) => {
+  const reasoned =
+    turnId !== undefined && work.steps.some((step) => step.reasoned);
+  const { data } = useQuery(
+    convexQuery(
+      api.threads.turnReasoningFor,
+      reasoned ? { turnWorkId: turnId as Id<"turnWork"> } : "skip"
+    )
+  );
+  return <WorkStepList now={endedAt} work={withReasoning(work, data)} />;
+};
 
 /** A quiet one-line button that opens a step list under it. */
 export const StepsToggle = ({
@@ -224,10 +353,13 @@ export const StepsToggle = ({
 export const WorkSummary = ({
   agentKey,
   endedAt,
+  turnId,
   work,
 }: {
   agentKey: string;
   endedAt: number;
+  /** Its turnWork row, where its steps' reasoning is read from. */
+  turnId?: string;
   work: TurnWork;
 }) => {
   const [open, toggle] = useToggle(
@@ -243,7 +375,7 @@ export const WorkSummary = ({
         </span>
       </StepsToggle>
       <Collapse id={listId} open={open}>
-        <WorkStepList now={endedAt} work={work} />
+        <FinishedSteps endedAt={endedAt} turnId={turnId} work={work} />
       </Collapse>
     </div>
   );

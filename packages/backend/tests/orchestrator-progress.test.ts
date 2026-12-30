@@ -4,6 +4,9 @@ import {
   activityOf,
   createTurnProgress,
   humanizeToolName,
+  REASONING_STEP_MAX,
+  REASONING_TURN_MAX,
+  tidyReasoning,
   WORK_STEPS_MAX,
 } from "../convex/orchestratorProgress";
 
@@ -167,6 +170,92 @@ describe("turn progress", () => {
   });
 });
 
+describe("the reasoning behind each step", () => {
+  test("reasoning text joins the step it streamed in, in order", () => {
+    const progress = createTurnProgress({ labelFor, quiet: QUIET });
+    progress.chunk({ type: "reasoning-delta", text: "The person wants " });
+    progress.chunk({ type: "reasoning-delta", text: "a gym app.\n\n\n\n" });
+    progress.chunk({ type: "reasoning-delta", text: "Fields first." });
+    progress.chunk({
+      type: "tool-input-start",
+      id: "c1",
+      toolName: "create_app",
+    });
+    progress.toolEnd("c1", false);
+    progress.stepDone();
+    // A signature-only (encrypted) delta: a step, but nothing to read.
+    progress.chunk({ type: "reasoning-delta", text: "" });
+    progress.chunk({
+      type: "tool-input-start",
+      id: "w1",
+      toolName: "write_app_records",
+    });
+    progress.toolEnd("w1", false);
+    const { steps } = progress.snapshot();
+    expect(steps.map((step) => [step.label, step.reasoning])).toEqual([
+      ["Thinking", "The person wants a gym app.\n\nFields first."],
+      ["Designing the app", undefined],
+      ["Thinking", undefined],
+      ["Saving records", undefined],
+    ]);
+  });
+
+  test("a provider that sends no reasoning leaves no trace", () => {
+    const progress = createTurnProgress({ labelFor, quiet: QUIET });
+    progress.chunk({ type: "text-delta", text: "On it." });
+    progress.chunk({
+      type: "tool-input-start",
+      id: "c1",
+      toolName: "create_app",
+    });
+    progress.toolEnd("c1", false);
+    const { steps } = progress.snapshot();
+    expect(steps.some((step) => "reasoning" in step)).toBe(false);
+  });
+
+  test("reasoning while a tool runs belongs to that step", () => {
+    const progress = createTurnProgress({ labelFor, quiet: QUIET });
+    progress.toolInput("c1", "create_app");
+    progress.thinking("Checking the result.");
+    expect(progress.snapshot().steps).toMatchObject([
+      { label: "Designing the app", reasoning: "Checking the result." },
+    ]);
+  });
+
+  test("bounded: per step while it streams, and per turn, newest first", () => {
+    const progress = createTurnProgress({ labelFor, quiet: QUIET });
+    // One long think, streamed in many deltas.
+    for (let at = 0; at < 500; at += 1) {
+      progress.thinking("0123456789 ");
+    }
+    const [first] = progress.snapshot().steps;
+    expect(first?.reasoning?.length).toBeLessThanOrEqual(REASONING_STEP_MAX);
+    expect(first?.reasoning?.endsWith("…")).toBe(true);
+    // Many steps that each think a lot: the turn keeps the newest.
+    for (let at = 0; at < 6; at += 1) {
+      progress.toolInput(`t${at}`, "create_app");
+      progress.toolEnd(`t${at}`, false);
+      progress.stepDone();
+      progress.thinking(`step ${at} `.repeat(600));
+    }
+    const { steps } = progress.snapshot();
+    const total = steps.reduce(
+      (sum, step) => sum + (step.reasoning?.length ?? 0),
+      0
+    );
+    expect(total).toBeLessThanOrEqual(REASONING_TURN_MAX);
+    expect(steps.at(-1)?.reasoning?.startsWith("step 5")).toBe(true);
+    expect(steps[0]?.reasoning).toBeUndefined();
+  });
+
+  test("tidy: trimmed, no runs of blank lines, cut ends in an ellipsis", () => {
+    expect(tidyReasoning("  a  \n\n\n\nb \n", 100)).toBe("a\n\nb");
+    expect(tidyReasoning("   ", 100)).toBe("");
+    expect(tidyReasoning("abcdef", 4)).toBe("abc…");
+    expect(tidyReasoning("abc", 100, true)).toBe("abc…");
+  });
+});
+
 describe("live writes carry the steps", () => {
   test("each throttled write sends the newest snapshot", async () => {
     const time = clock();
@@ -298,6 +387,10 @@ describe("from a real model stream", () => {
       "Writing",
     ]);
     expect(progress.snapshot().steps.every((step) => step.endedAt)).toBe(true);
+    // The model's thinking, as the stream carried it, is on its step.
+    expect(progress.snapshot().steps[0]?.reasoning).toBe(
+      "Fields, pages. Layout."
+    );
     expect(progress.didWork()).toBe(true);
   });
 });

@@ -3158,6 +3158,13 @@ describe("live read models", () => {
         steps: final.steps,
       }),
     ]);
+    // No reasoning came: the step has none, and nothing stands in for it.
+    const [turn] = await run<{ _id: string }[]>(threads.turnWorkFor, {
+      threadId,
+    });
+    expect(
+      await run(threads.turnReasoningFor, { turnWorkId: turn?._id })
+    ).toEqual([null, null, null]);
     // A turn that only thought and wrote leaves no summary.
     await run(threadOps.setLive, {
       threadId,
@@ -3166,6 +3173,66 @@ describe("live read models", () => {
       endedAt: 81_000,
     });
     expect(rows("turnWork")).toHaveLength(1);
+  });
+
+  test("a step's reasoning is stored with it, read only when opened", async () => {
+    const { threadId } = await withWorker();
+    const thought = "They want members and renewals.\n\nA members table first.";
+    const thinking = {
+      label: "Thinking",
+      phase: "thinking" as const,
+      startedAt: 1000,
+      endedAt: 3000,
+      reasoning: thought,
+    };
+    const designing = {
+      label: "Designing the app",
+      phase: "tool" as const,
+      startedAt: 3000,
+      endedAt: 9000,
+    };
+    const work = { startedAt: 1000, total: 2, steps: [thinking, designing] };
+    const live = {
+      phase: "tool",
+      label: "Designing the app",
+      at: 3000,
+      step: 2,
+    };
+    await run(threadOps.setLive, {
+      threadId,
+      agentKey: "handoff",
+      live,
+      work,
+      visible: true,
+    });
+    // Live: the open step list shows it as the turn goes.
+    const [row] = await run<{ work?: typeof work }[]>(threads.liveFor, {
+      threadId,
+    });
+    expect(row?.work?.steps[0]?.reasoning).toBe(thought);
+    await run(threadOps.setLive, {
+      threadId,
+      agentKey: "handoff",
+      work,
+      endedAt: 10_000,
+    });
+    // Stored on the step itself.
+    const [stored] = rows("turnWork") as unknown as { steps: unknown[] }[];
+    expect(stored?.steps[0]).toEqual(thinking);
+    // The chat's list of turns stays small: a flag, not the text.
+    const turns = await run<{ _id: string; steps: unknown[] }[]>(
+      threads.turnWorkFor,
+      { threadId }
+    );
+    const { reasoning: _text, ...flagged } = thinking;
+    expect(turns[0]?.steps).toEqual([
+      { ...flagged, reasoned: true },
+      designing,
+    ]);
+    // Opening the turn reads its reasoning, step by step.
+    expect(
+      await run(threads.turnReasoningFor, { turnWorkId: turns[0]?._id })
+    ).toEqual([thought, null]);
   });
 });
 

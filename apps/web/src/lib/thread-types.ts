@@ -64,6 +64,10 @@ export interface WorkStep {
   /** "Thinking", "Designing the app", "Saving records". */
   label: string;
   phase: LivePhase;
+  /** A finished turn's step had reasoning (read when its fold opens). */
+  reasoned?: true;
+  /** The model's own reasoning during the step; absent when it sent none. */
+  reasoning?: string;
   startedAt: number;
 }
 

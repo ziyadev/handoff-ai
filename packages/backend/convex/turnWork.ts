@@ -1,6 +1,6 @@
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import type { TurnWork } from "./threadModel";
+import type { TurnWork, WorkStep, WorkStepSummary } from "./threadModel";
 
 // Finished orchestrator turns' steps (`turnWork` rows): what the chat folds
 // into "Worked for 1m 12s · 6 steps" above the reply, open on a click.
@@ -11,6 +11,13 @@ import type { TurnWork } from "./threadModel";
 export const TURN_WORK_KEEP = 200;
 /** Rows a thread's query returns (the newest). */
 export const TURN_WORK_READ = 100;
+
+/** A step without its reasoning text, flagged when it had some. */
+export const summaryStep = ({
+  reasoning,
+  ...step
+}: WorkStep): WorkStepSummary =>
+  reasoning ? { ...step, reasoned: true } : step;
 
 /** Whether a turn did something worth a summary: a tool ran, not only words. */
 export const workedOn = (work: TurnWork): boolean =>

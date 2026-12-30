@@ -600,8 +600,25 @@ export const workStepValidator = v.object({
   count: v.optional(v.number()),
   /** A call in the step returned an error. */
   failed: v.optional(v.boolean()),
+  /**
+   * The model's own reasoning streamed during the step (Claude thinking,
+   * OpenAI/Codex reasoning summaries, Gemini thoughts), bounded
+   * (orchestratorProgress.ts REASONING_STEP_MAX / REASONING_TURN_MAX).
+   * Absent when the provider sent none.
+   */
+  reasoning: v.optional(v.string()),
 });
 export type WorkStep = Infer<typeof workStepValidator>;
+
+/**
+ * A finished turn's step as the chat's list of turns gets it: its reasoning
+ * left out (read when someone opens the turn, threads.turnReasoningFor),
+ * only flagged, so the list stays small.
+ */
+export const workStepSummaryValidator = workStepValidator
+  .omit("reasoning")
+  .extend({ reasoned: v.optional(v.literal(true)) });
+export type WorkStepSummary = Infer<typeof workStepSummaryValidator>;
 
 /** A turn's steps so far (the newest WORK_STEPS_MAX) and when it started. */
 export const turnWorkValidator = v.object({
