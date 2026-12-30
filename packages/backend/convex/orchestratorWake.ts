@@ -1315,7 +1315,8 @@ const RESTART_RECOVER_MAX = 50;
  * when it quit died with it. Each is replaced now, so a message the person
  * sent just before a crash or a kill is answered when the app is back,
  * instead of sitting unanswered, with no "thinking" and no Try again, until
- * the watchdog fires minutes later. Returns how many it replaced.
+ * the watchdog fires minutes later. Approvals get their own pass
+ * (approvalRestart.recoverAfterRestart). Returns how many turns it replaced.
  */
 export const recoverAfterRestart = internalMutation({
   args: {},
@@ -1338,6 +1339,12 @@ export const recoverAfterRestart = internalMutation({
       }),
     ]);
     const owners = loaded.filter((owner): owner is TurnOwner => !!owner);
+    // Approvals pending or answered across the restart (approvalRestart.ts).
+    await ctx.scheduler.runAfter(
+      0,
+      internal.approvalRestart.recoverAfterRestart,
+      {}
+    );
     let replaced = 0;
     for (const owner of owners) {
       if (owner.state.running && isStaleState(owner.state, now)) {

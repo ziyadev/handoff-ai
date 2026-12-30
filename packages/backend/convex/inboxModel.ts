@@ -367,7 +367,9 @@ export const inboxDetailValidator = v.union(
       v.literal("superseded")
     ),
     /** `bypass`: withdrawn because approvals were turned off (Never ask mode). */
-    supersededReason: v.optional(v.literal("bypass")),
+    supersededReason: v.optional(
+      v.union(v.literal("bypass"), v.literal("interrupted"))
+    ),
     resolvedByName: v.optional(v.string()),
     resolvedAt: v.optional(v.number()),
     /** `workspace_change`: target label, before -> after rows, approver capability. */

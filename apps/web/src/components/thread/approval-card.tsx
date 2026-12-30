@@ -1,4 +1,5 @@
 import {
+  AlertCircleIcon,
   ArrowRight01Icon,
   Cancel01Icon,
   CheckmarkCircle02Icon,
@@ -9,6 +10,7 @@ import { useCallback, useId, useMemo, useState } from "react";
 import { ApprovalSummary } from "#/components/approvals/approval-summary.tsx";
 import { InlineMarkdown } from "#/components/markdown.tsx";
 import { ApprovalActions } from "#/components/thread/approval-actions.tsx";
+import { ApprovalRetry } from "#/components/thread/approval-retry.tsx";
 import { Collapse } from "#/components/ui/collapse.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -20,6 +22,33 @@ interface Outcome {
   text: string;
   tone: string;
 }
+
+const SUPERSEDED_TEXT = {
+  bypass: "No longer needed: this task stopped asking",
+  newer: "Replaced by a newer request below",
+} as const;
+
+/** A superseded ask: replaced, withdrawn, or cut off by the app closing. */
+const supersededOutcome = (approval: ApprovalActivity, by: string): Outcome => {
+  if (approval.supersededReason === "interrupted") {
+    return approval.retried
+      ? {
+          icon: RefreshIcon,
+          text: `Stopped when Handoff closed · tried again by ${by}`,
+          tone: "text-fg-4",
+        }
+      : {
+          icon: AlertCircleIcon,
+          text: "Stopped when Handoff closed",
+          tone: "text-amber",
+        };
+  }
+  return {
+    icon: RefreshIcon,
+    text: SUPERSEDED_TEXT[approval.supersededReason ?? "newer"],
+    tone: "text-fg-4",
+  };
+};
 
 /** What became of an ask, in a few words; null while it waits. */
 const outcomeOf = (
@@ -37,14 +66,7 @@ const outcomeOf = (
     case "denied":
       return { icon: Cancel01Icon, text: `Denied by ${by}`, tone: "text-red" };
     case "superseded":
-      return {
-        icon: RefreshIcon,
-        text:
-          approval.supersededReason === "bypass"
-            ? "No longer needed: this task stopped asking"
-            : "Replaced by a newer request below",
-        tone: "text-fg-4",
-      };
+      return supersededOutcome(approval, by);
     default:
       return null;
   }
@@ -70,6 +92,9 @@ export const ApprovalCard = ({
   const detailId = useId();
   const outcome = outcomeOf(approval, resolver);
   const waiting = outcome === null;
+  // Cut off by the app closing: Try again stays on the card until pressed.
+  const retryable =
+    approval.supersededReason === "interrupted" && !approval.retried;
   const plain = useMemo(
     () =>
       plainApproval(
@@ -142,6 +167,11 @@ export const ApprovalCard = ({
             no={plain.no}
             yes={plain.yes}
           />
+        </div>
+      </Collapse>
+      <Collapse open={retryable}>
+        <div className="px-3.5 pb-3">
+          <ApprovalRetry approvalId={approval.id} asker={author?.name} />
         </div>
       </Collapse>
     </section>

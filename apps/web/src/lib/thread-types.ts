@@ -290,8 +290,9 @@ export interface UpdateActivity extends ActivityBase {
 }
 
 /**
- * `superseded`: the asker filed a newer request before anyone answered, or
- * (`supersededReason: "bypass"`) the thread switched to Never ask mode.
+ * `superseded`: the asker filed a newer request before anyone answered,
+ * (`supersededReason: "bypass"`) the thread switched to Never ask mode, or
+ * (`"interrupted"`) the asker stopped when the app closed.
  */
 export type ApprovalState = "pending" | "approved" | "denied" | "superseded";
 
@@ -324,11 +325,17 @@ export interface ApprovalActivity extends ActivityBase {
   };
   question: string;
   resolvedBy?: string;
+  /** Someone pressed Try again on an `interrupted` request. */
+  retried?: boolean;
   /** The stored ask, structured: the plain card is built from it (approval-summary.ts). */
   source?: ApprovalSource;
   state: ApprovalState;
-  /** Why it was superseded without a newer request (Never ask mode). */
-  supersededReason?: "bypass";
+  /**
+   * Why it was superseded without a newer request: Never ask mode
+   * (`bypass`), or the asker stopped when the app closed (`interrupted`,
+   * Try again on the card).
+   */
+  supersededReason?: "bypass" | "interrupted";
   type: "approval";
   /** A gated action already used this approval (one yes, one action). */
   used?: boolean;

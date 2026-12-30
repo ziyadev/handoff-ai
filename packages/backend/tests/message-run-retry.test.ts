@@ -71,3 +71,25 @@ describe("a follow-up whose preparation fails", () => {
     ]);
   });
 });
+
+describe("an approval's answer (approvalRestart.ts)", () => {
+  const ANSWER = { ...ARGS, approvalId: "threadActivities:1" };
+
+  test("stays marked for the next start while it is tried again", async () => {
+    const { ctx, mutations } = failingCtx(new Error("timed out"));
+    await messageRun(ctx, ANSWER);
+    expect(mutations).toHaveLength(0);
+  });
+
+  test("is no longer sent again once delivery gave up", async () => {
+    const { ctx, mutations } = failingCtx(new Error("timed out"));
+    await messageRun(ctx, { ...ANSWER, attempt: 3 });
+    expect(mutations).toEqual([
+      expect.objectContaining({ name: "threadRuns:noteDeliveryFailure" }),
+      {
+        name: "approvalRestart:answerSettled",
+        args: { approvalId: "threadActivities:1" },
+      },
+    ]);
+  });
+});
