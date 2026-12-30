@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
 import type { Socket } from "node:net";
@@ -28,7 +29,11 @@ import {
   browserCandidates,
   browserToken,
 } from "../src/local/browser.ts";
-import { readPdf, safeFileName } from "../src/local/browser-downloads.ts";
+import {
+  BrowserDownloads,
+  readPdf,
+  safeFileName,
+} from "../src/local/browser-downloads.ts";
 import { startRuntime } from "../src/local/index.ts";
 
 // ---- The words (pure) -------------------------------------------------------
@@ -152,6 +157,40 @@ describe("what the agent is told when a page misbehaves", () => {
     expect(safeFileName('a<b>:"c".pdf')).toBe("a_b_c_.pdf");
     expect(safeFileName("...")).toBe("download");
     expect(safeFileName(`${"n".repeat(300)}.pdf`)).toHaveLength(120);
+  });
+
+  test("Chrome's temporary download names never stay in the folder", () => {
+    // Whatever the Chrome build: a file under a download id (with or
+    // without .crdownload) that no download in progress owns is Chrome's
+    // leftover, and goes once a download finishes.
+    const dir = mkdtempSync(join(tmpdir(), "handoff-downloads-"));
+    try {
+      const downloads = new BrowserDownloads({
+        dir,
+        personDir: join(dir, "person"),
+        log: () => undefined,
+      });
+      const stray = "12b57a03-0d6f-43c0-940c-2da5698abf17";
+      const partial = "ef7f334f-278b-4472-8204-d958f3f20f13.crdownload";
+      writeFileSync(join(dir, stray), "a,b\n");
+      writeFileSync(join(dir, partial), "a,");
+      writeFileSync(join(dir, "notes.txt"), "kept");
+      const running = "0f3c2c9e-6a51-4c47-9b1e-2f7c3f0d9a11";
+      downloads.begin({ guid: running, url: "http://x/slow.zip" }, true);
+      writeFileSync(join(dir, `${running}.crdownload`), "zz");
+      const guid = "6a0e1d55-2b7e-4d0a-8f5d-0d1b9c2e7f44";
+      downloads.begin(
+        { guid, url: "http://x/report.csv", suggestedFilename: "report.csv" },
+        true
+      );
+      writeFileSync(join(dir, guid), "a,b\n1,2\n");
+      downloads.progress({ guid, state: "completed", receivedBytes: 8 });
+      expect(readdirSync(dir).sort()).toEqual(
+        ["notes.txt", "report.csv", `${running}.crdownload`].sort()
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
