@@ -22,6 +22,13 @@ interface StateBadgeInfo {
   variant: "green" | "red" | "default";
 }
 
+/** A superseded ask's badge, by why it was superseded. */
+const SUPERSEDED_LABELS = {
+  bypass: "Withdrawn",
+  interrupted: "Stopped",
+  newer: "Replaced",
+} as const;
+
 /** Approved / Denied / Recovered once an item no longer needs anyone. */
 export const stateBadgeOf = (item: InboxView): StateBadgeInfo | null => {
   if (item.detail?.kind === "approval") {
@@ -33,8 +40,7 @@ export const stateBadgeOf = (item: InboxView): StateBadgeInfo | null => {
     }
     if (item.detail.state === "superseded") {
       return {
-        label:
-          item.detail.supersededReason === "bypass" ? "Withdrawn" : "Replaced",
+        label: SUPERSEDED_LABELS[item.detail.supersededReason ?? "newer"],
         variant: "default",
       };
     }

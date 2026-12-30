@@ -519,6 +519,7 @@ export const toActivity = (
         detail: row.detail,
         state: row.state,
         supersededReason: row.supersededReason,
+        retried: row.retriedAt !== undefined,
         resolvedBy: optionalId(map, row.resolvedBy),
         used: row.consumedAt !== undefined,
         source: approvalSource(row),

@@ -1185,10 +1185,23 @@ export const messageRun = internalAction({
     messageId: v.optional(v.string()),
     /** Tries so far (0 = the first). */
     attempt: v.optional(v.number()),
+    /**
+     * The approval this message answers (a worker's own step): once the
+     * runtime took it, or it can't, it is no longer delivered again on the
+     * next start (approvalRestart.ts).
+     */
+    approvalId: v.optional(v.id("threadActivities")),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { sessionId, text, messageId: given, attempt = 0 } = args;
+    const { sessionId, text, messageId: given, attempt = 0, approvalId } = args;
+    const settle = async (): Promise<void> => {
+      if (approvalId) {
+        await ctx.runMutation(internal.approvalRestart.answerSettled, {
+          approvalId,
+        });
+      }
+    };
     // Everything up to the request reads Convex: a call that failed (e.g. a
     // query timed out under load) is tried again, so the message (already in
     // the transcript, its session marked running) is never silently lost.
@@ -1214,6 +1227,7 @@ export const messageRun = internalAction({
         error: attemptErrorOf(error).message,
         reason: deliveryFailureReasonOf(error),
       });
+      await settle();
       return null;
     }
     if (prepared.kind === "not-started") {
@@ -1223,10 +1237,12 @@ export const messageRun = internalAction({
         error: "the session isn't running.",
         reason: "ended",
       });
+      await settle();
       return null;
     }
     if (prepared.kind === "lost-run-as") {
       await ctx.runMutation(internal.threadRuns.blockLostRunAs, { sessionId });
+      await settle();
       return null;
     }
     const { identity, request } = prepared;
@@ -1240,12 +1256,29 @@ export const messageRun = internalAction({
         await messageRunRequest(identity, request);
       }
     } catch (error) {
+      const unreachable = isRetryableDelivery(error);
+      if (approvalId && unreachable && attempt + 1 < MESSAGE_RUN_ATTEMPTS) {
+        // A person's answer is worth waiting for (the runtime may be on its
+        // way down or up): tried again, same message id, still marked.
+        await ctx.scheduler.runAfter(
+          messageRunBackoffMs(attempt),
+          internal.threadRuns.messageRun,
+          { ...args, attempt: attempt + 1 }
+        );
+        return null;
+      }
       await ctx.runMutation(internal.threadRuns.noteDeliveryFailure, {
         sessionId,
         error: attemptErrorOf(error).message,
         reason: deliveryFailureReasonOf(error),
       });
+      if (unreachable) {
+        // The runtime never answered (the app is likely closing): the
+        // answer stays marked, and the next start delivers it.
+        return null;
+      }
     }
+    await settle();
     return null;
   },
 });

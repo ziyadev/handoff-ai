@@ -264,6 +264,64 @@ export const UPDATE_HOLD_RELEASE = "update-release";
 const UPDATE_HOLD_TASK = `Add UPDATE.md. STUB-HOLD:${UPDATE_HOLD_RELEASE} STRESS-FILE:UPDATE.md`;
 export const UPDATE_HOLD_DONE_REPLY = "Done: UPDATE.md is in.";
 
+/**
+ * approval-restart.ts: the fixer asks a person before publishing
+ * (stub-claude.mjs STUB-APPROVAL); the host is killed while the yes is
+ * pending. `…_HELD_ASK` keeps the fixer's turn open after it asked.
+ */
+export const APPROVAL_IDLE_ASK = "Approval test: publish the release notes";
+export const APPROVAL_HELD_ASK = "Approval test, mid-turn: publish the notes";
+/** The cue that would let the held fixer's turn end (never written). */
+export const APPROVAL_HOLD = "approval-hold";
+/** What the lead hears on Try again (approvalRestart.ts retryText). */
+const APPROVAL_RETRY_EVENT = "pressed Try again";
+export const APPROVAL_DONE_REPLY = "Done: APPROVED.md is published.";
+
+/** An approval test thread: whether its fixer holds; undefined: not one. */
+const approvalTest = (asked: string): boolean | undefined => {
+  if (asked.includes(APPROVAL_HELD_ASK)) {
+    return true;
+  }
+  return asked.includes(APPROVAL_IDLE_ASK) ? false : undefined;
+};
+
+/** An approval test thread: delegate, wait until the fixer is done, say so. */
+const approvalScript = (
+  request: ChatRequest,
+  options: FakeLlmOptions,
+  held: boolean
+): ToolCall => {
+  const all = calledTools(request.messages);
+  const delegations = all.filter((name) => name === "delegate").length;
+  // Try again on a request the app closed on: the step runs again.
+  const retry =
+    delegations === 1 &&
+    conversationText(request.messages).includes(APPROVAL_RETRY_EVENT);
+  if (delegations === 0 || retry) {
+    return toolCall("delegate", {
+      role: options.role,
+      summary: "Publish APPROVED.md",
+      task: `Publish APPROVED.md. STUB-APPROVAL${held ? ` STUB-HOLD:${APPROVAL_HOLD}` : ""}`,
+      repository: QUEUE_REPOSITORY,
+    });
+  }
+  const done = conversationText(request.messages).includes(
+    `@${options.role} finished (done)`
+  );
+  if (done && !all.includes("post_message")) {
+    return toolCall("post_message", { text: APPROVAL_DONE_REPLY });
+  }
+  if (all.includes("post_message")) {
+    return toolCall("wait", { on: "person", reason: "your next ask" });
+  }
+  // The fixer asked a person (its answer goes straight back to it).
+  return toolCall("wait", {
+    on: "worker",
+    agent: `@${options.role}`,
+    reason: `@${options.role} to report`,
+  });
+};
+
 interface HeldTask {
   done: string;
   summary: string;
@@ -1040,6 +1098,10 @@ const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   }
   if (asked.includes(GOOGLE_AUTH_ASK)) {
     return googleAuthScript(request, options);
+  }
+  const approvalHeld = approvalTest(asked);
+  if (approvalHeld !== undefined) {
+    return approvalScript(request, options, approvalHeld);
   }
   if (asked.includes(QUEUE_ASK)) {
     return heldTaskScript(request, options, QUEUE_HELD);

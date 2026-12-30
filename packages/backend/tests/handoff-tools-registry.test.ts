@@ -62,6 +62,8 @@ const ADMIN_MODULES = [
 
 /** Modules with public writes that aren't workspace administration. */
 const NON_ADMIN_MODULES: Record<string, string> = {
+  approvalRestart:
+    "A person's Try again on an approval the app closed on; only a person answers approvals, never an agent.",
   activity:
     "A person's Undo on the Activity timeline of what agents changed; never something an agent may trigger.",
   routineWhen:

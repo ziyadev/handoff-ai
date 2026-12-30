@@ -322,6 +322,10 @@ export default defineSchema({
     .index("by_threadId_and_type_and_at", ["threadId", "type", "at"])
     // A person's message by the composer's id (threads.postHumanMessage).
     .index("by_threadId_and_clientId", ["threadId", "clientId"])
+    // Pending approvals, for the startup pass (approvalRestart.ts).
+    .index("by_type_and_state", ["type", "state"])
+    // Answers still on their way to a worker (approvalRestart.ts).
+    .index("by_undeliveredAnswer_at", ["undeliveredAnswer.at"])
     // Full-text search over what was said and found (threadSearch.ts
     // findActivityHits): messages by `body`; updates, reports and hand-offs
     // by `summary`. Only rows with the field are indexed.

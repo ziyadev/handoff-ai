@@ -602,6 +602,8 @@ describe("a worker asks a person itself", () => {
         text: 'Ada said yes to: "I\'m about to email the March newsletter to 2,400 subscribers.". Go ahead.',
         // The worker's next turn may do that step in the browser too.
         approved: true,
+        // Sent again on the next start if the app quits first.
+        approvalId: card?._id,
       },
     ]);
     expect(wakes()).toEqual([]);

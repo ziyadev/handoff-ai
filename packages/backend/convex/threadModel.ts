@@ -762,8 +762,9 @@ export const signalStatValidator = v.object({
 
 /**
  * `superseded`: the asker filed a newer request while this one was still
- * pending (threadOps.requestApproval), or the thread switched to Bypass
- * permissions (`supersededReason: "bypass"`), so it can no longer be answered.
+ * pending (threadOps.requestApproval), the thread switched to Bypass
+ * permissions (`supersededReason: "bypass"`), or the asker stopped with the
+ * app (`"interrupted"`), so it can no longer be answered.
  */
 export const approvalStateValidator = v.union(
   v.literal("pending"),
@@ -1110,9 +1111,29 @@ export const approvalActivityValidator = v.object({
   supersededBy: v.optional(v.id("threadActivities")),
   /**
    * `superseded` without a newer request: `bypass` = withdrawn because the
-   * thread switched to Never ask mode (approvals off; threads.ts).
+   * thread switched to Never ask mode (approvals off; threads.ts);
+   * `interrupted` = the agent that asked stopped with the app and can't take
+   * the answer any more (approvalRestart.ts): the card offers Try again.
    */
-  supersededReason: v.optional(v.literal("bypass")),
+  supersededReason: v.optional(
+    v.union(v.literal("bypass"), v.literal("interrupted"))
+  ),
+  /** `interrupted`: when a person pressed Try again (approvalRestart.ts). */
+  retriedAt: v.optional(v.number()),
+  /**
+   * A worker's step answered, its answer on the way to the worker's run
+   * (threadCore.deliverToSession), until the runtime took it. Set when the
+   * app quit or crashed in between: the next start delivers it again
+   * (approvalRestart.ts; same `messageId`, so never twice).
+   */
+  undeliveredAnswer: v.optional(
+    v.object({
+      sessionId: v.id("sessions"),
+      text: v.string(),
+      messageId: v.string(),
+      at: v.number(),
+    })
+  ),
   /** `workspace_change`: target and before/after (the card's diff). */
   change: v.optional(approvalChangeValidator),
 });
