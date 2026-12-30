@@ -62,7 +62,23 @@ import {
   withDeclaredFields,
   withNote,
   withoutDeclaredFields,
+  withResult,
 } from "../browser-guard.ts";
+import type { PdfReport } from "../browser-notes.ts";
+import {
+  callDeadlineMs,
+  downloadedWords,
+  downloadsWords,
+  frozenSentence,
+  NAVIGATION_TIMEOUT_MS,
+  newTabs,
+  newTabsWords,
+  pdfPageWords,
+  replacedTabSentence,
+  startedDownload,
+  stuckOf,
+  stuckWords,
+} from "../browser-notes.ts";
 import type { PageProbe, SigninEvent, SigninState } from "../browser-signin.ts";
 import {
   PAGE_FIELDS_SCRIPT,
@@ -88,6 +104,11 @@ import {
   siteOf,
 } from "../browser-spec.ts";
 import { errorResponse, isAuthorized, readJson } from "../http.ts";
+import {
+  BrowserDownloads,
+  readPdf,
+  safeFileName,
+} from "./browser-downloads.ts";
 import type { NetworkWatch } from "./browser-network.ts";
 import { NetworkGate } from "./browser-network.ts";
 import {
@@ -137,6 +158,8 @@ export interface BrowserStatus {
 }
 
 export interface BrowserServiceOptions {
+  /** The proxy's wait for a tool call before the page counts as frozen (tests). */
+  callDeadlineMs?: number;
   dataDir: string;
   /** Overrides the browser lookup (tests: a given Chrome, or none). */
   executablePath?: string | null;
@@ -148,8 +171,12 @@ export interface BrowserServiceOptions {
   log?: (message: string) => void;
   /** `@playwright/mcp`'s cli.js (the desktop host passes the bundled one). */
   mcpCli?: string;
+  /** Playwright's wait for a page to load (`NAVIGATION_TIMEOUT_MS`; tests). */
+  navigationTimeoutMs?: number;
   /** Where to look for the user's own browser (tests); this computer's otherwise. */
   ownBrowsers?: readonly OwnBrowser[];
+  /** Where the person's own downloads go (their Downloads folder; tests). */
+  personDownloadsDir?: string;
   serviceSecret: string;
   /** How often a waiting sign-in checks the agent's tab (tests: faster). */
   signinPollMs?: number;
@@ -239,6 +266,45 @@ const MAX_SESSIONS = 500;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 const BEARER = /^Bearer\s+/iu;
+
+/** The longest one of the proxy's own calls to the MCP server may take. */
+const INTERNAL_CALL_MS = 10_000;
+/** How long an answer waits for a download the call started to finish. */
+const DOWNLOAD_WAIT_MS = 15_000;
+/** The longest a PDF open in a tab is fetched for its text. */
+const PDF_FETCH_MS = 30_000;
+/** PDFs read from tabs, remembered by address. */
+const MAX_PDF_PAGES = 50;
+/** The largest PDF fetched from a tab to read. */
+const MAX_TAB_PDF_BYTES = 30 * 1024 * 1024;
+const PDF_CONTENT_TYPE = "application/pdf";
+/**
+ * In the agent's tab: the PDF it shows, fetched again with the page's own
+ * cookies, as base64 (Playwright MCP's `browser_evaluate`).
+ */
+const PDF_BYTES_SCRIPT = `async () => {
+  const response = await fetch(location.href, { credentials: "include" });
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length > ${MAX_TAB_PDF_BYTES}) return { error: "it is too large to read here" };
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+  return { data: btoa(text) };
+}`;
+/** A `browser_evaluate` value: its JSON, up to the next section. */
+const RESULT_JSON = /^### Result\n(?<json>[\s\S]*?)(?:\n### |$(?![\s\S]))/u;
+
+/** The value a `browser_evaluate` answered (`### Result` JSON), if any. */
+const evaluateResult = (text: string): unknown => {
+  const json = RESULT_JSON.exec(text)?.groups?.json;
+  if (json === undefined) {
+    return undefined;
+  }
+  try {
+    return JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+};
 
 const cdpUrl = (port: number): string => `http://127.0.0.1:${port}`;
 
@@ -662,9 +728,13 @@ const forwardHeaders = (incoming: Headers): Headers => {
 const mcpCall = async (
   port: number,
   sessionId: string | undefined,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  timeoutMs = INTERNAL_CALL_MS
 ): Promise<{ sessionId: string | undefined; text: string }> => {
+  // A frozen page must not hold the proxy's own calls forever.
+  const signal = AbortSignal.timeout(timeoutMs);
   const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
+    signal,
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -841,6 +911,14 @@ const probePage = async (
   };
 };
 
+/** The MCP server's answer headers, for an answer the proxy rewrites. */
+const answerHeaders = (upstream: Response): Headers => {
+  const headers = new Headers(upstream.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  return headers;
+};
+
 /** An MCP answer that isn't a tool call's; a tool list asks for `effect`. */
 const passOn = async (
   upstream: Response,
@@ -867,8 +945,22 @@ export class BrowserService {
   private readonly network: NetworkGate;
   /** Settles once the window this service last started has exited (capped). */
   private closing: Promise<unknown> = Promise.resolve();
-  /** Agent MCP sessions that have their own tab, and the page each is on. */
-  private readonly sessions = new Map<string, { page?: string }>();
+  /**
+   * Agent MCP sessions that have their own tab: the page each is on, the
+   * tabs it last saw (a new one is named to it), the last page checked for
+   * a PDF.
+   */
+  private readonly sessions = new Map<
+    string,
+    { page?: string; pdfChecked?: string; tabs?: ListedTab[] }
+  >();
+  /** Files the browser downloads (agents get theirs with their next answer). */
+  private readonly downloads: BrowserDownloads;
+  /** PDFs read from agents' tabs, by address. */
+  private readonly pdfPages = new Map<
+    string,
+    { path?: string; pdf: PdfReport }
+  >();
   /** Pages agents were on, and when (an idle one is reused, not stacked). */
   private readonly agentPages = new Map<string, number>();
   /** The last agent action, for the start page and the tab banner. */
@@ -914,7 +1006,13 @@ export class BrowserService {
       ])
     );
     this.log = options.log ?? (() => undefined);
+    this.downloads = new BrowserDownloads({
+      dir: join(this.outputDir, "downloads"),
+      log: this.log,
+      personDir: options.personDownloadsDir ?? join(homedir(), "Downloads"),
+    });
     this.network = new NetworkGate({
+      downloads: this.downloads,
       log: this.log,
       exempt: (url) =>
         this.runtimeUrl !== undefined && url.startsWith(this.runtimeUrl),
@@ -1352,6 +1450,9 @@ export class BrowserService {
         this.outputDir,
         "--output-max-size",
         String(OUTPUT_MAX_BYTES),
+        // A page that never loads answers in bounded time (stuckOf).
+        "--timeout-navigation",
+        String(this.options.navigationTimeoutMs ?? NAVIGATION_TIMEOUT_MS),
         "--file-paths",
         "absolute",
         "--ignore-roots",
@@ -1494,18 +1595,32 @@ export class BrowserService {
       }
       this.sessions.delete(id);
     }
-    const current = await currentTab(port, sessionId);
+    // A frozen tab doesn't answer: start the agent on a fresh one then.
+    const listed = await mcpCall(port, sessionId, {
+      id: "handoff-tabs",
+      method: "tools/call",
+      params: { name: "browser_tabs", arguments: { action: "list" } },
+    })
+      .then((result) => tabsOf(responseText(result.text)))
+      .catch(() => undefined);
+    const current = listed
+      ? listed.find((tab) => tab.current)
+      : { current: true, index: -1, title: "", url: "" };
     const lastAgentAt = current ? this.agentPages.get(current.url) : undefined;
     const reusable =
       current?.url === "about:blank" ||
       (lastAgentAt !== undefined && Date.now() - lastAgentAt > WORKING_MS);
+    let tabs = listed;
     if (current && !reusable) {
-      await mcpCall(port, sessionId, {
+      const opened = await mcpCall(port, sessionId, {
         id: "handoff-new-tab",
         method: "tools/call",
         params: { name: "browser_tabs", arguments: { action: "new" } },
       });
+      tabs = tabsOf(responseText(opened.text));
     }
+    // What it had, so a tab a page opens later is named to it (newTabs).
+    this.sessions.set(sessionId, tabs?.length ? { tabs } : {});
   }
 
   /**
@@ -1646,24 +1761,189 @@ export class BrowserService {
   }
 
   /**
+   * A Playwright timeout in plain words (stuckOf), and a navigation that
+   * turned into a download said as one. A page that never loaded is
+   * stopped, so the tab doesn't change under the agent later.
+   */
+  private async plainResult(
+    call: BrowserToolCall,
+    raw: string,
+    port: number,
+    sessionId: string | undefined
+  ): Promise<string> {
+    const text = responseText(raw);
+    if (startedDownload(text)) {
+      await this.downloads.settle(DOWNLOAD_WAIT_MS);
+      const url = typeof call.args.url === "string" ? call.args.url : undefined;
+      return withResult(
+        raw,
+        downloadedWords(url, this.downloads.hasNews()),
+        false
+      );
+    }
+    const stuck = stuckOf(text);
+    if (!stuck) {
+      return raw;
+    }
+    this.log(`browser: ${call.name} ${stuck.kind} after ${stuck.ms} ms`);
+    if (stuck.kind === "frozen") {
+      const replaced = await this.replaceFrozenTab(port, sessionId, stuck.ms);
+      if (replaced) {
+        return withResult(raw, `### Page not responding\n${replaced}`, true);
+      }
+    }
+    if (stuck.kind === "navigation") {
+      // Playwright can't act on a tab mid-navigation; DevTools can.
+      const page = sessionId ? this.sessions.get(sessionId)?.page : undefined;
+      await this.network
+        .stopLoading([stuck.url, ...(page ? [page] : [])])
+        .catch(() => false);
+    }
+    const words = stuckWords(stuck);
+    return withResult(raw, words.text, words.isError);
+  }
+
+  /**
+   * The PDF the agent's tab shows, read (the viewer has nothing to
+   * snapshot): fetched again in the tab with its cookies, kept with the
+   * downloads, its text in a `.txt` beside it. Undefined when the tab
+   * isn't on a PDF.
+   */
+  private async pdfInTab(
+    port: number,
+    sessionId: string,
+    url: string
+  ): Promise<{ path?: string; pdf: PdfReport } | undefined> {
+    const known = this.pdfPages.get(url);
+    if (known) {
+      return known;
+    }
+    const evaluate = (fn: string, timeoutMs?: number) =>
+      mcpCall(
+        port,
+        sessionId,
+        {
+          id: "handoff-pdf",
+          method: "tools/call",
+          params: { name: "browser_evaluate", arguments: { function: fn } },
+        },
+        timeoutMs
+      ).then((result) => evaluateResult(responseText(result.text)));
+    const type = await evaluate("() => document.contentType").catch(
+      () => undefined
+    );
+    if (type !== PDF_CONTENT_TYPE) {
+      return undefined;
+    }
+    const fetched = (await evaluate(PDF_BYTES_SCRIPT, PDF_FETCH_MS).catch(
+      (error: unknown) => ({
+        error: error instanceof Error ? error.message : String(error),
+      })
+    )) as { data?: unknown; error?: unknown } | undefined;
+    let found: { path?: string; pdf: PdfReport };
+    if (typeof fetched?.data === "string") {
+      const bytes = new Uint8Array(Buffer.from(fetched.data, "base64"));
+      const last = new URL(url).pathname.split("/").at(-1) ?? "";
+      const name = safeFileName(decodeURIComponent(last), "document.pdf");
+      const path = this.downloads.keep(
+        name.toLowerCase().endsWith(".pdf") ? name : `${name}.pdf`,
+        bytes
+      );
+      found = { path, pdf: await readPdf(bytes, `${path}.txt`) };
+    } else {
+      found = {
+        pdf: {
+          error:
+            typeof fetched?.error === "string"
+              ? fetched.error
+              : "the tab didn't give it",
+        },
+      };
+    }
+    if (!found.path) {
+      // Not remembered: it may read next time.
+      return found;
+    }
+    this.pdfPages.set(url, found);
+    for (const key of this.pdfPages.keys()) {
+      if (this.pdfPages.size <= MAX_PDF_PAGES) {
+        break;
+      }
+      this.pdfPages.delete(key);
+    }
+    return found;
+  }
+
+  /**
+   * What the page did beyond the call's own answer: tabs it opened, files
+   * it downloaded, a PDF it shows.
+   */
+  private async pageNotes(
+    call: BrowserToolCall,
+    text: string,
+    port: number,
+    sessionId: string | undefined
+  ): Promise<string[]> {
+    const notes: string[] = [];
+    const session = sessionId ? this.sessions.get(sessionId) : undefined;
+    const tabs = tabsOf(text);
+    if (session && tabs.length > 0) {
+      const added =
+        session.tabs && call.name !== "browser_tabs"
+          ? newTabs(session.tabs, tabs)
+          : [];
+      if (added.length > 0) {
+        notes.push(newTabsWords(added));
+      }
+      session.tabs = tabs;
+    }
+    await this.downloads.settle(DOWNLOAD_WAIT_MS);
+    const downloaded = this.downloads.take();
+    if (downloaded.length > 0) {
+      notes.push(downloadsWords(downloaded));
+    }
+    const url = pageUrlOf(text) ?? tabs.find((tab) => tab.current)?.url;
+    const ours =
+      this.runtimeUrl !== undefined && url?.startsWith(this.runtimeUrl);
+    if (session && sessionId && url && !ours && session.pdfChecked !== url) {
+      session.pdfChecked = url;
+      const pdf = await this.pdfInTab(port, sessionId, url);
+      if (pdf) {
+        notes.push(pdfPageWords(url, pdf.path, pdf.pdf));
+      }
+    }
+    return notes;
+  }
+
+  /**
    * A tool result is one message: read it to learn the page's element
    * names (for the banner), what the agent did and where. A "look" call
-   * whose page tried to send something gets a note on what was held back.
+   * whose page tried to send something gets a note on what was held back;
+   * a page that hung, a new tab, a download or a PDF gets one too.
    */
   private async afterCall(
     call: BrowserToolCall,
     sessionId: string | undefined,
+    port: number,
     upstream: Response,
     headers: Headers,
     watch: NetworkWatch | undefined
   ): Promise<Response> {
-    const raw = await upstream.text();
+    const raw = await this.plainResult(
+      call,
+      await upstream.text(),
+      port,
+      sessionId
+    );
     watch?.close();
     const text = responseText(raw);
     this.learnNames(text);
     const page = pageUrlOf(text);
     if (sessionId && page) {
-      this.sessions.set(sessionId, { page });
+      this.sessions.set(sessionId, {
+        ...this.sessions.get(sessionId),
+        page,
+      });
     }
     this.noteActivity(call, text);
     // Held while it ran, or after the agent's last call answered.
@@ -1676,6 +1956,7 @@ export class BrowserService {
     }
     const notes = [
       ...(held.length > 0 ? [heldWords(call.name, held)] : []),
+      ...(await this.pageNotes(call, text, port, sessionId)),
       // A sign-in page: the person signs in, never the agent.
       ...((await this.asksSecret(page)) ? [SIGNIN_NOTE] : []),
     ];
@@ -1986,6 +2267,86 @@ export class BrowserService {
     return undefined;
   }
 
+  /** How long a call may take before its page counts as frozen. */
+  private deadlineFor(call: BrowserToolCall): number {
+    return callDeadlineMs(call.name, call.args, this.options.callDeadlineMs);
+  }
+
+  /**
+   * A tool call, on to Playwright and its answer back (afterCall). A call
+   * on a frozen page would never answer: past its deadline the agent is
+   * told so, and goes on.
+   */
+  private async forwardCall(
+    call: BrowserToolCall,
+    request: Request,
+    text: string,
+    port: number,
+    watch: NetworkWatch | undefined
+  ): Promise<Response> {
+    const sessionId = request.headers.get("mcp-session-id") ?? undefined;
+    const waitMs = this.deadlineFor(call);
+    const deadline = AbortSignal.timeout(waitMs);
+    try {
+      const upstream = await fetch(`http://127.0.0.1:${port}/mcp`, {
+        method: request.method,
+        headers: forwardHeaders(request.headers),
+        // The declared fields are Handoff's, not Playwright's.
+        body: withoutDeclaredFields(text),
+        signal: AbortSignal.any([request.signal, deadline]),
+      });
+      return await this.afterCall(
+        call,
+        sessionId,
+        port,
+        upstream,
+        answerHeaders(upstream),
+        watch
+      );
+    } catch (error) {
+      if (!deadline.aborted || request.signal.aborted) {
+        throw error;
+      }
+      watch?.close();
+      this.log(`browser: ${call.name} didn't answer in ${waitMs} ms`);
+      const replaced = await this.replaceFrozenTab(port, sessionId, waitMs);
+      return this.refusal(call, replaced ?? frozenSentence(waitMs));
+    }
+  }
+
+  /**
+   * A frozen agent tab is closed and the session given a fresh one (what
+   * it asks of the frozen one would never answer, and its later calls wait
+   * behind it): what the agent is told, or undefined when that tab can't
+   * be told apart.
+   */
+  private async replaceFrozenTab(
+    port: number,
+    sessionId: string | undefined,
+    waitedMs: number
+  ): Promise<string | undefined> {
+    const page = sessionId ? this.sessions.get(sessionId)?.page : undefined;
+    if (!(sessionId && page)) {
+      return undefined;
+    }
+    const closed = await this.network.closeFrozenTab(page).catch(() => false);
+    if (!closed) {
+      return undefined;
+    }
+    this.log(`browser: closed a frozen tab on ${page}`);
+    const opened = await mcpCall(port, sessionId, {
+      id: "handoff-new-tab",
+      method: "tools/call",
+      params: { name: "browser_tabs", arguments: { action: "new" } },
+    }).catch(() => undefined);
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      session.page = undefined;
+      session.tabs = opened ? tabsOf(responseText(opened.text)) : undefined;
+    }
+    return replacedTabSentence(page, waitedMs);
+  }
+
   /** `/browser/mcp`: forwards an agent's MCP request to the server. */
   private async proxy(request: Request): Promise<Response> {
     const access = this.accessOf(request);
@@ -2019,20 +2380,20 @@ export class BrowserService {
         watch?.close();
         return own;
       }
+      if (call) {
+        return await this.forwardCall(call, request, text, port, watch);
+      }
       const upstream = await fetch(`http://127.0.0.1:${port}/mcp`, {
         method: request.method,
         headers: forwardHeaders(request.headers),
-        // The declared fields are Handoff's, not Playwright's.
-        ...(body ? { body: call ? withoutDeclaredFields(text) : body } : {}),
+        ...(body ? { body } : {}),
         signal: request.signal,
       });
-      const out = new Headers(upstream.headers);
-      out.delete("content-length");
-      out.delete("content-encoding");
-      if (call) {
-        return await this.afterCall(call, sessionId, upstream, out, watch);
-      }
-      return await passOn(upstream, out, asksToolList(text));
+      return await passOn(
+        upstream,
+        answerHeaders(upstream),
+        asksToolList(text)
+      );
     } catch (error) {
       watch?.close();
       const message = error instanceof Error ? error.message : String(error);

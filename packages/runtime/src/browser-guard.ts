@@ -535,3 +535,45 @@ export const responseText = (body: string): string => {
     })
     .join("\n");
 };
+
+const replacedMessage = (
+  json: string,
+  text: string,
+  isError: boolean
+): string => {
+  try {
+    const message = recordOf(JSON.parse(json));
+    if (!("result" in message)) {
+      return json;
+    }
+    return JSON.stringify({
+      ...message,
+      result: {
+        content: [{ type: "text", text }],
+        ...(isError ? { isError: true } : {}),
+      },
+    });
+  } catch {
+    return json;
+  }
+};
+
+/**
+ * A tool response (JSON, or SSE `data:` lines) whose result is `text`
+ * instead (a Playwright timeout said in plain words).
+ */
+export const withResult = (
+  body: string,
+  text: string,
+  isError: boolean
+): string =>
+  body.includes("data: ")
+    ? body
+        .split("\n")
+        .map((line) =>
+          line.startsWith("data: ")
+            ? `data: ${replacedMessage(line.slice("data: ".length), text, isError)}`
+            : line
+        )
+        .join("\n")
+    : replacedMessage(body, text, isError);

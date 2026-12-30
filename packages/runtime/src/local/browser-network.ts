@@ -11,6 +11,7 @@
  */
 import type { PageRequest } from "../browser-guard.ts";
 import { requestVerdict } from "../browser-guard.ts";
+import type { BrowserDownloads } from "./browser-downloads.ts";
 
 /** After a "look" call answers, its late requests are still checked. */
 const TAIL_MS = 1500;
@@ -88,13 +89,17 @@ export class NetworkGate {
   private readonly log: (message: string) => void;
   /** Requests never held (the runtime's own pages). */
   private readonly exempt: (url: string) => boolean;
+  /** Where the browser's downloads go (all of them, over this connection). */
+  private readonly downloads: BrowserDownloads | undefined;
 
   constructor(options: {
+    downloads?: BrowserDownloads;
     exempt: (url: string) => boolean;
     log: (message: string) => void;
   }) {
     this.log = options.log;
     this.exempt = options.exempt;
+    this.downloads = options.downloads;
   }
 
   /** Whether the window's requests are being checked. */
@@ -152,6 +157,58 @@ export class NetworkGate {
       return !pageUrl && this.agentTabs.size > 0;
     }
     await this.markAgentTab(only.targetId);
+    return true;
+  }
+
+  /**
+   * The agent's tab on the first of `urls` that exactly one of its tabs is
+   * on (Playwright's list has no ids), with its DevTools session.
+   */
+  private async agentTabOn(
+    urls: readonly string[]
+  ): Promise<{ session: string; targetId: string } | undefined> {
+    const { targetInfos } = (await this.send("Target.getTargets", {})) as {
+      targetInfos?: { targetId: string; type: string; url: string }[];
+    };
+    const tabs = (targetInfos ?? []).filter(
+      (info) => info.type === "page" && this.agentTabs.has(info.targetId)
+    );
+    for (const url of urls) {
+      const onUrl = tabs.filter((info) => info.url === url);
+      const [only] = onUrl;
+      const session = only ? this.sessions.get(only.targetId) : undefined;
+      if (onUrl.length === 1 && only && session) {
+        return { session, targetId: only.targetId };
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Stops a page load that never ends in the agent's tab (`urls`, in
+   * order: the address being loaded, then the page before): the tab stays
+   * on what it showed. False when it can't tell which tab that is.
+   */
+  async stopLoading(urls: readonly string[]): Promise<boolean> {
+    const tab = await this.agentTabOn(urls);
+    if (!tab) {
+      return false;
+    }
+    await this.send("Page.stopLoading", {}, tab.session);
+    return true;
+  }
+
+  /**
+   * Closes the agent's tab on `url` whose page froze: nothing Playwright
+   * asks of it would answer, and its calls wait behind each other. Never
+   * a tab of the person's. False when it can't tell which tab that is.
+   */
+  async closeFrozenTab(url: string): Promise<boolean> {
+    const tab = await this.agentTabOn([url]);
+    if (!tab) {
+      return false;
+    }
+    await this.send("Target.closeTarget", { targetId: tab.targetId });
     return true;
   }
 
@@ -232,6 +289,18 @@ export class NetworkGate {
       waitForDebuggerOnStart: false,
       flatten: true,
     });
+    if (this.downloads) {
+      // Downloads land in Handoff's folder, not unseen in the person's
+      // (Chrome drops this when the connection closes).
+      await this.send(
+        "Browser.setDownloadBehavior",
+        this.downloads.behavior()
+      ).catch((error: unknown) => {
+        this.log(
+          `browser: downloads stay with the browser: ${error instanceof Error ? error.message : String(error)}`
+        );
+      });
+    }
     for (const target of targetInfos ?? []) {
       if (INTERCEPTED.has(target.type) && !this.sessions.has(target.targetId)) {
         // biome-ignore lint/performance/noAwaitInLoops: one tab at a time.
@@ -302,7 +371,57 @@ export class NetworkGate {
       this.onAttached(message.params ?? {}, message.sessionId);
     } else if (message.method === "Fetch.requestPaused" && message.sessionId) {
       this.onPaused(message.sessionId, (message.params ?? {}) as PausedRequest);
+    } else if (message.method?.startsWith("Browser.download")) {
+      this.onDownload(message.method, message.params ?? {});
     }
+  }
+
+  /** A download's start or progress, told to the downloads. */
+  private onDownload(method: string, params: Record<string, unknown>): void {
+    const { guid } = params;
+    if (!(this.downloads && typeof guid === "string")) {
+      return;
+    }
+    const text = (value: unknown) =>
+      typeof value === "string" ? value : undefined;
+    if (method === "Browser.downloadWillBegin") {
+      const frameId = text(params.frameId);
+      this.downloads.begin(
+        {
+          guid,
+          ...(text(params.url) ? { url: text(params.url) } : {}),
+          ...(text(params.suggestedFilename)
+            ? { suggestedFilename: text(params.suggestedFilename) }
+            : {}),
+        },
+        this.forAgent(frameId)
+      );
+    } else if (method === "Browser.downloadProgress") {
+      this.downloads.progress({
+        guid,
+        ...(typeof params.receivedBytes === "number"
+          ? { receivedBytes: params.receivedBytes }
+          : {}),
+        ...(text(params.state) ? { state: text(params.state) } : {}),
+      });
+    }
+  }
+
+  /**
+   * Whether a download started for an agent: in an agent's tab or one of
+   * its frames (a frame's id is its target's), or while an agent's call
+   * ran (a frame Handoff doesn't track).
+   */
+  private forAgent(frameId: string | undefined): boolean {
+    if (this.agentCalls > 0) {
+      return true;
+    }
+    if (!frameId) {
+      return false;
+    }
+    const session = this.sessions.get(frameId);
+    const page = session ? this.pageOf(session) : frameId;
+    return this.agentTabs.has(frameId) || this.agentTabs.has(page ?? "");
   }
 
   private onAttached(

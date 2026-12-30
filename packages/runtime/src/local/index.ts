@@ -42,7 +42,13 @@ export interface RuntimeOptions {
    */
   browser?: Pick<
     BrowserServiceOptions,
-    "executablePath" | "headless" | "mcpCli" | "ownBrowsers"
+    | "callDeadlineMs"
+    | "executablePath"
+    | "headless"
+    | "mcpCli"
+    | "navigationTimeoutMs"
+    | "ownBrowsers"
+    | "personDownloadsDir"
   >;
   convexSiteUrl: string;
   credKey: string;
