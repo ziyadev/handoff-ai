@@ -112,11 +112,13 @@ export default defineSchema({
   threads: defineTable(threadFields)
     .index("by_organizationId_and_updatedAt", ["organizationId", "updatedAt"])
     .index("by_organizationId_and_number", ["organizationId", "number"])
-    // A member's Home chats (chats.ts), newest first.
-    .index("by_organizationId_and_createdBy_and_kind_and_updatedAt", [
+    // A member's Home chats (chats.ts): the open ones (archivedAt unset)
+    // newest first, and the archived ones, last archived first.
+    .index("by_orgId_and_createdBy_and_kind_and_archivedAt_and_updatedAt", [
       "organizationId",
       "createdBy",
       "kind",
+      "archivedAt",
       "updatedAt",
     ])
     // Task threads started from a chat (chats.get).

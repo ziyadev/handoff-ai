@@ -24,3 +24,18 @@ export const chatQuery = (chatId: Id<"threads"> | undefined) =>
 
 /** The task's key (`HND-12`). */
 export const taskKey = (task: ChatTask): string => task.key;
+
+/** An archived conversation (`chats.archived`), last archived first. */
+export type ArchivedChat = FunctionReturnType<
+  typeof api.chats.archived
+>[number];
+
+export const archivedChatsQuery = (search: string) =>
+  convexQuery(api.chats.archived, search.trim() ? { search } : {});
+
+/** What deleting these chats takes with it (the delete dialog). */
+export const removalPreviewQuery = (chatIds: readonly Id<"threads">[]) =>
+  convexQuery(
+    api.chats.removalPreview,
+    chatIds.length > 0 ? { chatIds: [...chatIds] } : "skip"
+  );

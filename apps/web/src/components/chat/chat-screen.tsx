@@ -645,10 +645,13 @@ const ChatSurface = ({
             followUp={followUpRef}
             header={
               <ChatHeader
+                archivedAt={chat?.archivedAt}
                 chatId={chatId}
                 folder={folder}
+                pinned={chat?.pinned}
                 tasks={chat?.tasks ?? NO_TASKS}
                 title={chat?.title ?? firstText}
+                working={chat?.working}
               />
             }
             missing={missing}
