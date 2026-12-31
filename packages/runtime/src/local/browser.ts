@@ -81,10 +81,13 @@ import {
   newTabs,
   newTabsWords,
   pdfPageWords,
+  proxyDeadlineMs,
   replacedTabSentence,
   startedDownload,
   stuckOf,
   stuckWords,
+  unansweredSentence,
+  withinDeadline,
 } from "../browser-notes.ts";
 import type { PageProbe, SigninEvent, SigninState } from "../browser-signin.ts";
 import {
@@ -2761,12 +2764,45 @@ export class BrowserService {
       return verdict;
     }
     const group = this.groupFor(request);
+    const answer = this.answerProxied(request, {
+      body,
+      text,
+      call,
+      sessionId,
+      watching: verdict.watch,
+      group,
+    });
+    // A sign-in waits for the person (up to 10 minutes) on purpose; every
+    // other call is answered within its bound, ready or not.
+    if (!call || call.name === BROWSER_SIGNIN_TOOL) {
+      return await answer;
+    }
+    const boundMs = proxyDeadlineMs(this.deadlineFor(call));
+    return await withinDeadline(answer, boundMs, () => {
+      this.log(`browser: ${call.name} took over ${boundMs} ms; answered`);
+      return this.refusal(call, unansweredSentence(boundMs));
+    });
+  }
+
+  /** A gated `/browser/mcp` request, ready, on to the server and back. */
+  private async answerProxied(
+    request: Request,
+    input: {
+      body: ArrayBuffer | undefined;
+      call: BrowserToolCall | undefined;
+      group: { key: string; title: string } | undefined;
+      sessionId: string | undefined;
+      text: string;
+      watching: boolean;
+    }
+  ): Promise<Response> {
+    const { body, call, group, sessionId, text } = input;
     let watch: NetworkWatch | undefined;
     // Tabs that open during an agent's call are its own (never the person's).
     const endAgentCall =
       call && !group ? this.network.beginAgentCall() : undefined;
     try {
-      const ready = await this.readyFor(call, sessionId, verdict.watch, group);
+      const ready = await this.readyFor(call, sessionId, input.watching, group);
       if (ready instanceof Response) {
         return ready;
       }

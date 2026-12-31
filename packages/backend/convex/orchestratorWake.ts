@@ -6,7 +6,13 @@ import { env, internalMutation, internalQuery } from "./_generated/server";
 import { clearAgentLive } from "./agentLive";
 import { notifyEscalation } from "./inboxNotify";
 import { isResearchThread, reportTaskToChat } from "./orchestratorChat";
-import { turnFailureText, turnShowsAtStart } from "./orchestratorLive";
+import {
+  MAX_CONTINUED_TURNS,
+  MAX_DEAD_TURNS,
+  TURN_CONTINUE_KIND,
+  turnFailureText,
+  turnShowsAtStart,
+} from "./orchestratorLive";
 import { rateLimiter } from "./ratelimits";
 import {
   findAgent,
@@ -146,6 +152,10 @@ export const retryDelayMs = (kind: string, attempt: number): number => {
 export const TURN_INTERRUPTED_KIND = "turn-interrupted";
 /** Event kind of a wait that ran out (`waitTimeout`). */
 export const WAIT_TIMEOUT_KIND = "wait-timeout";
+/** The `turn-continue` text: the turn before ran out of steps or time mid-work. */
+export const CONTINUE_TEXT =
+  "Your last turn ran out of steps or time in the middle of the work. Go on from where it stopped: do not repeat what is already done (the tool results above show it). When it is all done, answer the person.";
+
 /** The `turn-interrupted` text after a dead turn (the watchdog replaced it). */
 export const DEAD_TURN_TEXT =
   "Your last turn did not finish. Read the thread state before acting; do not repeat actions already visible there.";
@@ -173,11 +183,22 @@ export const delayText = (ms: number): string => {
 export interface TurnEnd {
   /** Failed in a way a retry can't fix: escalate now, keep the events. */
   blocked?: { kind: string };
+  /**
+   * Done, but cut off by its own limits mid-work: the next turn goes on at
+   * once (TURN_CONTINUE_KIND), up to MAX_CONTINUED_TURNS in a row.
+   */
+  continued?: boolean;
   /** The failed turn acted (these tools): the next turn is told so. */
   interrupted?: readonly string[];
   /** Failed: retry after the backoff. */
   retry?: { kind: string };
 }
+
+/** The state without the chain counters of a turn that ended on its own. */
+const withoutChains = (state: OrchestratorState): OrchestratorState => {
+  const { continued: _continued, deadTurns: _dead, ...rest } = state;
+  return rest;
+};
 
 /** The state without a pending retry. */
 const withoutRetry = (state: OrchestratorState): OrchestratorState => {
@@ -973,8 +994,9 @@ const escalateTurnFailure = async (
   input: { ended: { lastTurnAt?: number }; kind: string; pending: number }
 ) => {
   const { thread } = owner;
-  const { turnStartedAt: _startedAt, ...state } = withoutRetry(
-    unheld(owner.state)
+  // A person's Try again starts the chains (continued, dead turns) afresh.
+  const { turnStartedAt: _startedAt, ...state } = withoutChains(
+    withoutRetry(unheld(owner.state))
   );
   await writeState(ctx, owner, {
     ...state,
@@ -1105,6 +1127,33 @@ export type EndTurnResult =
   | "stale";
 
 /**
+ * A turn cut off by its own limits mid-work: queues the `turn-continue`
+ * event and returns the state the next turn starts from. Past
+ * MAX_CONTINUED_TURNS in a row the work pauses visibly instead (the event
+ * stays queued, so Try again goes on from there).
+ */
+const continueWork = async (
+  ctx: MutationCtx,
+  owner: TurnOwner,
+  input: { ended: { lastTurnAt?: number }; now: number }
+): Promise<OrchestratorState | Awaited<ReturnType<typeof failTurn>>> => {
+  const { deadTurns: _deadTurns, ...alive } = owner.state;
+  const continued = (owner.state.continued ?? 0) + 1;
+  await queueEvent(ctx, owner, {
+    kind: TURN_CONTINUE_KIND,
+    text: CONTINUE_TEXT,
+  });
+  if (continued > MAX_CONTINUED_TURNS) {
+    return await failTurn(
+      ctx,
+      { ...owner, state: alive },
+      { blocked: true, ended: input.ended, kind: "unfinished", now: input.now }
+    );
+  }
+  return { ...alive, continued };
+};
+
+/**
  * Ends a turn: marks the events it handled consumed and, if more arrived (or
  * remain), starts the next turn; otherwise the orchestrator goes idle. A
  * failed turn (`end.retry` / `end.blocked`) is retried after a backoff or
@@ -1164,10 +1213,16 @@ export const endTurn = async (
       now,
     });
   }
+  const goesOn = end.continued
+    ? await continueWork(ctx, owner, { ended, now })
+    : withoutChains(owner.state);
+  if (typeof goesOn === "string") {
+    return goesOn;
+  }
   const next = await startOrHold(
     ctx,
     owner,
-    { ...withoutRetry(owner.state), ...ended },
+    { ...withoutRetry(goesOn), ...ended },
     now
   );
   if (next === "started") {
@@ -1265,6 +1320,17 @@ const recoverDeadTurn = async (
     MAX_PENDING_EVENTS + 1
   );
   const remaining = pending.length;
+  const deadTurns = (owner.state.deadTurns ?? 0) + 1;
+  if (deadTurns > MAX_DEAD_TURNS && remaining > 0) {
+    // It died again and again: no new silent start, a note and Try again.
+    await clearLive(ctx, owner);
+    await escalateTurnFailure(ctx, owner, {
+      ended: {},
+      kind: "no_progress",
+      pending: remaining,
+    });
+    return;
+  }
   if ((await startableEvents(ctx, owner, pending)).length > 0) {
     await clearLive(ctx, owner);
     // The dead turn may have acted: the next one checks before acting.
@@ -1276,7 +1342,11 @@ const recoverDeadTurn = async (
         text: DEAD_TURN_TEXT,
       });
     }
-    await startTurn(ctx, owner, parkedLead ? remaining : remaining + 1);
+    await startTurn(
+      ctx,
+      { ...owner, state: { ...owner.state, deadTurns } },
+      parkedLead ? remaining : remaining + 1
+    );
     return;
   }
   // Nothing left, or parked with nothing a parked turn reads: any

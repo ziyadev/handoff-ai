@@ -29,8 +29,16 @@ export const LIVE_WRITING_LABEL = "Writing a message";
  * finished/stopped...) often only waits, so it stays quiet until the model
  * makes its first visible move (a tool call other than `wait`).
  */
+/**
+ * The event that goes on with a turn cut off by its own limits (steps or
+ * time) in the middle of its work (orchestratorWake.ts endTurn).
+ */
+export const TURN_CONTINUE_KIND = "turn-continue";
+
 const REPLY_WAKE_KINDS: ReadonlySet<string> = new Set([
   "human-message",
+  // The same work going on: shown from the start, as the turn before was.
+  TURN_CONTINUE_KIND,
   "approval",
   "worker-question",
   "thread-created",
@@ -307,6 +315,26 @@ export const MODEL_SILENCE_MS = 90_000;
  */
 export const TURN_BUDGET_MS = 3.5 * 60 * 1000;
 
+/**
+ * A turn with less than this left after a step ends there (and goes on in
+ * a new turn when it was in the middle of its work): a step started later
+ * could be cut off by TURN_BUDGET_MS mid-call, a failure people see as a
+ * turn that "kept thinking" and started over.
+ */
+export const TURN_WRAP_UP_MS = 45_000;
+/**
+ * Turns in a row that may go on from one cut off mid-work
+ * (TURN_CONTINUE_KIND). Past it the work pauses with a note and Try again
+ * (`unfinished`), so no chain of turns runs on unseen.
+ */
+export const MAX_CONTINUED_TURNS = 6;
+/**
+ * Dead turns in a row (the watchdog replaced them: the action died or never
+ * finished) before the queue gives up with a note and Try again
+ * (`no_progress`) instead of starting it over again.
+ */
+export const MAX_DEAD_TURNS = 2;
+
 /** `silent`: the model sent nothing for MODEL_SILENCE_MS; `turn`: TURN_BUDGET_MS. */
 export type TurnTimeout = "silent" | "turn";
 
@@ -355,6 +383,7 @@ export type TurnFailureKind =
   | "model_unavailable"
   | "network"
   | "no_action"
+  | "no_progress"
   | "not_configured"
   | "output_limit"
   | "rate_limit"
@@ -363,6 +392,7 @@ export type TurnFailureKind =
   | "server"
   | "stalled"
   | "timeout"
+  | "unfinished"
   | "unknown"
   | "usage_limit";
 
@@ -380,6 +410,8 @@ export const TURN_FAILURE_TEXT: Record<TurnFailureKind, string> = {
     "The orchestrator's model isn't available (pick another model for it)",
   network: PROVIDER_ERROR,
   no_action: "The orchestrator's turn ended without doing anything",
+  no_progress:
+    "The work stopped making progress (its turn never finished), so Handoff ended it",
   not_configured: "The orchestrator is not configured (OPENROUTER_API_KEY)",
   output_limit: "The model used up its output limit before it replied",
   rate_limit: "The model provider is rate-limiting",
@@ -388,6 +420,7 @@ export const TURN_FAILURE_TEXT: Record<TurnFailureKind, string> = {
   server: PROVIDER_ERROR,
   stalled: `The model stopped responding (nothing for ${MODEL_SILENCE_MS / 1000} seconds), so the turn was ended`,
   timeout: PROVIDER_ERROR,
+  unfinished: `The work needed more than ${MAX_CONTINUED_TURNS} rounds of steps in a row, so Handoff paused it`,
   unknown: PROVIDER_ERROR,
   usage_limit: "The model account reached its usage limit",
 };
@@ -403,6 +436,9 @@ export const BLOCKED_FAILURES: ReadonlySet<string> = new Set([
   "rejected",
   // A stalled model: a person decides to try again (no silent backoff).
   "stalled",
+  // Work that ran long or stopped finishing: a person decides to go on.
+  "no_progress",
+  "unfinished",
   "usage_limit",
 ]);
 
@@ -511,6 +547,8 @@ export const watchForStop = (options: {
  */
 export const createTurnClock = (options: {
   idleMs?: number;
+  /** The wall clock (tests). */
+  now?: () => number;
   onIdle: () => void;
   silenceMs?: number;
   timers?: Timers;
@@ -526,10 +564,10 @@ export const createTurnClock = (options: {
     }
   };
   let stopped = false;
-  const turnTimer = timers.set(
-    () => abort("turn"),
-    options.turnMs ?? TURN_BUDGET_MS
-  );
+  const now = options.now ?? Date.now;
+  const turnMs = options.turnMs ?? TURN_BUDGET_MS;
+  const endsAt = now() + turnMs;
+  const turnTimer = timers.set(() => abort("turn"), turnMs);
   let silenceTimer: unknown;
   let idleTimer: unknown;
   const alive = () => {
@@ -556,6 +594,8 @@ export const createTurnClock = (options: {
     step,
     /** A streamed chunk arrived: the model is alive. */
     alive,
+    /** How long the turn may still run (0 once its budget is spent). */
+    timeLeft: () => Math.max(0, endsAt - now()),
     timedOut: () => timedOut,
     /** A person pressed Stop: aborts the model call (not a timeout). */
     stop: () => {

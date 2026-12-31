@@ -31,6 +31,44 @@ const DOWNLOAD_STARTING = "Download is starting";
 
 const seconds = (ms: number): string => `${Math.round(ms / 1000)} s`;
 
+/**
+ * What a whole proxied call may take past its own deadline: getting the
+ * window, the server and the agent's tab ready before it, the checks after
+ * it. Past that the agent is answered anyway (unansweredSentence), so no
+ * call, in the Handoff window or the person's own browser, waits unbounded.
+ */
+export const PROXY_SLACK_MS = 10_000;
+
+/** The longest a whole proxied call may take (its deadline and the slack). */
+export const proxyDeadlineMs = (callDeadline: number): number =>
+  callDeadline + PROXY_SLACK_MS;
+
+/** A call the proxy stopped waiting for as a whole. */
+export const unansweredSentence = (ms: number): string =>
+  `The browser didn't answer within ${seconds(ms)}, so Handoff stopped waiting for it. It is unknown whether it finished: take a snapshot to check before doing it again.`;
+
+/**
+ * `work`, or `late()` once `ms` passed without it (`work` goes on, its
+ * outcome unused). The timer never keeps the process up.
+ */
+export const withinDeadline = async <T>(
+  work: Promise<T>,
+  ms: number,
+  late: () => T
+): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const lateAnswer = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(late()), ms);
+    (timer as { unref?: () => void }).unref?.();
+  });
+  work.catch(() => undefined);
+  try {
+    return await Promise.race([work, lateAnswer]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 /** How long the proxy waits for this call before it calls the page frozen. */
 export const callDeadlineMs = (
   name: string,

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { outOfTurnTime, stepDidWork } from "../convex/orchestratorAgent";
 import {
   createDraftCapture,
   createDraftReporter,
@@ -14,7 +15,9 @@ import {
   shortLinkLabel,
   shownDraft,
   TURN_BUDGET_MS,
+  TURN_WRAP_UP_MS,
 } from "../convex/orchestratorLive";
+import { newTurnState } from "../convex/orchestratorTools";
 import {
   messageLength as countedLength,
   ORCHESTRATOR_MESSAGE_MAX,
@@ -231,6 +234,52 @@ describe("turn clock", () => {
     expect(TURN_BUDGET_MS).toBeLessThan(STALE_TURN_MS);
     // An aborted turn still records stats and finishes: 2 min of margin.
     expect(STALE_TURN_MS).toBeGreaterThanOrEqual(TURN_BUDGET_MS + 2 * 60_000);
+  });
+
+  test("timeLeft counts down from the turn budget to 0", () => {
+    let now = 1000;
+    const clock = createTurnClock({
+      timers: fakeTimers().timers,
+      now: () => now,
+      onIdle: () => undefined,
+    });
+    expect(clock.timeLeft()).toBe(TURN_BUDGET_MS);
+    now += 60_000;
+    expect(clock.timeLeft()).toBe(TURN_BUDGET_MS - 60_000);
+    now += TURN_BUDGET_MS;
+    expect(clock.timeLeft()).toBe(0);
+  });
+
+  test("a turn wraps up between steps before its budget can cut a call off", () => {
+    const turn = newTurnState();
+    const browsing = { toolCalls: [{ toolName: "browser_navigate" }] };
+    expect(outOfTurnTime(TURN_WRAP_UP_MS, turn, browsing)).toBe(false);
+    expect(turn.cutWhileWorking).toBeUndefined();
+    expect(outOfTurnTime(TURN_WRAP_UP_MS - 1, turn, browsing)).toBe(true);
+    // It was mid-work: the next turn goes on.
+    expect(turn.cutWhileWorking).toBe(true);
+    // A turn whose last step spoke or waited was done, not cut off.
+    const spoke = newTurnState();
+    expect(
+      outOfTurnTime(0, spoke, { toolCalls: [{ toolName: "post_message" }] })
+    ).toBe(true);
+    expect(spoke.cutWhileWorking).toBe(false);
+    // The wrap-up leaves room for a whole browser call and the answer.
+    expect(TURN_WRAP_UP_MS).toBeLessThan(TURN_BUDGET_MS);
+  });
+
+  test("a step did work when it called anything but say, report or wait", () => {
+    expect(stepDidWork(undefined)).toBe(false);
+    expect(stepDidWork({ toolCalls: [] })).toBe(false);
+    expect(stepDidWork({ toolCalls: [{ toolName: "wait" }] })).toBe(false);
+    expect(
+      stepDidWork({
+        toolCalls: [
+          { toolName: "post_message" },
+          { toolName: "browser_click" },
+        ],
+      })
+    ).toBe(true);
   });
 });
 

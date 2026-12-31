@@ -799,6 +799,8 @@ export interface McpBridgeOptions {
   /** Live progress ("Using Sentry · search_issues"); best effort. */
   report: (label: string) => void;
   threadId: Id<"threads">;
+  /** How long the turn may still run (orchestratorLive createTurnClock). */
+  timeLeft?: () => number;
   turn: TurnState;
 }
 

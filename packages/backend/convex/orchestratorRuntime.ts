@@ -156,6 +156,8 @@ export const finishTurn = internalMutation({
     retry: v.optional(failureValidator),
     blocked: v.optional(failureValidator),
     interrupted: v.optional(v.array(v.string())),
+    /** Cut off by its own limits mid-work: the next turn goes on at once. */
+    continued: v.optional(v.boolean()),
   },
   returns: v.union(
     v.literal("idle"),
@@ -166,12 +168,22 @@ export const finishTurn = internalMutation({
   ),
   handler: async (
     ctx,
-    { threadId, turnSeq, consumedIds, agentKey, retry, blocked, interrupted }
+    {
+      threadId,
+      turnSeq,
+      consumedIds,
+      agentKey,
+      retry,
+      blocked,
+      interrupted,
+      continued,
+    }
   ) =>
     await endTurn(ctx, threadId, turnSeq, consumedIds, agentKey, {
       ...(retry ? { retry } : {}),
       ...(blocked ? { blocked } : {}),
       ...(interrupted ? { interrupted } : {}),
+      ...(continued ? { continued } : {}),
     }),
 });
 
@@ -197,7 +209,9 @@ export const turnEndFor = (
         }
       : { consumedIds: [], retry: { kind } };
   }
-  return { consumedIds: [...eventIds] };
+  return result.continued
+    ? { consumedIds: [...eventIds], continued: true }
+    : { consumedIds: [...eventIds] };
 };
 
 /**
