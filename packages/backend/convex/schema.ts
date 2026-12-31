@@ -21,6 +21,7 @@ import {
 } from "./attachmentModel";
 import { auditLogFields } from "./auditModel";
 import { memberSpendFields, orchestratorSpendFields } from "./budgetModel";
+import { contextSummaryFields } from "./contextSummaryModel";
 import { databaseKindValidator } from "./databaseModel";
 import { desktopNotificationFields } from "./desktopNotifyModel";
 import {
@@ -537,6 +538,11 @@ export default defineSchema({
     "by_threadId_and_at",
     ["threadId", "at"]
   ),
+  // An orchestrator's compaction summary and cut point, one per agent thread
+  // (contextSummaryModel.ts, historyMemory.ts).
+  contextSummaries: defineTable(contextSummaryFields)
+    .index("by_agentThreadId", ["agentThreadId"])
+    .index("by_threadId", ["threadId"]),
   // Month-to-date spend per orchestrator (budgetModel.ts, orchestratorBudget.ts).
   orchestratorSpend: defineTable(orchestratorSpendFields)
     .index("by_orchestratorId_and_month", ["orchestratorId", "month"])

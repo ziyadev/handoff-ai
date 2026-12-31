@@ -242,7 +242,7 @@ const commandItem = (command: SlashCommand): ComposerMenuItem => ({
 
 /** What the ring says once Handoff's history reaches its budget. */
 const HISTORY_NOTE =
-  "Past this budget the oldest turns are left out of what Handoff sees. Its input also carries instructions, tools and the chat state.";
+  "Past this budget the oldest turns are summarized: Handoff keeps the summary and the recent turns. Its input also carries instructions, tools and the chat state.";
 
 /** Handoff's history budget on its latest turn in this chat (orchestratorStats.contextUsage). */
 const useChatContextUsage = (

@@ -286,7 +286,39 @@ export const createTurnProgress = (options: {
     think(text);
   };
   const writing = () => stretch("writing", WRITING_STEP_LABEL);
+  /**
+   * A step the turn itself takes outside the model's stream (summarizing
+   * earlier context before the model is called): it runs until `end`,
+   * which may give it its finished label or mark it failed.
+   */
+  const begin = (label: string) => {
+    if (finished) {
+      return () => undefined;
+    }
+    const step = push({
+      label: clipLine(label, WORK_LABEL_MAX),
+      phase: "tool",
+    });
+    const id = `turn-step-${steps.length}`;
+    step.running.add(id);
+    changed();
+    return (end?: { failed?: boolean; label?: string }) => {
+      if (!step.running.has(id)) {
+        return;
+      }
+      if (end?.label) {
+        step.label = clipLine(end.label, WORK_LABEL_MAX);
+      }
+      if (end?.failed) {
+        step.failed = true;
+      }
+      step.running.delete(id);
+      close(step, now());
+      changed();
+    };
+  };
   return {
+    begin,
     /** A reasoning delta arrived (its text, when the provider sent any). */
     thinking,
     /** A text delta arrived (the reply or narration streaming). */

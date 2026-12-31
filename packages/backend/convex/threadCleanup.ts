@@ -220,6 +220,7 @@ const deleteThreadChildren = async (
     presence,
     viewers,
     browserSessions,
+    contextSummaries,
     notifications,
   ] = await Promise.all([
     ctx.db
@@ -312,6 +313,10 @@ const deleteThreadChildren = async (
       .query("browserSessions")
       .withIndex("by_threadId_and_agentKey", (q) => q.eq("threadId", threadId))
       .take(budget),
+    ctx.db
+      .query("contextSummaries")
+      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+      .take(budget),
     // A chat's notifications went to its person (a task's to many people;
     // those expire on their own).
     ownerUserId === undefined
@@ -355,6 +360,7 @@ const deleteThreadChildren = async (
     ...deletesOf(ctx, "threadPresence", presence),
     ...deletesOf(ctx, "threadViewers", viewers),
     ...deletesOf(ctx, "browserSessions", browserSessions),
+    ...deletesOf(ctx, "contextSummaries", contextSummaries),
     ...deletesOf(ctx, "desktopNotifications", notifications),
     // The file goes too, so its download URL stops working.
     ...attachments.map((row) => async () => {

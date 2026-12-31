@@ -1,14 +1,24 @@
 import { Agent, createThread } from "@convex-dev/agent";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import type { ModelMessage, StepResult, ToolSet } from "ai";
-import { isStepCount, wrapLanguageModel } from "ai";
+import { generateText, isStepCount, wrapLanguageModel } from "ai";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { buildFileTools } from "./agentFileTools";
 import { buildArtifactTools } from "./artifactTools";
 import { withAttachments } from "./attachments";
+import { historyBudget } from "./contextCompaction";
 import { isDesktop } from "./harnessFallback";
+import type { MemoryDeps } from "./historyMemory";
+import {
+  COMPACTED_LABEL,
+  COMPACTING_LABEL,
+  COMPACTION_FAILED_LABEL,
+  compactionTimeoutMs,
+  replayHistory,
+} from "./historyMemory";
+import { convexMemoryDeps } from "./historyMemoryStore";
 import type { ModelEndpoint } from "./llmGateway";
 import { isGatewayMode, modelEndpoint } from "./llmGateway";
 import { buildLocalFileTools } from "./localFileTools";
@@ -29,7 +39,6 @@ import {
   guardToolInputs,
   openRouterModelSettings,
   orchestratorTemperature,
-  RECENT_MESSAGES,
   refuseInvalidToolCallWith,
   turnUsage,
   withoutTurnEnd,
@@ -57,7 +66,10 @@ import { buildMcpTools } from "./orchestratorMcp";
 import type { MergeToolKinds } from "./orchestratorMerge";
 import { buildMergeTools } from "./orchestratorMerge";
 import { toModelSlug, toolChoiceFor } from "./orchestratorModels";
-import { orchestratorMaxOutputTokens } from "./orchestratorOutputCap";
+import {
+  modelContextWindow,
+  orchestratorMaxOutputTokens,
+} from "./orchestratorOutputCap";
 import {
   lastRequester,
   PARKED_IDLE_NUDGE,
@@ -554,6 +566,31 @@ export const stepsCostUsd = (
     }
   }
   return total;
+};
+
+/** The turn's history from its memory, noted in the turn's stats. */
+const replayInto = (memory: MemoryDeps, history: HistoryStats) => async () => {
+  const replayed = await replayHistory(memory);
+  history.compacted ||= replayed.compacted;
+  history.fellBack ||= replayed.fellBack;
+  history.tokensSent = replayed.tokensSent;
+  return replayed;
+};
+
+/** How the summary step ends: done, or failed (the clipped history went). */
+const compactionStepEnd = (ok: boolean) =>
+  ok
+    ? { label: COMPACTED_LABEL }
+    : { label: COMPACTION_FAILED_LABEL, failed: true };
+
+/** The history part of the turn log line. */
+const historyNote = (history: HistoryStats): string => {
+  const notes = [
+    `trimmed ${history.trimmedChars}`,
+    ...(history.compacted ? ["summarized"] : []),
+    ...(history.fellBack ? ["summary failed: clipped"] : []),
+  ];
+  return `history ${history.historyMessages} msgs / ${history.historyChars} chars / ~${history.tokensSent ?? 0} tokens (${notes.join(", ")})`;
 };
 
 const ensureAgentThread = async (
@@ -1530,6 +1567,47 @@ const runTurn = async (
     slug,
     endpoint.mode === "gateway"
   );
+  // Every finished step, also of a turn that fails later (cost + usage).
+  const doneSteps: StepResult<ToolSet>[] = [];
+  // [memory] past turns as the agent's compacted memory (historyMemory.ts):
+  // past the model's threshold the older part is summarized by this same
+  // model, shown as a step; any failure sends today's clipped history.
+  let endCompaction: ReturnType<typeof progress.begin> | undefined;
+  const memory = convexMemoryDeps(ctx, {
+    agentThreadId,
+    threadId,
+    modelId: slug,
+    budget: historyBudget(
+      modelContextWindow(slug, endpoint.mode === "gateway")
+    ),
+    signal: clock.signal,
+    timeoutMs: () => compactionTimeoutMs(clock.timeLeft()),
+    summarize: async ({ system, prompt, signal }) => {
+      const result = await generateText({
+        model: openRouterModel(endpoint, slug, setup.reasoningEffort),
+        system,
+        prompt,
+        maxOutputTokens,
+        temperature: orchestratorTemperature(slug),
+        abortSignal: signal,
+      });
+      // Its cost and usage count with the turn's.
+      doneSteps.push(...(result.steps as StepResult<ToolSet>[]));
+      return { text: result.text, finishReason: result.finishReason };
+    },
+    onCompactionStart: () => {
+      clock.step();
+      visible = true;
+      endCompaction = progress.begin(COMPACTING_LABEL);
+      showProgress();
+    },
+    onCompactionEnd: ({ ok }) => {
+      clock.step();
+      endCompaction?.(compactionStepEnd(ok));
+      endCompaction = undefined;
+      showProgress();
+    },
+  });
   const agent = new Agent<object, ToolSet>(components.agent, {
     name: setup.context.lead.name,
     languageModel: languageModel(
@@ -1538,14 +1616,17 @@ const runTurn = async (
       setup.reasoningEffort,
       cutOffs
     ),
-    contextOptions: { recentMessages: RECENT_MESSAGES },
-    contextHandler: createHistoryContextHandler(history, () => state),
+    // The memory reads the thread itself (since its cut point).
+    contextOptions: { recentMessages: 0 },
+    contextHandler: createHistoryContextHandler(
+      history,
+      () => state,
+      replayInto(memory, history)
+    ),
   });
   let costUsd = 0;
   // Why the turn failed (its limit headers go to the usage meter).
   let turnError: unknown;
-  // Every finished step, also of a turn that fails later (cost + usage).
-  const doneSteps: StepResult<ToolSet>[] = [];
   let finished = false;
   let outcome: TurnResult = DONE;
   // Set when the model call itself failed (failure attribution).
@@ -1701,7 +1782,7 @@ const runTurn = async (
     outcome = goesOnIfCut(outcome, scope.turn);
     finished = true;
     console.info(
-      `orchestrator turn${label}: ${steps.length} steps, tools [${scope.turn.toolCalls.join(", ")}], ${scope.turn.waited ? `waiting: ${scope.turn.waitReason ?? ""}` : "no wait"}, $${costUsd.toFixed(4)}, ${formatTurnUsage(turnUsage(steps))}, cap ${maxOutputTokens} tokens${cutOffs.count > 0 ? ` (${cutOffs.count} calls cut off)` : ""}, history ${history.historyMessages} msgs / ${history.historyChars} chars (trimmed ${history.trimmedChars})${cutNote(scope.turn)}`
+      `orchestrator turn${label}: ${steps.length} steps, tools [${scope.turn.toolCalls.join(", ")}], ${scope.turn.waited ? `waiting: ${scope.turn.waitReason ?? ""}` : "no wait"}, $${costUsd.toFixed(4)}, ${formatTurnUsage(turnUsage(steps))}, cap ${maxOutputTokens} tokens${cutOffs.count > 0 ? ` (${cutOffs.count} calls cut off)` : ""}, ${historyNote(history)}${cutNote(scope.turn)}`
     );
   } catch (error) {
     turnError = error;

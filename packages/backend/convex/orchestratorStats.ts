@@ -8,11 +8,12 @@ import { z } from "zod";
 import { components, internal } from "./_generated/api";
 import type { ActionCtx } from "./_generated/server";
 import { internalAction, internalMutation, query } from "./_generated/server";
+import { historyBudget, PI_CHARS_PER_TOKEN } from "./contextCompaction";
+import { isGatewayMode } from "./llmGateway";
 import type { TurnSetup } from "./orchestratorContext";
 import type { HistoryStats } from "./orchestratorHistory";
 import {
   createHistoryContextHandler,
-  HISTORY_CHAR_BUDGET,
   messagesChars,
   orchestratorTurnStatFields,
   RECENT_MESSAGES,
@@ -22,6 +23,7 @@ import {
 import { buildMcpTools } from "./orchestratorMcp";
 import { buildMergeTools } from "./orchestratorMerge";
 import { ORCHESTRATOR_MODELS } from "./orchestratorModels";
+import { modelContextWindow } from "./orchestratorOutputCap";
 import {
   buildInstructions,
   formatEvents,
@@ -105,7 +107,12 @@ export const contextUsage = query({
     }
     return {
       historyChars: latest.historyChars,
-      historyBudget: HISTORY_CHAR_BUDGET,
+      // The model's history threshold (contextCompaction.ts), in chars:
+      // past it the older turns are summarized.
+      historyBudget: Math.round(
+        historyBudget(modelContextWindow(latest.modelId, isGatewayMode()))
+          .threshold * PI_CHARS_PER_TOKEN
+      ),
       historyMessages: latest.historyMessages,
       inputTokens: latest.maxStepInputTokens,
       modelId: latest.modelId,

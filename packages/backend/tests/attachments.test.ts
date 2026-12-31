@@ -58,6 +58,9 @@ const threadOps = await import("../convex/threadOps");
 const orchestratorWake = await import("../convex/orchestratorWake");
 const orchestratorStats = await import("../convex/orchestratorStats");
 const threadCleanup = await import("../convex/threadCleanup");
+const { HISTORY_TOKEN_CEILING, PI_CHARS_PER_TOKEN } = await import(
+  "../convex/contextCompaction"
+);
 const {
   ATTACHMENT_MAX_BYTES,
   attachmentKind,
@@ -667,7 +670,8 @@ describe("context usage", () => {
     await stat(threadId, 3, { agentKey: "specialist", maxStepInputTokens: 9 });
     expect(await run(orchestratorStats.contextUsage, { threadId })).toEqual({
       historyChars: 30_000,
-      historyBudget: 80_000,
+      // GLM's 1M-token window: the history ceiling, in chars.
+      historyBudget: HISTORY_TOKEN_CEILING * PI_CHARS_PER_TOKEN,
       historyMessages: 10,
       inputTokens: 40_000,
       modelId: "z-ai/glm-5.3",
