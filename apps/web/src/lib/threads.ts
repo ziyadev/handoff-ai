@@ -483,6 +483,9 @@ export const toActivity = (
             }
           : undefined,
         ...(row.answersAskId ? { answersAskId: row.answersAskId } : {}),
+        ...(row.mentions && row.mentions.length > 0
+          ? { mentions: row.mentions }
+          : {}),
         attachments: presentedFilesOf(row),
         ...partsOf(row),
         authorId: map(row.authorId),

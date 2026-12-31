@@ -3,6 +3,7 @@ import { cn } from "cn";
 import type { ReactNode } from "react";
 import { createContext, Fragment, useContext, useMemo } from "react";
 import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
+import { AppIconTile } from "#/components/apps/app-icon.tsx";
 import type { MarkState } from "#/components/avatars/agent-mark.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
@@ -13,6 +14,8 @@ import {
 } from "#/components/thread/thread-refs.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { markStateOf } from "#/lib/agent-marks.ts";
+import { useApps } from "#/lib/artifacts.ts";
+import type { MessageMention } from "#/lib/entity-mentions.ts";
 import { useAgentRoles } from "#/lib/team.ts";
 import type {
   AgentParticipant,
@@ -80,6 +83,83 @@ const MentionChip = ({
     );
   }
   return <span className={MENTION_CHIP}>{label}</span>;
+};
+
+/** A message's @mentioned apps by handle (its stored mentions): app chips. */
+const EntityMentionsContext = createContext<ReadonlyMap<
+  string,
+  MessageMention
+> | null>(null);
+
+/** Renders `@handle` tokens of a message's mentioned apps as chips that open them. */
+export const MessageMentionsScope = ({
+  children,
+  mentions,
+}: {
+  children: ReactNode;
+  mentions: readonly MessageMention[] | undefined;
+}) => {
+  const byHandle = useMemo(
+    () =>
+      mentions && mentions.length > 0
+        ? new Map(
+            mentions.map((mention) => [mention.handle.toLowerCase(), mention])
+          )
+        : null,
+    [mentions]
+  );
+  if (!byHandle) {
+    return children;
+  }
+  return (
+    <EntityMentionsContext.Provider value={byHandle}>
+      {children}
+    </EntityMentionsContext.Provider>
+  );
+};
+
+const APP_CHIP =
+  "bg-brand-soft text-foreground inline-flex translate-y-[-1px] items-center gap-1 rounded-sm px-1 align-middle font-medium leading-[1.3]";
+
+/**
+ * A mentioned app in a sent message: its icon and its name, opening it. A
+ * deleted app keeps its name, struck through, and opens nothing.
+ */
+const AppMentionChip = ({ mention }: { mention: MessageMention }) => {
+  const { apps, isPending } = useApps();
+  const live = apps.find((app) => app._id === mention.id);
+  const gone = !(live || isPending);
+  if (gone) {
+    return (
+      <span
+        className={cn(APP_CHIP, "text-fg-3 bg-surface-2 line-through")}
+        data-app-mention={mention.handle}
+        title="This app was deleted"
+      >
+        {mention.label}
+      </span>
+    );
+  }
+  return (
+    <Link
+      className={cn(
+        APP_CHIP,
+        "hover:bg-brand/15 transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+      )}
+      data-app-mention={mention.handle}
+      params={{ artifactId: mention.id }}
+      title={`Open ${live?.title ?? mention.label}`}
+      to="/artifacts/$artifactId"
+    >
+      <AppIconTile
+        accent={live?.app?.accent}
+        className="size-3.5 rounded-[4px] [&_svg]:size-2.5"
+        icon={live?.app?.icon}
+        size="sm"
+      />
+      {live?.title ?? mention.label}
+    </Link>
+  );
 };
 
 /** Where a mention chip links; null = a person or an unresolved agent (plain chip). */
@@ -351,13 +431,15 @@ const withThreadRefs = (text: string, keyPrefix: string): ReactNode[] => {
 const withMentions = (
   text: string,
   keyPrefix: string,
-  known: ReadonlyMap<string, MentionTarget | null> | null
+  known: ReadonlyMap<string, MentionTarget | null> | null,
+  apps: ReadonlyMap<string, MessageMention> | null = null
 ): ReactNode[] => {
   const parts: ReactNode[] = [];
   let cursor = 0;
   for (const match of text.matchAll(MENTION)) {
     const handle = (match.groups?.handle ?? "").toLowerCase();
-    if (known && !known.has(handle)) {
+    const app = apps?.get(handle);
+    if (!app && known && !known.has(handle)) {
       continue;
     }
     const start = match.index ?? 0;
@@ -367,11 +449,15 @@ const withMentions = (
       );
     }
     parts.push(
-      <MentionChip
-        key={`${keyPrefix}-${start}`}
-        label={match[0]}
-        target={known?.get(handle)}
-      />
+      app ? (
+        <AppMentionChip key={`${keyPrefix}-${start}`} mention={app} />
+      ) : (
+        <MentionChip
+          key={`${keyPrefix}-${start}`}
+          label={match[0]}
+          target={known?.get(handle)}
+        />
+      )
     );
     cursor = start + match[0].length;
   }
@@ -392,6 +478,7 @@ const withoutMarkdown = (text: string): string =>
 export const MessageBody = ({ body }: { body: string }) => {
   const viewer = useViewer();
   const known = useContext(MentionHandlesContext);
+  const apps = useContext(EntityMentionsContext);
   // Odd segments sit between backticks.
   const segments = withViewerMentions(body, viewer).split("`");
   return (
@@ -408,7 +495,7 @@ export const MessageBody = ({ body }: { body: string }) => {
         ) : (
           // biome-ignore lint/suspicious/noArrayIndexKey: segments of a static string never reorder
           <Fragment key={index}>
-            {withMentions(withoutMarkdown(segment), String(index), known)}
+            {withMentions(withoutMarkdown(segment), String(index), known, apps)}
           </Fragment>
         )
       )}
