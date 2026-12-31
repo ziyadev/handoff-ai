@@ -133,7 +133,10 @@ const contentFields = {
 };
 
 const artifactId = z.string().min(1).describe("The artifact's id.");
-const appId = z.string().min(1).describe("The app's id (its artifact id).");
+const appId = z
+  .string()
+  .min(1)
+  .describe("The app's id (its artifact id, as read_artifact or an @mention gives it).");
 
 /** What create_artifact makes (apps have their own tools). */
 const CREATABLE_KINDS = ARTIFACT_KINDS.filter((kind) => kind !== "app") as [
