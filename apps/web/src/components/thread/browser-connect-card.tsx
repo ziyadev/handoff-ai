@@ -24,6 +24,10 @@ import { threadErrorMessage } from "#/lib/threads.ts";
 /** What "Try again" says to the agents of the thread. */
 export const TRY_AGAIN_TEXT = "The Browser is connected now. Please try again.";
 
+/** "the agent" opens a sentence as "The agent"; a name stays as it is. */
+const sentenceStart = (words: string): string =>
+  `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+
 interface BrowserConnectCardProps {
   /** The agent whose call it was. */
   agent: string;
@@ -76,7 +80,7 @@ export const BrowserConnectCard = ({
           </h3>
           <p className="text-fg-2 text-sm leading-[1.5]">
             {connected
-              ? `${agent} stopped when it wasn't. Ask it to try again.`
+              ? `${sentenceStart(agent)} stopped when it wasn't. Ask it to try again.`
               : "Agents use your own Chrome through the Handoff extension. It isn't connected, so nothing was opened."}
           </p>
         </div>

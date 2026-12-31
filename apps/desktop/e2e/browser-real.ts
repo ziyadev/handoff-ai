@@ -1,37 +1,35 @@
 /**
- * Desktop e2e: an agent really drives the Handoff browser (docs/browser.md).
- * The built host on a fake computer, a scripted orchestrator, and the
- * stand-in `claude` (stub-claude.mjs `BROWSER-DRIVE`) making real MCP calls
- * to the runtime's `browser` server: the bundled Playwright MCP, attached
- * over CDP to the Chrome window Handoff opened. Nothing about the browser is
- * faked. Checked, in order:
+ * Desktop e2e: an agent really drives the Browser (docs/browser.md). The
+ * built host on a fake computer, a scripted orchestrator, and the stand-in
+ * `claude` (stub-claude.mjs `BROWSER-DRIVE`) making real MCP calls to the
+ * runtime's `browser` server: the bundled Playwright MCP, attached through
+ * Handoff's extension to the person's own Chromium (headed, Xvfb). Nothing
+ * about the browser is faked. Checked, in order:
  *
- * 1. Settings > Connections: "Not open: opens by itself when an agent needs
- *    it"; Open browser opens the Handoff start page (not about:blank) in the
- *    Handoff window, which says what the window is for and that it is
- *    connected; Settings then says "Ready: agents can use this browser".
- * 2. A thread: the agent opens the e2e's page in its own tab of that same
- *    window (the start page stays), types, clicks; mid-drive the start page
- *    says an agent is working and the agent's tab shows the banner. The
- *    shop's "Continue" button really posts an order: the agent's click is
- *    stopped at the network when it said it only looks, and asked first
- *    when it said it changes something; no order reaches the shop. Its
- *    search and a plain link go through. The thread shows "used the
- *    browser · opened 127.0.0.1:…".
- * 3. Try it on the start page drives the window by itself.
- * 4. Sign-ins stay: a cookie the page set survives closing and reopening
- *    the window, and Try it drives the reopened window (the MCP server
- *    reconnects).
- * 5. With E2E_REAL_SITES=1 (needs the internet): the agent opens Instagram's
+ * 1. Settings > Connections > Browser: "Not connected"; the person starts
+ *    their browser and connects: "Connected · working".
+ * 2. A thread: the agent opens the e2e's page in a tab of its own in the
+ *    person's browser, types, clicks; mid-drive the agent's tab shows the
+ *    banner. The shop's "Continue" button really posts an order: the
+ *    agent's click is stopped at the network when it said it only looks,
+ *    and asked first when it said it changes something; no order reaches
+ *    the shop, while a tab the person drives keeps posting. Its search and
+ *    a plain link go through. The thread shows "used the browser · opened
+ *    127.0.0.1:…".
+ * 3. A sign-in wall: the agent can't type the password and asks; its tab
+ *    comes to the front; the person signs in there and presses "I'm signed
+ *    in"; the agent goes on. A later run is still signed in (the person's
+ *    own browser keeps it).
+ * 4. With E2E_REAL_SITES=1 (needs the internet): the agent opens Instagram's
  *    sign-in page and types in it, searches Google and opens a news site,
  *    each shown in the thread, with its screenshots.
  *
- * Run: bun apps/desktop/e2e/browser-real.ts (after `bun run build:resources`).
- * E2E_CLI=pinned|path as run.ts; E2E_SHOTS: where the screenshots go (2x).
+ * Run: xvfb-run -a -s "-screen 0 2600x1800x24" bun apps/desktop/e2e/browser-real.ts
+ * (after `bun run build:resources`). E2E_CLI=pinned|path as run.ts;
+ * E2E_SHOTS: where the screenshots go (2x).
  */
 import {
   copyFileSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -44,7 +42,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
-import type { Browser, Page } from "playwright";
+import type { Page } from "playwright";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import { chromium } from "playwright";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
@@ -60,6 +58,7 @@ import {
   toolCall,
   turnTools,
 } from "./lib/openai-fake.ts";
+import { personBrowser, shootPersonTab } from "./lib/person-browser.ts";
 
 const FAKE_LLM_PORT = 14_996;
 const RUNTIME = "http://127.0.0.1:14337";
@@ -73,7 +72,6 @@ const DRIVE_CUE = "browser-drive";
 const HOLDING_LINE = "browser drive: holding mid-drive";
 const REPLY = "Done: I checked the page in the browser.";
 const PAGE_TITLE = "Fern Coffee · Orders";
-const LOGIN_COOKIE = "handoff_login";
 const REAL_SITES = process.env.E2E_REAL_SITES === "1";
 const UPDATES_FOLD = /^\d+ updates/u;
 
@@ -117,7 +115,6 @@ document.getElementById("hi").onclick = () => {
   const name = document.getElementById("name").value;
   document.getElementById("out").textContent = "Hi " + name + "!";
   document.title = "Hi " + name;
-  document.cookie = "${LOGIN_COOKIE}=" + name + "; max-age=86400; path=/";
 };
 document.getElementById("next").onclick = async () => {
   try {
@@ -284,7 +281,11 @@ const llm = serveChatCompletions(FAKE_LLM_PORT, (request, signal) => {
 });
 
 // ---- host --------------------------------------------------------------------
-const { bin, dataDir, hostEnvironment } = makeFakeComputer(OUT, CLI_SOURCE);
+const { bin, dataDir, home, hostEnvironment } = makeFakeComputer(
+  OUT,
+  CLI_SOURCE
+);
+const person = personBrowser({ bin, home });
 const hostLog: string[] = [];
 const host = startHost(dataDir, hostEnvironment(), hostLog);
 
@@ -310,39 +311,6 @@ const waitFor = async (
     await new Promise((done) => setTimeout(done, POLL_MS));
   }
   throw new Error(`timed out waiting for ${what}`);
-};
-
-/** The Handoff window's DevTools port (the runtime's state.json). */
-const windowPort = (): number => {
-  const state = JSON.parse(
-    readFileSync(join(dataDir, "browser", "state.json"), "utf8")
-  ) as { cdpPort?: number };
-  if (!state.cdpPort) {
-    throw new Error("the Handoff browser has no port yet");
-  }
-  return state.cdpPort;
-};
-
-/** Attaches to the Handoff window (the one the person sees) for a look. */
-const handoffWindow = async (): Promise<Browser> =>
-  await chromium.connectOverCDP(`http://127.0.0.1:${windowPort()}`);
-
-const windowPages = (window: Browser): Page[] =>
-  window.contexts().flatMap((context) => context.pages());
-
-/** A 2x screenshot of a tab in the Handoff window. */
-const shootTab = async (page: Page, path: string) => {
-  const session = await page.context().newCDPSession(page);
-  const size = page.viewportSize() ?? WINDOW;
-  await session.send("Emulation.setDeviceMetricsOverride", {
-    width: size.width,
-    height: size.height,
-    deviceScaleFactor: 2,
-    mobile: false,
-  });
-  await page.screenshot({ path });
-  await session.send("Emulation.clearDeviceMetricsOverride");
-  await session.detach();
 };
 
 const finishOnboarding = async (page: Page) => {
@@ -398,68 +366,29 @@ const handOff = async (page: Page, text: string) => {
 
 const browserRow = (page: Page) => page.locator("#browser");
 
-// ---- 1. Settings and the start page --------------------------------------------
-const openFromSettings = async (page: Page) => {
+// ---- 1. Settings: connect the Browser ----------------------------------------------
+const connectBrowser = async (page: Page) => {
   await page.goto(`${WEB}/settings/connections#browser`);
   const row = browserRow(page);
-  await row
-    .getByText("Not open: opens by itself when an agent needs it", {
-      exact: false,
-    })
-    .waitFor({ timeout: 60_000 });
-  check(true, 'Settings: "Not open: opens by itself when an agent needs it"');
+  await row.getByText("Not connected").first().waitFor({ timeout: 60_000 });
+  check(true, 'Settings › Browser: "Not connected"');
   await row.scrollIntoViewIfNeeded();
-  await row.screenshot({ path: join(SHOTS, "settings-not-open.png") });
-  await row.getByRole("button", { name: "Open browser" }).click();
-  await row
-    .getByText("Ready: agents can use this browser", { exact: false })
-    .waitFor({ timeout: 90_000 });
-  check(true, 'Settings: "Ready: agents can use this browser"');
-  await row.screenshot({ path: join(SHOTS, "settings-ready.png") });
-
-  const window = await handoffWindow();
-  try {
-    const start = windowPages(window).find((tab) =>
-      tab.url().endsWith("/browser/start")
-    );
-    check(Boolean(start), "Open browser shows the Handoff start page");
-    check(
-      !windowPages(window).some((tab) => tab.url() === "about:blank"),
-      "no empty about:blank tab"
-    );
-    if (start) {
-      await start
-        .getByText("Connected: agents can use this window")
-        .waitFor({ timeout: 30_000 });
-      const text = (await start.locator("main").textContent()) ?? "";
-      check(
-        text.includes("Agents use this window.") &&
-          text.includes(
-            "Sign in to the sites you want them to use (Instagram, Gmail…); they stay signed in."
-          ) &&
-          text.includes("You can watch them work here."),
-        "the start page says what the window is for, in plain words"
-      );
-      await shootTab(start, join(SHOTS, "start-page.png"));
-    }
-  } finally {
-    await window.close();
-  }
+  await row.screenshot({ path: join(SHOTS, "settings-not-connected.png") });
+  await person.open();
+  check(await person.connect(page), 'Settings: "Connected · working"');
+  await row.screenshot({ path: join(SHOTS, "settings-connected.png") });
 };
 
 // ---- 2. an agent drives it -------------------------------------------------------
 const midDrive = async (page: Page, site: { site: string; url: string }) => {
   await waitFor("the agent mid-drive", () => stubLog().includes(HOLDING_LINE));
-  const window = await handoffWindow();
+  const look = await person.look();
   try {
-    const tabs = windowPages(window);
-    const driven = tabs.find((tab) => tab.url().startsWith(site.url));
-    const start = tabs.find((tab) => tab.url().endsWith("/browser/start"));
+    const driven = look.pages.find((tab) => tab.url().startsWith(site.url));
     check(
       Boolean(driven),
-      `the agent's tab is in the window the person opened (${tabs.map((tab) => tab.url()).join(", ")})`
+      `the agent's tab is in the person's browser (${look.pages.map((tab) => tab.url()).join(", ")})`
     );
-    check(Boolean(start), "the start page stays: the agent got its own tab");
     if (driven) {
       check(
         (await driven.title()) === "Hi Dana",
@@ -475,28 +404,15 @@ const midDrive = async (page: Page, site: { site: string; url: string }) => {
         banner.startsWith("Handoff agent at work"),
         `the agent's tab shows the banner ("${banner}")`
       );
-      await driven.bringToFront();
-      await shootTab(driven, join(SHOTS, "agent-mid-drive.png"));
+      await shootPersonTab(driven, join(SHOTS, "agent-mid-drive.png"));
     }
-    if (start) {
-      await start
-        .getByText("An agent is working in this window")
-        .waitFor({ timeout: 10_000 });
-      check(
-        (await start.title()).startsWith("● Agent working"),
-        "the start page's tab title says an agent is working"
-      );
-      await shootTab(start, join(SHOTS, "start-page-agent-working.png"));
-      await driven?.bringToFront();
-    }
+    // The person works in a tab of their own while the agent goes on.
+    const own = await look.pages[0]?.context().newPage();
+    await own?.goto(`${site.url}person`);
   } finally {
-    await window.close();
+    await look.done();
   }
   await page.screenshot({ path: join(SHOTS, "thread-mid-drive.png") });
-  // The person works in a tab of their own while the agent goes on.
-  await fetch(`http://127.0.0.1:${windowPort()}/json/new?${site.url}person`, {
-    method: "PUT",
-  });
   await waitFor(
     "the person's tab to post",
     () => personPosts.length > 3,
@@ -518,9 +434,9 @@ const personUnaffected = async (site: { url: string }) => {
     Number.isFinite(at) && during > 0,
     `the person's tab posted ${during} times while the agent's "Continue" click was held`
   );
-  const chrome = await handoffWindow();
+  const look = await person.look();
   try {
-    const tab = windowPages(chrome).find((item) =>
+    const tab = look.pages.find((item) =>
       item.url().startsWith(`${site.url}person`)
     );
     const counts = await tab?.evaluate(() => ({
@@ -533,7 +449,7 @@ const personUnaffected = async (site: { url: string }) => {
     );
     await tab?.close();
   } finally {
-    await chrome.close();
+    await look.done();
   }
 };
 
@@ -565,17 +481,6 @@ const agentDrives = async (page: Page) => {
       "the search went through (a GET)"
     );
     check(log.includes("browser link went: true"), "a plain link went through");
-    const window = await handoffWindow();
-    try {
-      // Sign-ins stay: the cookie the page set, before the window closes.
-      const cookies = await window.contexts()[0]?.cookies(site.url);
-      check(
-        Boolean(cookies?.some((cookie) => cookie.name === LOGIN_COOKIE)),
-        "the page's sign-in cookie is set"
-      );
-    } finally {
-      await window.close();
-    }
     await line.first().scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(SHOTS, "thread-browser-line.png") });
     return site;
@@ -585,68 +490,7 @@ const agentDrives = async (page: Page) => {
   }
 };
 
-// ---- 3. Try it ---------------------------------------------------------------------
-const tryIt = async () => {
-  const window = await handoffWindow();
-  try {
-    const start = windowPages(window).find((tab) =>
-      tab.url().endsWith("/browser/start")
-    );
-    if (!start) {
-      throw new Error("no start page to try it from");
-    }
-    await start.bringToFront();
-    await start.getByRole("button", { name: "Try it" }).click();
-    await start
-      .getByRole("button", { name: "It worked · Try again" })
-      .waitFor({ timeout: 90_000 });
-    const tried = windowPages(window).find((tab) =>
-      tab.url().endsWith("/browser/start/try")
-    );
-    const said = (await tried?.locator("#out").textContent()) ?? "";
-    check(
-      said.includes("Hello from your agent"),
-      `Try it typed and clicked in the window ("${said}")`
-    );
-    if (tried) {
-      await shootTab(tried, join(SHOTS, "try-it.png"));
-    }
-  } finally {
-    await window.close();
-  }
-};
-
-// ---- 4. sign-ins stay across restarts ------------------------------------------------
-const signInsStay = async (page: Page, siteUrl: string) => {
-  const before = windowPort();
-  const window = await handoffWindow();
-  const session = await window.newBrowserCDPSession();
-  await session.send("Browser.close").catch(() => undefined);
-  await window.close().catch(() => undefined);
-  await page.goto(`${WEB}/settings/connections#browser`);
-  const row = browserRow(page);
-  await row
-    .getByText("Not open: opens by itself when an agent needs it", {
-      exact: false,
-    })
-    .waitFor({ timeout: 60_000 });
-  await row.getByRole("button", { name: "Open browser" }).click();
-  await row
-    .getByText("Ready: agents can use this browser", { exact: false })
-    .waitFor({ timeout: 90_000 });
-  const reopened = await handoffWindow();
-  try {
-    const cookies = await reopened.contexts()[0]?.cookies(siteUrl);
-    check(
-      Boolean(cookies?.some((cookie) => cookie.name === LOGIN_COOKIE)),
-      `the sign-in is still there after closing and reopening the window (port ${before} -> ${windowPort()})`
-    );
-  } finally {
-    await reopened.close();
-  }
-};
-
-// ---- 5. the sign-in hand-off ----------------------------------------------------------
+// ---- 3. the sign-in hand-off ----------------------------------------------------------
 const SIGNIN_CARD = /^Sign in to 127\.0\.0\.1:\d+ so .+ can continue$/u;
 
 /** The thread's sign-in cards (stored), newest last. */
@@ -671,14 +515,12 @@ const signinHandOff = async (page: Page, siteUrl: string) => {
   );
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(SHOTS, "signin-card.png") });
-  const window = await handoffWindow();
+  const look = await person.look();
   try {
     // The agent's tab is in front, on the sign-in page: the person signs in.
-    const tab = windowPages(window).find((item) =>
-      item.url().endsWith("/fern/login")
-    );
+    const tab = look.pages.find((item) => item.url().endsWith("/fern/login"));
     if (!tab) {
-      throw new Error("no sign-in tab in the Handoff window");
+      throw new Error("no sign-in tab in the person's browser");
     }
     const front = await tab.evaluate(() => document.visibilityState);
     check(front === "visible", `the agent's tab is in front (${front})`);
@@ -687,19 +529,13 @@ const signinHandOff = async (page: Page, siteUrl: string) => {
     await tab.getByRole("button", { name: "Sign in" }).click();
     await tab.waitForURL((url) => url.pathname === "/fern/orders");
   } finally {
-    await window.close();
+    await look.done();
   }
-  // Handoff notices the sign-in finished; the button is the fallback.
+  // Handoff reads no cookies to find out: the person says so.
+  await card.getByRole("button", { name: "I'm signed in" }).click();
   const done = page.getByText("Signed in to 127.0.0.1", { exact: false });
-  const noticed = await done
-    .first()
-    .waitFor({ timeout: 20_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!noticed) {
-    await card.getByRole("button", { name: "I'm signed in" }).click();
-  }
-  check(noticed, "Handoff saw the sign-in finish by itself");
+  await done.first().waitFor({ timeout: 30_000 });
+  check(true, 'the card closed to "Signed in to …"');
   await page.getByText(REPLY).first().waitFor({ timeout: STEP_TIMEOUT_MS });
   const after = stubLog();
   check(
@@ -716,7 +552,7 @@ const signinHandOff = async (page: Page, siteUrl: string) => {
   await done.first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(SHOTS, "signin-resumed.png") });
 
-  // A later run: the profile kept the sign-in, no card.
+  // A later run: the person's browser kept the sign-in, no card.
   const before = (await signinCards()).length;
   await handOff(
     page,
@@ -735,7 +571,7 @@ const signinHandOff = async (page: Page, siteUrl: string) => {
   );
 };
 
-// ---- 6. real sites -----------------------------------------------------------------------
+// ---- 4. real sites -----------------------------------------------------------------------
 const realSites = async (page: Page) => {
   await handOff(
     page,
@@ -834,16 +670,10 @@ try {
   await page.goto(openUrl);
   await finishOnboarding(page);
 
-  step("Settings: Open browser opens the Handoff start page");
-  await openFromSettings(page);
-  step("a thread: the agent types and clicks in the same window");
+  step("Settings: connect the Browser");
+  await connectBrowser(page);
+  step("a thread: the agent types and clicks in the person's browser");
   served = await agentDrives(page);
-  step("Try it on the start page");
-  await tryIt();
-  step("sign-ins stay when the window closes and opens again");
-  await signInsStay(page, served.url);
-  step("after reopening, the browser tools reach the new window");
-  await tryIt();
   step("a sign-in wall: the agent asks, the person signs in, it goes on");
   await signinHandOff(page, served.url);
   if (REAL_SITES) {
@@ -860,12 +690,6 @@ try {
   process.stdout.write(
     `\nFAIL: ${error instanceof Error ? error.stack : String(error)}\n`
   );
-  const chromeLog = join(dataDir, "logs", "chrome.log");
-  if (existsSync(chromeLog)) {
-    process.stdout.write(
-      `\nchrome.log:\n${readFileSync(chromeLog, "utf8").slice(-4000)}\n`
-    );
-  }
   const [open] = browser.contexts().flatMap((context) => context.pages());
   await open?.screenshot({ path: join(OUT, "failure.png") }).catch(() => 0);
 } finally {
@@ -875,6 +699,7 @@ try {
   served?.server.close();
   await fetch(`${RUNTIME}/health`).catch(() => undefined);
   await browser.close();
+  await person.close();
   host.process.kill("SIGTERM");
   await host.exited;
   llm.stop();

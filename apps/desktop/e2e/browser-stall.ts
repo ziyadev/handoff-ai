@@ -1,51 +1,4 @@
-/**
- * Desktop e2e: a turn that uses the browser never stops or sits in
- * "Thinking…" with nothing to show (a person's report: "it started to work,
- * then it just kept thinking, and I don't see the thinking or anything").
- *
- * The built host on a fake computer, a scripted model and real browser
- * calls: Convex calls the runtime's browser proxy, which drives Playwright
- * MCP in the Handoff window (and, with E2E_EXTENSION=1, in the person's own
- * Chromium through Handoff's extension) against a local site that
- * misbehaves. Each scenario is a Home chat or a task whose model drives the
- * browser one way, the way a real model does: it remembers how far it got,
- * and when a turn offers it no browser tool any more (the forced last
- * steps) it says where it is and ends the turn. The test watches the chat
- * every second, as the person does, and fails when:
- * - "Thinking…" shows with no step for longer than SILENT_MAX_MS,
- * - a running step shows no elapsed time,
- * - the work neither answers nor ends with a visible note and Try again
- *   within its scenario's bound.
- *
- * Scenarios (E2E_SCENARIOS=a,b to pick):
- * - many: 36 browser calls in a row (more steps than one turn has).
- * - slow: nine pages of 25 s each (more time than one turn has).
- * - wait: a browser_wait_for far longer than any bound.
- * - hang: a page that never answers, then a page whose script freezes.
- * - big: a huge page snapshot.
- * - closed: the person closes the Handoff window mid-call.
- * - stop: Stop during a long browser call ends the turn at once.
- * - task: a task's lead does the 36 calls.
- * With E2E_EXTENSION=1 (under a display: xvfb-run), then in the person's
- * browser: ext-many (chat), ext-off (the browser closes mid-call: the
- * extension disconnects), ext-task (a task does the 36 calls).
- *
- * On a build without the fix, many/slow/task stop for good after ten calls
- * ("Still working…", then nothing for 30 minutes) or start over every 3.5
- * minutes ("Handoff's backend was slow or unavailable; retrying").
- *
- * Run: bun apps/desktop/e2e/browser-stall.ts (after `bun run build:resources`).
- * E2E_SHOTS: where the screenshots go (2x).
- */
-import type { ChildProcess } from "node:child_process";
-import { spawn } from "node:child_process";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -61,7 +14,6 @@ import {
   handOff,
   STEP_TIMEOUT_MS,
   WINDOW,
-  windowPort,
 } from "./lib/browser-e2e.ts";
 import { makeFakeComputer } from "./lib/fake-computer.ts";
 import {
@@ -82,6 +34,7 @@ import {
   toolCall,
   turnTools,
 } from "./lib/openai-fake.ts";
+import { personBrowser } from "./lib/person-browser.ts";
 
 const FAKE_LLM_PORT = 14_996;
 const TITLE_PROMPT_START = "You name chat conversations.";
@@ -96,13 +49,6 @@ const SLOW_CALLS = 9;
 const VERY_SLOW_PAGE_MS = 25_000;
 const BIG_ITEMS = 20_000;
 const MINUTE_MS = 60_000;
-const EXTENSION = join(
-  import.meta.dir,
-  "..",
-  "src-tauri",
-  "resources",
-  "browser-extension"
-);
 
 const OUT =
   process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-browser-stall-"));
@@ -286,21 +232,6 @@ const SCENARIOS: Scenario[] = [
     boundMs: MINUTE_MS,
     next: script(() => toolCall("browser_wait_for", { time: 300 })),
   },
-  {
-    name: "ext-many",
-    ask: "ext-many: in my browser, open 36 order pages and tell me when done",
-    boundMs: 9 * MINUTE_MS,
-    next: manyCalls,
-  },
-  {
-    name: "ext-off",
-    ask: "ext-off: in my browser, open the slow order page",
-    boundMs: 5 * MINUTE_MS,
-    next: script(
-      () => toolCall("browser_navigate", { url: `${siteUrl}/order?ms=25000` }),
-      () => toolCall("browser_snapshot", {})
-    ),
-  },
 ];
 
 const TASK_PREFIX = "Task ";
@@ -362,6 +293,7 @@ const llm = serveChatCompletions(FAKE_LLM_PORT, (request, signal) => {
 
 // ---- host --------------------------------------------------------------------
 const { bin, dataDir, home, hostEnvironment } = makeFakeComputer(OUT, "path");
+const person = personBrowser({ bin, home });
 const hostLog: string[] = [];
 const host = startHost(dataDir, hostEnvironment(), hostLog);
 
@@ -519,24 +451,6 @@ const newChat = async (tab: Page, ask: string) => {
   });
 };
 
-/** Closes the Handoff window the way the person would (CDP Browser.close). */
-const closeHandoffWindow = async () => {
-  const port = windowPort(dataDir);
-  const version = (await (
-    await fetch(`http://127.0.0.1:${port}/json/version`)
-  ).json()) as { webSocketDebuggerUrl: string };
-  const socket = new WebSocket(version.webSocketDebuggerUrl);
-  await new Promise<void>((done, fail) => {
-    socket.onopen = () => {
-      socket.send(JSON.stringify({ id: 1, method: "Browser.close" }));
-      done();
-    };
-    socket.onerror = () => fail(new Error("no DevTools connection"));
-  });
-  await sleep(1000);
-  socket.close();
-};
-
 /** Once, `afterMs` into the turn: what the person does mid-call. */
 const onceAfter = (afterMs: number, what: string, act: () => Promise<void>) => {
   let done = false;
@@ -600,117 +514,23 @@ const runTask = async (tab: Page, scenario: Scenario, name: string) => {
   report(name, watched, scenario.boundMs);
 };
 
-// ---- the person's own browser (E2E_EXTENSION=1) ------------------------------------
-const display = process.env.DISPLAY ?? "";
-let person: ChildProcess | undefined;
-
-/** `google-chrome` on PATH is the person's browser (as browser-extension.ts). */
-const writeBrowserCommand = (): string => {
-  const command = join(bin, "google-chrome");
-  writeFileSync(
-    command,
-    `#!/bin/sh\nexport DISPLAY=${display}\nexport HOME=${home}\nexec "${chromium.executablePath()}" --no-first-run --no-default-browser-check --no-sandbox "$@"\n`
-  );
-  chmodSync(command, 0o755);
-  return command;
-};
-
-const openPersonBrowser = (command: string) => {
-  person = spawn(
-    command,
-    [`--load-extension=${EXTENSION}`, "--window-size=1280,800", "about:blank"],
-    { stdio: "ignore" }
-  );
-};
-
-const closePersonBrowser = async () => {
-  person?.kill("SIGTERM");
-  person = undefined;
-  await sleep(2000);
-};
-
-const connectPersonBrowser = async (tab: Page) => {
-  step("The person's browser: connect Handoff's extension");
-  const command = writeBrowserCommand();
-  openPersonBrowser(command);
-  await sleep(4000);
-  await tab.goto(`${WEB}/settings/connections#browser`);
-  await tab.getByText("Your browser").first().waitFor({ timeout: MINUTE_MS });
-  await tab.getByRole("button", { name: "Connect your browser" }).click();
-  const connected = await tab
-    .getByText("Connected · working")
-    .first()
-    .waitFor({ timeout: MINUTE_MS })
-    .then(() => true)
-    .catch(() => false);
-  check(connected, 'the extension check says "Connected · working"');
-  return connected;
-};
-
-const runExtension = async (tab: Page, chosen: Set<string>) => {
-  if (!(display && existsSync(join(EXTENSION, "manifest.json")))) {
-    check(false, "the person's browser needs a display and the extension");
-    return;
-  }
-  if (!(await connectPersonBrowser(tab))) {
-    return;
-  }
-  const byName = (name: string) =>
-    SCENARIOS.find((scenario) => scenario.name === name);
-  const many = byName("ext-many");
-  const off = byName("ext-off");
-  if (many && chosen.has("ext-many")) {
-    await runChat(tab, many);
-  }
-  if (many && chosen.has("ext-task")) {
-    await runTask(tab, many, "task-ext-many");
-  }
-  if (off && chosen.has("ext-off")) {
-    await runChat(
-      tab,
-      off,
-      onceAfter(
-        8000,
-        "closing the person's browser mid-call",
-        closePersonBrowser
-      )
-    );
-  }
-};
-
 // ---- run ---------------------------------------------------------------------------
-const WINDOW_SCENARIOS = "many,slow,wait,hang,big,closed,stop,task";
-const EXTENSION_SCENARIOS = "ext-many,ext-off,ext-task";
+const ALL_SCENARIOS = "many,slow,wait,hang,big,stop,task,closed";
 const picked = new Set(
-  (
-    process.env.E2E_SCENARIOS ??
-    (process.env.E2E_EXTENSION === "1"
-      ? `${WINDOW_SCENARIOS},${EXTENSION_SCENARIOS}`
-      : WINDOW_SCENARIOS)
-  )
+  (process.env.E2E_SCENARIOS || ALL_SCENARIOS)
     .split(",")
     .map((name) => name.trim())
     .filter(Boolean)
 );
 
-const runWindow = async (tab: Page) => {
+const runAll = async (tab: Page) => {
   for (const scenario of SCENARIOS) {
-    if (!picked.has(scenario.name) || scenario.name.startsWith("ext-")) {
+    if (!picked.has(scenario.name) || scenario.name === "closed") {
       continue;
     }
     if (scenario.name === "stop") {
       // biome-ignore lint/performance/noAwaitInLoops: one chat at a time.
       await runStop(tab, scenario);
-    } else if (scenario.name === "closed") {
-      await runChat(
-        tab,
-        scenario,
-        onceAfter(
-          8000,
-          "closing the Handoff window mid-call",
-          closeHandoffWindow
-        )
-      );
     } else {
       await runChat(tab, scenario);
     }
@@ -718,6 +538,15 @@ const runWindow = async (tab: Page) => {
   const many = SCENARIOS.find((item) => item.name === "many");
   if (picked.has("task") && many) {
     await runTask(tab, many, "task-many");
+  }
+  const closed = SCENARIOS.find((item) => item.name === "closed");
+  if (picked.has("closed") && closed) {
+    await runChat(
+      tab,
+      closed,
+      onceAfter(8000, "quitting the person's browser mid-call", person.close)
+    );
+    await person.open();
   }
 };
 
@@ -739,11 +568,11 @@ try {
   const tab = await context.newPage();
   await tab.goto(openUrl);
   await finishOnboarding(tab);
+  step("The Browser: the person's Chrome, connected in Settings");
+  await person.open();
+  check(await person.connect(tab), 'Settings says "Connected · working"');
 
-  await runWindow(tab);
-  if ([...picked].some((name) => name.startsWith("ext-"))) {
-    await runExtension(tab, picked);
-  }
+  await runAll(tab);
   const turns = await tableRows(adminKey, "threadTurns", 50);
   writeFileSync(join(OUT, "turns.json"), JSON.stringify(turns, null, 2));
   exitCode = failures.length === 0 ? 0 : 1;
@@ -764,7 +593,7 @@ try {
   writeFileSync(join(OUT, "model-calls.log"), calls.join("\n"));
   served?.server.close();
   await browser.close();
-  await closePersonBrowser();
+  await person.close();
   host.process.kill("SIGTERM");
   await host.exited;
   llm.stop();
