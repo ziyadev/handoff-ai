@@ -22,6 +22,7 @@ import { convexMemoryDeps } from "./historyMemoryStore";
 import type { ModelEndpoint } from "./llmGateway";
 import { isGatewayMode, modelEndpoint } from "./llmGateway";
 import { buildLocalFileTools } from "./localFileTools";
+import { mentionsActivityOf } from "./mentionModel";
 import { buildBrowserTools } from "./orchestratorBrowser";
 import { CHAT_MESSAGE_MAX, checkChatMessage } from "./orchestratorChat";
 import { buildChatSwitchTools } from "./orchestratorChatSwitch";
@@ -1218,11 +1219,10 @@ const withMentions = async (
   events: TurnEvents,
   text: string
 ): Promise<string> => {
-  const activityIds = events.flatMap((event) =>
-    event.mentions && typeof event.payload?.activityId === "string"
-      ? [event.payload.activityId]
-      : []
-  );
+  const activityIds = events.flatMap((event) => {
+    const id = event.mentions ? mentionsActivityOf(event.payload) : undefined;
+    return id ? [id] : [];
+  });
   if (activityIds.length === 0) {
     return text;
   }

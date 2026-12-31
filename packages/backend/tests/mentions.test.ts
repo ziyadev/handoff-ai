@@ -324,6 +324,52 @@ describe("sending and resolving", () => {
     expect(event?.mentions).toBe(true);
   });
 
+  test("a task handed straight to a specialist gets the apps it mentions too", async () => {
+    const { threadId: first } = await createThread();
+    const expenses = await storeApp("expenses", first);
+    const lead = rows("orchestrators").find((row) => row.isLead);
+    if (!lead) {
+      throw new Error("no lead");
+    }
+    const { _id, _creationTime, ...fields } = lead;
+    const specialist = await db.insert("orchestrators", {
+      ...fields,
+      slug: "books",
+      name: "Books",
+      isLead: false,
+      acceptsHandoffs: true,
+      position: 1,
+    });
+    const { threadId } = await run<{ threadId: string }>(threads.create, {
+      title: "Spending",
+      brief: "Sum up the spending in @expenses",
+      orchestratorId: specialist,
+      mentions: [{ type: "app", id: expenses, handle: "expenses" }],
+    });
+    const agent = rows("threadAgents").find(
+      (row) => row.threadId === threadId && row.orchestratorId === specialist
+    );
+    const pending = await run<{
+      events: {
+        kind: string;
+        mentions: boolean;
+        payload?: Record<string, unknown>;
+      }[];
+    }>(orchestratorRuntime.pendingEvents, {
+      threadId,
+      agentKey: agent?.key,
+    });
+    const handoff = pending.events.find((each) => each.kind === "handoff");
+    expect(handoff?.mentions).toBe(true);
+    const text = await run<string>(mentions.forActivities, {
+      threadId,
+      activityIds: [String(handoff?.payload?.mentionsActivityId)],
+    });
+    expect(text).toContain(`@expenses: the app "Expenses", id ${expenses}.`);
+    // The brief's files aren't attached to the hand-off twice.
+    expect(handoff?.payload?.activityId).toBeUndefined();
+  });
+
   test("another workspace's app, a deleted app or an unknown id is refused", async () => {
     const { threadId } = await createThread();
     const foreign = await storeApp("expenses", threadId, OTHER_ORG);

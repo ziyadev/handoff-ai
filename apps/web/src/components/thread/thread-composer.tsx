@@ -36,6 +36,7 @@ import {
   useEntityMentionables,
 } from "#/components/composer/entity-mentions.tsx";
 import { useAttachments } from "#/components/composer/use-attachments.ts";
+import { usePendingCaret } from "#/components/composer/use-pending-caret.ts";
 import {
   AvatarWithPip,
   agentDisplay,
@@ -521,6 +522,7 @@ export const ThreadComposer = ({
   }, [activeId]);
 
   /** Replaces `text[from, to)` with `insert`, then restores focus and caret. */
+  const placeCaret = usePendingCaret(textareaRef);
   const splice = useCallback(
     (from: number, to: number, insert: string) => {
       const next = text.slice(0, from) + insert + text.slice(to);
@@ -528,13 +530,9 @@ export const ThreadComposer = ({
       setText(next);
       setMention(mentionAt(next, caret));
       setActiveIndex(0);
-      // After React has committed the new value.
-      window.setTimeout(() => {
-        textareaRef.current?.focus();
-        textareaRef.current?.setSelectionRange(caret, caret);
-      });
+      placeCaret(next, caret);
     },
-    [text]
+    [placeCaret, text]
   );
 
   const caretRange = useCallback(() => {

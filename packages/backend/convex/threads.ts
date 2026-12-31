@@ -988,6 +988,7 @@ export const createManualThread = async (
       fromName: author.name,
       model,
       reason: `${author.name} picked ${specialist.name} when opening the thread`,
+      mentionsFrom: briefId,
       task: `${task}${await attachmentLinks(ctx, attached)}`,
     });
     // The lead joined but has nothing to do until the specialist reports.
@@ -1027,6 +1028,8 @@ export const create = mutation({
     attachmentIds: v.optional(v.array(v.id("threadAttachments"))),
     status: v.optional(v.union(v.literal("backlog"), v.literal("todo"))),
     priority: v.optional(threadPriorityValidator),
+    /** What the brief @mentions (apps...): each `@handle` with what it names. */
+    mentions: v.optional(v.array(mentionInputValidator)),
     /**
      * Scheduled start (ms): the thread is parked in backlog and moves to
      * todo at this time (scheduleStart). Not with a specialist pick.
@@ -1891,6 +1894,7 @@ const handOffPlanned = async (
     fromName: author.name,
     reason: "planned when the ticket was created",
     task: body ? `${thread.title}\n\n${body}` : thread.title,
+    mentionsFrom: first?._id,
   });
   return true;
 };

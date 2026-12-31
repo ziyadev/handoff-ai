@@ -8,6 +8,7 @@ import {
   internalMutation,
   internalQuery,
 } from "./_generated/server";
+import { mentionsActivityOf } from "./mentionModel";
 import { hasMentions } from "./mentions";
 import type { TurnResult } from "./orchestratorAgent";
 import type { TurnSetup } from "./orchestratorContext";
@@ -111,7 +112,11 @@ const readPending = async (
       text,
       payload,
       files: await hasFiles(ctx, payload),
-      mentions: hasMentions(await messageOf(ctx, payload)),
+      mentions: hasMentions(
+        await messageOf(ctx, {
+          activityId: mentionsActivityOf(payload) ?? null,
+        })
+      ),
     }))
   );
   return {

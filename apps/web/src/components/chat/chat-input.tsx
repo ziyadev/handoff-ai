@@ -94,6 +94,7 @@ import {
   useEntityMentionables,
 } from "#/components/composer/entity-mentions.tsx";
 import type { AttachmentsState } from "#/components/composer/use-attachments.ts";
+import { usePendingCaret } from "#/components/composer/use-pending-caret.ts";
 import { Icon } from "#/components/ui/icon.tsx";
 import { chatQuery } from "#/lib/chats-api.ts";
 import type { EntityMentionable } from "#/lib/entity-mentions.ts";
@@ -672,17 +673,15 @@ export const ChatInput = ({
   }, []);
 
   /** Replaces `text[from, to)`, then puts focus and caret after the insert. */
+  const placeCaret = usePendingCaret(textareaRef);
   const splice = useCallback(
     (from: number, to: number, insert: string) => {
       const next = spliceText(text, from, to, insert);
       onChange(next.text);
       setMenu(null);
-      window.setTimeout(() => {
-        textareaRef.current?.focus();
-        textareaRef.current?.setSelectionRange(next.caret, next.caret);
-      });
+      placeCaret(next.text, next.caret);
     },
-    [onChange, text, textareaRef]
+    [onChange, placeCaret, text]
   );
 
   /** Types `token` at the caret (a space before it when needed) and opens its menu. */
@@ -697,12 +696,9 @@ export const ChatInput = ({
       const next = spliceText(text, from, to, `${lead}${token}`);
       onChange(next.text);
       refreshMenu(next.text, next.caret);
-      window.setTimeout(() => {
-        textareaRef.current?.focus();
-        textareaRef.current?.setSelectionRange(next.caret, next.caret);
-      });
+      placeCaret(next.text, next.caret);
     },
-    [onChange, refreshMenu, text, textareaRef]
+    [onChange, placeCaret, refreshMenu, text, textareaRef]
   );
 
   const openCommands = useCallback(() => {
@@ -730,10 +726,7 @@ export const ChatInput = ({
           ? rest
           : `${TASK_PREFIX}${rest}`;
         onChange(body);
-        window.setTimeout(() => {
-          textareaRef.current?.focus();
-          textareaRef.current?.setSelectionRange(body.length, body.length);
-        });
+        placeCaret(body, body.length);
         return;
       }
       onChange(rest);
@@ -769,8 +762,8 @@ export const ChatInput = ({
       navigate,
       onChange,
       onFolderChange,
+      placeCaret,
       text,
-      textareaRef,
     ]
   );
 

@@ -281,9 +281,8 @@ const compose = async (page: Page) => {
   const first = await mention(page, "tea", TASKS);
   await shot(page, "picker");
   await first.box.press("Enter");
-  // The caret lands after the inserted handle on the next frame.
-  await page.waitForTimeout(POLL_MS);
-  await box.pressSequentially("show the spending from ", { delay: 10 });
+  // Typed straight on, with no pause: the caret is already after the handle.
+  await box.pressSequentially("show the spending from ");
   const second = await mention(page, "exp", EXPENSES);
   await second.box.press("Enter");
   const value = (await box.inputValue()).trim();
