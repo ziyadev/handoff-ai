@@ -8,6 +8,7 @@ import {
   internalMutation,
   internalQuery,
 } from "./_generated/server";
+import { hasMentions } from "./mentions";
 import type { TurnResult } from "./orchestratorAgent";
 import type { TurnSetup } from "./orchestratorContext";
 import type { TurnTools } from "./orchestratorMcp";
@@ -43,6 +44,8 @@ const pendingEventValidator = v.object({
   payload: v.optional(wakePayloadValidator),
   /** Files came with the message. */
   files: v.boolean(),
+  /** The message @mentions apps (mentions.ts resolves them for the prompt). */
+  mentions: v.boolean(),
 });
 
 const pendingEventsValidator = v.object({
@@ -54,6 +57,15 @@ const pendingEventsValidator = v.object({
   ),
 });
 type PendingEvents = Infer<typeof pendingEventsValidator>;
+
+/** The message behind an event (payload `activityId`), if any. */
+const messageOf = async (ctx: QueryCtx, payload: WakePayload | undefined) => {
+  const id =
+    typeof payload?.activityId === "string"
+      ? ctx.db.normalizeId("threadActivities", payload.activityId)
+      : null;
+  return id ? await ctx.db.get("threadActivities", id) : null;
+};
 
 /** Whether files came with the message behind an event. */
 const hasFiles = async (
@@ -99,6 +111,7 @@ const readPending = async (
       text,
       payload,
       files: await hasFiles(ctx, payload),
+      mentions: hasMentions(await messageOf(ctx, payload)),
     }))
   );
   return {

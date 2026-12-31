@@ -9,6 +9,7 @@ import { askAnswerValidator, askQuestionValidator } from "./askFormModel";
 import { browserGroupTitle } from "./browserModel";
 import { signinCardValidator } from "./browserSigninModel";
 import { harnessIdValidator } from "./harnessProtocol";
+import { mentionsField } from "./mentionModel";
 import { presentedFilesField } from "./presentedFileModel";
 import type { Severity } from "./signalModel";
 import { signalSourceKindValidator } from "./signalModel";
@@ -949,6 +950,11 @@ export const messageActivityValidator = v.object({
   blocks: uiBlocksField,
   /** A person's message that answered this form (threads.answerAsk). */
   answersAskId: v.optional(v.id("threadActivities")),
+  /**
+   * What a person's message @mentions (an app...), by type and id, checked
+   * when sent (mentions.ts); the agent's turn gets each one resolved.
+   */
+  mentions: mentionsField,
   /**
    * The composer's own id for a person's message: a send retried after a
    * dropped connection finds it and stores nothing again.

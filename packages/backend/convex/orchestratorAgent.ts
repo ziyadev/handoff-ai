@@ -1203,8 +1203,42 @@ const turnState = (
 type TurnEvents = readonly (TurnEvent & {
   /** Files came with the message. */
   files: boolean;
+  /** The message @mentions apps. */
+  mentions?: boolean;
   payload?: WakePayload;
 })[];
+
+/**
+ * The events text with the "Apps the person @mentioned" section: each app
+ * the waking messages mention, resolved to what it is now (mentions.ts).
+ */
+const withMentions = async (
+  ctx: ActionCtx,
+  threadId: Id<"threads">,
+  events: TurnEvents,
+  text: string
+): Promise<string> => {
+  const activityIds = events.flatMap((event) =>
+    event.mentions && typeof event.payload?.activityId === "string"
+      ? [event.payload.activityId]
+      : []
+  );
+  if (activityIds.length === 0) {
+    return text;
+  }
+  try {
+    const section = await ctx.runQuery(internal.mentions.forActivities, {
+      threadId,
+      activityIds,
+    });
+    return section ? `${text}\n\n${section}` : text;
+  } catch (error) {
+    console.error(
+      `mentions for turn prompt failed: ${error instanceof Error ? error.message : String(error)}`
+    );
+    return text;
+  }
+};
 
 /**
  * The turn's opening prompt: long briefs and messages whole, not their event
@@ -1218,7 +1252,12 @@ const turnPrompt = async (
   options: { now: number; slug: string }
 ): Promise<string | ModelMessage[]> => {
   const expanded = await expandEvents(ctx, threadId, events);
-  const text = formatEvents(expanded, options.now);
+  const text = await withMentions(
+    ctx,
+    threadId,
+    events,
+    formatEvents(expanded, options.now)
+  );
   if (!events.some((event) => event.files)) {
     return text;
   }

@@ -15,6 +15,8 @@ export interface ComposerMenuItem {
   icon: ReactNode;
   id: string;
   label: string;
+  /** The icon is a tile of its own (an app's): no sunken tile around it. */
+  ownTile?: boolean;
   /** Mono text on the right (`/task`, `@fixer`). */
   trailing?: string;
 }
@@ -56,9 +58,13 @@ const MenuOption = ({
       role="option"
       tabIndex={-1}
     >
-      <span className="bg-sunken text-fg-2 grid size-7 shrink-0 place-items-center rounded-md">
-        {item.icon}
-      </span>
+      {item.ownTile ? (
+        item.icon
+      ) : (
+        <span className="bg-sunken text-fg-2 grid size-7 shrink-0 place-items-center rounded-md">
+          {item.icon}
+        </span>
+      )}
       <span className="flex min-w-0 flex-1 flex-col leading-tight">
         <span className="truncate text-sm font-medium">{item.label}</span>
         {item.detail ? (

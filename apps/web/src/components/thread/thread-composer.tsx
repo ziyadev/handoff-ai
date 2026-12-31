@@ -30,6 +30,11 @@ import {
 } from "#/components/composer/composer-frame.tsx";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
 import { formatTokens } from "#/components/composer/context-ring.tsx";
+import {
+  EntityMentionChip,
+  EntityMentionIcon,
+  useEntityMentionables,
+} from "#/components/composer/entity-mentions.tsx";
 import { useAttachments } from "#/components/composer/use-attachments.ts";
 import {
   AvatarWithPip,
@@ -38,6 +43,12 @@ import {
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import type { EntityMentionable } from "#/lib/entity-mentions.ts";
+import {
+  filterEntityMentionables,
+  mentionedEntities,
+  mentionsArg,
+} from "#/lib/entity-mentions.ts";
 import { recallThread, rememberThread } from "#/lib/thread-memory.ts";
 import type {
   AgentParticipant,
@@ -138,17 +149,97 @@ const MentionOption = ({
 interface MentionListProps {
   activeId: string | undefined;
   agents: AgentParticipant[];
+  /** Apps to mention (lib/entity-mentions.ts), after the agents and people. */
+  apps: EntityMentionable[];
   id: string;
   onHover: (participant: Participant) => void;
+  onHoverApp: (item: EntityMentionable) => void;
   onPick: (participant: Participant) => void;
+  onPickApp: (item: EntityMentionable) => void;
   people: HumanParticipant[];
 }
+
+const appOptionId = (listId: string, item: EntityMentionable) =>
+  `${listId}-${item.type}-${item.id}`;
+
+interface AppOptionProps {
+  active: boolean;
+  id: string;
+  item: EntityMentionable;
+  onHover: (item: EntityMentionable) => void;
+  onPick: (item: EntityMentionable) => void;
+}
+
+const AppOption = ({ active, id, item, onHover, onPick }: AppOptionProps) => {
+  const pick = useCallback(
+    (event: MouseEvent) => {
+      event.preventDefault();
+      onPick(item);
+    },
+    [item, onPick]
+  );
+  const hover = useCallback(() => onHover(item), [item, onHover]);
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard selection is handled by the combobox textarea (aria-activedescendant)
+    <div
+      aria-selected={active}
+      className={cn(
+        "flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2 text-base",
+        active && "bg-surface-2"
+      )}
+      id={id}
+      onClick={pick}
+      onMouseDown={keepFocus}
+      onMouseMove={hover}
+      role="option"
+      tabIndex={-1}
+    >
+      <EntityMentionIcon item={item} size="sm" />
+      <span className="truncate font-[450]">{item.label}</span>
+      <span className="text-fg-3 truncate font-mono text-[12px]">
+        @{item.handle}
+      </span>
+    </div>
+  );
+};
+
+const AppGroup = ({
+  activeId,
+  apps,
+  id,
+  onHoverApp,
+  onPickApp,
+}: Pick<
+  MentionListProps,
+  "activeId" | "apps" | "id" | "onHoverApp" | "onPickApp"
+>) =>
+  apps.length > 0 ? (
+    // biome-ignore lint/a11y/useSemanticElements: listbox option groups have no native element
+    <div aria-label="Apps" role="group">
+      <p
+        aria-hidden="true"
+        className="text-fg-3 text-2xs px-2 pt-2 pb-1 font-semibold tracking-[0.06em] uppercase"
+      >
+        Apps
+      </p>
+      {apps.map((item) => (
+        <AppOption
+          active={activeId === appOptionId(id, item)}
+          id={appOptionId(id, item)}
+          item={item}
+          key={item.id}
+          onHover={onHoverApp}
+          onPick={onPickApp}
+        />
+      ))}
+    </div>
+  ) : null;
 
 const MentionGroup = ({
   heading,
   items,
   ...rest
-}: Omit<MentionListProps, "agents" | "people"> & {
+}: Pick<MentionListProps, "activeId" | "id" | "onHover" | "onPick"> & {
   heading: string;
   items: Participant[];
 }) =>
@@ -174,16 +265,30 @@ const MentionGroup = ({
     </div>
   ) : null;
 
-/** DESIGN.md 5.12 popover above the composer: agents first, then people. */
-const MentionList = ({ agents, people, ...rest }: MentionListProps) => (
+/** DESIGN.md 5.12 popover above the composer: agents, people, then apps. */
+const MentionList = ({
+  agents,
+  apps,
+  onHoverApp,
+  onPickApp,
+  people,
+  ...rest
+}: MentionListProps) => (
   <div
-    aria-label="Mention someone"
+    aria-label="Mention someone or an app"
     className="bg-popover shadow-pop animate-pop-in absolute bottom-[calc(100%+6px)] left-1 z-20 max-h-[min(320px,50vh)] w-72 max-w-[calc(100%-8px)] overflow-y-auto rounded-xl p-1"
     id={rest.id}
     role="listbox"
   >
     <MentionGroup {...rest} heading="Agents" items={agents} />
     <MentionGroup {...rest} heading="People" items={people} />
+    <AppGroup
+      activeId={rest.activeId}
+      apps={apps}
+      id={rest.id}
+      onHoverApp={onHoverApp}
+      onPickApp={onPickApp}
+    />
   </div>
 );
 
@@ -364,6 +469,7 @@ export const ThreadComposer = ({
   const [activeIndex, setActiveIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const listId = useId();
+  const mentionables = useEntityMentionables();
 
   const matches = useMemo(() => {
     if (!mention) {
@@ -379,9 +485,27 @@ export const ThreadComposer = ({
     () => [...matches.agents, ...matches.people],
     [matches]
   );
-  const open = options.length > 0;
-  const active = options[Math.min(activeIndex, options.length - 1)];
-  const activeId = open && active ? optionId(listId, active) : undefined;
+  const appMatches = useMemo(
+    () =>
+      mention ? filterEntityMentionables(mentionables, mention.query) : [],
+    [mention, mentionables]
+  );
+  const total = options.length + appMatches.length;
+  const open = total > 0;
+  const activeAt = Math.min(activeIndex, total - 1);
+  const active = options[activeAt];
+  const activeApp = active ? undefined : appMatches[activeAt - options.length];
+  let activeId: string | undefined;
+  if (open && active) {
+    activeId = optionId(listId, active);
+  } else if (open && activeApp) {
+    activeId = appOptionId(listId, activeApp);
+  }
+  // `@app`: chips in the header; the send carries each one.
+  const mentionedApps = useMemo(
+    () => mentionedEntities(text, mentionables),
+    [mentionables, text]
+  );
   const mentioned = useMemo(
     () => mentionedAgents(text, agents),
     [agents, text]
@@ -480,6 +604,34 @@ export const ThreadComposer = ({
     [options]
   );
 
+  const pickApp = useCallback(
+    (item: EntityMentionable) => {
+      if (!mention) {
+        return;
+      }
+      const end = mention.start + mention.query.length + 1;
+      splice(mention.start, end, `@${item.handle} `);
+      setMention(null);
+    },
+    [mention, splice]
+  );
+
+  const hoverApp = useCallback(
+    (item: EntityMentionable) => {
+      const index = appMatches.indexOf(item);
+      if (index >= 0) {
+        setActiveIndex(options.length + index);
+      }
+    },
+    [appMatches, options.length]
+  );
+
+  const removeApp = useCallback(
+    (item: EntityMentionable) =>
+      setText((current) => withoutMention(current, item.handle)),
+    []
+  );
+
   const removeMention = useCallback(
     (agent: AgentParticipant) =>
       setText((current) => withoutMention(current, agent.handle)),
@@ -498,6 +650,7 @@ export const ThreadComposer = ({
           threadId,
           body,
           attachmentIds: files.attachmentIds,
+          ...mentionsArg(body, mentionables),
         });
         if (parked && !wokeOrchestrator) {
           toast(QUEUED_IN_BACKLOG);
@@ -511,7 +664,7 @@ export const ThreadComposer = ({
         setSendingFiles(false);
       }
     },
-    [files, parked, postWithFiles, sendingFiles, threadId]
+    [files, mentionables, parked, postWithFiles, sendingFiles, threadId]
   );
 
   const send = useCallback(async () => {
@@ -565,9 +718,18 @@ export const ThreadComposer = ({
     [recallMessage, text]
   );
 
+  /** Enter or Tab on the highlighted option: a participant or an app. */
+  const pickActive = useCallback(() => {
+    if (active) {
+      pick(active);
+    } else if (activeApp) {
+      pickApp(activeApp);
+    }
+  }, [active, activeApp, pick, pickApp]);
+
   const mentionKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (!(open && active)) {
+      if (!(open && (active || activeApp))) {
         if (event.key === "Escape" && onLeave) {
           event.preventDefault();
           onLeave();
@@ -578,14 +740,12 @@ export const ThreadComposer = ({
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         const step = event.key === "ArrowDown" ? 1 : -1;
-        setActiveIndex(
-          (current) => (current + step + options.length) % options.length
-        );
+        setActiveIndex((current) => (current + step + total) % total);
         return true;
       }
       if (event.key === "Enter" || event.key === "Tab") {
         event.preventDefault();
-        pick(active);
+        pickActive();
         return true;
       }
       if (event.key === "Escape") {
@@ -595,7 +755,7 @@ export const ThreadComposer = ({
       }
       return false;
     },
-    [active, onLeave, open, options.length, pick, stepRecall]
+    [active, activeApp, onLeave, open, pickActive, stepRecall, total]
   );
 
   // Esc stops the lead while it works (no mention list open).
@@ -613,6 +773,7 @@ export const ThreadComposer = ({
 
   const closeMention = useCallback(() => setMention(null), []);
   const hasFiles = files.attachments.length > 0;
+  const hasHeader = hasFiles || mentionedApps.length > 0;
   const canSubmit =
     !(files.uploading || files.failed || sendingFiles) &&
     (text.trim().length > 0 || files.attachmentIds.length > 0);
@@ -632,15 +793,24 @@ export const ThreadComposer = ({
         />
       }
       header={
-        hasFiles
-          ? files.attachments.map((attachment) => (
+        hasHeader ? (
+          <>
+            {mentionedApps.map((item) => (
+              <EntityMentionChip
+                item={item}
+                key={item.id}
+                onRemove={removeApp}
+              />
+            ))}
+            {files.attachments.map((attachment) => (
               <AttachmentChip
                 attachment={attachment}
                 key={attachment.id}
                 onRemove={files.remove}
               />
-            ))
-          : undefined
+            ))}
+          </>
+        ) : undefined
       }
       label="Message the task"
       onChange={onChange}
@@ -653,9 +823,12 @@ export const ThreadComposer = ({
           <MentionList
             activeId={activeId}
             agents={matches.agents}
+            apps={appMatches}
             id={listId}
             onHover={hover}
+            onHoverApp={hoverApp}
             onPick={pick}
+            onPickApp={pickApp}
             people={matches.people}
           />
         ) : null
@@ -680,7 +853,7 @@ export const ThreadComposer = ({
         <>
           {threadId ? <AttachButton onFiles={files.add} /> : null}
           <ComposerToolButton
-            label="Mention an agent (@)"
+            label="Mention an agent or app (@)"
             onClick={startMention}
           >
             <Icon className="size-4" icon={AtIcon} />
