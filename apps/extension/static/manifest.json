@@ -20,7 +20,14 @@
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
-  "permissions": ["debugger", "tabs", "tabGroups", "storage", "alarms"],
+  "permissions": [
+    "debugger",
+    "tabs",
+    "tabGroups",
+    "storage",
+    "alarms",
+    "downloads"
+  ],
   "host_permissions": ["http://127.0.0.1/*"],
   "web_accessible_resources": [
     {

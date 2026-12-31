@@ -57,6 +57,19 @@ const attached = new Set<number>();
 /** Agent tabs that just opened a window (`Page.windowOpen`), oldest first. */
 const opening: { at: number; tabId: number; url: string }[] = [];
 const OPENING_MS = 5000;
+/**
+ * Downloads agents' tabs started (`Page.downloadWillBegin`), by address,
+ * until the browser's own download of that address is known.
+ */
+const startedDownloads: {
+  at: number;
+  guid: string;
+  tabId: number;
+  url: string;
+}[] = [];
+/** The browser's download ids of agents' downloads -> their tab and guid. */
+const agentDownloads = new Map<number, { guid: string; tabId: number }>();
+const DOWNLOAD_MATCH_MS = 60_000;
 let restored: Promise<void> | undefined;
 
 const restore = (): Promise<void> => {
@@ -114,6 +127,7 @@ const describe = async (tabId: number): Promise<AgentTab> => {
     groupId: tab.groupId,
     title: tab.title ?? "",
     url: tab.url ?? "",
+    ...(tab.favIconUrl ? { favIconUrl: tab.favIconUrl } : {}),
   };
 };
 
@@ -209,7 +223,24 @@ const handlers: Record<
     return {};
   },
   "tab.activate": async (params) => {
-    await chrome.tabs.update(ownTab(params.tabId), { active: true });
+    const tab = await chrome.tabs.update(ownTab(params.tabId), {
+      active: true,
+    });
+    if (params.focus === true) {
+      // The person asked to see it: its window comes to the front too.
+      await chrome.windows.update(tab.windowId, { focused: true });
+    }
+    return {};
+  },
+  "download.forget": async (params) => {
+    const id = Number(params.downloadId);
+    if (!agentDownloads.has(id)) {
+      throw new Error("That download isn't one an agent's tab started.");
+    }
+    agentDownloads.delete(id);
+    // The app has its copy: the browser's is removed, and its entry.
+    await chrome.downloads.removeFile(id).catch(() => undefined);
+    await chrome.downloads.erase({ id });
     return {};
   },
   "tabs.list": async (params) => {
@@ -415,6 +446,18 @@ chromeDebugger.onEvent.addListener((source, method, params) => {
   if (source.tabId === undefined || !agentTabs.has(source.tabId)) {
     return;
   }
+  if (
+    method === "Page.downloadWillBegin" &&
+    typeof params?.url === "string" &&
+    typeof params.guid === "string"
+  ) {
+    startedDownloads.push({
+      at: Date.now(),
+      guid: params.guid,
+      tabId: source.tabId,
+      url: params.url,
+    });
+  }
   if (method === "Page.windowOpen") {
     // A `target=_blank` link opens without an opener: its tab is the one
     // created next (tabs.onCreated).
@@ -489,9 +532,56 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, change) => {
-  if (agentTabs.has(tabId) && (change.url || change.title)) {
-    send({ type: "tabUpdated", tabId, url: change.url, title: change.title });
+  if (
+    agentTabs.has(tabId) &&
+    (change.url || change.title || change.favIconUrl)
+  ) {
+    send({
+      type: "tabUpdated",
+      tabId,
+      url: change.url,
+      title: change.title,
+      favIconUrl: change.favIconUrl,
+    });
   }
+});
+
+/**
+ * A finished download of an agent's tab: the one whose address the tab's
+ * `Page.downloadWillBegin` named (the oldest such, for the same address
+ * twice). The person's own downloads are never told.
+ */
+chrome.downloads.onChanged.addListener((delta) => {
+  if (delta.state?.current !== "complete") {
+    return;
+  }
+  (async () => {
+    const [item] = await chrome.downloads.search({ id: delta.id });
+    if (!item) {
+      return;
+    }
+    const now = Date.now();
+    const fresh = startedDownloads.filter(
+      (entry) => now - entry.at < DOWNLOAD_MATCH_MS
+    );
+    const match = fresh.find(
+      (entry) => entry.url === item.url || entry.url === item.finalUrl
+    );
+    startedDownloads.length = 0;
+    startedDownloads.push(...fresh.filter((entry) => entry !== match));
+    if (!match) {
+      return;
+    }
+    agentDownloads.set(item.id, { guid: match.guid, tabId: match.tabId });
+    send({
+      type: "downloaded",
+      tabId: match.tabId,
+      guid: match.guid,
+      downloadId: item.id,
+      path: item.filename,
+      bytes: item.fileSize || item.totalBytes,
+    });
+  })().catch(() => undefined);
 });
 
 const wake = () => {

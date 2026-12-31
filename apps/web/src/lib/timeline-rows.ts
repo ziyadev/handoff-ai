@@ -180,7 +180,12 @@ export const drawnTypingRows = <Row extends { key: string }>(
   );
 
 /** Events after the viewer's message that end the wait for a reply. */
-const ENDS_WAIT = new Set<string>(["escalated", "stopped", "browser-signin"]);
+const ENDS_WAIT = new Set<string>([
+  "escalated",
+  "stopped",
+  "browser-signin",
+  "browser-connect",
+]);
 
 /**
  * The viewer's last message is still unanswered: nobody wrote or posted

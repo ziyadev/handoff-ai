@@ -95,9 +95,9 @@ real time, in every window.
   claude mcp add --transport http handoff http://127.0.0.1:13211/mcp --header "Authorization: Bearer hnd_..."
   ```
 
-- **Web browser (desktop app):** agents you allow open sites, read pages,
-  fill in forms and take screenshots in a Chrome window you can watch, with
-  any CLI. They stop and ask before sending, posting or buying. See
+- **Browser (desktop app):** agents open sites, read pages, fill in forms
+  and take screenshots in your own Chrome (through Handoff's extension), in
+  a tab group per chat or task you can watch, with any CLI. They stop and ask before sending, posting or buying. See
   [docs/browser.md](docs/browser.md).
 - **Talk to any agent:** message an agent's session while it works; it reads it when its current step ends.
 - **Workspaces and roles:** invite people, decide who can hand off, merge

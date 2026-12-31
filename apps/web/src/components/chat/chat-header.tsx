@@ -16,6 +16,7 @@ import {
   useChatManager,
 } from "#/components/chat/chat-manage.tsx";
 import { ChatTasksMenu } from "#/components/chat/chat-tasks.tsx";
+import { BrowserTabs } from "#/components/thread/browser-tabs.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -219,6 +220,7 @@ export const ChatHeader = ({
           <ChatFolder chatId={chatId} repositoryId={repositoryId} />
         ) : null}
         <ChatTasksMenu tasks={tasks} />
+        <BrowserTabs threadId={chatId} />
       </div>
       <div className="relative flex shrink-0 items-center gap-0.5">
         <Link className={GHOST} title="New chat" to="/dashboard">

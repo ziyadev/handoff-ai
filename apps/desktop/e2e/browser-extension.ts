@@ -1,34 +1,30 @@
 /**
- * Desktop e2e: agents use the person's own browser through Handoff's
- * extension (docs/browser.md "Your own browser"). The built host, the
- * extension as the app bundles it (resources/browser-extension), and the
- * person's browser: a real Chromium, headed (Xvfb), with their profile,
+ * Desktop e2e: a newcomer and the Browser (docs/browser.md). The built host,
+ * the extension as the app bundles it (resources/browser-extension), and
+ * the person's browser: a real Chromium, headed (Xvfb), with their profile,
  * where they are signed in to a site.
  *
- * 1. Settings > Connections > Web browser shows "Your browser · Not
- *    connected" and the three steps. "Open extensions page" opens the
- *    browser's extensions page (the extension is loaded unpacked there).
- * 2. "Connect your browser": the pairing page opens in their browser, the
- *    extension connects, the check says "Connected · working".
- * 3. The Home chat opens the site and reads who is signed in: the person
- *    (their sign-in, their profile), in a tab group named after the chat.
- * 4. A task's lead posts on the site: the site receives the post as the
- *    person, from a tab in a group titled "HND-<n> <task>".
- * 5. With the browser closed, the check fails with what to fix; reopened,
+ * 1. Settings > Connections > Browser: one section, "Not connected", the
+ *    three steps; no other browser, nothing to pick.
+ * 2. The Home chat is asked to open the site while the Browser isn't
+ *    connected: nothing opens anywhere, the agent says so, and the chat
+ *    shows the card "Connect the Browser…" with Open Settings › Browser.
+ * 3. The card's button opens Settings > Browser; the person starts their
+ *    browser, opens the extensions page, connects: "Connected · working".
+ * 4. Back in the chat the card says "The Browser is connected" by itself;
+ *    Try again: the agent opens the site and reads who is signed in, the
+ *    person, in a tab group named after the chat.
+ * 5. The chat's header shows "Tabs · 1": the tab's title and address, "Now
+ *    on"; a click brings it to the front in the person's browser.
+ * 6. A task's lead posts on the site as the person, from a tab group titled
+ *    "HND-<n> <task>"; the thread's header lists its tab.
+ * 7. With the browser closed, the check fails with what to fix; reopened,
  *    the extension connects again by itself and the check passes.
  *
  * Run: xvfb-run -a -s "-screen 0 2600x1800x24" bun apps/desktop/e2e/browser-extension.ts
  * (after `bun run build:resources`). E2E_SHOTS: where the screenshots go (2x).
  */
-import type { ChildProcess } from "node:child_process";
-import { spawn, spawnSync } from "node:child_process";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -58,6 +54,7 @@ import {
   toolCall,
   turnTools,
 } from "./lib/openai-fake.ts";
+import { personBrowser } from "./lib/person-browser.ts";
 
 const FAKE_LLM_PORT = 14_996;
 const TITLE_PROMPT_START = "You name chat conversations.";
@@ -66,13 +63,12 @@ const TASK_ASK = "Post Fresh croissants at 9 on the bakery composer";
 const POST_TEXT = "Fresh croissants at 9";
 const DONE_PREFIX = "Done: ";
 const SIGNED_IN = "Signed in as Ana";
-const EXTENSION = join(
-  import.meta.dir,
-  "..",
-  "src-tauri",
-  "resources",
-  "browser-extension"
-);
+const NOT_CONNECTED_REPLY = "Done: the Browser isn't connected yet";
+/** The runtime's not-connected answer (browser-spec.ts), as the agent reads it. */
+const NOT_CONNECTED_WORDS = "The Browser isn't connected";
+const CARD = "[data-browser-connect]";
+/** Words of the second browser this build no longer has. */
+const RETIRED_WORDS = /Handoff browser|Your browser|Open browser/u;
 
 const OUT =
   process.env.E2E_OUT ??
@@ -94,12 +90,19 @@ const check = (ok: boolean, what: string) => {
 // ---- the site: signed in by its own cookie -------------------------------------------
 const posted: string[] = [];
 const page = (title: string, body: string) =>
-  `<!doctype html><html><head><title>${title}</title><style>body{font-family:system-ui;margin:0;background:#f6f1e9;color:#2b2118}header{background:#2b2118;color:#f6f1e9;padding:18px 36px;font-size:20px;font-weight:600}main{padding:28px 36px;display:grid;gap:14px;max-width:560px}input{font:inherit;padding:8px}button{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid #2b2118;background:#fff}</style></head><body><header>Fern Bakery</header><main>${body}</main></body></html>`;
+  `<!doctype html><html><head><title>${title}</title><link rel="icon" href="/favicon.svg"><style>body{font-family:system-ui;margin:0;background:#f6f1e9;color:#2b2118}header{background:#2b2118;color:#f6f1e9;padding:18px 36px;font-size:20px;font-weight:600}main{padding:28px 36px;display:grid;gap:14px;max-width:560px}input{font:inherit;padding:8px}button{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid #2b2118;background:#fff}</style></head><body><header>Fern Bakery</header><main>${body}</main></body></html>`;
+const FAVICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#c2410c"/><circle cx="8" cy="8" r="3" fill="#fde68a"/></svg>';
 
 const serveSite = async () => {
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://bakery");
     const signedIn = (request.headers.cookie ?? "").includes("session=ana");
+    if (url.pathname === "/favicon.svg") {
+      response.writeHead(200, { "content-type": "image/svg+xml" });
+      response.end(FAVICON);
+      return;
+    }
     if (url.pathname === "/login") {
       response.writeHead(200, {
         "content-type": "text/html; charset=utf-8",
@@ -123,7 +126,7 @@ const serveSite = async () => {
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     response.end(
       page(
-        "Composer",
+        "Composer · Fern Bakery",
         `<h1>Composer</h1><p>${signedIn ? SIGNED_IN : "Please sign in"}</p>
         <p>${url.searchParams.get("posted") ? "Your post is live" : ""}</p>
         <form method="post" action="/post" enctype="text/plain">
@@ -162,6 +165,9 @@ const chatStep = (request: ChatRequest): Step => {
     return toolCall("browser_navigate", { url: `${siteUrl}/composer` });
   }
   const answer = lastToolAnswer(request.messages);
+  if (answer.includes(NOT_CONNECTED_WORDS)) {
+    return { text: NOT_CONNECTED_REPLY };
+  }
   return {
     text: `${DONE_PREFIX}${answer.includes(SIGNED_IN) ? SIGNED_IN : "not signed in"}`,
   };
@@ -217,83 +223,30 @@ const llm = serveChatCompletions(FAKE_LLM_PORT, (request, signal) => {
   return stepResponse(request, next, signal);
 });
 
-// ---- the person's browser -----------------------------------------------------------
+// ---- the computer, the person's browser, the app --------------------------------------
 const { bin, dataDir, home, hostEnvironment } = makeFakeComputer(OUT, "path");
-const display = process.env.DISPLAY ?? "";
-const personBrowser = chromium.executablePath();
-let person: ChildProcess | undefined;
+const person = personBrowser({ bin, home });
+const hostLog: string[] = [];
+const host = startHost(dataDir, hostEnvironment(), hostLog);
 
-/**
- * `google-chrome` on the computer's PATH is the person's browser: the same
- * binary and profile (their home's), on the screen. Handoff opens pages in
- * it this way; a running browser takes them into its window. Started as
- * Playwright starts Chromium (`--no-sandbox`): CI runners (Ubuntu 24.04)
- * leave Chrome for Testing no sandbox ("No usable sandbox!").
- */
-const writeBrowserCommand = () => {
-  const command = join(bin, "google-chrome");
-  writeFileSync(
-    command,
-    `#!/bin/sh\nexport DISPLAY=${display}\nexport HOME=${home}\nexec "${personBrowser}" --force-device-scale-factor=2 --no-first-run --no-default-browser-check --no-sandbox "$@"\n`
-  );
-  chmodSync(command, 0o755);
-  return command;
+const shoot = async (target: Page | Locator, name: string) => {
+  await target.screenshot({ path: join(SHOTS, `${name}.png`) });
+  process.stdout.write(`  screenshot ${name}.png\n`);
 };
 
-const openPersonBrowser = (command: string, url: string) => {
-  person = spawn(
-    command,
-    [
-      `--load-extension=${EXTENSION}`,
-      "--window-size=1280,800",
-      "--window-position=0,0",
-      url,
-    ],
-    { stdio: "ignore" }
-  );
-};
-
-const closePersonBrowser = async () => {
-  person?.kill("SIGTERM");
-  person = undefined;
-  await sleep(2000);
-};
-
-/** A screenshot of the person's screen (their browser, its tab strip). */
 const shootScreen = (name: string) => {
-  const path = join(SHOTS, `${name}.png`);
-  const shot = spawnSync(
-    "import",
-    ["-display", display, "-window", "root", "-crop", "2560x1600+0+0", path],
-    { stdio: "ignore" }
-  );
-  if (shot.status === 0) {
+  if (person.shootScreen(join(SHOTS, `${name}.png`))) {
     process.stdout.write(`  screenshot ${name}.png (screen)\n`);
   }
 };
 
-// ---- the app ------------------------------------------------------------------------
-const hostLog: string[] = [];
-const host = startHost(dataDir, hostEnvironment(), hostLog);
-
-const shoot = async (tab: Page, name: string) => {
-  await tab.screenshot({ path: join(SHOTS, `${name}.png`) });
-  process.stdout.write(`  screenshot ${name}.png\n`);
-};
-
-const shootSection = async (tab: Page, name: string) => {
-  await tab
-    .locator("#browser")
-    .screenshot({ path: join(SHOTS, `${name}.png`) });
-  process.stdout.write(`  screenshot ${name}.png\n`);
-};
-
+/** The last reply that starts with `prefix`, once it stops changing. */
 const finished = async (reply: Locator): Promise<string> => {
-  const first = reply.first();
-  await first.waitFor({ timeout: STEP_TIMEOUT_MS });
+  const last = reply.last();
+  await last.waitFor({ timeout: STEP_TIMEOUT_MS });
   let said = "";
   await waitFor("the reply to finish", async () => {
-    const now = ((await first.textContent()) ?? "").trim();
+    const now = ((await last.textContent()) ?? "").trim();
     const done = now === said && now.length > DONE_PREFIX.length;
     said = now;
     return done;
@@ -301,55 +254,142 @@ const finished = async (reply: Locator): Promise<string> => {
   return said;
 };
 
-const settings = async (tab: Page) => {
+const browserSection = (tab: Page) => tab.locator("#browser");
+
+const settingsNotConnected = async (tab: Page) => {
+  step("Settings: one Browser, not connected");
   await tab.goto(`${WEB}/settings/connections#browser`);
-  await tab.getByText("Your browser").first().waitFor({ timeout: 60_000 });
-  await tab.locator("#browser").scrollIntoViewIfNeeded();
-};
-
-const connectSteps = async (tab: Page, command: string) => {
-  step("Settings: your browser, not connected yet");
-  await settings(tab);
+  const section = browserSection(tab);
+  await section.waitFor({ timeout: 60_000 });
+  await section.scrollIntoViewIfNeeded();
   check(
-    await tab.getByText("Not connected").first().isVisible(),
-    'Settings says "Not connected"'
+    await section.getByText("Not connected").first().isVisible(),
+    'Settings › Browser says "Not connected"'
   );
-  await shootSection(tab, "settings-1-not-connected");
-
-  step("Install: the person's browser opens its extensions page");
-  openPersonBrowser(command, `${siteUrl}/login`);
-  await sleep(4000);
-  await tab.getByRole("button", { name: "Open extensions page" }).click();
-  await sleep(2500);
-  await shootSection(tab, "settings-2-install");
-  shootScreen("browser-1-extensions-page");
-
-  step("Connect: pairing in the person's browser, then the check");
-  await tab.getByRole("button", { name: "Connect your browser" }).click();
-  const working = await tab
-    .getByText("Connected · working")
-    .first()
-    .waitFor({ timeout: 60_000 })
-    .then(() => true)
-    .catch(() => false);
-  check(working, 'the check says "Connected · working"');
-  await shootSection(tab, "settings-3-connected");
-  shootScreen("browser-2-paired");
+  const leftovers = await tab.getByText(RETIRED_WORDS).count();
+  check(leftovers === 0, "no second browser and nothing to pick");
+  check((await section.getByRole("radio").count()) === 0, "no browser picker");
+  await shoot(section, "settings-browser-not-connected");
 };
 
-const homeChat = async (tab: Page) => {
-  step("Home chat: reads the site where the person is signed in");
+const askWhileNotConnected = async (tab: Page): Promise<string> => {
+  step("Home chat, Browser not connected: the card, nothing opened");
   await tab.goto(`${WEB}/dashboard`);
   const message = tab.getByLabel("Message Handoff");
   await message.waitFor({ timeout: STEP_TIMEOUT_MS });
   await message.fill(CHAT_ASK);
   await message.press("Enter");
-  const said = await finished(tab.getByText(DONE_PREFIX, { exact: false }));
+  await tab.waitForURL((url) => url.pathname.startsWith("/chat/"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  const chatUrl = tab.url();
+  const said = await finished(tab.getByText(NOT_CONNECTED_REPLY));
+  check(
+    said.includes(NOT_CONNECTED_REPLY),
+    "the agent says it isn't connected"
+  );
+  const card = tab.locator(CARD);
+  await card.first().waitFor({ timeout: 30_000 });
+  check(
+    (await card.count()) === 1,
+    "one card, however many calls were refused"
+  );
+  check(
+    (await card.first().getAttribute("data-browser-connect")) ===
+      "not-connected",
+    "the card says the Browser isn't connected"
+  );
+  await card.first().scrollIntoViewIfNeeded();
+  await shoot(tab, "chat-not-connected-card");
+  await shoot(card.first(), "not-connected-card");
+  return chatUrl;
+};
+
+const connectFromCard = async (tab: Page) => {
+  step("The card opens Settings › Browser; install and connect");
+  await tab
+    .locator(CARD)
+    .getByRole("link", { name: "Open Settings › Browser" })
+    .click();
+  await tab.waitForURL(
+    (url) =>
+      url.pathname === "/settings/connections" && url.hash === "#browser",
+    { timeout: 30_000 }
+  );
+  check(true, "the card's button opened Settings › Browser");
+  await person.open(`${siteUrl}/login`);
+  const section = browserSection(tab);
+  await section.scrollIntoViewIfNeeded();
+  await section.getByRole("button", { name: "Open extensions page" }).click();
+  await sleep(2500);
+  shootScreen("browser-extensions-page");
+  check(await person.connect(tab), 'the check says "Connected · working"');
+  await shoot(section, "settings-browser-connected");
+  shootScreen("browser-paired");
+};
+
+const tryAgain = async (tab: Page, chatUrl: string) => {
+  step("Back in the chat: the card updated; Try again works");
+  await tab.goto(chatUrl);
+  const card = tab.locator(CARD).first();
+  const live = await tab
+    .locator(`${CARD}[data-browser-connect="connected"]`)
+    .first()
+    .waitFor({ timeout: 30_000 })
+    .then(() => true)
+    .catch(() => false);
+  check(live, 'the card says "The Browser is connected" by itself');
+  await card.scrollIntoViewIfNeeded();
+  await shoot(card, "card-connected");
+  await card.getByRole("button", { name: "Try again" }).click();
+  const said = await finished(tab.getByText(SIGNED_IN, { exact: false }));
   process.stdout.write(`  chat: ${said}\n`);
-  await shoot(tab, "chat-own-browser");
-  check(said.includes(SIGNED_IN), "the chat used the person's sign-in");
+  check(said.includes(SIGNED_IN), "the agent used the person's sign-in");
+  await shoot(tab, "chat-working");
   await sleep(1500);
-  shootScreen("browser-3-chat-group");
+  shootScreen("browser-chat-group");
+};
+
+const chatTabs = async (tab: Page) => {
+  step("The chat's Tabs: title, address, now on; a click shows it");
+  const strip = tab.getByTestId("browser-tabs");
+  await strip.waitFor({ timeout: 30_000 });
+  const label = (await strip.textContent()) ?? "";
+  check(label.includes("Tabs · 1"), `the header says "Tabs · 1" (${label})`);
+  await strip.click();
+  const row = tab.locator("[data-tab-state]").first();
+  await row.waitFor({ timeout: 10_000 });
+  const text = (await row.textContent()) ?? "";
+  check(
+    text.includes("Composer · Fern Bakery") && text.includes("/composer"),
+    `the tab shows its title and address (${text})`
+  );
+  check(
+    (await row.getAttribute("data-tab-state")) === "now-on",
+    'the tab the agent is on says "Now on"'
+  );
+  const icon = await row.locator("img").count();
+  check(icon === 1, "the tab shows the site's icon");
+  await shoot(tab, "chat-tabs-strip");
+  // Something else in front, then the click brings the agent's tab back.
+  const look = await person.look();
+  const other = look.pages.find((item) => item.url().includes("/login"));
+  await other?.bringToFront();
+  await look.done();
+  await row.click();
+  await sleep(1500);
+  const after = await person.look();
+  const composer = after.pages.find((item) => item.url().includes("/composer"));
+  const visible = composer
+    ? await composer.evaluate(() => document.visibilityState)
+    : "missing";
+  await after.done();
+  check(
+    visible === "visible",
+    `the click brought the tab to the front (${visible})`
+  );
+  shootScreen("browser-tab-focused");
+  await tab.keyboard.press("Escape");
 };
 
 const task = async (tab: Page) => {
@@ -357,35 +397,49 @@ const task = async (tab: Page) => {
   await handOff(tab, TASK_ASK);
   const said = await finished(tab.getByText(DONE_PREFIX, { exact: false }));
   process.stdout.write(`  thread: ${said}\n`);
-  await shoot(tab, "task-own-browser");
   check(
     posted.includes(`ana: message=${POST_TEXT}`),
     `the site received the post as the person (${posted.join(", ") || "nothing"})`
   );
+  const strip = tab.getByTestId("browser-tabs");
+  const listed = await strip
+    .waitFor({ timeout: 30_000 })
+    .then(() => true)
+    .catch(() => false);
+  check(listed, "the thread's header lists its tabs");
+  if (listed) {
+    await strip.click();
+    await tab.locator("[data-tab-state]").first().waitFor({ timeout: 10_000 });
+    await shoot(tab, "task-tabs-strip");
+    await tab.keyboard.press("Escape");
+  }
+  await shoot(tab, "task-working");
   await sleep(1500);
-  shootScreen("browser-4-task-group");
+  shootScreen("browser-task-group");
 };
 
-const offAndOn = async (tab: Page, command: string) => {
+const offAndOn = async (tab: Page) => {
   step("The check fails with the browser closed, passes once it's back");
-  await closePersonBrowser();
-  await settings(tab);
-  await tab.getByRole("button", { name: "Check", exact: true }).click();
-  const fix = await tab
+  await person.close();
+  await tab.goto(`${WEB}/settings/connections#browser`);
+  const section = browserSection(tab);
+  await section.waitFor({ timeout: 60_000 });
+  await section.getByRole("button", { name: "Check", exact: true }).click();
+  const fix = await section
     .getByText("Turn on the Handoff extension", { exact: false })
     .first()
     .waitFor({ timeout: 30_000 })
     .then(() => true)
     .catch(() => false);
   check(fix, "the failed check says what to fix");
-  await shootSection(tab, "settings-4-check-fails");
-  openPersonBrowser(command, "about:blank");
+  await shoot(section, "settings-check-fails");
+  await person.open();
   let back = false;
   for (let tries = 0; tries < 12 && !back; tries += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: the extension reconnects on its own clock
     await sleep(5000);
-    await tab.getByRole("button", { name: "Check", exact: true }).click();
-    back = await tab
+    await section.getByRole("button", { name: "Check", exact: true }).click();
+    back = await section
       .getByText("Connected · working")
       .first()
       .waitFor({ timeout: 15_000 })
@@ -393,7 +447,6 @@ const offAndOn = async (tab: Page, command: string) => {
       .catch(() => false);
   }
   check(back, "reopened, the extension connected again by itself");
-  await shootSection(tab, "settings-5-check-passes");
 };
 
 // ---- run ----------------------------------------------------------------------------
@@ -401,17 +454,6 @@ let exitCode = 1;
 const browser = await chromium.launch();
 let served: Awaited<ReturnType<typeof serveSite>> | undefined;
 try {
-  if (!display) {
-    throw new Error(
-      "Run under a display (xvfb-run): the person's browser is headed."
-    );
-  }
-  if (!existsSync(join(EXTENSION, "manifest.json"))) {
-    throw new Error(
-      `No bundled extension at ${EXTENSION}: run build:resources.`
-    );
-  }
-  const command = writeBrowserCommand();
   const openUrl = await host.ready;
   await setDeploymentEnv(adminKeyOf(dataDir), { LLM_GATEWAY_URL: llm.url });
   served = await serveSite();
@@ -424,10 +466,13 @@ try {
   await tab.goto(openUrl);
   await finishOnboarding(tab);
 
-  await connectSteps(tab, command);
-  await homeChat(tab);
+  await settingsNotConnected(tab);
+  const chatUrl = await askWhileNotConnected(tab);
+  await connectFromCard(tab);
+  await tryAgain(tab, chatUrl);
+  await chatTabs(tab);
   await task(tab);
-  await offAndOn(tab, command);
+  await offAndOn(tab);
 
   exitCode = failures.length === 0 ? 0 : 1;
   step(
@@ -447,7 +492,7 @@ try {
   writeFileSync(join(OUT, "model-calls.log"), calls.join("\n"));
   served?.server.close();
   await browser.close();
-  await closePersonBrowser();
+  await person.close();
   host.process.kill("SIGTERM");
   await host.exited;
   llm.stop();

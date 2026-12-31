@@ -1,16 +1,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { refNames, withDeclaredFields } from "../src/browser-guard.ts";
-import type { PageProbe, SigninEvent } from "../src/browser-signin.ts";
+import type { SigninEvent } from "../src/browser-signin.ts";
 import {
   SECRET_PAGE_REFUSAL,
   SIGNIN_NOTE,
   signinAnswerText,
-  signinFinished,
   signinRequestOf,
 } from "../src/browser-signin.ts";
 import {
@@ -20,23 +19,14 @@ import {
   BROWSER_SIGNIN_TOOL,
   browserTurn,
 } from "../src/browser-spec.ts";
-import {
-  BrowserService,
-  browserCandidates,
-  browserToken,
-} from "../src/local/browser.ts";
-import { startRuntime } from "../src/local/index.ts";
+import { browserToken } from "../src/local/browser.ts";
 import { mcpTurnSetup } from "../src/mcp.ts";
+import {
+  SECRET as SERVICE_SECRET,
+  startWithBrowser,
+} from "./support/person-chrome.ts";
 
 // ---- The pure part ------------------------------------------------------------
-
-const probe = (over: Partial<PageProbe>): PageProbe => ({
-  url: "https://shop.example/login",
-  secret: true,
-  code: false,
-  cookies: "csrf=1",
-  ...over,
-});
 
 describe("sign-in hand-off rules", () => {
   test("the tool is in every turn's list, look-only turns included", () => {
@@ -87,43 +77,6 @@ describe("sign-in hand-off rules", () => {
     ).toEqual({ site: "admin.shopify.com", reason: "x" });
     expect(
       "error" in signinRequestOf({ site: "bank.example" }, undefined)
-    ).toBe(true);
-  });
-
-  test("finished: session cookies changed, no password or code, page moved on", () => {
-    const before = probe({});
-    expect(
-      signinFinished(
-        before,
-        probe({
-          url: "https://shop.example/orders",
-          secret: false,
-          cookies: "sid=a",
-        })
-      )
-    ).toBe(true);
-    // A 2FA step: a code field still shows.
-    expect(
-      signinFinished(
-        before,
-        probe({
-          url: "https://shop.example/2fa",
-          secret: false,
-          code: true,
-          cookies: "sid=a",
-        })
-      )
-    ).toBe(false);
-    // Moved on without signing in: cookies the same.
-    expect(
-      signinFinished(
-        before,
-        probe({ url: "https://shop.example/help", secret: false })
-      )
-    ).toBe(false);
-    // An inline sign-in on the same page: the password field went away.
-    expect(
-      signinFinished(before, probe({ secret: false, cookies: "sid=b" }))
     ).toBe(true);
   });
 
@@ -190,16 +143,6 @@ const serveShop = async (): Promise<string> => {
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
   return `http://127.0.0.1:${port}`;
-};
-
-const findChrome = (): string => {
-  const found = browserCandidates(process.platform, process.env).find(
-    (candidate) => existsSync(candidate.path)
-  );
-  if (!found) {
-    throw new Error("This test needs Chrome, Edge or Chromium installed.");
-  }
-  return found.path;
 };
 
 /** A streamable-HTTP MCP client that sends the turn's session header. */
@@ -284,36 +227,19 @@ const until = async (what: string, ready: () => boolean, ms = 20_000) => {
   throw new Error(`timed out waiting for ${what}`);
 };
 
-describe("the sign-in hand-off (real Chrome + Playwright MCP)", () => {
+describe("the sign-in hand-off in the Browser (real Chrome + extension)", () => {
   test(
     "the agent hits the wall, can't type the password, waits; the person signs in; it reads the page; a second run is signed in",
     async () => {
       const shop = await serveShop();
       const dataDir = join(root, "data");
-      const secret = "service-secret-for-tests";
-      const runtime = await startRuntime({
-        port: 0,
+      const browser = await startWithBrowser({
         dataDir,
-        serviceSecret: secret,
-        credKey: Buffer.alloc(32, 7).toString("base64"),
-        convexSiteUrl: "http://127.0.0.1:9",
-        skipToolInstall: true,
-        hostLogins: false,
-        llmGateway: { handle: () => Promise.resolve(undefined) },
-        log: (message) => process.env.BROWSER_TEST_LOG && console.log(message),
-        browser: {
-          executablePath: findChrome(),
-          headless: true,
-          signinPollMs: 300,
-          ownBrowsers: [
-            {
-              name: "Google Chrome",
-              channel: "chrome",
-              dir: join(root, "none"),
-            },
-          ],
-        },
+        profileDir: join(root, "person-profile"),
+        browser: { signinPollMs: 300 },
       });
+      const { runtime } = browser;
+      const secret = SERVICE_SECRET;
       const admin = (body: Record<string, unknown>) =>
         fetch(`${runtime.url}/browser/signin`, {
           method: "POST",
@@ -367,15 +293,12 @@ describe("the sign-in hand-off (real Chrome + Playwright MCP)", () => {
           state: "waiting",
           reason: "to read today's orders",
         });
-        // The person signs in, in the agent's tab (a form post, as a click).
-        const page = (
-          (await fetch(
-            `http://127.0.0.1:${JSON.parse(readFileSync(join(dataDir, "browser", "state.json"), "utf8")).cdpPort}/json/list`
-          ).then((response) => response.json())) as {
-            url: string;
-            webSocketDebuggerUrl: string;
-          }[]
-        ).find((target) => target.url.endsWith("/login"));
+        // The person signs in, in the agent's tab (a form post, as a
+        // click), and says so on the card: Handoff never reads a cookie to
+        // find out.
+        const page = (await browser.person.pages()).find((target) =>
+          target.url.endsWith("/login")
+        );
         expect(page).toBeDefined();
         await new Promise<void>((resolve) => {
           const socket = new WebSocket(page?.webSocketDebuggerUrl ?? "");
@@ -396,13 +319,15 @@ describe("the sign-in hand-off (real Chrome + Playwright MCP)", () => {
             resolve();
           });
         });
-        // Handoff sees it finish (the cookie, the page moved on): it answers.
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(
+          await admin({ sessionId: "sess_a", answer: "done" })
+        ).toMatchObject({ found: true });
         const answer = await asked;
-        expect(answer).toContain("Handoff saw the sign-in to 127.0.0.1 finish");
-        expect(events.at(-1)).toMatchObject({
-          state: "signed-in",
-          detected: true,
-        });
+        expect(answer).toContain(
+          "The person says they're signed in to 127.0.0.1"
+        );
+        expect(events.at(-1)).toMatchObject({ state: "signed-in" });
         expect(await agent.call("browser_snapshot", {})).toContain(SECRET);
 
         // Not now: the agent is told to stop.
@@ -458,7 +383,7 @@ describe("the sign-in hand-off (real Chrome + Playwright MCP)", () => {
         await admin({ sessionId: "sess_a", answer: "done" });
         expect(await third).toContain("The person says they're signed in");
 
-        // A later run: the profile kept the sign-in.
+        // A later run: the person's Chrome kept the sign-in.
         const later = client(
           `${runtime.url}${BROWSER_MCP_PATH}`,
           browserToken(secret),
@@ -490,11 +415,7 @@ describe("the sign-in hand-off (real Chrome + Playwright MCP)", () => {
         expect(events.at(-1)?.state).toBe("cancelled");
       } finally {
         stop();
-        await runtime.stop();
-        await new BrowserService({
-          dataDir,
-          serviceSecret: secret,
-        }).closeWindow();
+        await browser.stop();
       }
     },
     { timeout: 120_000 }

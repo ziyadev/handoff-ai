@@ -329,7 +329,7 @@ describe("rendering", () => {
             {
               key: "log_in",
               title: "Log in",
-              hint: "Use the Handoff browser",
+              hint: "Use the account you signed up with",
               action: { kind: "open_browser", url: "https://app.netlify.com" },
             },
             { key: "verify", title: "Verify your email" },
@@ -338,9 +338,9 @@ describe("rendering", () => {
       </ConvexProvider>
     );
     expect(html).toContain("1 of 3 done");
-    expect(html).toContain("Open in Handoff browser");
+    expect(html).not.toContain("Handoff browser");
     expect(html).toContain("I did it");
     expect(html).toContain("line-through");
-    expect(html).toContain("Use the Handoff browser");
+    expect(html).toContain("Use the account you signed up with");
   });
 });

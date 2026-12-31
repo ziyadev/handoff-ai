@@ -1034,13 +1034,13 @@ export const readLocalRepoRequest = async (
   return { ok: true, data: json };
 };
 
-/** How long a browser route may take (Chromium's download is the slowest). */
-const BROWSER_TIMEOUT_MS = 10 * 60_000;
+/** How long a browser route may take (the Settings check is the slowest). */
+const BROWSER_TIMEOUT_MS = 2 * 60_000;
 
 /**
- * The Handoff browser's routes on the desktop runtime (`/browser/status`,
- * `open`, `install`, and `extension/*` for the person's own browser;
- * packages/runtime/src/local/browser.ts).
+ * The Browser's routes on the desktop runtime (`/browser/status`, the
+ * extension's `extension/*`, a sign-in card's answer, a tab brought to the
+ * front; packages/runtime/src/local/browser.ts).
  * Answers the runtime's JSON (`ok`, the status fields or `message`).
  */
 export const browserRequest = async (
@@ -1049,10 +1049,9 @@ export const browserRequest = async (
     | "extension/install"
     | "extension/pair"
     | "extension/unpair"
-    | "install"
-    | "open"
     | "signin"
-    | "status",
+    | "status"
+    | "tab/focus",
   body: Record<string, unknown> = {}
 ): Promise<Record<string, unknown>> => {
   const json = await callWorker(

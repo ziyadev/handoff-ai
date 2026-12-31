@@ -44,6 +44,7 @@ declare namespace chrome {
   namespace tabs {
     interface Tab {
       active: boolean;
+      favIconUrl?: string;
       groupId: number;
       id?: number;
       openerTabId?: number;
@@ -75,7 +76,7 @@ declare namespace chrome {
       addListener(
         callback: (
           tabId: number,
-          change: { title?: string; url?: string },
+          change: { favIconUrl?: string; title?: string; url?: string },
           tab: Tab
         ) => void
       ): void;
@@ -110,6 +111,30 @@ declare namespace chrome {
   }
   namespace windows {
     function getLastFocused(): Promise<{ id?: number }>;
+    function update(
+      windowId: number,
+      properties: { focused?: boolean }
+    ): Promise<unknown>;
+  }
+  namespace downloads {
+    interface DownloadItem {
+      filename: string;
+      fileSize: number;
+      finalUrl?: string;
+      id: number;
+      mime?: string;
+      state: "in_progress" | "interrupted" | "complete";
+      totalBytes: number;
+      url: string;
+    }
+    function search(query: { id?: number }): Promise<DownloadItem[]>;
+    function removeFile(downloadId: number): Promise<void>;
+    function erase(query: { id?: number }): Promise<number[]>;
+    const onChanged: {
+      addListener(
+        callback: (delta: { id: number; state?: { current?: string } }) => void
+      ): void;
+    };
   }
 }
 

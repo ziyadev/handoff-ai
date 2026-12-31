@@ -22,5 +22,5 @@ export const showStatus = (
     hint ??
     (status.paired
       ? "Open the Handoff app; this connects again by itself."
-      : "Open Handoff › Settings › Web browser and click Connect your browser.");
+      : "Open Handoff › Settings › Connections › Browser and click Connect.");
 };

@@ -3,17 +3,18 @@
  * (docs/browser.md), end to end. The built host on a fake computer, a
  * scripted orchestrator, and the stand-in `claude` (stub-claude.mjs
  * `BROWSER-DRIVE:<plan>`) making real MCP calls through the runtime's proxy
- * to the bundled Playwright MCP, attached to the Chrome window Handoff
- * opened, against real pages. Each job is handed off from New task, and the
+ * to the bundled Playwright MCP, attached through Handoff's extension to
+ * the Browser (the person's own Chromium, headed under Xvfb, connected in
+ * Settings first), against real pages. Each job is handed off from New task, and the
  * thread must show its result in plain words, never stuck:
  *
  * 1. facts (E2E_REAL_SITES=1, needs the internet): a Wikipedia article and
  *    a shop's product page; the facts reach the chat.
  * 2. form: a three-step catering request (each step posts), filled in and
  *    sent; the shop receives every field and the reference reaches the chat.
- * 3. files: a CSV and a PDF downloaded by click, a PDF shown in the
- *    browser; all three read, saved in Handoff's own folder (never the
- *    person's Downloads), with nothing half-written left.
+ * 3. files: a CSV and a PDF downloaded by click, and a PDF link that
+ *    would open Chrome's viewer (saved instead); all three read, saved in
+ *    Handoff's own folder, with nothing left in the person's Downloads.
  * 4. popup: a link that opens a new tab and a button that opens a popup;
  *    the agent is told of each, switches and reads it.
  * 5. hang: a page that never loads answers in bounded time, a page whose
@@ -21,10 +22,10 @@
  * 6. two agents at once, on the same page: each keeps its own tab; one's
  *    allowed change isn't held because of the other's "look" click; a new
  *    turn of one doesn't take the other's tab while it is thinking.
- * 7. Open browser afterwards shows a real page in front, and the agents
- *    left no empty tabs behind.
+ * 7. Afterwards the agents left no empty tabs in the person's browser.
  *
- * Run: bun apps/desktop/e2e/browser-jobs.ts (after `bun run build:resources`).
+ * Run: xvfb-run -a -s "-screen 0 2600x1800x24" bun apps/desktop/e2e/browser-jobs.ts
+ * (after `bun run build:resources`).
  * E2E_CLI=pinned|path as run.ts; E2E_SHOTS: where the screenshots go (2x);
  * E2E_JOBS=form,files,...: only those jobs.
  */
@@ -49,16 +50,12 @@ import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import {
   finishOnboarding,
   handOff,
-  handoffWindow,
   STEP_TIMEOUT_MS,
-  shootTab,
   WINDOW,
   waitFor,
-  windowPages,
-  windowPort,
 } from "./lib/browser-e2e.ts";
 import { makeFakeComputer } from "./lib/fake-computer.ts";
-import { adminKeyOf, startHost, tableRows, WEB } from "./lib/host.ts";
+import { adminKeyOf, startHost, tableRows } from "./lib/host.ts";
 import type { ChatRequest, Step } from "./lib/openai-fake.ts";
 import {
   calledTools,
@@ -69,6 +66,7 @@ import {
   toolCall,
   turnTools,
 } from "./lib/openai-fake.ts";
+import { personBrowser, shootPersonTab } from "./lib/person-browser.ts";
 
 const FAKE_LLM_PORT = 14_996;
 const RUNTIME = "http://127.0.0.1:14337";
@@ -413,7 +411,11 @@ const llm = serveChatCompletions(FAKE_LLM_PORT, (request, signal) => {
 });
 
 // ---- host --------------------------------------------------------------------
-const { bin, dataDir, hostEnvironment } = makeFakeComputer(OUT, CLI_SOURCE);
+const { bin, dataDir, home, hostEnvironment } = makeFakeComputer(
+  OUT,
+  CLI_SOURCE
+);
+const person = personBrowser({ bin, home });
 const hostLog: string[] = [];
 const host = startHost(dataDir, hostEnvironment(), hostLog);
 
@@ -518,7 +520,7 @@ const form = async (page: Page, site: string) => {
   );
 };
 
-const files = async (page: Page, site: string, home: string) => {
+const files = async (page: Page, site: string, personHome: string) => {
   const said = await job(
     page,
     "files",
@@ -531,21 +533,26 @@ const files = async (page: Page, site: string, home: string) => {
     "the CSV was downloaded and read"
   );
   check(said.includes("Total due: $412.50"), "the PDF invoice was read");
-  check(said.includes("Oat latte $4.50"), "the PDF shown in the tab was read");
+  check(
+    said.includes("Oat latte $4.50"),
+    "the PDF link (Chrome's viewer) was saved and read"
+  );
   const saved = join(dataDir, "presented", "browser", "downloads");
   const names = existsSync(saved) ? readdirSync(saved) : [];
   check(
-    names.includes("sales.csv") && names.includes("invoice-2026-118.pdf"),
+    names.includes("sales.csv") &&
+      names.includes("invoice-2026-118.pdf") &&
+      names.includes("prices.pdf"),
     `saved under their own names in Handoff's folder (${names.join(", ")})`
   );
   check(
     !names.some((name) => name.endsWith(".crdownload")),
     "no half-written downloads left"
   );
-  const personal = join(home, "Downloads");
+  const personal = join(personHome, "Downloads");
   check(
     !(existsSync(personal) && readdirSync(personal).length > 0),
-    "nothing landed in the person's Downloads folder"
+    "nothing left in the person's Downloads folder"
   );
 };
 
@@ -614,22 +621,19 @@ const twins = async (page: Page, site: string) => {
       existsSync(join(bin, "twin-ana-typed")) &&
       existsSync(join(bin, "twin-ben-typed"))
   );
-  const window = await handoffWindow(dataDir);
+  const look = await person.look();
   try {
-    const notes = windowPages(window).filter((tab) =>
-      tab.url().endsWith("/notes")
-    );
+    const notes = look.pages.filter((tab) => tab.url().endsWith("/notes"));
     check(
       notes.length === 2,
       `each agent has its own tab on the same page (${notes.length})`
     );
     const [front] = notes;
     if (front) {
-      await front.bringToFront();
-      await shootTab(front, join(SHOTS, "two-agents-tab.png"));
+      await shootPersonTab(front, join(SHOTS, "two-agents-tab.png"));
     }
   } finally {
-    await window.close();
+    await look.done();
   }
   writeFileSync(join(bin, "twin-looked"), "go");
   await waitFor(
@@ -668,39 +672,15 @@ const twins = async (page: Page, site: string) => {
   );
 };
 
-/** The window's tabs, the one in front first (Chrome lists them so). */
-const tabsInFront = async (): Promise<string[]> => {
-  const listed = (await fetch(
-    `http://127.0.0.1:${windowPort(dataDir)}/json/list`
-  ).then((response) => response.json())) as { type: string; url: string }[];
-  return listed.filter((item) => item.type === "page").map((item) => item.url);
-};
-
-const openBrowserAfter = async (page: Page) => {
-  await page.goto(`${WEB}/settings/connections#browser`);
-  const row = page.locator("#browser");
-  await row.getByRole("button", { name: "Open browser" }).click();
-  await row
-    .getByText("Ready: agents can use this browser", { exact: false })
-    .waitFor({ timeout: 90_000 });
-  const tabs = await tabsInFront();
-  const [front] = tabs;
-  check(
-    front !== undefined && front !== "about:blank",
-    `Open browser shows a real page in front (${front})`
-  );
-  check(
-    !tabs.includes("about:blank"),
-    `no empty tabs left behind (${tabs.join(", ")})`
-  );
-  const window = await handoffWindow(dataDir);
+const noEmptyTabs = async () => {
+  const look = await person.look();
   try {
-    const shown = windowPages(window).find((tab) => tab.url() === front);
-    if (shown) {
-      await shootTab(shown, join(SHOTS, "open-browser-after.png"));
-    }
+    const urls = look.pages.map((tab) => tab.url());
+    // One blank tab is the person's own (the browser started on it).
+    const blank = urls.filter((url) => url === "about:blank").length;
+    check(blank <= 1, `no empty tabs left behind (${urls.join(", ")})`);
   } finally {
-    await window.close();
+    await look.done();
   }
 };
 
@@ -720,9 +700,11 @@ try {
   const page = await context.newPage();
   await page.goto(openUrl);
   await finishOnboarding(page);
+  step("The Browser: the person's Chrome, connected in Settings");
+  await person.open();
+  check(await person.connect(page), 'Settings says "Connected · working"');
   served = await serveSite();
   const site = served.url;
-  const home = join(OUT, "home");
 
   if (REAL_SITES && wanted("facts")) {
     step("facts from real sites: Wikipedia and a shop's product page");
@@ -733,7 +715,7 @@ try {
     await form(page, site);
   }
   if (wanted("files")) {
-    step("a CSV and a PDF downloaded, a PDF in the tab, all read");
+    step("a CSV and two PDFs saved, all read");
     await files(page, site, home);
   }
   if (wanted("popup")) {
@@ -749,8 +731,8 @@ try {
     await twins(page, site);
   }
   if (wanted("open")) {
-    step("Open browser afterwards");
-    await openBrowserAfter(page);
+    step("no empty tabs left in the person's browser");
+    await noEmptyTabs();
   }
   const activities = await tableRows(
     adminKeyOf(dataDir),
@@ -785,6 +767,7 @@ try {
   served?.server.close();
   await fetch(`${RUNTIME}/health`).catch(() => undefined);
   await browser.close();
+  await person.close();
   host.process.kill("SIGTERM");
   await host.exited;
   llm.stop();

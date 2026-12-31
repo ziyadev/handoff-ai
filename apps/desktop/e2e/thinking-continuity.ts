@@ -95,7 +95,7 @@ const OUT =
 const SHOTS = process.env.E2E_SHOTS ?? join(OUT, "shots");
 mkdirSync(SHOTS, { recursive: true });
 const SCENARIOS = (
-  process.env.E2E_SCENARIOS ?? "fresh,quick,reduced,next,next-quick,settings"
+  process.env.E2E_SCENARIOS || "fresh,quick,reduced,next,next-quick,settings"
 )
   .split(",")
   .map((name) => name.trim())

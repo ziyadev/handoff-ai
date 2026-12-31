@@ -181,9 +181,14 @@ jobs:
           # Real network changes, a fake battery sysfs and a faked clock:
           # runs as root in its own namespaces (see the script's header).
           - real-triggers
-          # A real Playwright MCP session drives the Handoff browser
-          # (Chrome on the runner) through the runtime: start page,
-          # typing and clicking, an order stopped, sign-ins that stay.
+          # The Browser (the person's Chromium with Handoff's extension,
+          # headed under Xvfb) runs every browser job below.
+          # A newcomer: the chat asks while the Browser isn't connected (the
+          # card), connects from Settings, Try again; the chat's and the
+          # task's Tabs; tab groups named after them; the check off and on.
+          - browser-extension
+          # A real Playwright MCP session through the extension: typing
+          # and clicking, an order stopped, a sign-in hand-off.
           - browser-real
           # Handoff itself uses the browser: the Home chat opens a page and
           # clicks, a task's lead makes a change; live steps, its tab.
@@ -191,10 +196,9 @@ jobs:
           # Jobs a newcomer hands an agent: a three-step form, downloads
           # and PDFs, popups, hung pages, two agents on one page.
           - browser-jobs
-          # The person's own browser through Handoff's extension (headed,
-          # Xvfb): Settings install/connect/check, the Home chat and a task
-          # in tab groups named after them, with the person's sign-in.
-          - browser-extension
+          # A turn that uses the browser never sits in "Thinking…": many
+          # calls, slow and hung pages, Stop, the browser quitting mid-call.
+          - browser-stall
           # An agent uses a real app (Mousepad over AT-SPI, under Xvfb):
           # off by default, turned on from its profile, types, Save asked
           # first, the "Agent is using" bar and Stop.
@@ -242,14 +246,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb dbus-x11 at-spi2-core mousepad xdotool python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0
 
-      - name: A screen for the person's browser (browser-extension)
-        if: matrix.script == 'browser-extension'
+      - name: A screen for the Browser (browser-*)
+        if: startsWith(matrix.script, 'browser-')
         run: sudo apt-get update && sudo apt-get install -y xvfb imagemagick
 
       - name: Run ${{ matrix.script }}.ts
         env:
           E2E_OUT: ${{ runner.temp }}/handoff-${{ matrix.script }}
           E2E_SHOTS: ${{ runner.temp }}/handoff-${{ matrix.script }}/shots
+          # browser-stall: the scenarios that fit the job's time.
+          E2E_SCENARIOS: ${{ matrix.script == 'browser-stall' && 'many,hang,stop,closed' || '' }}
         run: |
           git config --global user.name "Handoff E2E"
           git config --global user.email e2e@example.com
@@ -259,8 +265,8 @@ jobs:
             sudo --preserve-env=E2E_OUT,E2E_SHOTS HOME="$HOME" PATH="$PATH" \
               GIT_CONFIG_GLOBAL="$HOME/.gitconfig" \
               "$(command -v bun)" apps/desktop/e2e/real-triggers.ts
-          elif [ "${{ matrix.script }}" = browser-extension ]; then
-            xvfb-run -a -s "-screen 0 2600x1800x24" bun apps/desktop/e2e/browser-extension.ts
+          elif case "${{ matrix.script }}" in browser-*) true ;; *) false ;; esac; then
+            xvfb-run -a -s "-screen 0 2600x1800x24" bun apps/desktop/e2e/${{ matrix.script }}.ts
           elif [ "${{ matrix.script }}" = desktop-real ]; then
             xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bun apps/desktop/e2e/desktop-real.ts
           else
