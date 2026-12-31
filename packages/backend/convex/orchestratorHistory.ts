@@ -12,6 +12,7 @@ import {
   BROWSER_RESULT_MAX,
   ORCHESTRATOR_BROWSER_TOOLS,
 } from "./browserToolNames";
+import { contextBreakdownValidator } from "./contextBreakdown";
 import type { ReasoningEffort } from "./threadModel";
 import { DEFAULT_REASONING_EFFORT } from "./threadModel";
 import type { ToolCallCutOffs } from "./toolCallCutOff";
@@ -956,6 +957,8 @@ export const orchestratorTurnStatFields = {
   historyChars: v.number(),
   historyMessages: v.number(),
   failed: v.optional(v.boolean()),
+  /** What the turn's last model request carried, by kind (contextBreakdown.ts). */
+  context: v.optional(contextBreakdownValidator),
 };
 
 export const ORCHESTRATOR_TEMPERATURE = 0.3;
