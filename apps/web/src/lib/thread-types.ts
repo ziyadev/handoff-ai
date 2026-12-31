@@ -394,7 +394,9 @@ export type EventKind =
   | "memory"
   | "team-created"
   /** An agent's browser reached a sign-in: the person signs in (a card). */
-  | "browser-signin";
+  | "browser-signin"
+  /** An agent's browser call found the Browser not connected (a card). */
+  | "browser-connect";
 
 /** Mirrors SigninCard in convex/browserSigninModel.ts. */
 export interface SigninCard {

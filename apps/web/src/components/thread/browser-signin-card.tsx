@@ -16,9 +16,9 @@ import { Icon } from "#/components/ui/icon.tsx";
 import type { SigninCard } from "#/lib/thread-types.ts";
 
 // An agent's browser reached a sign-in (docs/browser.md "Sign-in"). The
-// agent waits; its tab is in front in the Handoff browser window, where the
-// person signs in (2FA too). "I'm signed in" lets it go on; Handoff also
-// notices on its own. The agent never sees or types the password.
+// agent waits; its tab is in front in the Browser (the person's own
+// Chrome), in the chat's tab group, where the person signs in (2FA too).
+// "I'm signed in" lets it go on. The agent never sees or types the password.
 // DESIGN.md: a bordered card, no shadow; waiting tints it like an ask.
 
 type Answer = "decline" | "done" | "show";
@@ -142,7 +142,7 @@ export const BrowserSigninCard = ({
         </div>
       </header>
       <p className="text-fg-3 text-xs leading-[1.5]">
-        The tab is open in the Handoff browser window. Sign in there, 2FA
+        The tab is open in Chrome, in this chat's tab group. Sign in there, 2FA
         included. {agent} waits and never sees your password.
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
