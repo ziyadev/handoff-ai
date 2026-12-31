@@ -126,7 +126,7 @@ const rowSays = async (page: Page, providerId: string, text: string) => {
     const said = await row(page, providerId)
       .first()
       .textContent({ timeout: 1000 })
-      .then((text) => text ?? "")
+      .then((content) => content ?? "")
       .catch(() => "(no row)");
     throw new Error(
       `the ${providerId} row never said "${text}"; it says: ${said}`,
