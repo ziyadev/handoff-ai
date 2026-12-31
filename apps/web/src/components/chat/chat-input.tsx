@@ -242,7 +242,7 @@ const commandItem = (command: SlashCommand): ComposerMenuItem => ({
 const HISTORY_NOTE =
   "Past this budget the oldest turns are summarized: Handoff keeps the summary and the recent turns. Its input also carries instructions, tools and the chat state.";
 
-/** Handoff's history budget on its latest turn in this chat (orchestratorStats.contextUsage). */
+/** Handoff's context on its latest turn in this chat (orchestratorStats.contextUsage). */
 const useChatContextUsage = (
   chatId: Id<"threads"> | undefined
 ): ContextUsage | undefined => {
@@ -257,6 +257,8 @@ const useChatContextUsage = (
       data
         ? {
             breakdown: { conversation: 0, files: 0, system: 0 },
+            // The last request by kind (contextBreakdown.ts), when measured.
+            detail: data.breakdown ?? undefined,
             facts: [
               { label: "Messages kept", value: String(data.historyMessages) },
               {
