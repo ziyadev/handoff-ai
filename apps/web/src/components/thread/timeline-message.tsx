@@ -14,7 +14,10 @@ import { useChatStyle } from "#/components/thread/chat-style.tsx";
 import { CopyButton } from "#/components/thread/copy-button.tsx";
 import { MessageAttachments } from "#/components/thread/message-attachments.tsx";
 import { StreamingText } from "#/components/thread/streaming-text.tsx";
-import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
+import {
+  MessageMentionsScope,
+  ParticipantAvatar,
+} from "#/components/thread/thread-parts.tsx";
 import { ThreadRefCards } from "#/components/thread/thread-refs.tsx";
 import { useDraftText } from "#/components/thread/use-live-agents.ts";
 import type {
@@ -258,7 +261,9 @@ const PlainChatBubble = ({ item }: { item: MessageActivity }) => (
       You, <time>{item.at}</time>
     </p>
     <div className="bg-surface-2 text-foreground max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5">
-      <Markdown className={MESSAGE_TEXT} text={item.body} />
+      <MessageMentionsScope mentions={item.mentions}>
+        <Markdown className={MESSAGE_TEXT} text={item.body} />
+      </MessageMentionsScope>
       {item.pending ? null : <MessageAttachments activityId={item.id} />}
     </div>
     <div className="mt-0.5 flex h-6 items-center gap-1 opacity-0 transition-opacity duration-140 group-hover/copy:opacity-100 focus-within:opacity-100">
@@ -383,14 +388,16 @@ export const MessageRow = memo(
         pending={item?.pending}
       >
         <FilesScope files={item?.attachments}>
-          <MessageBody
-            authorId={authorId}
-            byId={byId}
-            item={item}
-            onSettled={onSettled}
-            streaming={streaming}
-            threadId={threadId}
-          />
+          <MessageMentionsScope mentions={item?.mentions}>
+            <MessageBody
+              authorId={authorId}
+              byId={byId}
+              item={item}
+              onSettled={onSettled}
+              streaming={streaming}
+              threadId={threadId}
+            />
+          </MessageMentionsScope>
           {item && !item.pending ? (
             <MessageExtras
               chat={chat !== null}

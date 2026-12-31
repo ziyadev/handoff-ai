@@ -1,4 +1,5 @@
 import type { FormAnswer, FormQuestion } from "#/lib/ask-form.ts";
+import type { MessageMention } from "#/lib/entity-mentions.ts";
 // UI types for threads: a thread is a channel for one problem, with humans, an
 // orchestrator that plans and delegates, and worker agents that each run a
 // coding-agent session in a sandbox. lib/threads.ts adapts the Convex rows
@@ -259,6 +260,8 @@ export interface MessageActivity extends ActivityBase {
   blocks?: UiBlock[];
   /** Plain text; `@handle` tokens render as mentions. */
   body: string;
+  /** What a person's message @mentions (apps), by id: chips that open them. */
+  mentions?: MessageMention[];
   /** Sent by the viewer and not yet in the timeline (optimistic). */
   pending?: boolean;
   type: "message";

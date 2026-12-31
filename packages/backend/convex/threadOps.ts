@@ -2194,6 +2194,11 @@ export interface HandOffInput {
   fromKey: string;
   /** How the specialist's wake text names the sender (default `@fromKey`). */
   fromName?: string;
+  /**
+   * The person's message the task came from: the apps it @mentions are
+   * resolved into the specialist's turn, as they would be for the lead.
+   */
+  mentionsFrom?: Id<"threadActivities"> | undefined;
   /** Thread-level model / effort for a specialist joining now. */
   model?: OrchestratorModelChoice;
   reason: string;
@@ -2275,7 +2280,11 @@ export const handOffToSpecialist = async (
     agentKey: key,
     kind: "handoff",
     text: `${input.fromName ?? `@${fromKey}`} handed you this (why: ${reason}): ${task}`,
-    payload: { orchestratorId: specialist._id, fromKey },
+    payload: {
+      orchestratorId: specialist._id,
+      fromKey,
+      ...(input.mentionsFrom ? { mentionsActivityId: input.mentionsFrom } : {}),
+    },
   });
   return key;
 };
