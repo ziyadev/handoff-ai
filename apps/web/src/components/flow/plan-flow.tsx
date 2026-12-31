@@ -57,7 +57,7 @@ export const PlanFlowCard = ({
           </Button>
         </CardAction>
       </CardHeader>
-      <div className="flex h-[340px] overflow-hidden rounded-b-xl border-t">
+      <div className="flex h-[480px] overflow-hidden rounded-b-xl border-t">
         {graph ? (
           <FlowView graph={graph} label={title} panel={planPanel} />
         ) : (

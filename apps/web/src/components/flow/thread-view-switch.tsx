@@ -29,7 +29,9 @@ export const threadViewOf = (
   const flowShown = view === "flow";
   /** The chat column's class: kept mounted (its scroll place) under the map. */
   const chatHidden = flowShown ? "hidden" : undefined;
-  return { chatHidden, flowShown, switchView, view };
+  /** "In this task" steps aside for the map, which shows the same people. */
+  const asideHidden = flowShown ? "hidden!" : undefined;
+  return { asideHidden, chatHidden, flowShown, switchView, view };
 };
 
 // The map's code (and the graph libraries) loads when the tab first opens.

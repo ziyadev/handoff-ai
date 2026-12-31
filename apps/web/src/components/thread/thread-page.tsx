@@ -384,7 +384,7 @@ export const ThreadPage = ({
   onChangeView,
   view: requestedView,
 }: ThreadPageProps & { state: ReadyState }) => {
-  const { chatHidden, flowShown, switchView, view } = threadViewOf(
+  const { asideHidden, chatHidden, flowShown, switchView, view } = threadViewOf(
     state.threadId,
     onChangeView,
     requestedView
@@ -898,7 +898,8 @@ export const ThreadPage = ({
           className={cn(
             "bg-background wide:flex relative hidden w-(--panel-w) shrink-0 flex-col border-l outline-none",
             panel.animate &&
-              "transition-[width] duration-140 ease-[cubic-bezier(0.23,1,0.32,1)]"
+              "transition-[width] duration-140 ease-[cubic-bezier(0.23,1,0.32,1)]",
+            asideHidden
           )}
           ref={panel.containerRef}
           style={panel.style}

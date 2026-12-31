@@ -30,9 +30,10 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
-import { layoutFlow } from "#/components/flow/flow-layout.ts";
+import { fitViewport, layoutFlow } from "#/components/flow/flow-layout.ts";
 import { FlowNodeCard } from "#/components/flow/flow-node.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -124,7 +125,7 @@ const ArrowView = ({
       {edge?.label ? (
         <EdgeLabelRenderer>
           <span
-            className="rounded-pill bg-background text-fg-2 nodrag nopan pointer-events-none absolute max-w-[170px] truncate border px-1.5 py-px text-[11.5px] leading-[1.5]"
+            className="bg-background text-fg-2 nodrag nopan pointer-events-none absolute line-clamp-2 w-max max-w-[170px] rounded-md border px-2 py-0.5 text-center text-xs leading-[1.4] text-balance"
             data-status={status}
             style={{
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
@@ -212,20 +213,24 @@ const HandoffList = ({ graph }: { graph: FlowGraph }) => {
 };
 
 /** Padding is in pixels (a bare number), not a fraction. */
-const FIT = { padding: 40, maxZoom: 1.05 } as const;
 const FIT_DURATION_MS = 260;
 
-/** The pane's size, coarsely: the side panel opening, the window resizing. */
-const usePaneSize = (element: HTMLElement | null): string => {
-  const [size, setSize] = useState("");
+interface PaneSize {
+  height: number;
+  width: number;
+}
+
+/** The pane's size: the side panel opening, the window resizing, a tab shown. */
+const usePaneSize = (element: HTMLElement | null): PaneSize | undefined => {
+  const [size, setSize] = useState<PaneSize | undefined>();
   useEffect(() => {
     if (!element) {
       return;
     }
     const observer = new ResizeObserver(([entry]) => {
       const box = entry?.contentRect;
-      if (box) {
-        setSize(`${Math.round(box.width / 40)}x${Math.round(box.height / 40)}`);
+      if (box && box.width > 0 && box.height > 0) {
+        setSize({ width: box.width, height: box.height });
       }
     });
     observer.observe(element);
@@ -235,28 +240,38 @@ const usePaneSize = (element: HTMLElement | null): string => {
 };
 
 /** Fits the map again when cards come or go, or the pane changes size. */
-const FitOnChange = ({ signature }: { signature: string }) => {
-  const { fitView } = useReactFlow();
+const FitOnChange = ({
+  keep,
+  map,
+  pane,
+  signature,
+}: {
+  keep?: { width: number; x: number };
+  map: PaneSize;
+  pane: PaneSize | undefined;
+  signature: string;
+}) => {
+  const { setViewport } = useReactFlow();
+  const fitted = useRef(false);
   useEffect(() => {
-    if (!signature) {
+    if (!pane || signature === "") {
       return;
     }
     const reduced = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     ).matches;
-    const frame = window.requestAnimationFrame(() => {
-      fitView({ ...FIT, duration: reduced ? 0 : FIT_DURATION_MS });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [fitView, signature]);
+    // The first fit lands at once; later ones glide.
+    const duration = reduced || !fitted.current ? 0 : FIT_DURATION_MS;
+    fitted.current = true;
+    setViewport(fitViewport(map, pane, keep), { duration });
+  }, [keep, map, pane, setViewport, signature]);
   return null;
 };
 
-const ZoomButtons = () => {
-  const { fitView, zoomIn, zoomOut } = useReactFlow();
+const ZoomButtons = ({ onFit }: { onFit: () => void }) => {
+  const { zoomIn, zoomOut } = useReactFlow();
   const onZoomIn = useCallback(() => zoomIn(), [zoomIn]);
   const onZoomOut = useCallback(() => zoomOut(), [zoomOut]);
-  const onFit = useCallback(() => fitView(FIT), [fitView]);
   return (
     <div className="bg-background absolute bottom-3 left-3 z-10 flex items-center gap-0.5 rounded-lg border p-0.5 shadow-xs">
       <Button
@@ -333,12 +348,28 @@ const FlowCanvasInner = ({
       })),
     [placed]
   );
-  const [pane, setPane] = useState<HTMLElement | null>(null);
-  const size = usePaneSize(pane);
-  const signature = useMemo(
-    () => `${size}|${placed.nodes.map((item) => item.node.id).join("|")}`,
-    [placed, size]
+  const [paneEl, setPaneEl] = useState<HTMLElement | null>(null);
+  const pane = usePaneSize(paneEl);
+  const map = useMemo(
+    () => ({ width: placed.width, height: placed.height }),
+    [placed.width, placed.height]
   );
+  // Refit when the cards change, not on every status tick.
+  const signature = placed.nodes
+    .map((item) => `${item.node.id}:${item.height}`)
+    .join("|");
+  const keepNode = placed.nodes.find((item) => item.node.id === selectedId);
+  const keepX = keepNode?.x;
+  const keepWidth = keepNode?.width;
+  const keep = useMemo(
+    () =>
+      keepX === undefined || keepWidth === undefined
+        ? undefined
+        : { x: keepX, width: keepWidth },
+    [keepX, keepWidth]
+  );
+  const [fitTick, setFitTick] = useState(0);
+  const refit = useCallback(() => setFitTick((tick) => tick + 1), []);
   const select = useMemo(
     () => ({ onSelect, selectedId }),
     [onSelect, selectedId]
@@ -349,7 +380,7 @@ const FlowCanvasInner = ({
         aria-label={label}
         className={cn("bg-sunken relative size-full", className)}
         data-flow-map={graph.mode}
-        ref={setPane}
+        ref={setPaneEl}
       >
         <ArrowHeads />
         <HandoffList graph={graph} />
@@ -358,8 +389,6 @@ const FlowCanvasInner = ({
           edgesFocusable={false}
           edgeTypes={EDGE_TYPES}
           elementsSelectable={false}
-          fitView
-          fitViewOptions={FIT}
           maxZoom={1.6}
           minZoom={0.3}
           nodes={nodes}
@@ -377,8 +406,13 @@ const FlowCanvasInner = ({
             size={1}
             variant={BackgroundVariant.Dots}
           />
-          <FitOnChange signature={signature} />
-          <ZoomButtons />
+          <FitOnChange
+            keep={keep}
+            map={map}
+            pane={pane}
+            signature={`${signature}#${fitTick}`}
+          />
+          <ZoomButtons onFit={refit} />
         </ReactFlow>
       </section>
     </SelectContext>

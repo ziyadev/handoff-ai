@@ -268,6 +268,22 @@ const waitForStatus = async (page: Page, id: string, status: string) => {
     .waitFor({ timeout: STEP_TIMEOUT_MS });
 };
 
+/** A card this short on screen is unreadable (the map shrank too far). */
+const MIN_CARD_PX = 60;
+
+/** Every card's height on screen (CSS px), and that each is readable. */
+const checkReadable = async (page: Page, scope: string, when: string) => {
+  const heights = await page
+    .locator(`${scope} [data-flow-node]`)
+    .evaluateAll((nodes) =>
+      nodes.map((node) => Math.round(node.getBoundingClientRect().height))
+    );
+  check(
+    heights.length > 0 && heights.every((height) => height >= MIN_CARD_PX),
+    `${when}: every card is at least ${MIN_CARD_PX}px tall (${heights.join(", ")})`
+  );
+};
+
 const edgeIn = async (page: Page, from: string, to: string) =>
   (await page
     .locator(
@@ -323,6 +339,7 @@ const taskMap = async (chrome: Browser, openUrl: string) => {
     `the arrow says what was handed: "${handedA}"`
   );
   await page.waitForTimeout(1500);
+  await checkReadable(page, "[data-flow-tab]", "panel closed");
   await shotBoth(page, "flow-live");
 
   step("the browsing helper's chip, and its steps in the side panel");
@@ -347,7 +364,8 @@ const taskMap = async (chrome: Browser, openUrl: string) => {
     (await steps.textContent())?.trim() !== "No steps yet.",
     `the panel shows its steps: "${((await steps.textContent()) ?? "").slice(0, 80)}"`
   );
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(800);
+  await checkReadable(page, "[data-flow-tab]", "panel open");
   await shotBoth(page, "flow-panel");
   await page.keyboard.press("Escape");
   await panel.waitFor({ state: "detached", timeout: 10_000 });
@@ -379,6 +397,7 @@ const taskMap = async (chrome: Browser, openUrl: string) => {
   check(true, "Handoff's card shows the app it made");
   // Helpers report back: their result shows on their cards.
   await page.waitForTimeout(1500);
+  await checkReadable(page, "[data-flow-tab]", "finished");
   await shotBoth(page, "flow-done");
 
   step("the lead's steps in the side panel");
@@ -400,6 +419,7 @@ const taskMap = async (chrome: Browser, openUrl: string) => {
     "full screen shows the same map"
   );
   await page.waitForTimeout(800);
+  await checkReadable(page, "[data-flow-full]", "full screen");
   await shotBoth(page, "flow-full");
   await page.keyboard.press("Escape");
 
@@ -470,6 +490,7 @@ const routinePreview = async (chrome: Browser, openUrl: string) => {
   );
   await plan.scrollIntoViewIfNeeded();
   await page.waitForTimeout(800);
+  await checkReadable(page, "[data-flow-plan]", "routine plan");
   await shotBoth(page, "flow-routine");
   const helper = plan.locator('[data-flow-node][data-kind="helper"]').first();
   if ((await helper.count()) > 0) {

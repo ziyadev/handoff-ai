@@ -6,24 +6,28 @@ import type {
 import { cn } from "cn";
 import { useCallback } from "react";
 import { LogoMark } from "#/components/brand/logo.tsx";
+import type { NoteTone } from "#/components/flow/flow-words.ts";
 import {
-  KIND_WORD,
   kindIcon,
   nodeLabel,
+  noteOf,
   STATUS_DOT,
   STATUS_LABEL,
+  subtitleOf,
   TOOL_ICON,
 } from "#/components/flow/flow-words.ts";
 import { Icon } from "#/components/ui/icon.tsx";
-import { harnessName } from "#/lib/threads.ts";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "#/components/ui/tooltip.tsx";
 
 // One card on the flow map: who it is, its job, its status, what it is doing
 // or handed back, and the tools it used as small chips. The whole card is a
 // button: a click (or Enter) opens its steps and messages beside the map.
 
-const CHIPS_SHOWN = 4;
-/** Statuses whose card says what it is doing (or waiting on). */
-const BUSY_NOTE = new Set<FlowStatus>(["working", "waiting"]);
+const CHIPS_SHOWN = 3;
 
 export const StatusPill = ({
   className,
@@ -34,7 +38,7 @@ export const StatusPill = ({
 }) => (
   <span
     className={cn(
-      "rounded-pill text-fg-2 inline-flex h-5 shrink-0 items-center gap-1.5 border px-1.5 text-[11.5px] font-medium",
+      "rounded-pill text-fg-2 inline-flex h-6 shrink-0 items-center gap-1.5 border px-2 text-xs font-medium",
       status === "planned" && "border-dashed",
       className
     )}
@@ -54,11 +58,11 @@ export const StatusPill = ({
 
 export const ToolChip = ({ tool }: { tool: FlowTool }) => (
   <span
-    className="rounded-pill bg-surface-2 text-fg-2 inline-flex h-5 max-w-full min-w-0 items-center gap-1 px-1.5 text-[11.5px]"
+    className="rounded-pill bg-surface-2 text-fg-2 inline-flex h-6 max-w-full min-w-0 shrink-0 items-center gap-1 px-2 text-xs"
     data-flow-tool={tool.kind}
     title={tool.detail ?? tool.label}
   >
-    <Icon className="text-fg-3 size-3 shrink-0" icon={TOOL_ICON[tool.kind]} />
+    <Icon className="text-fg-3 size-3.5 shrink-0" icon={TOOL_ICON[tool.kind]} />
     <span className="truncate">{tool.label}</span>
   </span>
 );
@@ -93,41 +97,27 @@ export const NodeMark = ({
   );
 };
 
-/** The card's second line: what it does, and on what (a helper's harness). */
-const subtitle = (node: FlowNode): string | undefined => {
-  if (node.kind === "helper" && node.harnessId && !node.job) {
-    return harnessName(node.harnessId);
-  }
-  return node.job;
+const NOTE_TONE: Record<NoteTone, string> = {
+  you: "text-st-review",
+  doing: "text-foreground",
+  back: "text-fg-2",
 };
 
-/** What it is doing, waits on, or handed back: one line under the title. */
-const NodeNote = ({ node }: { node: FlowNode }) => {
-  if (node.waitingOn) {
-    return (
-      <p className="text-st-review line-clamp-1 text-xs" title={node.waitingOn}>
-        Waiting on you: {node.waitingOn}
-      </p>
-    );
-  }
-  const doing =
-    node.activity && node.activity !== "Working" ? node.activity : undefined;
-  if (BUSY_NOTE.has(node.status) && doing) {
-    return (
-      <p className="text-foreground line-clamp-1 text-xs" title={node.activity}>
-        {node.activity}
-      </p>
-    );
-  }
-  if (node.handedBack) {
-    return (
-      <p className="text-fg-2 line-clamp-1 text-xs" title={node.handedBack}>
-        <span className="text-fg-3">Handed back: </span>
-        {node.handedBack}
-      </p>
-    );
-  }
-  return null;
+/** Everything the card says, in full: shown on hover and keyboard focus. */
+const CardTip = ({ node }: { node: FlowNode }) => {
+  const note = noteOf(node);
+  return (
+    <span className="flex flex-col gap-1">
+      <span className="font-semibold">{node.name}</span>
+      <span>{subtitleOf(node)}</span>
+      {note ? (
+        <span>
+          {note.lead}
+          {note.text}
+        </span>
+      ) : null}
+    </span>
+  );
 };
 
 export const FlowNodeCard = ({
@@ -141,59 +131,73 @@ export const FlowNodeCard = ({
 }) => {
   const compact = node.kind === "person" || node.kind === "tool";
   const extra = node.tools.length - CHIPS_SHOWN;
-  const sub = subtitle(node);
+  const note = noteOf(node);
   const { id } = node;
   const select = useCallback(() => onSelect(id), [id, onSelect]);
   return (
-    <button
-      aria-label={nodeLabel(node)}
-      aria-pressed={selected}
-      className={cn(
-        "bg-background group/node flex size-full flex-col gap-1.5 rounded-xl border p-2.5 text-left transition-[border-color,box-shadow] duration-140 outline-none",
-        "hover:border-border-strong focus-visible:border-ring focus-visible:shadow-[0_0_0_3px_var(--brand-soft)]",
-        node.status === "planned" && "border-dashed",
-        node.status === "working" && "flow-pulse border-st-progress/60",
-        node.status === "needs-you" && "border-st-review/60",
-        node.status === "failed" && "border-red/50",
-        selected && "border-ring shadow-[0_0_0_3px_var(--brand-soft)]"
-      )}
-      data-flow-node={node.id}
-      data-kind={node.kind}
-      data-status={node.status}
-      onClick={select}
-      type="button"
-    >
-      <span className="flex w-full min-w-0 items-start gap-2">
-        <NodeMark node={node} />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm leading-[1.35] font-semibold tracking-[-0.005em]">
-            {node.name}
-          </span>
-          {sub ? (
-            <span className="text-fg-3 truncate text-xs leading-[1.35]">
-              {sub}
-            </span>
-          ) : (
-            <span className="text-fg-3 text-xs leading-[1.35]">
-              {KIND_WORD[node.kind]}
-            </span>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          aria-label={nodeLabel(node)}
+          aria-pressed={selected}
+          className={cn(
+            "bg-background group/node flex size-full flex-col gap-1.5 overflow-hidden rounded-xl border p-3 text-left transition-[border-color,box-shadow] duration-140 outline-none",
+            "hover:border-border-strong focus-visible:border-ring focus-visible:shadow-[0_0_0_3px_var(--brand-soft)]",
+            node.status === "planned" && "border-dashed",
+            node.status === "working" && "flow-pulse border-st-progress/60",
+            node.status === "needs-you" && "border-st-review/60",
+            node.status === "failed" && "border-red/50",
+            selected && "border-ring shadow-[0_0_0_3px_var(--brand-soft)]"
           )}
-        </span>
-        {compact ? null : <StatusPill status={node.status} />}
-      </span>
-      {compact ? null : <NodeNote node={node} />}
-      {node.tools.length > 0 && !compact ? (
-        <span className="mt-auto flex min-w-0 flex-wrap gap-1 overflow-hidden">
-          {node.tools.slice(0, CHIPS_SHOWN).map((tool) => (
-            <ToolChip key={`${tool.kind}:${tool.label}`} tool={tool} />
-          ))}
-          {extra > 0 ? (
-            <span className="rounded-pill text-fg-3 inline-flex h-5 items-center px-1 text-[11.5px]">
-              +{extra}
+          data-flow-node={node.id}
+          data-kind={node.kind}
+          data-status={node.status}
+          onClick={select}
+          type="button"
+        >
+          <span className="flex h-7 w-full min-w-0 shrink-0 items-center gap-2">
+            <NodeMark node={node} />
+            <span className="min-w-0 flex-1 truncate text-base font-semibold tracking-[-0.005em]">
+              {node.name}
+            </span>
+            {compact ? null : <StatusPill status={node.status} />}
+          </span>
+          <span className="text-fg-3 line-clamp-2 shrink-0 text-sm leading-5">
+            {subtitleOf(node)}
+          </span>
+          {note ? (
+            <span
+              className={cn(
+                "line-clamp-2 shrink-0 text-sm leading-5",
+                NOTE_TONE[note.tone]
+              )}
+            >
+              {note.lead ? (
+                <span className="text-fg-3">{note.lead}</span>
+              ) : null}
+              {note.text}
             </span>
           ) : null}
-        </span>
-      ) : null}
-    </button>
+          {node.tools.length > 0 && !compact ? (
+            <span className="mt-auto flex h-6 min-w-0 shrink-0 gap-1 overflow-hidden">
+              {node.tools.slice(0, CHIPS_SHOWN).map((tool) => (
+                <ToolChip key={`${tool.kind}:${tool.label}`} tool={tool} />
+              ))}
+              {extra > 0 ? (
+                <span className="rounded-pill text-fg-3 inline-flex h-6 items-center px-1 text-xs">
+                  +{extra}
+                </span>
+              ) : null}
+            </span>
+          ) : null}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent
+        className="max-w-[320px] rounded-lg px-2.5 py-2 text-left text-xs leading-[1.45] font-normal"
+        side="bottom"
+      >
+        <CardTip node={node} />
+      </TooltipContent>
+    </Tooltip>
   );
 };

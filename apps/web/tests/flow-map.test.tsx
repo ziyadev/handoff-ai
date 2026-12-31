@@ -1,10 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import type { FlowGraph, FlowNode } from "@handoff/backend/convex/flowMapModel";
 import { renderToStaticMarkup } from "react-dom/server";
-import { layoutFlow, nodeSize } from "../src/components/flow/flow-layout.ts";
+import {
+  FIT_ZOOM_MIN,
+  fitViewport,
+  layoutFlow,
+  nodeSize,
+} from "../src/components/flow/flow-layout.ts";
 import { FlowNodeCard } from "../src/components/flow/flow-node.tsx";
 import { nodeLabel } from "../src/components/flow/flow-words.ts";
 import { threadViewOf } from "../src/components/flow/thread-view-switch.tsx";
+import { TooltipProvider } from "../src/components/ui/tooltip.tsx";
 
 // The flow map in the web app: laid out left to right by who handed what to
 // whom, each card a real button that says what it is in plain words.
@@ -77,6 +83,43 @@ describe("layoutFlow", () => {
     expect(placed.edges.map((edge) => edge.id)).toEqual(["e1", "e2", "e3"]);
   });
 
+  test("a long job or result gets a second line, never a third", () => {
+    const short = nodeSize(node({ id: "a", job: "Writes" }));
+    const long = nodeSize(
+      node({
+        id: "b",
+        job: "Does the hands-on work: a price list, a stock sheet, a customer email",
+      })
+    );
+    const longer = nodeSize(node({ id: "c", job: "x".repeat(400) }));
+    expect(long.height).toBeGreaterThan(short.height);
+    expect(longer.height).toBe(long.height);
+  });
+
+  test("fits a small map centred at full size, a big one readable from the left", () => {
+    const small = fitViewport(
+      { width: 400, height: 200 },
+      { width: 1000, height: 600 }
+    );
+    expect(small).toEqual({ x: 300, y: 200, zoom: 1 });
+    const big = fitViewport(
+      { width: 3000, height: 400 },
+      { width: 900, height: 600 }
+    );
+    expect(big.zoom).toBe(FIT_ZOOM_MIN);
+    expect(big.x).toBe(32);
+    expect(big.y).toBeCloseTo((600 - 400 * FIT_ZOOM_MIN) / 2);
+  });
+
+  test("keeps the card whose panel is open on screen", () => {
+    const view = fitViewport(
+      { width: 1200, height: 300 },
+      { width: 700, height: 600 },
+      { x: 900, width: 300 }
+    );
+    expect(view.x + (900 + 300) * view.zoom).toBeLessThanOrEqual(700 - 32);
+  });
+
   test("gives a card with a result line more room", () => {
     const plain = nodeSize(node({ id: "a" }));
     const tall = nodeSize(node({ id: "b", handedBack: "Done" }));
@@ -87,7 +130,9 @@ describe("layoutFlow", () => {
 describe("FlowNodeCard", () => {
   const html = (item: FlowNode) =>
     renderToStaticMarkup(
-      <FlowNodeCard node={item} onSelect={ignore} selected={false} />
+      <TooltipProvider>
+        <FlowNodeCard node={item} onSelect={ignore} selected={false} />
+      </TooltipProvider>
     );
 
   test("is a button with its status, live line and tool chips", () => {

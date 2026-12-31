@@ -19,6 +19,7 @@ import {
   WorkflowSquare03Icon,
 } from "@hugeicons/core-free-icons";
 import type { AppIcon } from "#/components/ui/icon.tsx";
+import { harnessName } from "#/lib/threads.ts";
 
 // Plain words and marks for the flow map: shop and gym owners read it, so
 // no "orchestrator", "worker" or "session" ever shows.
@@ -116,3 +117,39 @@ export const nodeLabel = (node: FlowNode): string =>
   ]
     .filter(Boolean)
     .join(". ");
+
+/** The card's second line: what it does (a helper's harness when no job). */
+export const subtitleOf = (node: FlowNode): string => {
+  if (node.job) {
+    return node.job;
+  }
+  if (node.kind === "helper" && node.harnessId) {
+    return harnessName(node.harnessId);
+  }
+  return KIND_WORD[node.kind];
+};
+
+/** Statuses whose card says what it is doing (or waiting on). */
+const BUSY = new Set<FlowStatus>(["working", "waiting"]);
+
+export type NoteTone = "back" | "doing" | "you";
+
+/** What the card says under its job: waits on you, is doing, or handed back. */
+export const noteOf = (
+  node: FlowNode
+): { lead?: string; text: string; tone: NoteTone } | undefined => {
+  if (node.kind === "person" || node.kind === "tool") {
+    return;
+  }
+  if (node.waitingOn) {
+    return { lead: "Waiting on you: ", text: node.waitingOn, tone: "you" };
+  }
+  const doing =
+    node.activity && node.activity !== "Working" ? node.activity : undefined;
+  if (doing && BUSY.has(node.status)) {
+    return { text: doing, tone: "doing" };
+  }
+  if (node.handedBack) {
+    return { lead: "Handed back: ", text: node.handedBack, tone: "back" };
+  }
+};
