@@ -179,6 +179,46 @@ export const drawnTypingRows = <Row extends { key: string }>(
     (row) => !writing.has(row.key) && (only === undefined || only.has(row.key))
   );
 
+/** Events after the viewer's message that end the wait for a reply. */
+const ENDS_WAIT = new Set<string>(["escalated", "stopped", "browser-signin"]);
+
+/**
+ * The viewer's last message is still unanswered: nobody wrote or posted
+ * after it, and no event since says the turn ended or waits on the viewer. Bookkeeping in
+ * between (the message routed, someone joined, a memory saved) doesn't end
+ * the wait, so the thinking row doesn't drop when such a row lands.
+ */
+export const awaitsReply = (
+  activities: readonly Activity[],
+  viewerId: string
+): boolean => {
+  for (let index = activities.length - 1; index >= 0; index -= 1) {
+    const item = activities[index];
+    if (item?.type === "message") {
+      return item.authorId === viewerId;
+    }
+    // Anything else an agent posts (a task card, an approval) answers it.
+    if (item?.type !== "event" || ENDS_WAIT.has(item.kind)) {
+      return false;
+    }
+  }
+  return false;
+};
+
+/**
+ * Whether the slot's "thinking" row (the message just sent, nobody's live
+ * row up yet) shows: wanted, and neither a live row on screen nor a reply
+ * streaming in speaks for whoever answers. It stays until one does, so the
+ * slot is never empty between the send and the first word, also while a
+ * live row waits out its show delay.
+ */
+export const showsPendingRow = (
+  wanted: boolean,
+  rows: readonly { state: "shown" | "exiting" }[],
+  speaking: number
+): boolean =>
+  wanted && speaking === 0 && !rows.some((row) => row.state === "shown");
+
 // ---- Shared headers ---------------------------------------------------------------
 
 /** Messages further apart than this get their own header. */

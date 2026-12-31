@@ -3,6 +3,7 @@ import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
+import type { ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   AgentOrb,
@@ -37,6 +38,7 @@ import type {
 import {
   drawnTypingRows,
   lingeringWriters,
+  showsPendingRow,
   WRITING_LINGER_MS,
 } from "#/lib/timeline-rows.ts";
 
@@ -220,14 +222,18 @@ export const LiveLabel = ({
   className,
   live,
   shimmer = false,
+  still = false,
 }: {
   className?: string;
-  live: LiveState;
+  live: Pick<LiveState, "label" | "phase">;
   shimmer?: boolean;
+  /** Already on screen in this place (it took over from the thinking row): no fade in. */
+  still?: boolean;
 }) => (
   <span
     className={cn(
-      "animate-in fade-in-0 min-w-0 truncate duration-200",
+      !still && "animate-in fade-in-0 duration-200",
+      "min-w-0 truncate",
       (shimmer || live.phase === "thinking") && "live-sweep",
       className
     )}
@@ -259,11 +265,21 @@ const sentence = (agent: AgentParticipant, live: LiveState) =>
 const TypingRow = ({
   agent,
   live: latest,
+  tookOver,
 }: {
   agent: AgentParticipant;
   live: LiveState;
+  /** It replaced the thinking row in place: its first label doesn't fade in. */
+  tookOver: boolean;
 }) => {
   const live = useHeldValue(latest, labelKey, LABEL_HOLD_MS);
+  // Only the label it took over with stays still; the next ones fade in.
+  const [stillLabel, setStillLabel] = useState(
+    tookOver ? live.label : undefined
+  );
+  if (stillLabel !== undefined && live.label !== stillLabel) {
+    setStillLabel(undefined);
+  }
   const mode = orbModeFor(live);
   const { work } = latest;
   const now = useNow(true);
@@ -275,7 +291,7 @@ const TypingRow = ({
   const step = (
     <>
       <span className="text-fg-2 flex min-w-0 text-sm" data-slot="agent-step">
-        <LiveLabel live={live} shimmer />
+        <LiveLabel live={live} shimmer still={live.label === stillLabel} />
         {stepMs === undefined ? null : (
           <span
             className="text-fg-3 shrink-0 pl-1.5 tabular-nums"
@@ -416,11 +432,17 @@ const agentItems = (
  * ROW_MIN_VISIBLE_MS, and fades out with its last label; human typing rows
  * appear at once. When its reply starts, the row leaves at once: the reply
  * begins in the same place (thread-timeline.tsx).
+ *
+ * `pending` (a chat's thinking row, the message just sent) holds the slot
+ * until a live row or the reply speaks for whoever answers, so nothing
+ * blinks out while a turn starts or a row waits out its delay; the row that
+ * takes over appears in its place without an entrance of its own.
  */
 export const TypingRows = ({
   agents,
   asked = NOBODY,
   only,
+  pending,
   typers = [],
 }: {
   agents: readonly AgentParticipant[];
@@ -432,6 +454,8 @@ export const TypingRows = ({
    * the chat over never shows next to the new speaker.
    */
   only?: ReadonlySet<string>;
+  /** Shown while nobody's row is up yet (the chat's thinking row). */
+  pending?: ReactNode;
   /** Other members typing now (never the viewer). */
   typers?: readonly Typer[];
 }) => {
@@ -450,6 +474,15 @@ export const TypingRows = ({
       .map((agent) => agent.id)
   );
   const drawn = drawnTypingRows(agentRows, speaking, only);
+  const showPending = showsPendingRow(
+    pending !== undefined && pending !== null,
+    drawn,
+    speaking.size
+  );
+  // Whether the thinking row was on screen at the last commit: a row that
+  // first draws now takes its place, so it skips its entrance.
+  const [pendingUp, setPendingUp] = useState(false);
+  useEffect(() => setPendingUp(showPending), [showPending]);
   const typerItems = typers.map((typer) => ({
     key: typer.person.id,
     value: typer,
@@ -484,10 +517,15 @@ export const TypingRows = ({
         </PresenceRow>
       ))}
       {drawn.map((row) => (
-        <PresenceRow key={row.key} state={row.state}>
-          <TypingRow agent={row.value.agent} live={row.value.live} />
+        <PresenceRow appear={!pendingUp} key={row.key} state={row.state}>
+          <TypingRow
+            agent={row.value.agent}
+            live={row.value.live}
+            tookOver={pendingUp}
+          />
         </PresenceRow>
       ))}
+      {showPending ? pending : null}
       <p aria-atomic="true" aria-live="polite" className="sr-only">
         {spoken}
       </p>

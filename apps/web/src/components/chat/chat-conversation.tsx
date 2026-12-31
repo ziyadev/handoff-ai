@@ -30,7 +30,7 @@ import {
   turnFailureOf,
 } from "#/components/thread/error-note.tsx";
 import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
-import { liveAgents, TypingRows } from "#/components/thread/live-activity.tsx";
+import { LiveLabel, TypingRows } from "#/components/thread/live-activity.tsx";
 import {
   MentionHandlesProvider,
   ParticipantAvatar,
@@ -61,7 +61,7 @@ import type {
   Participant,
 } from "#/lib/thread-types.ts";
 import { formatClock, threadParam } from "#/lib/threads.ts";
-import { chatTypingKeys } from "#/lib/timeline-rows.ts";
+import { awaitsReply, chatTypingKeys } from "#/lib/timeline-rows.ts";
 
 const SCROLLED_PX = 4;
 
@@ -180,6 +180,9 @@ const useWhereAreWe = (
   };
 };
 
+/** The thinking row's label, styled as the live row's first step. */
+const THINKING = { label: "Thinking", phase: "thinking" } as const;
+
 /**
  * Whoever answers is on it (Handoff, or the orchestrator or agent the chat
  * talks to): its mark, thinking, before the first word arrives. It takes the
@@ -206,15 +209,19 @@ const ThinkingRow = ({
     mark = <TalkableAvatar item={answerer} size={24} />;
   }
   const name = answering?.name ?? answerer?.name ?? "Handoff";
+  // Laid out like the live row that takes over (live-activity.tsx TypingRow):
+  // mark, name, "Thinking", so the swap reads as one row going on.
   return (
     <div
       aria-label={`${name} is thinking`}
-      className="flex h-8 items-center gap-2.5"
+      className="flex h-8 min-w-0 items-center gap-2.5"
+      data-slot="chat-thinking"
       role="status"
     >
       <span className="grid w-6 shrink-0 place-items-center">{mark}</span>
-      <span className="text-fg-3 animate-shimmer bg-[length:200%_100%] bg-[linear-gradient(90deg,var(--fg-3)_30%,var(--foreground)_50%,var(--fg-3)_70%)] bg-clip-text text-sm text-transparent">
-        Thinking…
+      <span className="shrink-0 text-sm font-semibold">{name}</span>
+      <span className="text-fg-2 flex min-w-0 text-sm">
+        <LiveLabel live={THINKING} shimmer />
       </span>
     </div>
   );
@@ -289,21 +296,25 @@ const useRetryNote = ({
   );
 };
 
-/** The viewer wrote last and nobody is answering or asked yet. */
-const unanswered = (
+/**
+ * The viewer's message waits for a reply (awaitsReply) and isn't expecting a
+ * particular agent (an @mention, a follow-up: those show their own rows at
+ * once). Whether someone is live already doesn't matter: the thinking row
+ * holds the slot until that one's row is on screen (TypingRows `pending`).
+ */
+const awaitingReply = (
   activities: readonly Activity[],
   viewerId: string,
-  live: Parameters<typeof liveAgents>[0],
   askedCount: number
-): boolean =>
-  isMessageBy(activities.at(-1), viewerId) &&
-  liveAgents(live).length === 0 &&
-  askedCount === 0;
+): boolean => askedCount === 0 && awaitsReply(activities, viewerId);
+
+const NO_AGENTS: readonly never[] = [];
 
 /**
- * One slot under the messages: thinking until whoever answers is live,
- * then their typing rows (the same height, so the messages stay put); Try
- * again when a turn gave up and nothing runs.
+ * One slot under the messages, one element from the send to the reply:
+ * thinking until whoever answers has a live row up, then their typing rows
+ * (the same height, so the messages stay put); Try again when a turn gave up
+ * and nothing runs.
  */
 const TypingSlot = ({
   after,
@@ -330,7 +341,7 @@ const TypingSlot = ({
   only: Parameters<typeof TypingRows>[0]["only"];
   ready: boolean;
   shown: boolean;
-  /** The first message is up, or the viewer wrote last and nobody answers. */
+  /** The first message is up, or the viewer wrote last (awaitingReply). */
   waiting: boolean;
 }) => {
   if (idle) {
@@ -338,12 +349,16 @@ const TypingSlot = ({
       <TryAgainRow onRetry={onRetry} />
     ) : null;
   }
-  if (waiting && (after.isFirst || ready)) {
-    return <ThinkingRow {...after} />;
-  }
-  return shown && ready ? (
-    <TypingRows agents={agents} asked={asked} only={only} />
-  ) : null;
+  const thinking =
+    waiting && (after.isFirst || ready) ? <ThinkingRow {...after} /> : null;
+  return (
+    <TypingRows
+      agents={shown && ready ? agents : NO_AGENTS}
+      asked={asked}
+      only={only}
+      pending={thinking}
+    />
+  );
 };
 
 /** The agents in `keys` (all of them when there is no limit). */
@@ -358,9 +373,6 @@ const HIDDEN_EVENTS = new Set<string>(["opened", "status", "joined"]);
 
 const isShown = (item: Activity) =>
   !(item.type === "event" && HIDDEN_EVENTS.has(item.kind));
-
-const isMessageBy = (item: Activity | undefined, authorId: string) =>
-  item?.type === "message" && item.authorId === authorId;
 
 interface ChatConversationProps {
   /** Who answers, for the thinking row until their agent row is known. */
@@ -562,7 +574,7 @@ export const ChatConversation = ({
       onRetry={onRetry}
       ready={ready}
       shown={threadId !== undefined}
-      waiting={firstShown || unanswered(activities, viewerId, live, asked.size)}
+      waiting={firstShown || awaitingReply(activities, viewerId, asked.size)}
     />
   );
 
