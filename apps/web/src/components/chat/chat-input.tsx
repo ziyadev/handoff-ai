@@ -88,9 +88,20 @@ import {
 } from "#/components/composer/composer-frame.tsx";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
 import { formatTokens } from "#/components/composer/context-ring.tsx";
+import {
+  EntityMentionChip,
+  EntityMentionIcon,
+  useEntityMentionables,
+} from "#/components/composer/entity-mentions.tsx";
 import type { AttachmentsState } from "#/components/composer/use-attachments.ts";
+import { usePendingCaret } from "#/components/composer/use-pending-caret.ts";
 import { Icon } from "#/components/ui/icon.tsx";
 import { chatQuery } from "#/lib/chats-api.ts";
+import type { EntityMentionable } from "#/lib/entity-mentions.ts";
+import {
+  filterEntityMentionables,
+  mentionedEntities,
+} from "#/lib/entity-mentions.ts";
 import { onboardingSavedQuery, savedWorks } from "#/lib/onboarding.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
 import { openNewAgent, openNewTeam } from "#/lib/team-create.ts";
@@ -229,6 +240,25 @@ const openCreateDialog = (id: SlashCommandId, rest: string): boolean => {
   }
   return false;
 };
+
+/** The open list's heading: commands, agents to talk to, or apps too. */
+const menuHeading = (menu: OpenMenu | null, withApps: boolean): string => {
+  if (menu?.kind === "slash") {
+    return "Commands";
+  }
+  return withApps ? "Talk to or mention" : "Talk to";
+};
+
+/** An app in the `@` list: its icon tile, name, what it's for and its handle. */
+const entityMenuItem = (item: EntityMentionable): ComposerMenuItem => ({
+  id: `${item.type}-${item.id}`,
+  label: item.label,
+  detail: item.detail,
+  icon: <EntityMentionIcon item={item} />,
+  ownTile: true,
+  trailing: `@${item.handle}`,
+  group: "Apps",
+});
 
 const commandItem = (command: SlashCommand): ComposerMenuItem => ({
   id: command.id,
@@ -501,6 +531,7 @@ export const ChatInput = ({
   const { data: chat } = useQuery(chatQuery(chatId));
   const { data: defaults } = useQuery(composerDefaultsQuery);
   const talkables = useTalkables();
+  const mentionables = useEntityMentionables();
   const usage = useChatContextUsage(chatId);
   const repositories = useRepositories();
   const [menu, setMenu] = useState<OpenMenu | null>(null);
@@ -556,20 +587,31 @@ export const ChatInput = ({
         : [],
     [talkables, menu]
   );
+  // @app: the message is about that app; the agent gets its details.
+  const appMatches = useMemo(
+    () =>
+      menu?.kind === "mention"
+        ? filterEntityMentionables(mentionables, menu.token.query)
+        : [],
+    [mentionables, menu]
+  );
   const menuItems = useMemo<ComposerMenuItem[]>(() => {
     if (menu?.kind === "slash") {
       return commands.map(commandItem);
     }
     // @someone: they answer that message (chats.send), not Handoff.
-    return mentions.map((item) => ({
-      id: `${item.kind}-${item.id}`,
-      label: item.name,
-      detail: item.detail,
-      icon: <TalkableAvatar item={item} />,
-      trailing: `@${item.handle}`,
-      group: item.kind === "role" ? "Agents" : "Orchestrators",
-    }));
-  }, [commands, mentions, menu]);
+    return [
+      ...mentions.map((item) => ({
+        id: `${item.kind}-${item.id}`,
+        label: item.name,
+        detail: item.detail,
+        icon: <TalkableAvatar item={item} />,
+        trailing: `@${item.handle}`,
+        group: item.kind === "role" ? "Agents" : "Orchestrators",
+      })),
+      ...appMatches.map(entityMenuItem),
+    ];
+  }, [appMatches, commands, mentions, menu]);
   const menuOpen = menu !== null && menuItems.length > 0;
   const active = Math.min(activeIndex, Math.max(0, menuItems.length - 1));
   const activeItem = menuOpen ? menuItems[active] : undefined;
@@ -589,17 +631,15 @@ export const ChatInput = ({
   }, []);
 
   /** Replaces `text[from, to)`, then puts focus and caret after the insert. */
+  const placeCaret = usePendingCaret(textareaRef);
   const splice = useCallback(
     (from: number, to: number, insert: string) => {
       const next = spliceText(text, from, to, insert);
       onChange(next.text);
       setMenu(null);
-      window.setTimeout(() => {
-        textareaRef.current?.focus();
-        textareaRef.current?.setSelectionRange(next.caret, next.caret);
-      });
+      placeCaret(next.text, next.caret);
     },
-    [onChange, text, textareaRef]
+    [onChange, placeCaret, text]
   );
 
   /** Types `token` at the caret (a space before it when needed) and opens its menu. */
@@ -614,12 +654,9 @@ export const ChatInput = ({
       const next = spliceText(text, from, to, `${lead}${token}`);
       onChange(next.text);
       refreshMenu(next.text, next.caret);
-      window.setTimeout(() => {
-        textareaRef.current?.focus();
-        textareaRef.current?.setSelectionRange(next.caret, next.caret);
-      });
+      placeCaret(next.text, next.caret);
     },
-    [onChange, refreshMenu, text, textareaRef]
+    [onChange, placeCaret, refreshMenu, text, textareaRef]
   );
 
   const openCommands = useCallback(() => {
@@ -647,10 +684,7 @@ export const ChatInput = ({
           ? rest
           : `${TASK_PREFIX}${rest}`;
         onChange(body);
-        window.setTimeout(() => {
-          textareaRef.current?.focus();
-          textareaRef.current?.setSelectionRange(body.length, body.length);
-        });
+        placeCaret(body, body.length);
         return;
       }
       onChange(rest);
@@ -686,8 +720,8 @@ export const ChatInput = ({
       navigate,
       onChange,
       onFolderChange,
+      placeCaret,
       text,
-      textareaRef,
     ]
   );
 
@@ -700,13 +734,13 @@ export const ChatInput = ({
         }
         return;
       }
-      const mention = mentions[index];
+      const mention = mentions[index] ?? appMatches[index - mentions.length];
       if (menu?.kind === "mention" && mention) {
         const { start, query } = menu.token;
         splice(start, start + query.length + 1, `@${mention.handle} `);
       }
     },
-    [commands, mentions, menu, runCommand, splice]
+    [appMatches, commands, mentions, menu, runCommand, splice]
   );
 
   // ---- Text events -----------------------------------------------------------
@@ -906,6 +940,17 @@ export const ChatInput = ({
     (handle: string) => onChange(withoutMention(text, handle)),
     [onChange, text]
   );
+  // `@app`: chips in the header; the send carries each one (chat-screen.tsx).
+  const mentionedApps = useMemo(
+    () => mentionedEntities(text, mentionables),
+    [mentionables, text]
+  );
+  const removeApp = useCallback(
+    (item: EntityMentionable) => onChange(withoutMention(text, item.handle)),
+    [onChange, text]
+  );
+  const hasHeader =
+    attachments.attachments.length > 0 || mentionedApps.length > 0;
 
   return (
     <ChatComposer
@@ -929,15 +974,24 @@ export const ChatInput = ({
         </ComposerStrip>
       }
       header={
-        attachments.attachments.length > 0
-          ? attachments.attachments.map((attachment) => (
+        hasHeader ? (
+          <>
+            {mentionedApps.map((item) => (
+              <EntityMentionChip
+                item={item}
+                key={item.id}
+                onRemove={removeApp}
+              />
+            ))}
+            {attachments.attachments.map((attachment) => (
               <AttachmentChip
                 attachment={attachment}
                 key={attachment.id}
                 onRemove={attachments.remove}
               />
-            ))
-          : undefined
+            ))}
+          </>
+        ) : undefined
       }
       label="Message Handoff"
       onChange={change}
@@ -950,7 +1004,7 @@ export const ChatInput = ({
         menuOpen ? (
           <ComposerMenu
             activeIndex={active}
-            heading={menu?.kind === "slash" ? "Commands" : "Talk to"}
+            heading={menuHeading(menu, appMatches.length > 0)}
             id={listId}
             items={menuItems}
             onHover={setActiveIndex}
@@ -993,7 +1047,7 @@ export const ChatInput = ({
             <Icon className="size-4" icon={SlashIcon} />
           </ComposerToolButton>
           <ComposerToolButton
-            label="Talk to an agent (@)"
+            label="Mention an agent or app (@)"
             onClick={openMentions}
           >
             <Icon className="size-4" icon={AtIcon} />

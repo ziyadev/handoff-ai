@@ -1,4 +1,5 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import type { MentionInput } from "@handoff/backend/convex/mentionModel";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
@@ -43,6 +44,7 @@ import {
   TalkToSwitcher,
   useTalkables,
 } from "#/components/chat/composer/talk-to-switcher.tsx";
+import { useEntityMentionables } from "#/components/composer/entity-mentions.tsx";
 import { useAttachments } from "#/components/composer/use-attachments.ts";
 import { LEAD_LOGO_ATTRIBUTE } from "#/components/orchestrator/lead-logo.tsx";
 import { useThreadState } from "#/components/thread/use-thread-state.ts";
@@ -54,6 +56,7 @@ import {
 } from "#/lib/chat-phase.ts";
 import type { ChatDetail } from "#/lib/chats-api.ts";
 import { chatQuery, chatsApi } from "#/lib/chats-api.ts";
+import { mentionsArg } from "#/lib/entity-mentions.ts";
 import {
   createMessageOutbox,
   newClientId,
@@ -356,6 +359,8 @@ const useTalkTo = (
 interface OutboxChatMessage {
   attachmentIds: Id<"threadAttachments">[];
   clientId: string;
+  /** The apps it @mentions (lib/entity-mentions.ts). */
+  mentions?: MentionInput[];
   text: string;
 }
 
@@ -390,6 +395,7 @@ const ChatSurface = ({
     );
   }, [chatId, retryChat]);
   const talk = useTalkTo(chat, initialWith);
+  const mentionables = useEntityMentionables();
 
   /**
    * Attachments already on their way with a message. Taken at send time, not
@@ -443,6 +449,7 @@ const ChatSurface = ({
         clientId: newClientId(),
         text: body,
         attachmentIds: sentIds,
+        ...mentionsArg(body, mentionables),
       });
       settleAttachments(sentIds, result.ok);
       if (!result.ok) {
@@ -452,7 +459,7 @@ const ChatSurface = ({
       }
       return result.ok;
     },
-    [outbox, settleAttachments, takeAttachments]
+    [mentionables, outbox, settleAttachments, takeAttachments]
   );
   const options = useMemo(() => ({ post }), [post]);
   const state = useThreadState(chatId ? { id: chatId } : undefined, options);
@@ -508,6 +515,7 @@ const ChatSurface = ({
             }
           : {}),
         ...(sentIds.length > 0 ? { attachmentIds: sentIds } : {}),
+        ...mentionsArg(body, mentionables),
       });
       settleAttachments(sentIds, true);
       setChatId(created.chatId);

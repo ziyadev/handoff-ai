@@ -1,5 +1,6 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import type { MentionInput } from "@handoff/backend/convex/mentionModel";
 import { useMutation } from "convex/react";
 import { useEffect } from "react";
 import type { OutboxMessage } from "#/lib/message-outbox.ts";
@@ -7,11 +8,13 @@ import { browserStorage, restoreSavedOutboxes } from "#/lib/message-outbox.ts";
 
 interface SavedChatMessage extends OutboxMessage {
   attachmentIds?: Id<"threadAttachments">[];
+  mentions?: MentionInput[];
   text: string;
 }
 
 interface SavedThreadMessage extends OutboxMessage {
   body: string;
+  mentions?: MentionInput[];
 }
 
 /**

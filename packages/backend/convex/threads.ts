@@ -16,6 +16,9 @@ import {
 import { errorMessage, memberPermissions } from "./handoffTools/actor";
 import { harnessIdValidator } from "./harnessProtocol";
 import { resolveInboxApproval } from "./inboxNotify";
+import type { MentionInput } from "./mentionModel";
+import { mentionInputValidator } from "./mentionModel";
+import { checkMentions, mentionsPart } from "./mentions";
 import { isCatalogModel, supportsReasoningEffort } from "./orchestratorModels";
 import type { WakeInput } from "./orchestratorWake";
 import {
@@ -875,6 +878,8 @@ export const createManualThread = async (
     permissionMode?: PermissionMode;
     /** The creator's uploads (attachments.register), sent with the brief. */
     attachmentIds?: readonly Id<"threadAttachments">[];
+    /** What the brief @mentions (apps...), checked here (mentions.ts). */
+    mentions?: readonly MentionInput[];
     /** `backlog` parks it: nobody is woken until it moves out. Default `todo`. */
     status?: "backlog" | "todo";
     /** Default `none`. */
@@ -904,6 +909,12 @@ export const createManualThread = async (
       ? checkText("Message", args.brief, CHAT_HUMAN_MESSAGE_MAX)
       : checkText("Brief", args.brief, BRIEF_MAX);
   const parked = args.status === "backlog";
+  const mentions = await checkMentions(
+    ctx,
+    actor.organizationId,
+    brief,
+    args.mentions
+  );
   const { model, specialist } = await resolvePick(
     ctx,
     actor.organizationId,
@@ -953,6 +964,7 @@ export const createManualThread = async (
       authorKey: author.key,
       authorId: author.key,
       body: brief,
+      ...mentionsPart(mentions),
     });
     attached = await linkAttachments(
       ctx,
@@ -976,6 +988,7 @@ export const createManualThread = async (
       fromName: author.name,
       model,
       reason: `${author.name} picked ${specialist.name} when opening the thread`,
+      mentionsFrom: briefId,
       task: `${task}${await attachmentLinks(ctx, attached)}`,
     });
     // The lead joined but has nothing to do until the specialist reports.
@@ -1015,6 +1028,8 @@ export const create = mutation({
     attachmentIds: v.optional(v.array(v.id("threadAttachments"))),
     status: v.optional(v.union(v.literal("backlog"), v.literal("todo"))),
     priority: v.optional(threadPriorityValidator),
+    /** What the brief @mentions (apps...): each `@handle` with what it names. */
+    mentions: v.optional(v.array(mentionInputValidator)),
     /**
      * Scheduled start (ms): the thread is parked in backlog and moves to
      * todo at this time (scheduleStart). Not with a specialist pick.
@@ -1181,7 +1196,9 @@ export const postHumanMessage = async (
   /** The message answers this form (askForms.answerAsk). */
   form?: { askId: Id<"threadActivities">; answers: AskAnswer[]; json: string },
   /** The composer's id for it: a retried send stores it once (message-outbox.ts). */
-  clientId?: string
+  clientId?: string,
+  /** What it @mentions (apps...), checked here (mentions.ts). */
+  mentionInputs?: readonly MentionInput[]
 ): Promise<{
   activityId: Id<"threadActivities">;
   forwardedTo: string[];
@@ -1196,6 +1213,12 @@ export const postHumanMessage = async (
     throw threadError("invalid", "Write a message first.");
   }
   const author = userKey(actor.userId);
+  const mentions = await checkMentions(
+    ctx,
+    actor.organizationId,
+    text,
+    mentionInputs
+  );
   const stored = clientId
     ? await ctx.db
         .query("threadActivities")
@@ -1215,6 +1238,7 @@ export const postHumanMessage = async (
     body: text,
     ...(form ? { answersAskId: form.askId } : {}),
     ...(clientId ? { clientId } : {}),
+    ...mentionsPart(mentions),
   });
   const attached = await linkAttachments(
     ctx,
@@ -1228,7 +1252,11 @@ export const postHumanMessage = async (
   await setActingUser(ctx, thread, actor.userId);
   // Sent: no longer typing (else the typing hold would delay this wake).
   await clearTyping(ctx, thread._id, actor.userId);
-  const handles = parseMentions(text);
+  // An @app is no one to wake or notify: only agents' and people's handles.
+  const appHandles = new Set(mentions.map((mention) => mention.handle));
+  const handles = parseMentions(text).filter(
+    (handle) => !appHandles.has(handle)
+  );
   await noteHumans(ctx, thread, actor.userId, handles);
   // A person replied: the agents' open requests for input are answered,
   // and each agent that asked wakes with the reply.
@@ -1309,9 +1337,14 @@ export const sendMessage = mutation({
     attachmentIds: v.optional(v.array(v.id("threadAttachments"))),
     /** The composer's id for it: a retried send stores it once. */
     clientId: v.optional(v.string()),
+    /** What it @mentions (apps...): each `@handle` with what it names. */
+    mentions: v.optional(v.array(mentionInputValidator)),
   },
   returns: sentValidator,
-  handler: async (ctx, { threadId, body, attachmentIds = [], clientId }) => {
+  handler: async (
+    ctx,
+    { threadId, body, attachmentIds = [], clientId, mentions }
+  ) => {
     const actor = await requireThreadWriter(ctx);
     const thread = await requireThread(ctx, threadId, actor.organizationId);
     return await postHumanMessage(
@@ -1321,7 +1354,8 @@ export const sendMessage = mutation({
       body,
       attachmentIds,
       undefined,
-      clientId
+      clientId,
+      mentions
     );
   },
 });
@@ -1337,7 +1371,13 @@ const SEND_MESSAGES_MAX = 20;
 export const sendMessages = mutation({
   args: {
     threadId: v.id("threads"),
-    messages: v.array(v.object({ body: v.string(), clientId: v.string() })),
+    messages: v.array(
+      v.object({
+        body: v.string(),
+        clientId: v.string(),
+        mentions: v.optional(v.array(mentionInputValidator)),
+      })
+    ),
   },
   returns: v.array(sentValidator),
   handler: async (ctx, { threadId, messages }) => {
@@ -1352,7 +1392,7 @@ export const sendMessages = mutation({
     }
     const actor = await requireThreadWriter(ctx);
     const results: Awaited<ReturnType<typeof postHumanMessage>>[] = [];
-    for (const { body, clientId } of messages) {
+    for (const { body, clientId, mentions } of messages) {
       // Read again each time: the message before may have changed it.
       // biome-ignore lint/performance/noAwaitInLoops: in the order typed.
       const thread = await requireThread(ctx, threadId, actor.organizationId);
@@ -1364,7 +1404,8 @@ export const sendMessages = mutation({
           body,
           [],
           undefined,
-          clientId
+          clientId,
+          mentions
         )
       );
     }
@@ -1853,6 +1894,7 @@ const handOffPlanned = async (
     fromName: author.name,
     reason: "planned when the ticket was created",
     task: body ? `${thread.title}\n\n${body}` : thread.title,
+    mentionsFrom: first?._id,
   });
   return true;
 };
