@@ -1,50 +1,31 @@
 /**
- * The Handoff browser on the user's computer (docs/browser.md).
+ * The Browser on the user's computer (docs/browser.md): the person's own
+ * Chrome (or another Chromium) with Handoff's extension. There is one
+ * browser and no other: no window of Handoff's own, nothing to pick.
  *
- * - A Chrome / Edge window with Handoff's own profile
- *   (`<dataDir>/browser/profile`), started with remote debugging on a fixed
- *   loopback port (`<dataDir>/browser/state.json`). The user logs into sites
- *   there once ("Open Handoff browser"); the profile keeps the logins. No
- *   Chrome or Edge: Playwright's Chromium, installed on request into
- *   `<dataDir>/tools/ms-playwright`.
- * - One Playwright MCP server (`@playwright/mcp`, shipped with the app, run
- *   with the app's bun), HTTP on a loopback port. Handoff picks the browser
- *   itself, nothing to set: the user's own Chrome or Edge, with their
- *   logins, when it already allows remote debugging (it wrote
- *   `DevToolsActivePort` and the port answers; Playwright attaches with
- *   `remote-debugging://chrome`); otherwise the Handoff window above, over
- *   CDP, with Chromium downloaded on the first need when the computer has
- *   no Chrome or Edge. Every agent shares its browser context, so they
- *   share the logins.
- * - `/browser/mcp`: the agents' endpoint. Needs the bearer `browserToken`;
- *   proxies to the MCP server and starts the window before the first tool
- *   call, so a run that never browses never opens one.
- * - `/browser/status|open|install` (service secret): Settings >
- *   Connections > Browser.
+ * - Settings > Connections > Browser installs the extension, pairs it
+ *   (a token only, never a cookie or a password) and checks it.
+ * - Every agent's calls go to `/browser/mcp` (bearer `browserToken`). Each
+ *   thread's tabs are one tab group, titled after it; one Playwright MCP
+ *   server per group drives them through the extension's relay
+ *   (browser-extension.ts).
+ * - While the Browser isn't connected, a tool call is refused with a clear
+ *   error (`BROWSER_NOT_CONNECTED`), and the thread gets a card that opens
+ *   Settings > Browser (`report`). Nothing falls back to another window.
+ * - The proxy gates every call the same way for every agent: the declared
+ *   effect and Ask me first, the request check while a "look" call runs
+ *   (browser-request-check.ts), the sign-in page refusal, the agent's own
+ *   tab, and bounded time.
+ * - A group's tabs, as the extension tells them, are reported to Convex
+ *   (`report`, kind "tabs"): the thread's Tabs strip.
  */
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
-import {
-  createHmac,
-  randomBytes,
-  randomUUID,
-  timingSafeEqual,
-} from "node:crypto";
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { createConnection, createServer } from "node:net";
-import { homedir } from "node:os";
+import { createServer } from "node:net";
 import {
   delimiter,
   dirname,
@@ -71,7 +52,6 @@ import {
   withoutDeclaredFields,
   withResult,
 } from "../browser-guard.ts";
-import type { PdfReport } from "../browser-notes.ts";
 import {
   callDeadlineMs,
   downloadedWords,
@@ -80,7 +60,6 @@ import {
   NAVIGATION_TIMEOUT_MS,
   newTabs,
   newTabsWords,
-  pdfPageWords,
   proxyDeadlineMs,
   replacedTabSentence,
   startedDownload,
@@ -89,14 +68,13 @@ import {
   unansweredSentence,
   withinDeadline,
 } from "../browser-notes.ts";
-import type { PageProbe, SigninEvent, SigninState } from "../browser-signin.ts";
+import type { SigninEvent, SigninState } from "../browser-signin.ts";
 import {
   PAGE_FIELDS_SCRIPT,
   SECRET_PAGE_REFUSAL,
   SIGNIN_FINAL_STATES,
   SIGNIN_NOTE,
   signinAnswerText,
-  signinFinished,
   signinRepeatRefusal,
   signinRequestOf,
   signinResult,
@@ -109,6 +87,8 @@ import {
   BROWSER_GROUP_TITLE_HEADER,
   BROWSER_INLINE_HEADER,
   BROWSER_MCP_PATH,
+  BROWSER_NOT_CONNECTED,
+  BROWSER_NOT_CONNECTED_TEXT,
   BROWSER_SESSION_HEADER,
   BROWSER_SIGNIN_TOOL,
   BROWSER_SIGNIN_WAIT_MS,
@@ -118,31 +98,20 @@ import {
 } from "../browser-spec.ts";
 import { errorResponse, isAuthorized, readJson } from "../http.ts";
 import {
-  BrowserDownloads,
-  readPdf,
-  safeFileName,
-} from "./browser-downloads.ts";
-import type { ExtensionCheck } from "./browser-extension.ts";
+  activityWords,
+  agentBannerScript,
+  HIDE_BANNER_SCRIPT,
+  signinBannerScript,
+} from "./browser-banner.ts";
+import { BrowserDownloads } from "./browser-downloads.ts";
+import type { ExtensionCheck, ExtensionDownload } from "./browser-extension.ts";
 import {
   CHECK_COOKIE,
   ExtensionBridge,
   groupTitleOf,
 } from "./browser-extension.ts";
-import type { NetworkWatch } from "./browser-network.ts";
-import { NetworkGate, TAB_MARK } from "./browser-network.ts";
-import {
-  activityWords,
-  agentBannerScript,
-  HIDE_BANNER_SCRIPT,
-  START_PATH,
-  signinBannerScript,
-  startPageHtml,
-  TRY_BUTTON,
-  TRY_FIELD,
-  TRY_PATH,
-  TRY_TEXT,
-  tryPageHtml,
-} from "./browser-start-page.ts";
+import type { RequestWatch } from "./browser-request-check.ts";
+import { TAB_MARK } from "./browser-request-check.ts";
 import { openFolder } from "./open-folder.ts";
 
 export interface DetectedBrowser {
@@ -151,69 +120,63 @@ export interface DetectedBrowser {
   path: string;
 }
 
-/** The user's everyday Chrome / Edge: its profile folder and channel. */
-export interface OwnBrowser {
-  /** Playwright's channel (`remote-debugging://<channel>`). */
-  channel: "chrome" | "msedge";
-  /** Its user data folder, where it writes `DevToolsActivePort`. */
-  dir: string;
-  name: string;
+/** Settings > Connections > Browser. */
+export interface BrowserStatus {
+  /** "Google Chrome", "Microsoft Edge", "Brave", while connected. */
+  browser?: string;
+  /** Connected now: the extension is on and paired. */
+  connected: boolean;
+  /** The unpacked extension to load (Settings' install step). */
+  folder?: string;
+  /** Paired once (Connect), whether or not it's on now. */
+  paired: boolean;
+  version?: string;
 }
 
-export interface BrowserStatus {
-  /** The browser the Handoff window uses (null: none found yet). */
-  browser: DetectedBrowser | null;
-  /** The person's own browser through Handoff's extension (Settings). */
-  extension: {
-    browser?: string;
-    connected: boolean;
-    /** The unpacked extension to load (Settings' install step). */
-    folder?: string;
-    paired: boolean;
-    version?: string;
-  };
-  /** Playwright's Chromium is being downloaded. */
-  installing: boolean;
-  /** Why the last start failed, in plain words. */
-  lastError?: string;
-  /** Where the Handoff browser keeps its logins. */
-  profileDir: string;
-  /** The Handoff browser window is open (CDP answers). */
-  running: boolean;
-  /** Which browser agents use now: the user's own, or the Handoff window. */
-  using: "extension" | "handoff" | "yours";
-  /** The user's own browser agents use now ("Google Chrome"), if any. */
-  yours: string | null;
-}
+/** What the runtime tells Convex about the Browser (`/browser/report`). */
+export type BrowserReport =
+  | {
+      /** The tab the last call acted on, and when. */
+      acted?: { at: number; tabId: number };
+      key: string;
+      kind: "tabs";
+      tabs: {
+        favIconUrl?: string;
+        tabId: number;
+        title: string;
+        url: string;
+      }[];
+    }
+  | {
+      key: string;
+      kind: "not-connected";
+      /** The Handoff session (or orchestrator) whose call it was. */
+      session?: string;
+    };
 
 export interface BrowserServiceOptions {
   /** The proxy's wait for a tool call before the page counts as frozen (tests). */
   callDeadlineMs?: number;
   dataDir: string;
-  /** Overrides the browser lookup (tests: a given Chrome, or none). */
-  executablePath?: string | null;
   /** Handoff's extension, unpacked (desktop resources): "Load unpacked" points here. */
   extensionDir?: string;
   /** Handoff's extension ids (tests: the unpacked copy's). */
   extensionIds?: readonly string[];
-  /**
-   * Start the window headless. Default: only on Linux with no display
-   * (a server, or a test run), where a window can't open.
-   */
-  headless?: boolean;
+  /** The bridge's ports (tests: their own, so runs don't meet). */
+  extensionPorts?: readonly number[];
   log?: (message: string) => void;
   /** `@playwright/mcp`'s cli.js (the desktop host passes the bundled one). */
   mcpCli?: string;
   /** Playwright's wait for a page to load (`NAVIGATION_TIMEOUT_MS`; tests). */
   navigationTimeoutMs?: number;
-  /** Opens the pairing page in the person's browser (tests: their own way). */
+  /** How long a call waits for a paired Browser to come back (tests: shorter). */
+  notConnectedWaitMs?: number;
+  /** Opens a page in the person's browser (tests: their own way). */
   openInBrowser?: (url: string) => Promise<boolean>;
-  /** Where to look for the user's own browser (tests); this computer's otherwise. */
-  ownBrowsers?: readonly OwnBrowser[];
-  /** Where the person's own downloads go (their Downloads folder; tests). */
-  personDownloadsDir?: string;
+  /** Tells Convex (the thread's tabs, a call refused for no Browser). */
+  report?: (report: BrowserReport) => Promise<void>;
   serviceSecret: string;
-  /** How often a waiting sign-in checks the agent's tab (tests: faster). */
+  /** How often a waiting sign-in shows its banner again (tests: faster). */
   signinPollMs?: number;
   /** How long a sign-in request waits (`BROWSER_SIGNIN_WAIT_MS`; tests). */
   signinWaitMs?: number;
@@ -227,52 +190,45 @@ interface PendingSignin {
   /** The agent's MCP session (its tab). */
   mcpSession?: string;
   reason: string;
-  settle: (state: SigninState, detected?: boolean) => void;
+  settle: (state: SigninState) => void;
   site: string;
 }
 
 /** What a person can say on the card. */
 export type SigninAnswer = "decline" | "done" | "show";
 
-/**
- * How long a starting window may take to open its debugging port. A first
- * start on a fresh profile (Windows: Defender scans, profile setup) can take
- * well over 20 s.
- */
-const CDP_WAIT_MS = 60_000;
+/** An agent MCP session: its group, its tab, what it last saw. */
+interface AgentSession {
+  group: string;
+  page?: string;
+  /** Its tab, once told apart (the request check covers it). */
+  tabId?: number;
+  tabs?: ListedTab[];
+}
+
+interface Group {
+  key: string;
+  title: string;
+}
+
 const MCP_WAIT_MS = 30_000;
 const POLL_MS = 200;
 const PROBE_TIMEOUT_MS = 1500;
-/** How long a window that holds its port but missed the quick look has to answer. */
-const BUSY_PROBE_MS = 10_000;
-const CLOSE_WAIT_MS = 5000;
-/** How much of chrome.log a failed start logs. */
-const LOG_TAIL = 4000;
-
-/** Linux without X11 or Wayland: no screen to show a window on. */
-const noDisplay = (): boolean =>
-  process.platform === "linux" &&
-  !(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
-const FIRST_CDP_PORT = 19_222;
-const PORT_TRIES = 50;
 /** Old screenshots go past this (Playwright MCP's own eviction). */
 const OUTPUT_MAX_BYTES = 1024 * 1024 * 1024;
 const MAX_URL_LENGTH = 2048;
-/** How long a look for the user's own browser stays good. */
-const OWN_BROWSER_TTL_MS = 10_000;
-/** The Settings check's page (in the person's browser). */
+/** The Settings check's page (in the Browser). */
 const CHECK_PAGE_PATH = "/browser/extension/check-page";
-/** The tab group of calls that name no task (Settings' "Try it"). */
+/** The tab group of calls that name no thread. */
 const DEFAULT_GROUP_KEY = "handoff";
 const GROUP_KEY_MAX = 200;
-/** A task's tab group unused this long is folded and its server stopped. */
+/** A thread's tab group unused this long is folded and its server stopped. */
 const GROUP_IDLE_MS = 10 * 60_000;
 const GROUP_REAP_MS = 60_000;
-const PORT_PROBE_MS = 300;
-/** A Chrome that exits 0 and opens no port in this long handed off its window. */
-const HANDED_OFF_MS = 5000;
-/** How long a new window waits for the last one to finish closing. */
-const CLOSING_WAIT_MS = 20_000;
+/** A group's tab changes are told to Convex together, this soon after. */
+const TABS_REPORT_MS = 400;
+/** A paired Browser that just went away (Chrome restarting) gets this long. */
+const NOT_CONNECTED_WAIT_MS = 3000;
 
 /**
  * Bearer token agents send to `/browser/mcp`, one per access level (the
@@ -290,7 +246,7 @@ export const browserToken = (
     )
     .digest("base64url");
 
-/** How often a waiting sign-in looks at the agent's tab. */
+/** How often a waiting sign-in shows its banner again (after page loads). */
 const SIGNIN_POLL_MS = 1500;
 /** A comment on the waiting call's stream, so no client gives up on it. */
 const SIGNIN_BEAT_MS = 15_000;
@@ -299,13 +255,13 @@ const SIGNIN_REFUSED_MAX = 200;
 /** Tools that type into a page (refused where it asks for a password). */
 const TYPING_TOOLS = new Set(["browser_type", "browser_fill_form"]);
 
-/** An agent counts as working this long after its last tool call. */
+/** A page agents were on counts as in use this long after their last call. */
 const WORKING_MS = 15_000;
-/** Snapshot names kept for the Ask me first check (refs, newest win). */
+/** Snapshot names kept for the banner (refs, newest win). */
 const MAX_REF_NAMES = 5000;
 /** Agent MCP sessions remembered (each got its own tab once). */
 const MAX_SESSIONS = 500;
-/** The loopback names a start page may be asked for (no DNS rebinding). */
+/** The loopback names the check page may be asked for (no DNS rebinding). */
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 const BEARER = /^Bearer\s+/iu;
@@ -316,25 +272,6 @@ const INTERNAL_CALL_MS = 10_000;
 const MARK_CALL_MS = 2000;
 /** How long an answer waits for a download the call started to finish. */
 const DOWNLOAD_WAIT_MS = 15_000;
-/** The longest a PDF open in a tab is fetched for its text. */
-const PDF_FETCH_MS = 30_000;
-/** PDFs read from tabs, remembered by address. */
-const MAX_PDF_PAGES = 50;
-/** The largest PDF fetched from a tab to read. */
-const MAX_TAB_PDF_BYTES = 30 * 1024 * 1024;
-const PDF_CONTENT_TYPE = "application/pdf";
-/**
- * In the agent's tab: the PDF it shows, fetched again with the page's own
- * cookies, as base64 (Playwright MCP's `browser_evaluate`).
- */
-const PDF_BYTES_SCRIPT = `async () => {
-  const response = await fetch(location.href, { credentials: "include" });
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length > ${MAX_TAB_PDF_BYTES}) return { error: "it is too large to read here" };
-  let text = "";
-  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
-  return { data: btoa(text) };
-}`;
 /** A `browser_evaluate` value: its JSON, up to the next section. */
 const RESULT_JSON = /^### Result\n(?<json>[\s\S]*?)(?:\n### |$(?![\s\S]))/u;
 
@@ -350,8 +287,6 @@ const evaluateResult = (text: string): unknown => {
     return undefined;
   }
 };
-
-const cdpUrl = (port: number): string => `http://127.0.0.1:${port}`;
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {
@@ -402,8 +337,9 @@ const onPath = (names: readonly string[], env: NodeJS.ProcessEnv): string[] =>
 const TRAILING_SLASHES = /[\\/]+$/u;
 
 /**
- * Chrome / Edge / Chromium installs to try, best first: Chrome (most
- * people's), Edge (every Windows has it), then Chromium and Brave.
+ * Chrome / Edge / Chromium installs, best first: Chrome (most people's),
+ * Edge (every Windows has it), then Chromium and Brave. Where Settings
+ * opens the extensions page and the pairing page.
  */
 export const browserCandidates = (
   platform: NodeJS.Platform,
@@ -449,221 +385,6 @@ export const browserCandidates = (
   );
 };
 
-/**
- * The user's everyday Chrome and Edge profile folders, best first (the same
- * places Playwright's `remote-debugging://` looks).
- */
-export const ownBrowserDirs = (
-  platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv,
-  home: string
-): OwnBrowser[] => {
-  if (platform === "darwin") {
-    const support = join(home, "Library", "Application Support");
-    return [
-      {
-        name: "Google Chrome",
-        channel: "chrome",
-        dir: join(support, "Google", "Chrome"),
-      },
-      {
-        name: "Microsoft Edge",
-        channel: "msedge",
-        dir: join(support, "Microsoft Edge"),
-      },
-    ];
-  }
-  if (platform === "win32") {
-    const local =
-      envValue(env, "LOCALAPPDATA") ?? join(home, "AppData", "Local");
-    return [
-      {
-        name: "Google Chrome",
-        channel: "chrome",
-        dir: join(local, "Google", "Chrome", "User Data"),
-      },
-      {
-        name: "Microsoft Edge",
-        channel: "msedge",
-        dir: join(local, "Microsoft", "Edge", "User Data"),
-      },
-    ];
-  }
-  const config =
-    env.CHROME_CONFIG_HOME || env.XDG_CONFIG_HOME || join(home, ".config");
-  return [
-    {
-      name: "Google Chrome",
-      channel: "chrome",
-      dir: join(config, "google-chrome"),
-    },
-    {
-      name: "Microsoft Edge",
-      channel: "msedge",
-      dir: join(config, "microsoft-edge"),
-    },
-  ];
-};
-
-/** Something listens on the loopback port. */
-const portOpen = (port: number): Promise<boolean> =>
-  new Promise((resolve) => {
-    const socket = createConnection(port, "127.0.0.1");
-    const done = (open: boolean) => {
-      socket.destroy();
-      resolve(open);
-    };
-    socket.once("connect", () => done(true));
-    socket.once("error", () => done(false));
-    socket.setTimeout(PORT_PROBE_MS, () => done(false));
-  });
-
-/**
- * The first of the user's browsers that allows remote debugging right now:
- * it wrote `DevToolsActivePort` (Chrome 144+ does once "Allow remote
- * debugging" is on at chrome://inspect) and the port answers.
- */
-export const findOwnBrowser = async (
-  candidates: readonly OwnBrowser[]
-): Promise<OwnBrowser | undefined> => {
-  for (const candidate of candidates) {
-    const port = devToolsActivePort(
-      readText(join(candidate.dir, "DevToolsActivePort"))
-    );
-    // biome-ignore lint/performance/noAwaitInLoops: the first that answers, in order
-    if (port && (await portOpen(port))) {
-      return candidate;
-    }
-  }
-  return undefined;
-};
-
-/**
- * The command line of the Handoff window. Each flag is one argv element and
- * never quoted here: `spawn` quotes for Windows' command line itself, so a
- * profile under `C:\\Users\\Dana Smith` stays one argument (quotes added here
- * would end up inside the path).
- */
-export const chromeArgs = (input: {
-  /** Start without a window (Linux with no display, tests). */
-  headless: boolean;
-  port: number;
-  profileDir: string;
-  /** Running as root (Linux containers): Chrome refuses its sandbox. */
-  root: boolean;
-  url?: string;
-}): string[] => [
-  `--user-data-dir=${input.profileDir}`,
-  `--remote-debugging-port=${input.port}`,
-  "--no-first-run",
-  "--no-default-browser-check",
-  "--disable-features=ChromeWhatsNewUI",
-  // Warnings and errors (why the debugging port didn't open, say) go to
-  // stderr, which the runtime keeps in <dataDir>/logs/chrome.log.
-  "--enable-logging=stderr",
-  "--log-level=1",
-  ...(input.headless ? ["--headless=new"] : []),
-  ...(input.root ? ["--no-sandbox"] : []),
-  input.url ?? "about:blank",
-];
-
-/**
- * The port in a `DevToolsActivePort` file, or undefined. Chrome writes it
- * into its profile (the port, then the browser's ws path) only for an
- * ephemeral port: "Allow remote debugging" at chrome://inspect, or
- * `--remote-debugging-port=0`; never for the Handoff window's fixed port.
- * Tolerates Windows line endings.
- */
-export const devToolsActivePort = (content: string): number | undefined => {
-  const [first] = content.split(LINE_BREAK);
-  const port = Number(first?.trim());
-  return Number.isInteger(port) && port > 0 && port < 65_536 ? port : undefined;
-};
-
-const LINE_BREAK = /\r?\n/u;
-
-/** The browser's DevTools socket from a `DevToolsActivePort` file. */
-export const devToolsSocketUrl = (content: string): string | undefined => {
-  const port = devToolsActivePort(content);
-  const path = content.split(LINE_BREAK)[1]?.trim();
-  return port && path?.startsWith("/devtools/browser/")
-    ? `ws://127.0.0.1:${port}${path}`
-    : undefined;
-};
-
-const LOCAL_APP_DATA = /^(?<profile>.+?)[\\/]AppData[\\/]Local[\\/]*$/iu;
-
-/**
- * The environment Chrome starts with. On Windows Chrome finds its default
- * profile (%LOCALAPPDATA%\\Google\\Chrome\\User Data) through the shell's
- * known folders, which expand `%USERPROFILE%`. When Handoff's own
- * environment points USERPROFILE somewhere without `AppData\\Local` (a
- * sandboxed or redirected home), that lookup fails, Chrome counts the
- * profile as its default one and refuses remote debugging ("DevTools remote
- * debugging requires a non-default data directory"), whatever
- * `--user-data-dir` says. So Chrome gets the user profile LOCALAPPDATA
- * belongs to. Other platforms: unchanged.
- */
-export const chromeEnv = (
-  platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv
-): NodeJS.ProcessEnv => {
-  if (platform !== "win32") {
-    return env;
-  }
-  const profile = LOCAL_APP_DATA.exec(envValue(env, "LOCALAPPDATA") ?? "")
-    ?.groups?.profile;
-  if (!profile) {
-    return env;
-  }
-  const out: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (key.toUpperCase() !== "USERPROFILE") {
-      out[key] = value;
-    }
-  }
-  out.USERPROFILE = profile;
-  return out;
-};
-
-/** Playwright's Chromium executable under its browsers folder, if installed. */
-export const findPlaywrightChromium = (dir: string): string | undefined => {
-  const names = new Set([
-    "chrome",
-    "chrome.exe",
-    "Chromium",
-    "Google Chrome for Testing",
-  ]);
-  const walk = (current: string, depth: number): string | undefined => {
-    let entries: string[] = [];
-    try {
-      entries = readdirSync(current);
-    } catch {
-      return undefined;
-    }
-    for (const entry of entries) {
-      const path = join(current, entry);
-      if (names.has(entry) && isFile(path)) {
-        return path;
-      }
-    }
-    if (depth === 0) {
-      return undefined;
-    }
-    for (const entry of entries) {
-      if (current === dir && !entry.startsWith("chromium")) {
-        continue; // chromium_headless_shell, ffmpeg: not a window.
-      }
-      const found = walk(join(current, entry), depth - 1);
-      if (found) {
-        return found;
-      }
-    }
-    return undefined;
-  };
-  return walk(dir, 5);
-};
-
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
     const server = createServer();
@@ -672,15 +393,6 @@ const freePort = (): Promise<number> =>
       const address = server.address();
       const port = typeof address === "object" && address ? address.port : 0;
       server.close(() => resolve(port));
-    });
-  });
-
-const portFree = (port: number): Promise<boolean> =>
-  new Promise((resolve) => {
-    const server = createServer();
-    server.once("error", () => resolve(false));
-    server.listen(port, "127.0.0.1", () => {
-      server.close(() => resolve(true));
     });
   });
 
@@ -696,7 +408,7 @@ const probe = async (url: string): Promise<boolean> => {
   }
 };
 
-/** An http(s) URL the window may open; anything else becomes about:blank. */
+/** An http(s) URL a sign-in may open first; anything else: undefined. */
 export const safeOpenUrl = (raw: unknown): string | undefined => {
   if (typeof raw !== "string" || raw.length === 0) {
     return undefined;
@@ -724,41 +436,6 @@ const FORWARD_SKIP = new Set([
   "keep-alive",
 ]);
 
-const BROWSER_ID = /\/devtools\/browser\/(?<id>[\w-]+)/u;
-
-/** The DevTools id of the browser on a loopback port (`/json/version`). */
-const browserIdAt = async (
-  port: number,
-  timeoutMs = PROBE_TIMEOUT_MS
-): Promise<string | undefined> => {
-  try {
-    const response = await fetch(`${cdpUrl(port)}/json/version`, {
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const version = (await response.json()) as {
-      webSocketDebuggerUrl?: unknown;
-    };
-    return typeof version.webSocketDebuggerUrl === "string"
-      ? BROWSER_ID.exec(version.webSocketDebuggerUrl)?.groups?.id
-      : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-/**
- * The id of the window on its saved port. A busy Chrome (a page loading, a
- * slow machine) can miss the quick look; while something still holds the
- * port, it is asked again with time to answer. Taking a slow window for a
- * closed one would start a second Chrome on the same profile, which hands
- * its window over and is lost, and restart the browser tools under every
- * agent's call.
- */
-const windowIdAt = async (port: number): Promise<string | undefined> =>
-  (await browserIdAt(port)) ??
-  ((await portFree(port)) ? undefined : await browserIdAt(port, BUSY_PROBE_MS));
-
-/** One JSON-RPC call to the MCP server in an agent's session. */
 /** An agent's request headers for the MCP server (no auth, no hop-by-hop). */
 const forwardHeaders = (incoming: Headers): Headers => {
   const headers = new Headers();
@@ -770,6 +447,7 @@ const forwardHeaders = (incoming: Headers): Headers => {
   return headers;
 };
 
+/** One JSON-RPC call to the MCP server in an agent's session. */
 const mcpCall = async (
   port: number,
   sessionId: string | undefined,
@@ -835,10 +513,9 @@ const currentTab = async (
 };
 
 /**
- * Brings a session's tab to the front. Chrome doesn't paint a background
- * tab, so its screenshot would time out when another agent's tab (or the
- * start page) is in front. Only screenshots do this: the person may be
- * typing in another tab.
+ * Brings a session's tab to the front of its window. Chrome doesn't paint
+ * a background tab, so its screenshot would time out behind another tab.
+ * Only screenshots and sign-ins do this: the person may be typing elsewhere.
  */
 const frontTab = async (port: number, sessionId: string): Promise<void> => {
   const current = await currentTab(port, sessionId);
@@ -855,76 +532,9 @@ const frontTab = async (port: number, sessionId: string): Promise<void> => {
 };
 
 /**
- * DevTools calls on the tab at `url` (Chrome's page endpoint; another
- * DevTools client beside Playwright's is fine), in order: their results, or
- * undefined when the tab isn't there or doesn't answer.
- */
-const onPage = async (
-  port: number,
-  url: string,
-  calls: readonly { method: string; params?: Record<string, unknown> }[]
-): Promise<unknown[] | undefined> => {
-  const targets = (await fetch(`${cdpUrl(port)}/json/list`, {
-    signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-  }).then((response) => response.json())) as {
-    type?: string;
-    url?: string;
-    webSocketDebuggerUrl?: string;
-  }[];
-  const target = targets.find(
-    (item) => item.type === "page" && item.url === url
-  );
-  const socketUrl = target?.webSocketDebuggerUrl;
-  if (!socketUrl) {
-    return;
-  }
-  return await new Promise<unknown[] | undefined>((resolve) => {
-    const results: unknown[] = [];
-    const socket = new WebSocket(socketUrl);
-    const done = (value: unknown[] | undefined) => {
-      clearTimeout(timer);
-      socket.close();
-      resolve(value);
-    };
-    const timer = setTimeout(() => done(undefined), PROBE_TIMEOUT_MS);
-    socket.addEventListener("open", () => {
-      for (const [index, call] of calls.entries()) {
-        socket.send(JSON.stringify({ id: index + 1, ...call }));
-      }
-    });
-    socket.addEventListener("message", (event) => {
-      const message = JSON.parse(String(event.data)) as {
-        id?: number;
-        result?: unknown;
-      };
-      if (typeof message.id === "number") {
-        results[message.id - 1] = message.result ?? null;
-        if (
-          results.filter((item) => item !== undefined).length >= calls.length
-        ) {
-          done(results);
-        }
-      }
-    });
-    socket.addEventListener("error", () => done(undefined));
-  });
-};
-
-/** Runs `expression` in the tab at `url` (the agent banner). */
-const evaluateOn = async (
-  port: number,
-  url: string,
-  expression: string
-): Promise<void> => {
-  await onPage(port, url, [
-    { method: "Runtime.evaluate", params: { expression } },
-  ]);
-};
-
-/**
- * The check's page, in the person's browser: whether this profile keeps
- * the page's own cookie (it keeps sign-ins). The browser sends it by
- * itself; nothing reads the browser's cookies.
+ * The check's page, in the Browser: whether this profile keeps the page's
+ * own cookie (it keeps sign-ins). The browser sends it by itself; nothing
+ * reads the browser's cookies.
  */
 const checkPageResponse = (request: Request): Response => {
   const url = new URL(request.url);
@@ -1020,54 +630,6 @@ const mcpBodyOf = async (request: Request) => {
 const jsonText = (text: string): Response =>
   new Response(text, { headers: { "content-type": "application/json" } });
 
-const evaluatedValue = (result: unknown): Record<string, unknown> => {
-  const value = (result as { result?: { value?: unknown } } | undefined)?.result
-    ?.value;
-  return typeof value === "object" && value !== null
-    ? (value as Record<string, unknown>)
-    : {};
-};
-
-/**
- * What the tab at `url` shows: a password or code field, and the site's
- * HttpOnly cookies (`cookieUrls`: whose cookies count).
- */
-const probePage = async (
-  port: number,
-  url: string,
-  cookieUrls: readonly string[] = [url]
-): Promise<PageProbe | undefined> => {
-  const results = await onPage(port, url, [
-    {
-      method: "Runtime.evaluate",
-      params: { expression: PAGE_FIELDS_SCRIPT, returnByValue: true },
-    },
-    { method: "Network.getCookies", params: { urls: [...cookieUrls] } },
-  ]);
-  if (!results) {
-    return;
-  }
-  const fields = evaluatedValue(results[0]);
-  const cookies =
-    (
-      results[1] as
-        | {
-            cookies?: { httpOnly?: boolean; name: string; value: string }[];
-          }
-        | undefined
-    )?.cookies ?? [];
-  return {
-    url,
-    secret: fields.secret === true,
-    code: fields.code === true,
-    cookies: cookies
-      .filter((cookie) => cookie.httpOnly)
-      .map((cookie) => `${cookie.name}=${cookie.value}`)
-      .sort()
-      .join("; "),
-  };
-};
-
 /** The MCP server's answer headers, for an answer the proxy rewrites. */
 const answerHeaders = (upstream: Response): Headers => {
   const headers = new Headers(upstream.headers);
@@ -1087,49 +649,60 @@ const passOn = async (
     { status: upstream.status, headers }
   );
 
+/**
+ * The tool error of a call made while the Browser isn't connected: plain
+ * words for the agent, and `_meta` saying so in a way code can read.
+ */
+export const notConnectedError = (id: unknown): string =>
+  JSON.stringify({
+    jsonrpc: "2.0",
+    id: id ?? null,
+    result: {
+      content: [
+        { type: "text", text: `### Error\n${BROWSER_NOT_CONNECTED_TEXT}` },
+      ],
+      isError: true,
+      _meta: { [BROWSER_NOT_CONNECTED]: true },
+    },
+  });
+
+const decodedHeader = (request: Request, name: string): string | undefined => {
+  const raw = request.headers.get(name);
+  if (!raw) {
+    return undefined;
+  }
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+};
+
+/** The thread's tab group a request names (a default one otherwise). */
+const groupFor = (request: Request): Group => {
+  const key = decodedHeader(request, BROWSER_GROUP_KEY_HEADER)?.slice(
+    0,
+    GROUP_KEY_MAX
+  );
+  return {
+    key: key || DEFAULT_GROUP_KEY,
+    title: groupTitleOf(decodedHeader(request, BROWSER_GROUP_TITLE_HEADER)),
+  };
+};
+
 export class BrowserService {
-  readonly profileDir: string;
   private readonly dir: string;
   private readonly outputDir: string;
-  private readonly toolsDir: string;
   private readonly tokens: ReadonlyMap<string, BrowserAccess>;
   private readonly log: (message: string) => void;
-  /** Guards "Try it" on the start page (a fresh value per runtime). */
-  private readonly startNonce = randomBytes(16).toString("hex");
   /** Accessible names by snapshot ref (`e12` → "Post"), for the banner. */
   private readonly names = new Map<string, string>();
-  /** Holds what a page sends while an agent's "look" call runs. */
-  private readonly network: NetworkGate;
-  /** Settles once the window this service last started has exited (capped). */
-  private closing: Promise<unknown> = Promise.resolve();
-  /**
-   * Agent MCP sessions that have their own tab: the page each is on, the
-   * tabs it last saw (a new one is named to it), the last page checked for
-   * a PDF.
-   */
-  private readonly sessions = new Map<
-    string,
-    {
-      /** Its task's tab group in the person's browser (extension). */
-      group?: string;
-      page?: string;
-      pdfChecked?: string;
-      /** Its tab's page target ids, as the request check last found them. */
-      tabIds?: string[];
-      tabs?: ListedTab[];
-    }
-  >();
-  /** Files the browser downloads (agents get theirs with their next answer). */
+  /** Agent MCP sessions: their group and their own tab. */
+  private readonly sessions = new Map<string, AgentSession>();
+  /** Files agents download (they get theirs with their next answer). */
   private readonly downloads: BrowserDownloads;
-  /** PDFs read from agents' tabs, by address. */
-  private readonly pdfPages = new Map<
-    string,
-    { path?: string; pdf: PdfReport }
-  >();
   /** Pages agents were on, and when (an idle one is reused, not stacked). */
   private readonly agentPages = new Map<string, number>();
-  /** The last agent action, for the start page and the tab banner. */
-  private activity: { at: number; words: string } | undefined;
   /** Sign-in requests waiting for the person, by id. */
   private readonly signins = new Map<string, PendingSignin>();
   /**
@@ -1143,35 +716,31 @@ export class BrowserService {
     string,
     (event: SigninEvent) => void
   >();
-  private own: { at: number; found: OwnBrowser | undefined } | null = null;
-  private cdpPort: number | undefined;
-  /** The DevTools id of the window Handoff started (state.json). */
-  private browserId: string | undefined;
-  private mcp: { child: ChildProcess; endpoint: string; port: number } | null =
-    null;
-  private mcpStarting: Promise<number> | null = null;
-  /** The person's own browser, through Handoff's extension. */
+  /** The Browser, through Handoff's extension. */
   readonly extension: ExtensionBridge;
-  /** One Playwright MCP server per task's tab group (extension). */
+  /** One Playwright MCP server per thread's tab group. */
   private readonly groupMcps = new Map<
     string,
     { at: number; child?: ChildProcess; port: Promise<number> }
   >();
   private groupReaper: ReturnType<typeof setInterval> | undefined;
-  private launching: Promise<void> | null = null;
-  private installing: Promise<void> | null = null;
-  private lastError: string | undefined;
+  /** Groups whose tabs Convex will hear about shortly, and the tab last acted on. */
+  private readonly tabReports = new Map<
+    string,
+    {
+      acted?: { at: number; tabId: number };
+      timer?: ReturnType<typeof setTimeout>;
+    }
+  >();
   private runtimeUrl: string | undefined;
   private readonly options: BrowserServiceOptions;
 
   constructor(options: BrowserServiceOptions) {
     this.options = options;
     this.dir = join(options.dataDir, "browser");
-    this.profileDir = join(this.dir, "profile");
     // Under `presented/`: screenshots an agent links show in the thread
     // (files.ts serves that folder).
     this.outputDir = join(options.dataDir, "presented", "browser");
-    this.toolsDir = join(options.dataDir, "tools", "ms-playwright");
     this.tokens = new Map(
       BROWSER_ACCESS.map((access) => [
         browserToken(options.serviceSecret, access),
@@ -1182,39 +751,38 @@ export class BrowserService {
     this.downloads = new BrowserDownloads({
       dir: join(this.outputDir, "downloads"),
       log: this.log,
-      personDir: options.personDownloadsDir ?? join(homedir(), "Downloads"),
     });
     this.extension = new ExtensionBridge({
       dir: this.dir,
       log: this.log,
-      ...(options.extensionIds ? { extensionIds: options.extensionIds } : {}),
-    });
-    this.network = new NetworkGate({
-      downloads: this.downloads,
-      log: this.log,
       exempt: (url) =>
         this.runtimeUrl !== undefined && url.startsWith(this.runtimeUrl),
+      onDownload: (event) => this.onDownload(event),
+      onTabs: (key) => this.scheduleTabsReport(key),
+      ...(options.extensionIds ? { extensionIds: options.extensionIds } : {}),
+      ...(options.extensionPorts ? { ports: options.extensionPorts } : {}),
     });
-    mkdirSync(this.profileDir, { recursive: true });
-    // Retired: "Agents use" (handoff / my-chrome / claude-chrome). Handoff
-    // picks the browser itself now.
-    rmSync(join(this.dir, "settings.json"), { force: true });
-    const state = this.readJsonFile("state.json");
-    this.cdpPort =
-      typeof state.cdpPort === "number" && state.cdpPort > 0
-        ? state.cdpPort
-        : undefined;
-    this.browserId =
-      typeof state.browserId === "string" ? state.browserId : undefined;
+    mkdirSync(this.dir, { recursive: true });
+    // Retired with the separate browser window: its settings and state
+    // (at once), its own profile and the Chromium downloaded for it (in
+    // the background: they can be large).
+    for (const old of ["settings.json", "state.json"]) {
+      rmSync(join(this.dir, old), { force: true });
+    }
+    for (const old of [
+      join(this.dir, "profile"),
+      join(options.dataDir, "tools", "ms-playwright"),
+    ]) {
+      rm(old, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
 
   /** The runtime's own URL (`http://127.0.0.1:14337`), once it listens. */
   setRuntimeUrl(url: string): void {
     this.runtimeUrl = url;
-    // A paired browser connects again by itself (it tries every port).
-    if (this.extension.paired) {
-      this.extension.start();
-    }
+    // The bridge listens from the start: a paired Browser connects by
+    // itself, and Settings can pair one.
+    this.extension.start();
   }
 
   /** What one turn gets (every agent's runs on this computer). */
@@ -1272,9 +840,10 @@ export class BrowserService {
       return false;
     }
     if (input.answer === "show") {
-      const port = this.mcp?.port;
+      const port = await this.portOf(pending.mcpSession);
       if (port && pending.mcpSession) {
         await frontTab(port, pending.mcpSession).catch(() => undefined);
+        await this.focusSessionTab(pending.mcpSession);
       }
       return true;
     }
@@ -1282,313 +851,18 @@ export class BrowserService {
     return true;
   }
 
-  /** The page "Open browser" shows: what this window is for. */
-  private startUrl(): string | undefined {
-    return this.runtimeUrl ? `${this.runtimeUrl}${START_PATH}` : undefined;
-  }
-
-  private readJsonFile(name: string): Record<string, unknown> {
-    try {
-      const value: unknown = JSON.parse(
-        readFileSync(join(this.dir, name), "utf8")
-      );
-      return typeof value === "object" && value !== null
-        ? (value as Record<string, unknown>)
-        : {};
-    } catch {
-      return {};
-    }
-  }
-
-  private writeJsonFile(name: string, value: unknown): void {
-    mkdirSync(this.dir, { recursive: true });
-    writeFileSync(join(this.dir, name), `${JSON.stringify(value, null, 2)}\n`, {
-      mode: 0o600,
-    });
-  }
-
-  /** The browser the Handoff window starts (found, or Playwright's Chromium). */
-  detect(): DetectedBrowser | null {
-    if (this.options.executablePath === null) {
-      return null;
-    }
-    if (this.options.executablePath) {
-      return { name: "Chrome", path: this.options.executablePath };
-    }
-    const found = browserCandidates(process.platform, process.env).find(
-      (candidate) => isFile(candidate.path)
-    );
-    if (found) {
-      return found;
-    }
-    const chromium = findPlaywrightChromium(this.toolsDir);
-    return chromium ? { name: "Chromium", path: chromium } : null;
-  }
-
-  private async port(): Promise<number> {
-    if (this.cdpPort) {
-      return this.cdpPort;
-    }
-    let port = 0;
-    for (let offset = 0; offset < PORT_TRIES && port === 0; offset += 1) {
-      // biome-ignore lint/performance/noAwaitInLoops: the first free port, in order
-      if (await portFree(FIRST_CDP_PORT + offset)) {
-        port = FIRST_CDP_PORT + offset;
-      }
-    }
-    this.cdpPort = port || (await freePort());
-    this.saveState();
-    return this.cdpPort;
-  }
-
-  /**
-   * The Handoff window is open: the saved port answers, and it is the same
-   * browser Handoff started (its DevTools id, saved in state.json, matches),
-   * never another program that took the port since. That window survives a
-   * runtime restart and is reused, not started twice.
-   */
-  async running(): Promise<boolean> {
-    if (!this.cdpPort) {
-      return false;
-    }
-    const id = await windowIdAt(this.cdpPort);
-    if (!id) {
-      return false;
-    }
-    if (this.browserId && id !== this.browserId) {
-      return false;
-    }
-    if (!this.browserId) {
-      // Saved before ids were kept: the window Handoff opened then.
-      this.browserId = id;
-      this.saveState();
-    }
-    return true;
-  }
-
-  private saveState(): void {
-    this.writeJsonFile("state.json", {
-      ...(this.cdpPort ? { cdpPort: this.cdpPort } : {}),
-      ...(this.browserId ? { browserId: this.browserId } : {}),
-    });
-  }
-
-  /** The user's own browser when it allows remote debugging (cached briefly). */
-  async ownBrowser(): Promise<OwnBrowser | undefined> {
-    if (this.own && Date.now() - this.own.at < OWN_BROWSER_TTL_MS) {
-      return this.own.found;
-    }
-    const found = await findOwnBrowser(
-      this.options.ownBrowsers ??
-        ownBrowserDirs(process.platform, process.env, homedir())
-    );
-    this.own = { at: Date.now(), found };
-    return found;
-  }
-
-  async status(): Promise<BrowserStatus> {
-    const yours = await this.ownBrowser();
+  /** The Browser's state for Settings. */
+  status(): BrowserStatus {
     const extension = this.extension.status();
-    let using: BrowserStatus["using"] = yours ? "yours" : "handoff";
-    if (extension.connected) {
-      using = "extension";
-    }
     return {
-      using,
-      extension: {
-        connected: extension.connected,
-        paired: extension.paired,
-        ...(extension.browser ? { browser: extension.browser } : {}),
-        ...(extension.version ? { version: extension.version } : {}),
-        ...(this.options.extensionDir
-          ? { folder: this.options.extensionDir }
-          : {}),
-      },
-      yours: yours?.name ?? null,
-      browser: this.detect(),
-      running: await this.running(),
-      installing: this.installing !== null,
-      profileDir: this.profileDir,
-      ...(this.lastError ? { lastError: this.lastError } : {}),
+      connected: extension.connected,
+      paired: extension.paired,
+      ...(extension.browser ? { browser: extension.browser } : {}),
+      ...(extension.version ? { version: extension.version } : {}),
+      ...(this.options.extensionDir
+        ? { folder: this.options.extensionDir }
+        : {}),
     };
-  }
-
-  /** Starts the Handoff window (no-op when it is open). */
-  private ensureWindow(url?: string): Promise<void> {
-    if (!this.launching) {
-      this.launching = this.launchWindow(url).finally(() => {
-        this.launching = null;
-      });
-    }
-    return this.launching;
-  }
-
-  private async launchWindow(url?: string): Promise<void> {
-    if (await this.running()) {
-      return;
-    }
-    if (!this.detect()) {
-      // No Chrome or Edge here: download Chromium now, once.
-      this.log("browser: no Chrome or Edge, downloading Chromium");
-      await this.install();
-    }
-    const browser = this.detect();
-    if (!browser) {
-      this.lastError =
-        "No Chrome or Edge on this computer, and Chromium couldn't be downloaded. Check the connection and try again.";
-      throw new Error(this.lastError);
-    }
-    // A window just closed may still be shutting down, holding the profile:
-    // a Chrome started now would hand its window to that one and be lost.
-    await this.closing;
-    const port = await this.port();
-    // A new window gets a new id.
-    this.browserId = undefined;
-    if (!(await portFree(port))) {
-      // Something else took the port since: pick another one.
-      this.cdpPort = undefined;
-      this.saveState();
-    }
-    const cdpPort = await this.port();
-    const args = chromeArgs({
-      headless: this.options.headless ?? noDisplay(),
-      port: cdpPort,
-      profileDir: this.profileDir,
-      root: process.getuid?.() === 0,
-      url: url ?? this.startUrl(),
-    });
-    this.log(`browser: starting ${browser.name} (CDP ${cdpPort})`);
-    const chromeLog = join(this.options.dataDir, "logs", "chrome.log");
-    let logFd: number | undefined;
-    try {
-      mkdirSync(dirname(chromeLog), { recursive: true });
-      logFd = openSync(chromeLog, "w");
-    } catch {
-      logFd = undefined;
-    }
-    let exit: string | undefined;
-    let exitedOk = false;
-    try {
-      const child = spawn(browser.path, args, {
-        detached: true,
-        env: chromeEnv(process.platform, process.env),
-        stdio: ["ignore", logFd ?? "ignore", logFd ?? "ignore"],
-        windowsHide: false,
-      });
-      child.once("error", (error) => {
-        this.lastError = `Couldn't start ${browser.name}: ${error.message}`;
-      });
-      const exited = new Promise<void>((resolve) => {
-        child.once("exit", (code, signal) => {
-          exit = `exited ${code ?? signal}`;
-          exitedOk = code === 0;
-          resolve();
-        });
-      });
-      this.closing = Promise.race([exited, sleep(CLOSING_WAIT_MS)]);
-      child.unref();
-    } finally {
-      if (logFd !== undefined) {
-        closeSync(logFd);
-      }
-    }
-    const started = Date.now();
-    const deadline = started + CDP_WAIT_MS;
-    while (Date.now() < deadline) {
-      // biome-ignore lint/performance/noAwaitInLoops: polling
-      const id = await browserIdAt(cdpPort);
-      if (id) {
-        this.browserId = id;
-        this.saveState();
-        this.lastError = undefined;
-        return;
-      }
-      if (exitedOk && Date.now() - started > HANDED_OFF_MS) {
-        // Chrome passed the window to one already open on this profile
-        // without remote debugging (left over from a crash): agents can't
-        // reach that one.
-        this.lastError =
-          "The Handoff browser is already open but agents can't reach it. Close every Handoff browser window, then open it again.";
-        throw new Error(this.lastError);
-      }
-      await sleep(POLL_MS);
-    }
-    // Chrome's own reason, when it gave one ("DevTools remote debugging
-    // requires a non-default data directory", a port in use ...).
-    const reason = readText(chromeLog)
-      .split(LINE_BREAK)
-      .find((line) => line.includes("DevTools") || line.includes("devtools"));
-    this.lastError =
-      this.lastError ??
-      `${browser.name} didn't open its debugging port.${reason ? ` ${browser.name} says: ${reason.trim()}` : ""}`;
-    this.log(
-      `browser: ${browser.name} at ${browser.path} ${exit ?? "still running"}; ${chromeLog}: ${readText(chromeLog).slice(-LOG_TAIL)}`
-    );
-    throw new Error(this.lastError);
-  }
-
-  /** "Open browser": the window, on `url` or else the start page. */
-  async open(url?: string): Promise<void> {
-    if ((await this.running()) && this.cdpPort) {
-      const target = url ?? this.startUrl() ?? "about:blank";
-      // Chrome unescapes the whole query as the URL: `&` and `#` survive.
-      const response = await fetch(
-        `${cdpUrl(this.cdpPort)}/json/new?${encodeURIComponent(target)}`,
-        { method: "PUT", signal: AbortSignal.timeout(CDP_WAIT_MS) }
-      );
-      const tab = (await response.json().catch(() => ({}))) as {
-        id?: unknown;
-      };
-      if (typeof tab.id === "string") {
-        // Brings the window to the front.
-        await fetch(`${cdpUrl(this.cdpPort)}/json/activate/${tab.id}`, {
-          signal: AbortSignal.timeout(CDP_WAIT_MS),
-        }).catch(() => undefined);
-      }
-      return;
-    }
-    await this.ensureWindow(url);
-  }
-
-  /** Downloads Playwright's Chromium (no Chrome or Edge here). */
-  install(): Promise<void> {
-    if (!this.installing) {
-      this.installing = this.runInstall().finally(() => {
-        this.installing = null;
-      });
-    }
-    return this.installing;
-  }
-
-  private playwrightCoreCli(): string {
-    const require = createRequire(realpathSync(this.mcpCli()));
-    return join(
-      dirname(require.resolve("playwright-core/package.json")),
-      "cli.js"
-    );
-  }
-
-  private async runInstall(): Promise<void> {
-    mkdirSync(this.toolsDir, { recursive: true });
-    const code = await new Promise<number>((resolve) => {
-      const child = spawn(
-        process.execPath,
-        [this.playwrightCoreCli(), "install", "chromium"],
-        {
-          env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: this.toolsDir },
-          stdio: "ignore",
-          windowsHide: true,
-        }
-      );
-      child.once("error", () => resolve(-1));
-      child.once("exit", (exitCode) => resolve(exitCode ?? -1));
-    });
-    if (code !== 0 || !findPlaywrightChromium(this.toolsDir)) {
-      this.lastError =
-        "Downloading Chromium failed. Check the connection and try again.";
-      throw new Error(this.lastError);
-    }
-    this.lastError = undefined;
   }
 
   private mcpCli(): string {
@@ -1602,44 +876,7 @@ export class BrowserService {
     );
   }
 
-  /** Where the MCP server attaches: the user's own browser, else the window. */
-  private async endpoint(): Promise<string> {
-    const own = await this.ownBrowser();
-    return own
-      ? `remote-debugging://${own.channel}`
-      : cdpUrl(await this.port());
-  }
-
-  /** The Playwright MCP server's port, starting it if needed. */
-  private async ensureMcp(): Promise<number> {
-    const endpoint = await this.endpoint();
-    if (
-      this.mcp &&
-      this.mcp.endpoint === endpoint &&
-      this.mcp.child.exitCode === null
-    ) {
-      return this.mcp.port;
-    }
-    if (!this.mcpStarting) {
-      this.mcpStarting = this.startMcp(endpoint).finally(() => {
-        this.mcpStarting = null;
-      });
-    }
-    return await this.mcpStarting;
-  }
-
-  private async startMcp(endpoint: string): Promise<number> {
-    await this.stopMcp();
-    const { child, port } = await this.spawnMcp(endpoint, (exited) => {
-      if (this.mcp?.child === exited) {
-        this.mcp = null;
-      }
-    });
-    this.mcp = { child, endpoint, port };
-    return port;
-  }
-
-  /** A Playwright MCP server attached at `endpoint`, once it answers. */
+  /** A Playwright MCP server on a group's relay, once it answers. */
   private async spawnMcp(
     endpoint: string,
     onExit: (child: ChildProcess) => void
@@ -1675,7 +912,6 @@ export class BrowserService {
       {
         // Explicit screenshot names resolve here (servable, see outputDir).
         cwd: this.outputDir,
-        env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: this.toolsDir },
         stdio: ["ignore", "ignore", "pipe"],
         windowsHide: true,
       }
@@ -1695,9 +931,7 @@ export class BrowserService {
       // biome-ignore lint/performance/noAwaitInLoops: polling
       if (await probe(`http://127.0.0.1:${port}/mcp`)) {
         // The relay's address holds its token: never in the log.
-        this.log(
-          `browser: MCP server on ${port} (${endpoint.startsWith("ws:") ? "your browser" : endpoint})`
-        );
+        this.log(`browser: MCP server on ${port}`);
         return { child, port };
       }
       await sleep(POLL_MS);
@@ -1708,62 +942,20 @@ export class BrowserService {
     );
   }
 
-  private async stopMcp(): Promise<void> {
-    const current = this.mcp;
-    this.mcp = null;
-    if (current && current.child.exitCode === null) {
-      const exited = new Promise<void>((resolve) => {
-        current.child.once("exit", () => resolve());
-      });
-      current.child.kill();
-      await Promise.race([exited, sleep(2000)]);
-    }
-  }
-
   async stop(): Promise<void> {
-    this.network.close();
     clearInterval(this.groupReaper);
+    for (const entry of this.tabReports.values()) {
+      clearTimeout(entry.timer);
+    }
     for (const key of [...this.groupMcps.keys()]) {
       this.stopGroupMcp(key);
     }
     this.extension.stop();
-    await this.stopMcp();
+    await Promise.resolve();
   }
 
-  /**
-   * The task's tab group in the person's browser for a request, when that
-   * browser is connected (Handoff's extension); undefined otherwise (the
-   * Handoff window).
-   */
-  private groupFor(
-    request: Request
-  ): { key: string; title: string } | undefined {
-    if (!this.extension.connected) {
-      return undefined;
-    }
-    const decoded = (name: string): string | undefined => {
-      const raw = request.headers.get(name);
-      if (!raw) {
-        return undefined;
-      }
-      try {
-        return decodeURIComponent(raw);
-      } catch {
-        return raw;
-      }
-    };
-    const key = decoded(BROWSER_GROUP_KEY_HEADER)?.slice(0, GROUP_KEY_MAX);
-    return {
-      key: key || DEFAULT_GROUP_KEY,
-      title: groupTitleOf(decoded(BROWSER_GROUP_TITLE_HEADER)),
-    };
-  }
-
-  /** The Playwright MCP server for a task's tab group, starting it if needed. */
-  private async ensureGroupMcp(group: {
-    key: string;
-    title: string;
-  }): Promise<number> {
+  /** The Playwright MCP server for a thread's tab group, starting it if needed. */
+  private async ensureGroupMcp(group: Group): Promise<number> {
     const running = this.groupMcps.get(group.key);
     const alive =
       running !== undefined &&
@@ -1804,7 +996,7 @@ export class BrowserService {
     entry?.child?.kill();
   }
 
-  /** A task's group nobody used for a while: its server stops, the group folds. */
+  /** A thread's group nobody used for a while: its server stops, the group folds. */
   private reapGroups(): void {
     const now = Date.now();
     for (const [key, entry] of this.groupMcps) {
@@ -1816,40 +1008,23 @@ export class BrowserService {
     }
   }
 
-  /** The Handoff window's DevTools port, unless `sessionId` is in the person's browser. */
-  private windowPort(sessionId: string | undefined): number | undefined {
-    return sessionId && this.sessions.get(sessionId)?.group
-      ? undefined
-      : this.cdpPort;
+  /** The port of the server a session's group runs on, if it runs. */
+  private async portOf(
+    sessionId: string | undefined
+  ): Promise<number | undefined> {
+    const group = sessionId ? this.sessions.get(sessionId)?.group : undefined;
+    const entry = group ? this.groupMcps.get(group) : undefined;
+    return entry ? await entry.port.catch(() => undefined) : undefined;
   }
 
-  /** Closes the Handoff window (CDP `Browser.close`); no-op when closed. */
-  async closeWindow(): Promise<void> {
-    if (!(this.cdpPort && (await this.running()))) {
-      return;
+  /** Shows a session's tab to the person (its window in front). */
+  private async focusSessionTab(sessionId: string): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    if (session?.tabId !== undefined) {
+      await this.extension
+        .focus(session.group, session.tabId)
+        .catch(() => undefined);
     }
-    const version = (await fetch(`${cdpUrl(this.cdpPort)}/json/version`, {
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    })
-      .then((response) => response.json())
-      .catch(() => ({}))) as { webSocketDebuggerUrl?: unknown };
-    const url = version.webSocketDebuggerUrl;
-    if (typeof url !== "string") {
-      return;
-    }
-    await new Promise<void>((resolve) => {
-      const socket = new WebSocket(url);
-      const done = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-      const timer = setTimeout(done, CLOSE_WAIT_MS);
-      socket.addEventListener("open", () => {
-        socket.send(JSON.stringify({ id: 1, method: "Browser.close" }));
-      });
-      socket.addEventListener("close", done);
-      socket.addEventListener("error", done);
-    });
   }
 
   /** The access a request's bearer token grants, or undefined. */
@@ -1891,17 +1066,21 @@ export class BrowserService {
   }
 
   /**
-   * Before an agent session's first action: its own tab. Playwright starts
-   * every session on the newest tab, which may be the start page or a site
-   * the person is using, so a fresh tab is opened unless the current one is
-   * blank or a page an agent left (no agent on it for a while), so each
-   * turn doesn't stack one more tab.
+   * Before an agent session's first action: its own tab in the group.
+   * Playwright starts every session on the group's newest tab, which may
+   * be another agent's, so a fresh tab is opened unless the current one is
+   * blank or a page an agent left (no agent on it for a while).
    */
-  private async ownTab(port: number, sessionId: string): Promise<void> {
-    if (this.sessions.has(sessionId)) {
+  private async ownTab(
+    port: number,
+    sessionId: string,
+    group: string
+  ): Promise<void> {
+    const known = this.sessions.get(sessionId);
+    if (known?.group === group) {
       return;
     }
-    this.sessions.set(sessionId, {});
+    this.sessions.set(sessionId, { group });
     for (const id of this.sessions.keys()) {
       if (this.sessions.size <= MAX_SESSIONS) {
         break;
@@ -1933,7 +1112,22 @@ export class BrowserService {
       tabs = tabsOf(responseText(opened.text));
     }
     // What it had, so a tab a page opens later is named to it (newTabs).
-    this.sessions.set(sessionId, tabs?.length ? { tabs } : {});
+    this.sessions.set(sessionId, { group, ...(tabs?.length ? { tabs } : {}) });
+  }
+
+  /** Runs a script in a session's tab (the banner), when that tab is known. */
+  private async inSessionTab(
+    sessionId: string | undefined,
+    url: string | undefined,
+    expression: string
+  ): Promise<void> {
+    const group = sessionId ? this.sessions.get(sessionId)?.group : undefined;
+    if (!(group && url) || url.startsWith(this.runtimeUrl ?? "-")) {
+      return;
+    }
+    await this.extension
+      .evaluate(group, url, expression)
+      .catch(() => undefined);
   }
 
   /**
@@ -1946,11 +1140,7 @@ export class BrowserService {
   ): Promise<void> {
     await frontTab(port, sessionId);
     const page = this.sessions.get(sessionId)?.page;
-    if (page && this.cdpPort) {
-      await evaluateOn(this.cdpPort, page, HIDE_BANNER_SCRIPT).catch(
-        () => undefined
-      );
-    }
+    await this.inSessionTab(sessionId, page, HIDE_BANNER_SCRIPT);
   }
 
   /** Notes what an agent just did; shows the banner on its tab. */
@@ -1968,7 +1158,6 @@ export class BrowserService {
         : this.names.get(String(call.args.target ?? "")) ||
           (typeof call.args.element === "string" ? call.args.element : "");
     const words = activityWords(call.name, detail || undefined);
-    this.activity = { at: Date.now(), words };
     if (page) {
       this.agentPages.delete(page);
       this.agentPages.set(page, Date.now());
@@ -1979,42 +1168,9 @@ export class BrowserService {
         this.agentPages.delete(url);
       }
     }
-    const ownPage =
-      this.runtimeUrl !== undefined && page?.startsWith(this.runtimeUrl);
-    const windowPort = this.windowPort(sessionId);
-    if (page && windowPort && !ownPage) {
-      evaluateOn(windowPort, page, agentBannerScript(words)).catch(
-        () => undefined
-      );
-    }
-  }
-
-  /** The DevTools socket of the browser the MCP server drives. */
-  private async devToolsSocket(): Promise<string | undefined> {
-    const own = await this.ownBrowser();
-    if (own) {
-      return devToolsSocketUrl(readText(join(own.dir, "DevToolsActivePort")));
-    }
-    if (!this.cdpPort) {
-      return undefined;
-    }
-    const version = (await fetch(`${cdpUrl(this.cdpPort)}/json/version`, {
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    })
-      .then((response) => response.json())
-      .catch(() => ({}))) as { webSocketDebuggerUrl?: unknown };
-    return typeof version.webSocketDebuggerUrl === "string"
-      ? version.webSocketDebuggerUrl
-      : undefined;
-  }
-
-  /** The request check's DevTools connection (before an agent's tab opens). */
-  private async connectNetwork(): Promise<void> {
-    const url = await this.devToolsSocket();
-    if (!url) {
-      throw new Error("no DevTools socket");
-    }
-    await this.network.ensure(url);
+    this.inSessionTab(sessionId, page, agentBannerScript(words)).catch(
+      () => undefined
+    );
   }
 
   /** A refusal as the tool's error. */
@@ -2042,49 +1198,62 @@ export class BrowserService {
     if ("refusal" in verdict) {
       const declaration = declarationOf(call);
       if (declaration.effect === "change" && declaration.summary) {
-        this.activity = {
-          at: Date.now(),
-          words: `waiting for your OK: ${declaration.summary}`,
-        };
+        this.inSessionTab(
+          sessionId,
+          page,
+          agentBannerScript(`waiting for your OK: ${declaration.summary}`)
+        ).catch(() => undefined);
       }
       return this.refusal(call, verdict.refusal);
     }
     return verdict;
   }
 
+  /**
+   * The session's own tab in its group, told apart from another agent's
+   * on the same page by a mark set through Playwright. Undefined: the
+   * session has no page yet (every tab of the group is covered then).
+   * "unknown": two tabs on its page that can't be told apart.
+   */
+  private async sessionTab(
+    port: number,
+    sessionId: string | undefined
+  ): Promise<number | "unknown" | undefined> {
+    const session = sessionId ? this.sessions.get(sessionId) : undefined;
+    if (!(session && sessionId && session.page)) {
+      return undefined;
+    }
+    const tabId = await this.extension
+      .agentTab(session.group, session.page, () => markTab(port, sessionId))
+      .catch(() => undefined);
+    if (tabId === undefined) {
+      return this.extension.tabsAt(session.group, session.page).length > 1
+        ? "unknown"
+        : undefined;
+    }
+    session.tabId = tabId;
+    return tabId;
+  }
+
   /** Starts watching the page's requests, or a refusal when it can't. */
   private async watchRequests(
     call: BrowserToolCall,
     sessionId: string | undefined,
-    port: number
-  ): Promise<NetworkWatch | Response> {
-    try {
-      await this.connectNetwork();
-      const session = sessionId ? this.sessions.get(sessionId) : undefined;
-      const tabIds = await this.network.coverAgentTab(
-        session?.page,
-        sessionId ? () => markTab(port, sessionId) : undefined
-      );
-      if (session) {
-        session.tabIds = tabIds;
-      }
-      if (!tabIds) {
-        return this.refusal(
-          call,
-          "Handoff can't tell which tab is yours (another tab is on the same page), so it can't check what this sends. Open the page in a new tab (browser_tabs new, then navigate) and do it there."
-        );
-      }
-      // Only its own tabs: another agent's requests meanwhile go on.
-      return this.network.open(tabIds.length > 0 ? tabIds : undefined);
-    } catch (error) {
-      this.log(
-        `browser: can't check requests: ${error instanceof Error ? error.message : String(error)}`
-      );
+    port: number,
+    group: Group
+  ): Promise<RequestWatch | Response> {
+    const tab = await this.sessionTab(port, sessionId);
+    if (tab === "unknown") {
       return this.refusal(
         call,
-        "The browser's safety check isn't ready (it watches what a page sends). Try again in a moment."
+        "Handoff can't tell which tab is yours (another tab is on the same page), so it can't check what this sends. Open the page in a new tab (browser_tabs new, then navigate) and do it there."
       );
     }
+    // Only its own tab: another agent's requests meanwhile go on.
+    return this.extension.requests.open(
+      group.key,
+      tab === undefined ? undefined : [tab]
+    );
   }
 
   /**
@@ -2119,11 +1288,14 @@ export class BrowserService {
         return withResult(raw, `### Page not responding\n${replaced}`, true);
       }
     }
-    if (stuck.kind === "navigation") {
-      // Playwright can't act on a tab mid-navigation; DevTools can.
-      const page = sessionId ? this.sessions.get(sessionId)?.page : undefined;
-      await this.network
-        .stopLoading([stuck.url, ...(page ? [page] : [])])
+    const session = sessionId ? this.sessions.get(sessionId) : undefined;
+    if (stuck.kind === "navigation" && session) {
+      // Playwright can't act on a tab mid-navigation; the debugger can.
+      await this.extension
+        .stopLoading(session.group, [
+          stuck.url,
+          ...(session.page ? [session.page] : []),
+        ])
         .catch(() => false);
     }
     const words = stuckWords(stuck);
@@ -2131,84 +1303,12 @@ export class BrowserService {
   }
 
   /**
-   * The PDF the agent's tab shows, read (the viewer has nothing to
-   * snapshot): fetched again in the tab with its cookies, kept with the
-   * downloads, its text in a `.txt` beside it. Undefined when the tab
-   * isn't on a PDF.
-   */
-  private async pdfInTab(
-    port: number,
-    sessionId: string,
-    url: string
-  ): Promise<{ path?: string; pdf: PdfReport } | undefined> {
-    const known = this.pdfPages.get(url);
-    if (known) {
-      return known;
-    }
-    const evaluate = (fn: string, timeoutMs?: number) =>
-      mcpCall(
-        port,
-        sessionId,
-        {
-          id: "handoff-pdf",
-          method: "tools/call",
-          params: { name: "browser_evaluate", arguments: { function: fn } },
-        },
-        timeoutMs
-      ).then((result) => evaluateResult(responseText(result.text)));
-    const type = await evaluate("() => document.contentType").catch(
-      () => undefined
-    );
-    if (type !== PDF_CONTENT_TYPE) {
-      return undefined;
-    }
-    const fetched = (await evaluate(PDF_BYTES_SCRIPT, PDF_FETCH_MS).catch(
-      (error: unknown) => ({
-        error: error instanceof Error ? error.message : String(error),
-      })
-    )) as { data?: unknown; error?: unknown } | undefined;
-    let found: { path?: string; pdf: PdfReport };
-    if (typeof fetched?.data === "string") {
-      const bytes = new Uint8Array(Buffer.from(fetched.data, "base64"));
-      const last = new URL(url).pathname.split("/").at(-1) ?? "";
-      const name = safeFileName(decodeURIComponent(last), "document.pdf");
-      const path = this.downloads.keep(
-        name.toLowerCase().endsWith(".pdf") ? name : `${name}.pdf`,
-        bytes
-      );
-      found = { path, pdf: await readPdf(bytes, `${path}.txt`) };
-    } else {
-      found = {
-        pdf: {
-          error:
-            typeof fetched?.error === "string"
-              ? fetched.error
-              : "the tab didn't give it",
-        },
-      };
-    }
-    if (!found.path) {
-      // Not remembered: it may read next time.
-      return found;
-    }
-    this.pdfPages.set(url, found);
-    for (const key of this.pdfPages.keys()) {
-      if (this.pdfPages.size <= MAX_PDF_PAGES) {
-        break;
-      }
-      this.pdfPages.delete(key);
-    }
-    return found;
-  }
-
-  /**
    * What the page did beyond the call's own answer: tabs it opened, files
-   * it downloaded, a PDF it shows.
+   * it downloaded (a PDF among them, its text read).
    */
   private async pageNotes(
     call: BrowserToolCall,
     text: string,
-    port: number,
     sessionId: string | undefined
   ): Promise<string[]> {
     const notes: string[] = [];
@@ -2228,16 +1328,6 @@ export class BrowserService {
     const downloaded = this.downloads.take();
     if (downloaded.length > 0) {
       notes.push(downloadsWords(downloaded));
-    }
-    const url = pageUrlOf(text) ?? tabs.find((tab) => tab.current)?.url;
-    const ours =
-      this.runtimeUrl !== undefined && url?.startsWith(this.runtimeUrl);
-    if (session && sessionId && url && !ours && session.pdfChecked !== url) {
-      session.pdfChecked = url;
-      const pdf = await this.pdfInTab(port, sessionId, url);
-      if (pdf) {
-        notes.push(pdfPageWords(url, pdf.path, pdf.pdf));
-      }
     }
     return notes;
   }
@@ -2267,7 +1357,7 @@ export class BrowserService {
     port: number,
     upstream: Response,
     headers: Headers,
-    watch: NetworkWatch | undefined,
+    watch: RequestWatch | undefined,
     inlineFiles = false
   ): Promise<Response> {
     const raw = await this.plainResult(
@@ -2280,28 +1370,28 @@ export class BrowserService {
     const text = responseText(raw);
     this.learnNames(text);
     const page = pageUrlOf(text);
-    if (sessionId && page) {
-      this.sessions.set(sessionId, {
-        ...this.sessions.get(sessionId),
-        page,
-      });
+    const session = sessionId ? this.sessions.get(sessionId) : undefined;
+    if (session && page) {
+      session.page = page;
     }
     this.noteActivity(call, text, sessionId);
-    // Held while it ran, or after the agent's last call answered.
-    const tabIds = sessionId ? this.sessions.get(sessionId)?.tabIds : undefined;
-    const held = [
-      ...this.network.takeLate(tabIds?.length ? tabIds : undefined),
-      ...(watch?.held ?? []),
-    ];
-    if (held.length > 0) {
-      this.activity = {
-        at: Date.now(),
-        words: `held back what the page tried to send to ${siteOf(held[0]?.url ?? "") ?? "a site"}`,
-      };
+    const tab = await this.sessionTab(port, sessionId);
+    if (session && typeof tab === "number") {
+      this.scheduleTabsReport(session.group, { at: Date.now(), tabId: tab });
     }
+    // Held while it ran, or after the agent's last call answered.
+    const held = session
+      ? [
+          ...this.extension.requests.takeLate(
+            session.group,
+            typeof tab === "number" ? [tab] : undefined
+          ),
+          ...(watch?.held ?? []),
+        ]
+      : (watch?.held ?? []);
     const notes = [
       ...(held.length > 0 ? [heldWords(call.name, held)] : []),
-      ...(await this.pageNotes(call, text, port, sessionId)),
+      ...(await this.pageNotes(call, text, sessionId)),
       // A sign-in page: the person signs in, never the agent.
       ...((await this.asksSecret(page, sessionId)) ? [SIGNIN_NOTE] : []),
     ];
@@ -2313,70 +1403,38 @@ export class BrowserService {
   }
 
   /**
-   * Before a call goes to the MCP server: the window and server up, the
-   * session's own tab, and the request watch when the call said it looks.
+   * Before a call goes to the MCP server: the group's server up, the
+   * session's own tab in the group, and the request watch when the call
+   * said it only looks.
    */
   private async readyFor(
     call: BrowserToolCall | undefined,
     sessionId: string | undefined,
     watching: boolean,
-    group?: { key: string; title: string }
-  ): Promise<Response | { port: number; watch?: NetworkWatch }> {
-    if (group) {
-      return await this.readyInGroup(call, sessionId, group);
-    }
-    if (call && !(await this.ownBrowser())) {
-      // The first tool call opens the window (visible: the user sees it).
-      await this.ensureWindow();
-    }
-    const port = await this.ensureMcp();
+    group: Group
+  ): Promise<Response | { port: number; watch?: RequestWatch }> {
+    const port = await this.ensureGroupMcp(group);
     if (!call) {
       return { port };
     }
-    // Connected before the agent's tab opens, so that tab is known as its.
-    await this.connectNetwork().catch(() => undefined);
     if (sessionId) {
-      await this.ownTab(port, sessionId);
+      await this.ownTab(port, sessionId, group.key);
       if (call.name === "browser_take_screenshot") {
         await this.readyForScreenshot(port, sessionId);
       }
     }
     if (!watching) {
       if (BROWSER_ACTING_TOOLS.includes(call.name)) {
-        const tabIds = this.sessions.get(sessionId ?? "")?.tabIds;
-        this.network.disarm(tabIds?.length ? tabIds : undefined);
+        const tab = sessionId ? this.sessions.get(sessionId)?.tabId : undefined;
+        this.extension.requests.disarm(
+          group.key,
+          tab === undefined ? undefined : [tab]
+        );
       }
       return { port };
     }
-    const watch = await this.watchRequests(call, sessionId, port);
+    const watch = await this.watchRequests(call, sessionId, port, group);
     return watch instanceof Response ? watch : { port, watch };
-  }
-
-  /**
-   * Before a call in the person's own browser: the task group's server up
-   * and the session's own tab in that group. Their browser has no request
-   * watch (it is reached through the extension, not DevTools); the declared
-   * effect and "Ask me first" still gate every call (gate).
-   */
-  private async readyInGroup(
-    call: BrowserToolCall | undefined,
-    sessionId: string | undefined,
-    group: { key: string; title: string }
-  ): Promise<{ port: number }> {
-    const port = await this.ensureGroupMcp(group);
-    if (call && sessionId) {
-      const known = this.sessions.get(sessionId);
-      if (known && known.group !== group.key) {
-        // Was in the Handoff window (or another group): starts afresh.
-        this.sessions.delete(sessionId);
-      }
-      await this.ownTab(port, sessionId);
-      this.sessions.set(sessionId, {
-        ...this.sessions.get(sessionId),
-        group: group.key,
-      });
-    }
-    return { port };
   }
 
   /** Whether the agent's tab shows a password or one-time-code field. */
@@ -2388,25 +1446,17 @@ export class BrowserService {
       return false;
     }
     const group = sessionId ? this.sessions.get(sessionId)?.group : undefined;
-    if (group) {
-      const fields = (await this.extension
-        .evaluate(group, page, PAGE_FIELDS_SCRIPT)
-        .catch(() => undefined)) as { secret?: unknown } | undefined;
-      return fields?.secret === true;
-    }
-    if (!this.cdpPort) {
+    if (!group) {
       return false;
     }
-    const fields = await probePage(this.cdpPort, page).catch(() => undefined);
+    const fields = (await this.extension
+      .evaluate(group, page, PAGE_FIELDS_SCRIPT)
+      .catch(() => undefined)) as { secret?: unknown } | undefined;
     return fields?.secret === true;
   }
 
   /** Tells the session's run (its card) where a sign-in request is. */
-  private emitSignin(
-    pending: PendingSignin,
-    state: SigninState,
-    detected?: boolean
-  ): void {
+  private emitSignin(pending: PendingSignin, state: SigninState): void {
     const watcher = pending.handoffSession
       ? this.signinWatchers.get(pending.handoffSession)
       : undefined;
@@ -2415,51 +1465,33 @@ export class BrowserService {
       site: pending.site,
       reason: pending.reason,
       state,
-      ...(detected ? { detected: true } : {}),
     });
   }
 
   /**
-   * While a sign-in waits: the banner on the agent's tab (again after each
-   * page load) and Handoff's own check that the person finished, twice in
-   * a row (`signinFinished`).
+   * While a sign-in waits: the banner on the agent's tab, shown again
+   * after each page load. The person says when they're signed in (Handoff
+   * never reads the site's cookies to find out).
    */
-  private async watchSignin(
+  private async keepSigninBanner(
     pending: PendingSignin,
     port: number,
-    before: PageProbe | undefined,
     settled: () => boolean
   ): Promise<void> {
     const pollMs = this.options.signinPollMs ?? SIGNIN_POLL_MS;
-    const origin = before ? new URL(before.url).origin : undefined;
-    let finishedOnce = false;
     while (!settled()) {
       // biome-ignore lint/performance/noAwaitInLoops: one look at a time.
       await sleep(pollMs);
       const tab = pending.mcpSession
         ? await currentTab(port, pending.mcpSession).catch(() => undefined)
         : undefined;
-      const windowPort = this.windowPort(pending.mcpSession);
-      if (settled() || !(tab && windowPort)) {
-        continue;
+      if (!settled() && tab) {
+        await this.inSessionTab(
+          pending.mcpSession,
+          tab.url,
+          signinBannerScript(pending.site)
+        );
       }
-      await evaluateOn(
-        windowPort,
-        tab.url,
-        signinBannerScript(pending.site)
-      ).catch(() => undefined);
-      if (!(before && origin)) {
-        continue;
-      }
-      const now = await probePage(windowPort, tab.url, [origin, tab.url]).catch(
-        () => undefined
-      );
-      const finished = now !== undefined && signinFinished(before, now);
-      if (finished && finishedOnce) {
-        pending.settle("signed-in", true);
-        return;
-      }
-      finishedOnce = finished;
     }
   }
 
@@ -2467,8 +1499,8 @@ export class BrowserService {
    * `browser_request_signin`: the agent hit a sign-in. Its tab comes to the
    * front with a banner, the session's card asks the person to sign in, and
    * the call waits (an event stream with a comment every 15 s) until the
-   * person says they're signed in or not now, Handoff sees the sign-in
-   * finish, the wait runs out, or the CLI goes away.
+   * person says they're signed in or not now, the wait runs out, or the
+   * CLI goes away.
    */
   private async requestSignin(
     call: BrowserToolCall,
@@ -2516,41 +1548,39 @@ export class BrowserService {
         },
       }).catch(() => undefined);
       tab = await currentTab(port, mcpSession).catch(() => undefined);
+      const session = this.sessions.get(mcpSession);
+      if (session && tab) {
+        session.page = tab.url;
+      }
     }
-    // The tab comes to the front alongside the card, never before it: with
-    // another run's tab in front, selecting this one can take Playwright
-    // MCP many seconds (a background tab doesn't render), and the person
-    // would see nothing meanwhile.
+    // The tab comes to the front alongside the card, never before it.
     if (mcpSession) {
-      frontTab(port, mcpSession).catch(() => undefined);
+      frontTab(port, mcpSession)
+        .then(async () => {
+          await this.sessionTab(port, mcpSession);
+          await this.focusSessionTab(mcpSession);
+        })
+        .catch(() => undefined);
     }
-    const signinPort = this.windowPort(mcpSession);
-    const before =
-      tab && signinPort
-        ? await probePage(signinPort, tab.url).catch(() => undefined)
-        : undefined;
     const waitMs = this.options.signinWaitMs ?? BROWSER_SIGNIN_WAIT_MS;
     const handoffSession =
       request.headers.get(BROWSER_SESSION_HEADER) ?? undefined;
-    let outcome: { detected?: boolean; state: SigninState } | undefined;
-    let answer: (value: { detected?: boolean; state: SigninState }) => void =
-      () => undefined;
-    const answered = new Promise<{ detected?: boolean; state: SigninState }>(
-      (resolve) => {
-        answer = resolve;
-      }
-    );
+    let outcome: { state: SigninState } | undefined;
+    let answer: (value: { state: SigninState }) => void = () => undefined;
+    const answered = new Promise<{ state: SigninState }>((resolve) => {
+      answer = resolve;
+    });
     const pending: PendingSignin = {
       id: randomUUID(),
       ...(handoffSession ? { handoffSession } : {}),
       ...(mcpSession ? { mcpSession } : {}),
       site: asked.site,
       reason: asked.reason,
-      settle: (state, detected) => {
+      settle: (state) => {
         if (outcome) {
           return;
         }
-        outcome = { state, ...(detected ? { detected } : {}) };
+        outcome = { state };
         this.signins.delete(pending.id);
         if (refusedKey && SIGNIN_FINAL_STATES.has(state)) {
           this.refusedSignins.set(refusedKey, state);
@@ -2562,19 +1592,11 @@ export class BrowserService {
           }
         }
         this.log(`browser: sign-in to ${asked.site}: ${state}`);
-        this.activity = {
-          at: Date.now(),
-          words:
-            state === "signed-in"
-              ? `went on after you signed in to ${asked.site}`
-              : `stopped waiting for a sign-in to ${asked.site}`,
-        };
-        this.emitSignin(pending, state, detected);
-        if (mcpSession && signinPort) {
-          const cdp = signinPort;
+        this.emitSignin(pending, state);
+        if (mcpSession) {
           currentTab(port, mcpSession)
             .then((now) =>
-              now ? evaluateOn(cdp, now.url, HIDE_BANNER_SCRIPT) : undefined
+              this.inSessionTab(mcpSession, now?.url, HIDE_BANNER_SCRIPT)
             )
             .catch(() => undefined);
         }
@@ -2582,22 +1604,16 @@ export class BrowserService {
       },
     };
     this.signins.set(pending.id, pending);
-    this.activity = {
-      at: Date.now(),
-      words: `is waiting for you to sign in to ${asked.site}`,
-    };
     this.log(`browser: sign-in to ${asked.site} asked`);
     this.emitSignin(pending, "waiting");
-    if (tab && signinPort) {
-      await evaluateOn(
-        signinPort,
-        tab.url,
-        signinBannerScript(asked.site)
-      ).catch(() => undefined);
-    }
+    await this.inSessionTab(
+      mcpSession,
+      tab?.url,
+      signinBannerScript(asked.site)
+    );
     const timer = setTimeout(() => pending.settle("timed-out"), waitMs);
     request.signal.addEventListener("abort", () => pending.settle("cancelled"));
-    this.watchSignin(pending, port, before, () => outcome !== undefined).catch(
+    this.keepSigninBanner(pending, port, () => outcome !== undefined).catch(
       () => undefined
     );
     const encoder = new TextEncoder();
@@ -2679,7 +1695,7 @@ export class BrowserService {
     request: Request,
     text: string,
     port: number,
-    watch: NetworkWatch | undefined
+    watch: RequestWatch | undefined
   ): Promise<Response> {
     const sessionId = request.headers.get("mcp-session-id") ?? undefined;
     const waitMs = this.deadlineFor(call);
@@ -2723,11 +1739,14 @@ export class BrowserService {
     sessionId: string | undefined,
     waitedMs: number
   ): Promise<string | undefined> {
-    const page = sessionId ? this.sessions.get(sessionId)?.page : undefined;
-    if (!(sessionId && page)) {
+    const session = sessionId ? this.sessions.get(sessionId) : undefined;
+    const page = session?.page;
+    if (!(sessionId && session && page)) {
       return undefined;
     }
-    const closed = await this.network.closeFrozenTab(page).catch(() => false);
+    const closed = await this.extension
+      .closeTab(session.group, page)
+      .catch(() => false);
     if (!closed) {
       return undefined;
     }
@@ -2737,15 +1756,49 @@ export class BrowserService {
       method: "tools/call",
       params: { name: "browser_tabs", arguments: { action: "new" } },
     }).catch(() => undefined);
-    const session = this.sessions.get(sessionId);
-    if (session) {
-      session.page = undefined;
-      session.tabs = opened ? tabsOf(responseText(opened.text)) : undefined;
-    }
+    session.page = undefined;
+    session.tabId = undefined;
+    session.tabs = opened ? tabsOf(responseText(opened.text)) : undefined;
     return replacedTabSentence(page, waitedMs);
   }
 
-  /** `/browser/mcp`: forwards an agent's MCP request to the server. */
+  /**
+   * The Browser is connected, or a paired one comes back in a moment (its
+   * extension reconnects by itself after Chrome restarts).
+   */
+  private async connected(): Promise<boolean> {
+    if (this.extension.connected) {
+      return true;
+    }
+    if (!this.extension.paired) {
+      return false;
+    }
+    return await this.extension.waitConnected(
+      this.options.notConnectedWaitMs ?? NOT_CONNECTED_WAIT_MS
+    );
+  }
+
+  /**
+   * A call made while the Browser isn't connected: refused, never sent to
+   * another browser, and the thread hears of it (its card opens Settings
+   * > Browser).
+   */
+  private notConnected(
+    call: BrowserToolCall,
+    request: Request,
+    group: Group
+  ): Response {
+    this.log(`browser: refused ${call.name}: the Browser isn't connected`);
+    const session = request.headers.get(BROWSER_SESSION_HEADER) ?? undefined;
+    this.report({
+      kind: "not-connected",
+      key: group.key,
+      ...(session ? { session } : {}),
+    });
+    return jsonText(notConnectedError(call.id));
+  }
+
+  /** `/browser/mcp`: forwards an agent's MCP request to its group's server. */
   private async proxy(request: Request): Promise<Response> {
     const access = this.accessOf(request);
     if (!access) {
@@ -2756,14 +1809,18 @@ export class BrowserService {
       return errorResponse(400, "bad_request", "One tool call at a time.");
     }
     const [call] = calls;
+    const group = groupFor(request);
     const sessionId = request.headers.get("mcp-session-id") ?? undefined;
+    // What the gate refuses is refused whatever the Browser's state.
     const verdict = call
       ? this.gate(call, access, sessionId)
       : { watch: false };
     if (verdict instanceof Response) {
       return verdict;
     }
-    const group = this.groupFor(request);
+    if (call && !(await this.connected())) {
+      return this.notConnected(call, request, group);
+    }
     const answer = this.answerProxied(request, {
       body,
       text,
@@ -2790,17 +1847,14 @@ export class BrowserService {
     input: {
       body: ArrayBuffer | undefined;
       call: BrowserToolCall | undefined;
-      group: { key: string; title: string } | undefined;
+      group: Group;
       sessionId: string | undefined;
       text: string;
       watching: boolean;
     }
   ): Promise<Response> {
     const { body, call, group, sessionId, text } = input;
-    let watch: NetworkWatch | undefined;
-    // Tabs that open during an agent's call are its own (never the person's).
-    const endAgentCall =
-      call && !group ? this.network.beginAgentCall() : undefined;
+    let watch: RequestWatch | undefined;
     try {
       const ready = await this.readyFor(call, sessionId, input.watching, group);
       if (ready instanceof Response) {
@@ -2831,152 +1885,86 @@ export class BrowserService {
       watch?.close();
       const message = error instanceof Error ? error.message : String(error);
       this.log(`browser: ${message}`);
+      if (call && !this.extension.connected) {
+        // It went away mid-call (Chrome closed): said as such.
+        return this.notConnected(call, request, group);
+      }
       return errorResponse(503, "busy", message);
-    } finally {
-      endAgentCall?.();
     }
   }
 
-  /** What the start page shows: connected, and what an agent is doing. */
-  private async startState(): Promise<Record<string, unknown>> {
-    const connected = (await this.running()) && existsSync(this.mcpCli());
-    const { activity } = this;
-    const waiting = this.signins.size > 0;
-    return {
-      connected,
-      agent: activity
-        ? {
-            working: waiting || Date.now() - activity.at < WORKING_MS,
-            words: activity.words,
-            at: activity.at,
-          }
-        : null,
-    };
+  /** Tells Convex, never holding up the call (a failure is only logged). */
+  private report(report: BrowserReport): void {
+    this.options
+      .report?.(report)
+      .catch((error: unknown) =>
+        this.log(
+          `browser: couldn't tell Handoff (${report.kind}): ${error instanceof Error ? error.message : String(error)}`
+        )
+      );
   }
 
   /**
-   * "Try it" on the start page: opens the try page in a new tab, types and
-   * clicks, through the same MCP server and proxy checks agents use.
+   * A group's tabs changed, or an agent acted on one (`acted`): Convex
+   * hears of the group's tabs shortly, all changes together.
    */
-  async tryIt(): Promise<void> {
-    const port = await this.ensureMcp();
-    const init = await mcpCall(port, undefined, {
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "handoff-try-it", version: "1" },
-      },
-    });
-    const { sessionId } = init;
-    if (!sessionId) {
-      throw new Error("The browser tools didn't answer.");
+  private scheduleTabsReport(
+    key: string,
+    acted?: { at: number; tabId: number }
+  ): void {
+    if (!(this.options.report && this.extension.connected)) {
+      return;
     }
-    await mcpCall(port, sessionId, {
-      method: "notifications/initialized",
-    });
-    await this.ownTab(port, sessionId);
-    const act = async (name: string, args: Record<string, unknown>) => {
-      const call = { id: name, name, args };
-      const result = await mcpCall(port, sessionId, {
-        id: name,
-        method: "tools/call",
-        params: { name, arguments: args },
-      });
-      const text = responseText(result.text);
-      if (text.startsWith("### Error")) {
-        throw new Error(text.slice("### Error".length).trim());
-      }
-      this.learnNames(text);
-      this.noteActivity(call, text);
-      return text;
-    };
-    await act("browser_navigate", {
-      url: `${this.runtimeUrl ?? ""}${TRY_PATH}`,
-    });
-    const refOf = (label: string): string | undefined =>
-      [...this.names].findLast(([, name]) => name === label)?.[0];
-    await act("browser_snapshot", {});
-    await act("browser_type", {
-      element: TRY_FIELD,
-      target: refOf(TRY_FIELD),
-      text: TRY_TEXT,
-      slowly: true,
-    });
-    await act("browser_click", {
-      element: TRY_BUTTON,
-      target: refOf(TRY_BUTTON),
-    });
-  }
-
-  /** The start page routes (GET pages, a state poll, "Try it"). */
-  private async startRoute(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-    // Only the window itself, never a rebound DNS name or another site.
-    if (!LOOPBACK_HOSTS.has(url.hostname)) {
-      return errorResponse(403, "forbidden", "Open this from Handoff.");
+    const entry = this.tabReports.get(key) ?? {};
+    if (acted) {
+      entry.acted = acted;
     }
-    const html = (content: string) =>
-      new Response(content, {
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "no-store",
-          "content-security-policy":
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'",
-        },
-      });
-    if (request.method === "GET" && url.pathname === START_PATH) {
-      return html(startPageHtml({ nonce: this.startNonce }));
-    }
-    if (request.method === "GET" && url.pathname === TRY_PATH) {
-      return html(tryPageHtml());
-    }
-    if (request.method === "GET" && url.pathname === `${START_PATH}/state`) {
-      return Response.json(await this.startState(), {
-        headers: { "cache-control": "no-store" },
-      });
-    }
-    if (request.method === "POST" && url.pathname === TRY_PATH) {
-      if (request.headers.get("x-handoff-start") !== this.startNonce) {
-        return errorResponse(403, "forbidden", "Open this from Handoff.");
-      }
-      try {
-        await this.tryIt();
-        return Response.json({ ok: true });
-      } catch (error) {
-        return Response.json({
-          ok: false,
-          message: error instanceof Error ? error.message : String(error),
+    if (!entry.timer) {
+      entry.timer = setTimeout(() => {
+        entry.timer = undefined;
+        if (!this.extension.connected) {
+          return;
+        }
+        this.report({
+          kind: "tabs",
+          key,
+          tabs: this.extension.tabsOf(key).map((tab) => ({
+            tabId: tab.tabId,
+            title: tab.title,
+            url: tab.url,
+            ...(tab.favIconUrl ? { favIconUrl: tab.favIconUrl } : {}),
+          })),
+          ...(entry.acted ? { acted: entry.acted } : {}),
         });
-      }
+      }, TABS_REPORT_MS);
     }
-    return errorResponse(404, "not_found", "No such page.");
+    this.tabReports.set(key, entry);
   }
 
-  /** `/browser/signin`: the person's answer on a sign-in card. */
-  private async signinRoute(
-    record: Record<string, unknown>
-  ): Promise<Response> {
-    const { answer, id, sessionId } = record;
-    if (
-      typeof sessionId !== "string" ||
-      !(answer === "done" || answer === "decline" || answer === "show")
-    ) {
-      return errorResponse(400, "bad_request", "sessionId and answer.");
+  /** An agent tab's download: followed, then kept in Handoff's folder. */
+  private onDownload(event: ExtensionDownload): void {
+    if (event.kind === "begin") {
+      this.downloads.begin(event);
+      return;
     }
-    const found = await this.answerSignin({
-      sessionId,
-      answer,
-      ...(typeof id === "string" ? { id } : {}),
-    });
-    return Response.json({ ok: true, found });
+    if (event.kind === "progress") {
+      this.downloads.progress(event);
+      return;
+    }
+    this.downloads
+      .saved(event.guid, event.path)
+      .then(async (kept) => {
+        if (kept) {
+          await this.extension.forgetDownload(event.downloadId);
+        }
+      })
+      .catch(() => undefined);
   }
 
   /**
-   * Connect your browser (Settings): a fresh pairing, opened in the
-   * person's browser (personBrowserOf), where the extension takes it. The
-   * pairing page's addresses come back too (to open by hand).
+   * Connect (Settings): a fresh pairing, opened in the person's browser
+   * (personBrowserOf), where the extension takes it. The pairing page's
+   * addresses come back too (to open by hand).
    */
   async pairExtension(): Promise<{ opened: boolean; urls: string[] }> {
     const { urls } = await this.extension.pair();
@@ -3009,7 +1997,7 @@ export class BrowserService {
     return { opened, ...(folder ? { folder } : {}) };
   }
 
-  /** The Settings check of the person's browser (ExtensionBridge.check). */
+  /** The Settings check of the Browser (ExtensionBridge.check). */
   async checkExtension(): Promise<ExtensionCheck> {
     if (!this.runtimeUrl) {
       return { ok: false, problem: "Handoff is still starting.", steps: [] };
@@ -3017,24 +2005,66 @@ export class BrowserService {
     return await this.extension.check(`${this.runtimeUrl}${CHECK_PAGE_PATH}`);
   }
 
-  /** `/browser/extension/*`: pair, check, forget the person's browser. */
-  private async extensionRoute(
-    pathname: string
+  /** `/browser/signin`: the person's answer on a sign-in card. */
+  private async signinRoute(
+    record: Record<string, unknown>
+  ): Promise<Response> {
+    const { answer, id, sessionId } = record;
+    if (
+      typeof sessionId !== "string" ||
+      !(answer === "done" || answer === "decline" || answer === "show")
+    ) {
+      return errorResponse(400, "bad_request", "sessionId and answer.");
+    }
+    const found = await this.answerSignin({
+      sessionId,
+      answer,
+      ...(typeof id === "string" ? { id } : {}),
+    });
+    return Response.json({ ok: true, found });
+  }
+
+  /** `/browser/tab/focus`: the person clicked a tab in a thread's Tabs strip. */
+  private async focusRoute(record: Record<string, unknown>): Promise<Response> {
+    const { key, tabId } = record;
+    if (typeof key !== "string" || typeof tabId !== "number") {
+      return errorResponse(400, "bad_request", "key and tabId.");
+    }
+    if (!this.extension.connected) {
+      return Response.json({
+        ok: false,
+        code: "not_connected",
+        message: BROWSER_NOT_CONNECTED_TEXT,
+      });
+    }
+    const found = await this.extension.focus(key, tabId);
+    return Response.json({ ok: true, found });
+  }
+
+  /** `/browser/extension/*` and the other POST routes (service secret). */
+  private async route(
+    pathname: string,
+    record: Record<string, unknown>
   ): Promise<Response | undefined> {
-    if (pathname === "/browser/extension/pair") {
-      return Response.json({ ok: true, ...(await this.pairExtension()) });
+    switch (pathname) {
+      case "/browser/status":
+        return Response.json({ ok: true, ...this.status() });
+      case "/browser/signin":
+        return await this.signinRoute(record);
+      case "/browser/tab/focus":
+        return await this.focusRoute(record);
+      case "/browser/extension/pair":
+        return Response.json({ ok: true, ...(await this.pairExtension()) });
+      case "/browser/extension/install":
+        return Response.json({ ok: true, ...(await this.installExtension()) });
+      case "/browser/extension/check":
+        return Response.json({ ok: true, check: await this.checkExtension() });
+      case "/browser/extension/unpair":
+        await this.extension.unpair();
+        return Response.json({ ok: true, ...this.status() });
+      default:
+        return undefined;
     }
-    if (pathname === "/browser/extension/install") {
-      return Response.json({ ok: true, ...(await this.installExtension()) });
-    }
-    if (pathname === "/browser/extension/check") {
-      return Response.json({ ok: true, check: await this.checkExtension() });
-    }
-    if (pathname === "/browser/extension/unpair") {
-      await this.extension.unpair();
-      return Response.json({ ok: true, ...(await this.status()) });
-    }
-    return undefined;
   }
 
   /** The browser routes, or undefined for any other path. */
@@ -3049,9 +2079,6 @@ export class BrowserService {
     if (pathname === CHECK_PAGE_PATH && request.method === "GET") {
       return checkPageResponse(request);
     }
-    if (pathname === START_PATH || pathname.startsWith(`${START_PATH}/`)) {
-      return await this.startRoute(request);
-    }
     if (request.method !== "POST") {
       return errorResponse(405, "bad_request", "Use POST.");
     }
@@ -3064,23 +2091,9 @@ export class BrowserService {
         ? (body as Record<string, unknown>)
         : {};
     try {
-      if (pathname === "/browser/status") {
-        return Response.json({ ok: true, ...(await this.status()) });
-      }
-      if (pathname === "/browser/open") {
-        await this.open(safeOpenUrl(record.url));
-        return Response.json({ ok: true, ...(await this.status()) });
-      }
-      if (pathname === "/browser/install") {
-        await this.install();
-        return Response.json({ ok: true, ...(await this.status()) });
-      }
-      if (pathname === "/browser/signin") {
-        return await this.signinRoute(record);
-      }
-      const extension = await this.extensionRoute(pathname);
-      if (extension) {
-        return extension;
+      const answered = await this.route(pathname, record);
+      if (answered) {
+        return answered;
       }
     } catch (error) {
       return Response.json({

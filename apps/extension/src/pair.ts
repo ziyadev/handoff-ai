@@ -14,7 +14,7 @@ const pair = async () => {
   if (!(port && token)) {
     showStatus(
       { connected: false, paired: false },
-      "Open Handoff › Settings › Web browser and click Connect your browser."
+      "Open Handoff › Settings › Connections › Browser and click Connect."
     );
     return;
   }
@@ -26,7 +26,7 @@ const pair = async () => {
   showStatus(
     answer,
     answer.failed
-      ? "Handoff didn't answer. Open Handoff › Settings › Web browser and click Connect your browser again."
+      ? "Handoff didn't answer. Open Handoff › Settings › Connections › Browser and click Connect again."
       : undefined
   );
 };

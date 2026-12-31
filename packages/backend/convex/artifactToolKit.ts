@@ -57,12 +57,6 @@ const step = z.object({
       'One line: where to click, what to pick ("Choose Sign up with GitHub").'
     ),
   link: z.string().optional().describe("A web page the step's button opens."),
-  in_handoff_browser: z
-    .boolean()
-    .optional()
-    .describe(
-      "Open the link in the Handoff browser, so you can carry on from the person's login there."
-    ),
   file: z
     .string()
     .optional()
@@ -406,10 +400,7 @@ type StepInput = NonNullable<ContentInput["steps"]>[number];
 
 const actionOfStep = (input: StepInput): ChecklistStep["action"] => {
   if (input.link) {
-    return {
-      kind: input.in_handoff_browser ? "open_browser" : "open_url",
-      url: input.link,
-    };
+    return { kind: "open_url", url: input.link };
   }
   return input.file ? { kind: "open_file", path: input.file } : undefined;
 };

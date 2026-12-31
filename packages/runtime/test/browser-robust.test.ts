@@ -5,13 +5,11 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { refNames } from "../src/browser-guard.ts";
 import {
   callDeadlineMs,
@@ -23,18 +21,9 @@ import {
   stuckOf,
   stuckWords,
 } from "../src/browser-notes.ts";
-import { BROWSER_MCP_PATH } from "../src/browser-spec.ts";
-import {
-  BrowserService,
-  browserCandidates,
-  browserToken,
-} from "../src/local/browser.ts";
-import {
-  BrowserDownloads,
-  readPdf,
-  safeFileName,
-} from "../src/local/browser-downloads.ts";
-import { startRuntime } from "../src/local/index.ts";
+import { browserGroupHeaders } from "../src/browser-spec.ts";
+import { readPdf, safeFileName } from "../src/local/browser-downloads.ts";
+import { startWithBrowser } from "./support/person-chrome.ts";
 
 // ---- The words (pure) -------------------------------------------------------
 
@@ -158,40 +147,6 @@ describe("what the agent is told when a page misbehaves", () => {
     expect(safeFileName("...")).toBe("download");
     expect(safeFileName(`${"n".repeat(300)}.pdf`)).toHaveLength(120);
   });
-
-  test("Chrome's temporary download names never stay in the folder", () => {
-    // Whatever the Chrome build: a file under a download id (with or
-    // without .crdownload) that no download in progress owns is Chrome's
-    // leftover, and goes once a download finishes.
-    const dir = mkdtempSync(join(tmpdir(), "handoff-downloads-"));
-    try {
-      const downloads = new BrowserDownloads({
-        dir,
-        personDir: join(dir, "person"),
-        log: () => undefined,
-      });
-      const stray = "12b57a03-0d6f-43c0-940c-2da5698abf17";
-      const partial = "ef7f334f-278b-4472-8204-d958f3f20f13.crdownload";
-      writeFileSync(join(dir, stray), "a,b\n");
-      writeFileSync(join(dir, partial), "a,");
-      writeFileSync(join(dir, "notes.txt"), "kept");
-      const running = "0f3c2c9e-6a51-4c47-9b1e-2f7c3f0d9a11";
-      downloads.begin({ guid: running, url: "http://x/slow.zip" }, true);
-      writeFileSync(join(dir, `${running}.crdownload`), "zz");
-      const guid = "6a0e1d55-2b7e-4d0a-8f5d-0d1b9c2e7f44";
-      downloads.begin(
-        { guid, url: "http://x/report.csv", suggestedFilename: "report.csv" },
-        true
-      );
-      writeFileSync(join(dir, guid), "a,b\n1,2\n");
-      downloads.progress({ guid, state: "completed", receivedBytes: 8 });
-      expect(readdirSync(dir).sort()).toEqual(
-        ["notes.txt", "report.csv", `${running}.crdownload`].sort()
-      );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
 });
 
 // ---- A real browser on a local site that misbehaves -------------------------
@@ -281,78 +236,6 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const findChrome = (): string => {
-  const found = browserCandidates(process.platform, process.env).find(
-    (candidate) => existsSync(candidate.path)
-  );
-  if (!found) {
-    throw new Error("This test needs Chrome, Edge or Chromium installed.");
-  }
-  return found.path;
-};
-
-interface ToolResult {
-  isError: boolean;
-  text: string;
-}
-
-const mcpClient = (url: string, token: string) => {
-  let sessionId: string | undefined;
-  let id = 0;
-  const post = async (body: Record<string, unknown>) => {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        ...(sessionId ? { "mcp-session-id": sessionId } : {}),
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", ...body }),
-    });
-    sessionId = response.headers.get("mcp-session-id") ?? sessionId;
-    return await response.text();
-  };
-  return {
-    initialize: async () => {
-      id += 1;
-      await post({
-        id,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-06-18",
-          capabilities: {},
-          clientInfo: { name: "handoff-test", version: "1" },
-        },
-      });
-      await post({ method: "notifications/initialized" });
-    },
-    call: async (
-      name: string,
-      args: Record<string, unknown> = {}
-    ): Promise<ToolResult> => {
-      id += 1;
-      const text = await post({
-        id,
-        method: "tools/call",
-        params: { name, arguments: args },
-      });
-      const line =
-        text
-          .split("\n")
-          .find((item) => item.startsWith("data: "))
-          ?.slice("data: ".length) ?? text;
-      const { result } = JSON.parse(line) as {
-        result?: { content?: { text?: string }[]; isError?: boolean };
-      };
-      return {
-        isError: result?.isError === true,
-        text: (result?.content ?? []).map((item) => item.text ?? "").join("\n"),
-      };
-    },
-  };
-};
-
 const look = { effect: "look" };
 const TAB_INDEX =
   /^- (?<index>\d+): (?<current>\(current\) )?\[(?<title>[^\]]*)\]/gmu;
@@ -368,7 +251,7 @@ const currentTitle = (text: string): string | undefined =>
   [...text.matchAll(TAB_INDEX)].find((match) => match.groups?.current)?.groups
     ?.title;
 
-describe("the agent's browser on pages that misbehave (real Chrome)", () => {
+describe("the Browser on pages that misbehave (real Chrome)", () => {
   test(
     "a page that hangs, popups, downloads and PDFs",
     async () => {
@@ -378,37 +261,14 @@ describe("the agent's browser on pages that misbehave (real Chrome)", () => {
       const { port } = site.address() as { port: number };
       const home = `http://127.0.0.1:${port}/`;
       const dataDir = join(root, "data");
-      const personDir = join(root, "person-downloads");
-      const secret = "service-secret-for-tests";
-      const runtime = await startRuntime({
-        port: 0,
+      const browser = await startWithBrowser({
         dataDir,
-        serviceSecret: secret,
-        credKey: Buffer.alloc(32, 7).toString("base64"),
-        convexSiteUrl: "http://127.0.0.1:9",
-        skipToolInstall: true,
-        hostLogins: false,
-        llmGateway: { handle: () => Promise.resolve(undefined) },
-        log: (message) => process.env.BROWSER_TEST_LOG && console.log(message),
-        browser: {
-          executablePath: findChrome(),
-          headless: true,
-          navigationTimeoutMs: 4000,
-          callDeadlineMs: 8000,
-          personDownloadsDir: personDir,
-          ownBrowsers: [
-            {
-              name: "Google Chrome",
-              channel: "chrome",
-              dir: join(root, "no-user-chrome"),
-            },
-          ],
-        },
+        profileDir: join(root, "person-profile"),
+        browser: { navigationTimeoutMs: 4000, callDeadlineMs: 8000 },
       });
       const downloads = join(dataDir, "presented", "browser", "downloads");
-      const client = mcpClient(
-        `${runtime.url}${BROWSER_MCP_PATH}`,
-        browserToken(secret)
+      const client = browser.agent(
+        browserGroupHeaders({ key: "thread-robust", title: "Robust" })
       );
       const refOf = async (name: string): Promise<string | undefined> => {
         const { text } = await client.call("browser_snapshot");
@@ -501,20 +361,22 @@ describe("the agent's browser on pages that misbehave (real Chrome)", () => {
           readdirSync(downloads).filter((name) => !name.includes("."))
         ).toEqual([]);
 
-        // 4. A PDF link: the viewer has no snapshot, so its text is read.
+        // 4. A PDF link: Chrome's viewer can't be driven through the
+        // extension, so the PDF is saved instead and its text read; the tab
+        // stays on its page.
         await client.call("browser_tabs", {
           action: "select",
           index: homeIndex,
         });
         const doc = await click("Read the doc");
-        const pdfNote = doc.text.includes("### PDF")
-          ? doc.text
-          : (await client.call("browser_snapshot")).text;
-        expect(pdfNote).toContain("### PDF");
-        expect(pdfNote).toContain("Quarterly revenue 42");
-        expect(pdfNote).toContain(`Saved to ${join(downloads, "doc.pdf")}`);
+        expect(doc.text).toContain("### Downloads");
+        expect(doc.text).toContain(join(downloads, "doc.pdf"));
+        expect(doc.text).toContain("Quarterly revenue 42");
         expect(readFileSync(join(downloads, "doc.pdf.txt"), "utf8")).toContain(
           "Quarterly revenue 42"
+        );
+        expect((await client.call("browser_snapshot")).text).toContain(
+          "Robust home"
         );
         // A PDF attachment: downloaded and read.
         await client.call("browser_navigate", { url: home });
@@ -543,40 +405,18 @@ describe("the agent's browser on pages that misbehave (real Chrome)", () => {
         expect(
           (await client.call("browser_navigate", { url: home })).text
         ).toContain("Page Title: Home");
-        const left = await client.call("browser_tabs", { action: "list" });
-        expect(left.text).not.toContain("Busy");
-
-        // The person's own download in the Handoff window goes to their
-        // Downloads folder, never to an agent.
-        const admin = await fetch(`${runtime.url}/browser/open`, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${secret}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ url: `${home}report.csv` }),
+        const remaining = await client.call("browser_tabs", {
+          action: "list",
         });
-        expect(admin.status).toBe(200);
-        const deadline = Date.now() + 10_000;
-        while (
-          !existsSync(join(personDir, "report.csv")) &&
-          Date.now() < deadline
-        ) {
-          // biome-ignore lint/performance/noAwaitInLoops: polling
-          await sleep(100);
-        }
-        expect(readFileSync(join(personDir, "report.csv"), "utf8")).toBe(
-          "a,b\n1,2\n"
-        );
-        expect((await client.call("browser_snapshot")).text).not.toContain(
-          "### Downloads"
-        );
+        expect(remaining.text).not.toContain("Busy");
+
+        // Chrome's own copies are gone: the files are Handoff's now.
+        const left = (await browser.person.inExtension(
+          "chrome.downloads.search({}).then((items) => items.map((item) => item.filename))"
+        )) as string[];
+        expect(left).toEqual([]);
       } finally {
-        await runtime.stop();
-        await new BrowserService({
-          dataDir,
-          serviceSecret: secret,
-        }).closeWindow();
+        await browser.stop();
       }
     },
     { timeout: 180_000 }
