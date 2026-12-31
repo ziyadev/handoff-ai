@@ -51,8 +51,8 @@ const SESSION_HEADER = "X-Handoff-Session";
 const INLINE_HEADER = "X-Handoff-Inline-Files";
 /**
  * Same as the runtime's BROWSER_GROUP_*_HEADER: the thread's tab group in
- * the person's own browser (docs/browser.md "Your own browser"), the same
- * one its task agents use (the runtime keys theirs by thread too).
+ * the Browser (docs/browser.md), the same one its task agents use (the
+ * runtime keys theirs by thread too).
  */
 const GROUP_KEY_HEADER = "X-Handoff-Group-Key";
 const GROUP_TITLE_HEADER = "X-Handoff-Group-Title";
@@ -104,7 +104,7 @@ const PAGE_URL = /^- Page URL: (?<url>\S+)/mu;
 export const BROWSER_APPROVAL_TOOL = "browser";
 
 export const BROWSER_INSTRUCTIONS =
-  "Web browser: the browser_* tools drive the Handoff browser on this computer, a window the person can watch, with the sites they signed in to. Use it yourself whenever an ask needs a website: open tabs, go to addresses, click, type, fill in forms and read pages (browser_snapshot), then answer from what you saw. Never tell the person you can't use their browser, and don't hand them a link to do it themselves. Say each action's effect honestly (look or change, with ask_first). At a sign-in page, ask the person to sign in in that window (request_human) and never type or ask for a password.";
+  "Web browser: the browser_* tools drive the Browser, the person's own Chrome on this computer, in this thread's tab group, with the sites they signed in to; they can watch it. Use it yourself whenever an ask needs a website: open tabs, go to addresses, click, type, fill in forms and read pages (browser_snapshot), then answer from what you saw. Never tell the person you can't use the browser, and don't hand them a link to do it themselves. Say each action's effect honestly (look or change, with ask_first). At a sign-in page, ask the person to sign in in that tab (request_human) and never type or ask for a password. If a call says the Browser isn't connected, say so in one line (the chat shows the person a card to connect it), stop using the browser this turn, and try again when they say it's connected; never reach the site another way.";
 
 export type BrowserAccess = "act" | "approved" | "look";
 
@@ -501,7 +501,7 @@ export const buildBrowserTools = async (
         });
       },
     });
-    // Listing tools opens no window (the runtime starts Chrome on a call).
+    // Listing tools works with no Browser connected; a call needs it.
     const rpc = await client.request(
       await browserTokenFor(secret, "act"),
       "tools/list",

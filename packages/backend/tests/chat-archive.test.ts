@@ -349,6 +349,7 @@ const COVERED = [
   "artifactRows",
   "artifactVersions",
   "browserSessions",
+  "browserTabs",
   "artifacts",
   "ciFailures",
   "contextSummaries",
