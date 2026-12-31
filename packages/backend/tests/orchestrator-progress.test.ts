@@ -109,6 +109,7 @@ describe("turn progress", () => {
         phase: "tool",
         startedAt: 5000,
         endedAt: 25_500,
+        tool: "create_app",
       },
       {
         label: "Thinking",
@@ -123,6 +124,7 @@ describe("turn progress", () => {
         endedAt,
         count: 3,
         failed: true,
+        tool: "write_app_records",
       },
     ]);
     expect(progress.didWork()).toBe(true);

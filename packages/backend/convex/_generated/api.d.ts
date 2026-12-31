@@ -90,6 +90,8 @@ import type * as desktopNotifyModel from "../desktopNotifyModel.js";
 import type * as desktopNotifyQueue from "../desktopNotifyQueue.js";
 import type * as devSeed from "../devSeed.js";
 import type * as email from "../email.js";
+import type * as flowMap from "../flowMap.js";
+import type * as flowMapModel from "../flowMapModel.js";
 import type * as github from "../github.js";
 import type * as githubApp from "../githubApp.js";
 import type * as githubChecks from "../githubChecks.js";
@@ -432,6 +434,8 @@ declare const fullApi: ApiFromModules<{
   desktopNotifyQueue: typeof desktopNotifyQueue;
   devSeed: typeof devSeed;
   email: typeof email;
+  flowMap: typeof flowMap;
+  flowMapModel: typeof flowMapModel;
   github: typeof github;
   githubApp: typeof githubApp;
   githubChecks: typeof githubChecks;
