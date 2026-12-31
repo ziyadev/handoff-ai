@@ -152,8 +152,14 @@ const WHITESPACE = /\s+/gu;
 const ELLIPSIS = "…";
 
 /** One line, at most `max` characters ("…" at the cut). */
+/** A Markdown link, `[label](target)`: the card shows only its label. */
+const MD_LINK = /\[(?<label>[^\]]*)\]\([^)]*(?:\)|$)/gu;
+
 export const clipFlow = (text: string, max: number): string => {
-  const flat = text.replace(WHITESPACE, " ").trim();
+  const flat = text
+    .replace(MD_LINK, "$<label>")
+    .replace(WHITESPACE, " ")
+    .trim();
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}${ELLIPSIS}`;
 };
 
@@ -588,10 +594,7 @@ const findLead = (agents: readonly FlowAgentInput[]) =>
   ) ?? agents.find((agent) => agent.kind === "orchestrator");
 
 /** Tools of one orchestrator agent: its finished turns and its browser. */
-const orchestratorTools = (
-  key: string,
-  input: ThreadFlowInput
-): FlowTool[] => {
+const orchestratorTools = (key: string, input: ThreadFlowInput): FlowTool[] => {
   const tally = createToolTally();
   for (const turn of input.turns) {
     if (turn.agentKey === key) {
@@ -600,9 +603,7 @@ const orchestratorTools = (
       }
     }
   }
-  const opened = input.browserAgents.some(
-    (agentKey) => agentKey === key
-  );
+  const opened = input.browserAgents.some((agentKey) => agentKey === key);
   const tools = tally.list();
   if (opened && !tools.some((tool) => tool.kind === "browser")) {
     return mergeTools(tools, [{ kind: "browser", label: LABEL.browser }]);

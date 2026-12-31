@@ -141,6 +141,11 @@ const ArrowView = ({
 const Arrow = memo(ArrowView);
 
 const NODE_TYPES = { card: Card };
+/**
+ * Without a click handler the canvas makes its cards ignore the pointer
+ * (nothing to select or drag); the card's own button does the work.
+ */
+const letCardsTakeClicks = () => undefined;
 const EDGE_TYPES = { arrow: Arrow };
 
 const ARROW_FILL: Record<FlowEdge["status"], string> = {
@@ -206,7 +211,8 @@ const HandoffList = ({ graph }: { graph: FlowGraph }) => {
   );
 };
 
-const FIT = { padding: 0.18, maxZoom: 1.05 } as const;
+/** Padding is in pixels (a bare number), not a fraction. */
+const FIT = { padding: 40, maxZoom: 1.05 } as const;
 const FIT_DURATION_MS = 260;
 
 /** The pane's size, coarsely: the side panel opening, the window resizing. */
@@ -361,6 +367,7 @@ const FlowCanvasInner = ({
           nodesDraggable={false}
           nodesFocusable={false}
           nodeTypes={NODE_TYPES}
+          onNodeClick={letCardsTakeClicks}
           proOptions={{ hideAttribution: true }}
           zoomOnDoubleClick={false}
         >

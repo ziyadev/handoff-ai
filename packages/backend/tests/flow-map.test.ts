@@ -8,6 +8,7 @@ import {
   buildPlanFlow,
   buildThreadFlow,
   classifyTool,
+  clipFlow,
   helperStatus,
   roleTools,
   withLiveWork,
@@ -283,6 +284,16 @@ describe("a task's flow", () => {
     // The shared tab ("") is anyone's: the lead shows the browser only from
     // its own browser steps, so a helper's browsing isn't put on it.
     expect(node(graph, "agent:handoff").tools).toEqual([]);
+  });
+
+  test("Markdown links read as their label", () => {
+    expect(clipFlow("Done. Screenshot: [menu.png](/tmp/a/menu.png)", 90)).toBe(
+      "Done. Screenshot: menu.png"
+    );
+    // Cut off upstream before the link closed.
+    expect(clipFlow("Done. Screenshot: [menu.png](/tmp/a/scr…", 90)).toBe(
+      "Done. Screenshot: menu.png"
+    );
   });
 
   test("a lead between turns waits on the helpers still working", () => {

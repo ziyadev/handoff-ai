@@ -17,6 +17,8 @@
  *
  * Run: bun apps/desktop/e2e/flow-map.ts (after `bun run build:resources`).
  * E2E_CLI=pinned|path as run.ts; E2E_SHOTS: where the screenshots go.
+ * Keep E2E_OUT short: Chrome's profile socket lives under it, and a long
+ * path makes the browser abort ("Socket path too long").
  */
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -406,6 +408,7 @@ const taskMap = async (chrome: Browser, openUrl: string) => {
     threadUrl.includes("?") ? threadUrl : `${threadUrl}?view=flow`
   );
   await page.locator("[data-flow-tab]").waitFor({ timeout: 60_000 });
+  await card(page, "you").waitFor({ timeout: 60_000 });
   const focusable = await page
     .locator("[data-flow-tab] button[data-flow-node]")
     .count();
