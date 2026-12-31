@@ -56,9 +56,13 @@ const {
   emptyTurnKind,
   modelFallbackNote,
 } = await import("../convex/orchestratorAgent");
-const { BLOCKED_FAILURES, turnFailureText } = await import(
-  "../convex/orchestratorLive"
-);
+const {
+  BLOCKED_FAILURES,
+  MAX_CONTINUED_TURNS,
+  MAX_DEAD_TURNS,
+  turnFailureText,
+  turnShowsAtStart,
+} = await import("../convex/orchestratorLive");
 const { guardRefusals, newTurnState, actedToolsOf, repeatedRefusal } =
   await import("../convex/orchestratorTools");
 
@@ -182,6 +186,7 @@ const eventTexts = () =>
 interface Result {
   acted: boolean;
   actedTools: string[];
+  continued?: boolean;
   errorKind?: string;
   outcome: "blocked" | "done" | "retry";
 }
@@ -482,6 +487,76 @@ describe("a failed turn keeps its events and retries", () => {
         process.env.HANDOFF_STARTED_AT = before;
       }
     }
+  });
+});
+
+describe("a turn cut off mid-work goes on, within bounds", () => {
+  const CUT: Result & { continued: true } = {
+    outcome: "done",
+    acted: true,
+    actedTools: ["browser_navigate"],
+    continued: true,
+  };
+
+  test("the next turn starts at once with a turn-continue event, shown from its start", async () => {
+    const threadId = await newThread();
+    expect(await finishWith(threadId, CUT)).toBe("rescheduled");
+    expect(turns()).toHaveLength(2);
+    const queued = await pending(threadId);
+    expect(queued.map((event) => event.kind)).toEqual(["turn-continue"]);
+    expect(queued[0]?.text).toBe(orchestratorWake.CONTINUE_TEXT);
+    expect(stateOf(threadId).running).toBe(true);
+    expect(
+      (stateOf(threadId) as State & { continued?: number }).continued
+    ).toBe(1);
+    expect(turnShowsAtStart(["turn-continue"])).toBe(true);
+  });
+
+  test("past MAX_CONTINUED_TURNS the work pauses with a note and Try again", async () => {
+    const threadId = await newThread();
+    for (let turn = 0; turn < MAX_CONTINUED_TURNS; turn += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: one turn after another.
+      expect(await finishWith(threadId, CUT)).toBe("rescheduled");
+    }
+    expect(await finishWith(threadId, CUT)).toBe("escalated");
+    expect(turns()).toHaveLength(MAX_CONTINUED_TURNS + 1);
+    expect(eventTexts().at(-1)).toBe(
+      `Couldn't reply: ${turnFailureText("unfinished")}. Reply here to try again.`
+    );
+    const state = stateOf(threadId) as State & { continued?: number };
+    expect(state.running).toBe(false);
+    // The continue event stays queued: Try again goes on from there.
+    expect(await pendingKinds(threadId)).toEqual(["turn-continue"]);
+    expect(state.continued).toBeUndefined();
+  });
+
+  test("a turn that ends on its own clears the chain", async () => {
+    const threadId = await newThread();
+    await finishWith(threadId, CUT);
+    expect(await finishWith(threadId, DONE)).toBe("idle");
+    expect(
+      (stateOf(threadId) as State & { continued?: number }).continued
+    ).toBeUndefined();
+  });
+
+  test("a turn that keeps dying is not started over silently forever", async () => {
+    const threadId = await newThread();
+    for (let dead = 1; dead <= MAX_DEAD_TURNS; dead += 1) {
+      const job = turns().at(-1);
+      at(dead * 10 * 60 * 1000);
+      // biome-ignore lint/performance/noAwaitInLoops: one watchdog after another.
+      await run(orchestratorWake.recover, job?.args);
+      expect(turns()).toHaveLength(dead + 1);
+    }
+    const last = turns().at(-1);
+    at((MAX_DEAD_TURNS + 1) * 10 * 60 * 1000);
+    await run(orchestratorWake.recover, last?.args);
+    expect(turns()).toHaveLength(MAX_DEAD_TURNS + 1);
+    expect(eventTexts().at(-1)).toBe(
+      `Couldn't reply: ${turnFailureText("no_progress")}. Reply here to try again.`
+    );
+    expect(stateOf(threadId).running).toBe(false);
+    expect((await pendingKinds(threadId)).length).toBeGreaterThan(0);
   });
 });
 

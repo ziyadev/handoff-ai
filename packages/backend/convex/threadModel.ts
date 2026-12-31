@@ -217,6 +217,14 @@ export const orchestratorStateValidator = v.object({
   retryAt: v.optional(v.number()),
   /** What failed and is being retried (e.g. a provider or a timeout). */
   retryKind: v.optional(v.string()),
+  /**
+   * Turns in a row that went on from one cut off mid-work by its own
+   * limits (orchestratorWake.ts TURN_CONTINUE_KIND); cleared when a turn
+   * ends on its own.
+   */
+  continued: v.optional(v.number()),
+  /** Dead turns in a row the watchdog replaced (recoverDeadTurn). */
+  deadTurns: v.optional(v.number()),
   /** The `turnSeq` a person stopped (orchestratorStop.ts); the turn ends early. */
   stopSeq: v.optional(v.number()),
   /** What the orchestrator is waiting on between turns, e.g. a worker or a timer. */

@@ -53,8 +53,41 @@ const INLINE_HEADER = "X-Handoff-Inline-Files";
 const GROUP_KEY_HEADER = "X-Handoff-Group-Key";
 const GROUP_TITLE_HEADER = "X-Handoff-Group-Title";
 
-/** The proxy gives up on a call after 60 s (CALL_DEADLINE_MS); room past it. */
-const CALL_TIMEOUT_MS = 90_000;
+/**
+ * The longest one browser call may take. The proxy gives up on a call after
+ * 60 s (CALL_DEADLINE_MS) and answers why; this leaves it room for that,
+ * and stays under the model's silence clock (MODEL_SILENCE_MS, 90 s), so a
+ * slow call ends as a tool error the model reads, never as a dead turn.
+ */
+export const BROWSER_CALL_MAX_MS = 75_000;
+/** What a call leaves of the turn's time for the model to answer after it. */
+export const BROWSER_CALL_RESERVE_MS = 20_000;
+/** A call with less time than this isn't started (it couldn't finish). */
+export const BROWSER_CALL_MIN_MS = 5000;
+
+/**
+ * How long a browser call may take now: BROWSER_CALL_MAX_MS, or less near
+ * the end of the turn, so the call ends (with a tool error) before the
+ * turn's own clock would cut it off mid-call. Undefined: no time is left
+ * for one.
+ */
+export const browserCallTimeoutMs = (
+  timeLeftMs: number | undefined
+): number | undefined => {
+  const room =
+    timeLeftMs === undefined
+      ? BROWSER_CALL_MAX_MS
+      : Math.min(BROWSER_CALL_MAX_MS, timeLeftMs - BROWSER_CALL_RESERVE_MS);
+  return room < BROWSER_CALL_MIN_MS ? undefined : room;
+};
+
+/** The tool error of a call that didn't answer in time. */
+export const browserTimeoutText = (label: string, ms: number): string =>
+  `The browser didn't answer within ${Math.round(ms / 1000)} s (${label}), so Handoff stopped waiting for it. It is unknown whether it finished: take a snapshot to check before doing it again, or tell the person the site is too slow right now.`;
+
+/** The tool error of a call there was no time left for in this turn. */
+export const NO_TIME_TEXT =
+  "No time is left in this turn for another browser call. Nothing was done; it goes on in your next turn.";
 const LIST_TIMEOUT_MS = 15_000;
 /** Page snapshots are what the agent reads: more room than other MCP results. */
 const RESULT_MAX = 16_000;
@@ -266,6 +299,28 @@ export const rpcOf = (text: string): RpcResult => {
   }
 };
 
+/**
+ * A signal that aborts when either does, with that one's reason (not every
+ * runtime has AbortSignal.any).
+ */
+export const eitherSignal = (
+  first: AbortSignal,
+  second: AbortSignal
+): AbortSignal => {
+  const controller = new AbortController();
+  const from = (signal: AbortSignal) => () => {
+    controller.abort(signal.reason);
+  };
+  for (const signal of [first, second]) {
+    if (signal.aborted) {
+      controller.abort(signal.reason);
+      return controller.signal;
+    }
+    signal.addEventListener("abort", from(signal), { once: true });
+  }
+  return controller.signal;
+};
+
 /** A session the server no longer knows (it restarted): start a new one. */
 const LOST_SESSION = "LostSession";
 const lostSession = (text: string): Error =>
@@ -311,8 +366,13 @@ class BrowserClient {
     token: string,
     body: Record<string, unknown>,
     timeoutMs: number,
-    session: string | null
+    session: string | null,
+    abort?: AbortSignal
   ): Promise<{ session: string | null; text: string }> {
+    // The caller's abort (Stop, the turn's clock) ends the call too, so it
+    // never outlives the turn that made it.
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = abort ? eitherSignal(timeout, abort) : timeout;
     const response = await fetch(this.url, {
       method: "POST",
       headers: {
@@ -325,7 +385,7 @@ class BrowserClient {
         ...(session ? { "mcp-session-id": session } : {}),
       },
       body: JSON.stringify({ jsonrpc: "2.0", ...body }),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
     });
     const text = await response.text();
     if (session && (response.status === 404 || response.status === 400)) {
@@ -373,18 +433,23 @@ class BrowserClient {
     token: string,
     method: string,
     params: Record<string, unknown>,
-    timeoutMs: number
+    timeoutMs: number,
+    abort?: AbortSignal
   ): Promise<RpcResult> {
     const session = this.session ?? (await this.open(token));
     const body = { id: this.takeId(), method, params };
     try {
-      return rpcOf((await this.post(token, body, timeoutMs, session)).text);
+      return rpcOf(
+        (await this.post(token, body, timeoutMs, session, abort)).text
+      );
     } catch (error) {
       if (!isLostSession(error)) {
         throw error;
       }
       const fresh = await this.open(token);
-      return rpcOf((await this.post(token, body, timeoutMs, fresh)).text);
+      return rpcOf(
+        (await this.post(token, body, timeoutMs, fresh, abort)).text
+      );
     }
   }
 }
@@ -494,9 +559,18 @@ export const buildBrowserTools = async (
       });
     }
   };
-  const run = async (name: string, input: unknown): Promise<McpToolResult> => {
+  const run = async (
+    name: string,
+    input: unknown,
+    abort: AbortSignal | undefined
+  ): Promise<McpToolResult> => {
     bridge.turn.toolCalls.push(name);
-    bridge.report(browserLiveLabel(name, input));
+    const label = browserLiveLabel(name, input);
+    bridge.report(label);
+    const timeoutMs = browserCallTimeoutMs(bridge.timeLeft?.());
+    if (timeoutMs === undefined) {
+      return { ok: false, error: NO_TIME_TEXT };
+    }
     try {
       const gated: BrowserGate = await ctx.runQuery(
         internal.orchestratorBrowser.gate,
@@ -506,7 +580,8 @@ export const buildBrowserTools = async (
         await browserTokenFor(secret, accessOf(gated)),
         "tools/call",
         { name, arguments: input ?? {} },
-        CALL_TIMEOUT_MS
+        timeoutMs,
+        abort
       );
       const text = textOf(rpc) || rpc.error?.message || "";
       if (rpc.error || rpc.result?.isError) {
@@ -521,8 +596,9 @@ export const buildBrowserTools = async (
       };
     } catch (error) {
       const message = isTimeout(error)
-        ? `The browser didn't answer in ${CALL_TIMEOUT_MS / 1000} s.`
+        ? browserTimeoutText(label, timeoutMs)
         : toolErrorMessage(error);
+      console.warn(`orchestrator browser ${name} failed: ${message}`);
       return { ok: false, error: clipText(message, ERROR_MAX) };
     }
   };
@@ -533,7 +609,8 @@ export const buildBrowserTools = async (
       inputSchema: jsonSchema(
         item.inputSchema ?? { type: "object", properties: {} }
       ),
-      execute: async (input: unknown) => await run(item.name, input),
+      execute: async (input: unknown, options: { abortSignal?: AbortSignal }) =>
+        await run(item.name, input, options.abortSignal),
     });
   }
   return { instructions: BROWSER_INSTRUCTIONS, tools };

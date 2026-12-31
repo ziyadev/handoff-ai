@@ -695,10 +695,18 @@ export interface TurnState {
   approvalRequested?: boolean;
   /** Tool name -> the error it returned twice this turn (further calls are refused unrun). */
   blockedTools?: Record<string, string>;
+  /**
+   * The turn ran out of steps or time in the middle of its work (its last
+   * free step called a tool that does work, not one that speaks or waits):
+   * the next turn goes on at once (orchestratorWake.ts TURN_CONTINUE_KIND).
+   */
+  cutWhileWorking?: boolean;
   /** The forced last step (finalStepOverride): any `wait` ends the turn. */
   finalStep?: boolean;
   /** The latest tool error this turn (the "Blocked:" fallback line). */
   lastRefusal?: string;
+  /** The latest finished step called a tool that does work (not say or wait). */
+  lastStepWorked?: boolean;
   /** Messages posted this turn (post_message or a set_status note); at most one. */
   posted: number;
   /** `tool + error` -> how many times that tool returned that error this turn. */

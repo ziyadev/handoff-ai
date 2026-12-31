@@ -32,6 +32,7 @@ import type {
   AgentParticipant,
   LivePhase,
   LiveState,
+  TurnWork,
 } from "#/lib/thread-types.ts";
 import {
   drawnTypingRows,
@@ -50,6 +51,28 @@ const ROW_MIN_VISIBLE_MS = 700;
 const LABEL_HOLD_MS = 600;
 /** Human typing shows at once, but doesn't blink out between keystrokes. */
 const TYPER_MIN_VISIBLE_MS = 400;
+/** A running step this old shows its own time next to its label. */
+export const LONG_STEP_MS = 10_000;
+
+/**
+ * How long the running step has run, once that is long (LONG_STEP_MS): a
+ * slow page or a browser call shows it is still on it, not stuck unseen.
+ * Undefined while the step is short or nothing runs.
+ */
+export const longStepMs = (
+  work: Pick<TurnWork, "steps"> | undefined,
+  now: number
+): number | undefined => {
+  const running = [...(work?.steps ?? [])]
+    .reverse()
+    .find((step) => step.endedAt === undefined);
+  if (!running) {
+    return;
+  }
+  const ran = now - running.startedAt;
+  return ran >= LONG_STEP_MS ? ran : undefined;
+};
+
 /** A turn whose only step is this never gets a row. */
 const WRAPPING_UP = /^Wrapping up/u;
 
@@ -248,10 +271,19 @@ const TypingRow = ({
   const [open, toggle] = useToggle(openTurns, turnKey(agent.id, since));
   const listId = useId();
   const foldable = work !== undefined && work.total > 0;
+  const stepMs = longStepMs(work, now);
   const step = (
     <>
       <span className="text-fg-2 flex min-w-0 text-sm" data-slot="agent-step">
         <LiveLabel live={live} shimmer />
+        {stepMs === undefined ? null : (
+          <span
+            className="text-fg-3 shrink-0 pl-1.5 tabular-nums"
+            data-slot="agent-step-time"
+          >
+            · {formatElapsed(stepMs)}
+          </span>
+        )}
       </span>
       <span className="text-fg-4 shrink-0 text-xs tabular-nums">
         {formatElapsed(now - since)}

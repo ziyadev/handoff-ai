@@ -2,13 +2,21 @@ import { describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import {
   accessOf,
+  BROWSER_CALL_MAX_MS,
+  BROWSER_CALL_MIN_MS,
+  BROWSER_CALL_RESERVE_MS,
   BROWSER_INSTRUCTIONS,
+  browserCallTimeoutMs,
   browserLiveLabel,
+  browserTimeoutText,
   browserTokenFor,
+  eitherSignal,
   forOrchestrator,
+  NO_TIME_TEXT,
   ORCHESTRATOR_BROWSER_TOOLS,
   rpcOf,
 } from "../convex/orchestratorBrowser";
+import { MODEL_SILENCE_MS, TURN_BUDGET_MS } from "../convex/orchestratorLive";
 
 // Handoff's own agents in Convex (the lead of a chat or a task) get the
 // browser through the runtime's same proxy as helper agents
@@ -92,5 +100,56 @@ describe("tools and words", () => {
     expect(rpcOf(`event: message\ndata: ${json}\n\n`).result?.tools).toEqual(
       []
     );
+  });
+});
+
+describe("a browser call is bounded", () => {
+  test("each call has at most BROWSER_CALL_MAX_MS, under the model's silence clock", () => {
+    expect(browserCallTimeoutMs(undefined)).toBe(BROWSER_CALL_MAX_MS);
+    expect(browserCallTimeoutMs(10 * 60_000)).toBe(BROWSER_CALL_MAX_MS);
+    // A call that runs long ends as a tool error, never as a "stalled model".
+    expect(BROWSER_CALL_MAX_MS).toBeLessThan(MODEL_SILENCE_MS);
+  });
+
+  test("near the end of a turn a call gets only what leaves time to answer", () => {
+    expect(browserCallTimeoutMs(60_000)).toBe(60_000 - BROWSER_CALL_RESERVE_MS);
+    expect(
+      browserCallTimeoutMs(BROWSER_CALL_RESERVE_MS + BROWSER_CALL_MIN_MS)
+    ).toBe(BROWSER_CALL_MIN_MS);
+    // No time left: the call isn't started (it couldn't finish in the turn).
+    expect(browserCallTimeoutMs(BROWSER_CALL_RESERVE_MS)).toBeUndefined();
+    expect(browserCallTimeoutMs(0)).toBeUndefined();
+  });
+
+  test("a bounded call always ends before the turn's own clock cuts it off", () => {
+    for (let left = 0; left <= TURN_BUDGET_MS; left += 1000) {
+      const bound = browserCallTimeoutMs(left);
+      if (bound !== undefined) {
+        expect(bound).toBeLessThanOrEqual(left - BROWSER_CALL_RESERVE_MS);
+      }
+    }
+  });
+
+  test("a timeout says which action and what to do next", () => {
+    const text = browserTimeoutText("Opening shop.example", 75_000);
+    expect(text).toContain("75 s");
+    expect(text).toContain("Opening shop.example");
+    expect(text).toContain("take a snapshot");
+    expect(NO_TIME_TEXT).toContain("next turn");
+  });
+
+  test("the call ends with whichever comes first: its time or the turn's abort", () => {
+    const time = new AbortController();
+    const turn = new AbortController();
+    const both = eitherSignal(time.signal, turn.signal);
+    expect(both.aborted).toBe(false);
+    turn.abort(new Error("orchestrator turn stopped"));
+    expect(both.aborted).toBe(true);
+    expect((both.reason as Error).message).toBe("orchestrator turn stopped");
+    const done = new AbortController();
+    done.abort(new Error("already"));
+    expect(
+      eitherSignal(new AbortController().signal, done.signal).aborted
+    ).toBe(true);
   });
 });

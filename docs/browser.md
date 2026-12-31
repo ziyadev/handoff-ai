@@ -289,6 +289,30 @@ go on. The words are in `browser-notes.ts`.
   that, Playwright's calls on the frozen tab, and every later call of the
   session, would wait behind each other. The proxy's own calls to
   Playwright (tab lists, the PDF check) time out after 10 s.
+- **Every call is bounded end to end.** Besides Playwright's deadline,
+  the proxy bounds the whole call, getting the window, the server and the
+  tab ready and the checks after it included (`proxyDeadlineMs`: the
+  call's deadline plus 10 s), in the Handoff window and in the person's
+  browser alike: past it the agent gets a tool error ("The browser
+  didn't answer within 70 s … take a snapshot to check"). On the
+  Convex side, a chat's or a task's own agent bounds each call
+  (`BROWSER_CALL_MAX_MS`, 75 s, under the model's 90 s silence clock) and
+  never past what its turn has left minus 20 s; a call is also cancelled
+  the moment the turn stops (Stop, the turn's own clocks), so no fetch
+  outlives its turn. A call that times out is a tool error the agent reads
+  and goes on from, never a turn stuck in "Thinking…".
+- **Work longer than one turn goes on.** A turn has 12 steps and
+  3.5 minutes. When it reaches its forced last steps, or has under 45 s
+  left (`TURN_WRAP_UP_MS`, checked between steps so a call is never cut
+  off mid-way), while its last step was doing work (a browser call, not
+  saying or waiting), it ends cleanly and the next turn starts at once
+  with a `turn-continue` event ("Go on from where it stopped: do not
+  repeat what is already done"). After 6 such turns in a row the work pauses with a note
+  ("needed more than 6 rounds of steps in a row") and Try again; a turn
+  that dies twice in a row without finishing (the watchdog) ends with a
+  note and Try again instead of starting over unseen. While a step runs,
+  the chat shows it with its elapsed time once it passes 10 s ("Opening
+  shop.example · 24s").
 - **Popups and new tabs.** Playwright MCP already tracks every page of the
   context and lists it, and `browser_tabs select` switches to it; the
   network check already treats a tab opened during an agent's call as the

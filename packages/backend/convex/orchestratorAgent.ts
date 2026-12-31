@@ -48,6 +48,7 @@ import {
   LIVE_START_LABEL,
   LIVE_THINKING_LABEL,
   QUIET_TOOLS,
+  TURN_WRAP_UP_MS,
   turnShowsAtStart,
   watchForStop,
 } from "./orchestratorLive";
@@ -137,6 +138,11 @@ export interface TurnResult {
   acted: boolean;
   /** The side-effecting tools it called (orchestratorTools.hasSideEffect). */
   actedTools: string[];
+  /**
+   * Done, but cut off by its own limits (steps or time) in the middle of
+   * its work: the next turn goes on at once (orchestratorWake.ts endTurn).
+   */
+  continued?: boolean;
   /** Why it failed (orchestratorLive TurnFailureKind). */
   errorKind?: string;
   outcome: "blocked" | "done" | "retry";
@@ -167,6 +173,63 @@ const BLOCKED_FALLBACK =
 
 /** The reserved second-to-last step: say what's blocked, ask, or end. */
 const SAY_TOOLS = ["post_message", "request_human", "request_approval"];
+/** Tools that speak or end a turn: a step of only these isn't mid-work. */
+const SAY_OR_END_TOOLS: ReadonlySet<string> = new Set([
+  ...SAY_TOOLS,
+  "wait",
+  "report",
+]);
+
+/** Whether a finished step called a tool that does work (not say or wait). */
+export const stepDidWork = (
+  step: { toolCalls: readonly { toolName: string }[] } | undefined
+): boolean =>
+  (step?.toolCalls ?? []).some((call) => !SAY_OR_END_TOOLS.has(call.toolName));
+
+/**
+ * The turn reached its forced last steps (finalStepOverride): out of steps.
+ * Was it in the middle of its work (its last free step did work)?
+ */
+export const noteStepCap = (
+  turn: ToolScope["turn"],
+  final: unknown,
+  lastStep: Parameters<typeof stepDidWork>[0]
+): void => {
+  if (final) {
+    turn.cutWhileWorking ??= stepDidWork(lastStep);
+  }
+};
+
+/** A done turn cut off by its own limits mid-work goes on in the next one. */
+export const goesOnIfCut = (
+  result: TurnResult,
+  turn: ToolScope["turn"]
+): TurnResult =>
+  result.outcome === "done" && turn.cutWhileWorking
+    ? { ...result, continued: true }
+    : result;
+
+/** The turn log's note for a turn cut off mid-work. */
+const cutNote = (turn: ToolScope["turn"]): string =>
+  turn.cutWhileWorking ? ", cut off mid-work: goes on" : "";
+
+/**
+ * Whether the turn ends here because its time is nearly spent
+ * (TURN_WRAP_UP_MS): a step started now could be cut off mid-call. Marks
+ * the turn cut off mid-work when its last step did work, so the next turn
+ * goes on (TurnResult.continued).
+ */
+export const outOfTurnTime = (
+  timeLeftMs: number,
+  turn: ToolScope["turn"],
+  lastStep: Parameters<typeof stepDidWork>[0]
+): boolean => {
+  if (timeLeftMs >= TURN_WRAP_UP_MS) {
+    return false;
+  }
+  turn.cutWhileWorking ??= stepDidWork(lastStep);
+  return true;
+};
 
 /**
  * The last two steps a turn may take (0-based `stepNumber`). The second to
@@ -1417,6 +1480,7 @@ const runTurn = async (
     threadId,
     agentKey: setup.specialistKey,
     turn: scope.turn,
+    timeLeft: () => clock.timeLeft(),
     report: (text: string) => {
       clock.step();
       visible = true;
@@ -1525,7 +1589,12 @@ const runTurn = async (
           maxOutputTokens,
           temperature: orchestratorTemperature(slug),
           repairToolCall: refuseInvalidToolCallWith(cutOffs),
-          prepareStep: ({ messages, initialMessages, stepNumber }) => {
+          prepareStep: ({
+            messages,
+            initialMessages,
+            stepNumber,
+            steps: stepsSoFar,
+          }) => {
             const clipped = clipTurnMessages(messages, initialMessages.length);
             // The last step may only wait (or report): every turn ends
             // waiting; the one before may only speak or end.
@@ -1534,6 +1603,7 @@ const runTurn = async (
               scope.turn,
               Boolean(setup.specialistKey)
             );
+            noteStepCap(scope.turn, final, stepsSoFar.at(-1));
             if (final && stepNumber >= MAX_STEPS - 1) {
               scope.turn.finalStep = true;
             }
@@ -1551,6 +1621,9 @@ const runTurn = async (
             () => scope.turn.waited,
             tooManyCutOffs,
             isStepCount(MAX_STEPS),
+            // Ends between steps before the turn's time runs out mid-call.
+            ({ steps: stepsSoFar }) =>
+              outOfTurnTime(clock.timeLeft(), scope.turn, stepsSoFar.at(-1)),
           ],
           abortSignal: clock.signal,
           onStepFinish: (step) => {
@@ -1625,9 +1698,10 @@ const runTurn = async (
     if (outcome.outcome === "done") {
       await postBlockedFallback(ctx, scope);
     }
+    outcome = goesOnIfCut(outcome, scope.turn);
     finished = true;
     console.info(
-      `orchestrator turn${label}: ${steps.length} steps, tools [${scope.turn.toolCalls.join(", ")}], ${scope.turn.waited ? `waiting: ${scope.turn.waitReason ?? ""}` : "no wait"}, $${costUsd.toFixed(4)}, ${formatTurnUsage(turnUsage(steps))}, cap ${maxOutputTokens} tokens${cutOffs.count > 0 ? ` (${cutOffs.count} calls cut off)` : ""}, history ${history.historyMessages} msgs / ${history.historyChars} chars (trimmed ${history.trimmedChars})`
+      `orchestrator turn${label}: ${steps.length} steps, tools [${scope.turn.toolCalls.join(", ")}], ${scope.turn.waited ? `waiting: ${scope.turn.waitReason ?? ""}` : "no wait"}, $${costUsd.toFixed(4)}, ${formatTurnUsage(turnUsage(steps))}, cap ${maxOutputTokens} tokens${cutOffs.count > 0 ? ` (${cutOffs.count} calls cut off)` : ""}, history ${history.historyMessages} msgs / ${history.historyChars} chars (trimmed ${history.trimmedChars})${cutNote(scope.turn)}`
     );
   } catch (error) {
     turnError = error;
