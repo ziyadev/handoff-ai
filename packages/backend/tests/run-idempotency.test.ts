@@ -571,15 +571,21 @@ describe("files a turn presents (desktop)", () => {
 });
 
 describe("the web browser (desktop app)", () => {
+  const navigateCall = (url: string) => ({
+    type: "tool-call",
+    tool: "mcp__browser__browser_navigate",
+    command: url,
+  });
+  /** Playwright MCP's answer: the page the tab is on. */
+  const openedAnswer = (url: string) => ({
+    type: "tool-result",
+    output: `### Ran Playwright code\nawait page.goto('${url}');\n### Page\n- Page URL: ${url}\n- Page Title: Page`,
+  });
   const navigate = (sessionId: string, seq: number, urls: string[]) =>
     callback(sessionId, {
       event: "items",
       seq,
-      items: urls.map((url) => ({
-        type: "tool-call",
-        tool: "mcp__browser__browser_navigate",
-        command: url,
-      })),
+      items: urls.flatMap((url) => [navigateCall(url), openedAnswer(url)]),
     });
 
   test("every agent gets it on the desktop app, guarded by its Ask first list", async () => {
@@ -644,6 +650,34 @@ describe("the web browser (desktop app)", () => {
       "instagram.com",
       "competitor.example",
     ]);
+  });
+
+  test("a refused call opens nothing; an answer in a later callback counts", async () => {
+    const { sessionId } = await runningWorker();
+    await callback(sessionId, {
+      event: "items",
+      seq: 2,
+      items: [
+        navigateCall("https://shop.example/"),
+        {
+          type: "tool-result",
+          exitCode: 1,
+          output: "The Browser isn't connected, so nothing was opened.",
+        },
+        navigateCall("https://menu.example/"),
+      ],
+    });
+    expect(statusEvents("used the browser")).toHaveLength(0);
+    expect(sessionRow(sessionId).browserNavigating).toBe(true);
+    await callback(sessionId, {
+      event: "items",
+      seq: 3,
+      items: [openedAnswer("https://menu.example/spring")],
+    });
+    expect(statusEvents("used the browser").map((row) => row.text)).toEqual([
+      "used the browser · opened menu.example",
+    ]);
+    expect(sessionRow(sessionId).browserNavigating).toBeUndefined();
   });
 
   test("a sign-in request is one card that ends with the request, and the agent waits on you", async () => {

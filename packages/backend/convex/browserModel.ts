@@ -106,6 +106,19 @@ export const openedSite = (
   return siteOf(URL_IN_TEXT.exec(trimmed)?.[0] ?? trimmed);
 };
 
+/** Playwright MCP's own line for the page a call left the tab on. */
+const PAGE_URL_LINE = /^- Page URL: (?<url>\S+)/mu;
+
+/**
+ * The site a browser call's answer says the tab is on (Playwright MCP's
+ * "- Page URL:" line); undefined when it has none, as a refused call's
+ * answer (the Browser not connected, a gate's no) never has.
+ */
+export const pageSite = (output: string): string | undefined => {
+  const url = PAGE_URL_LINE.exec(output)?.groups?.url;
+  return url ? siteOf(url) : undefined;
+};
+
 /** How the thread line starts (the web shows it with a browser icon). */
 export const BROWSER_EVENT_PREFIX = "used the browser";
 

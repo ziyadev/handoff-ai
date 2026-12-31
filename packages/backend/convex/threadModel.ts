@@ -1478,6 +1478,12 @@ export const sessionFields = {
    * about ("used the browser · opened <site>", browserModel.ts), newest last.
    */
   browserSites: v.optional(v.array(v.string())),
+  /**
+   * The session's last browser_navigate call has no answer yet: the thread
+   * line waits for the answer to say the page opened (a refused call, the
+   * Browser not connected, opens nothing).
+   */
+  browserNavigating: v.optional(v.boolean()),
   costUsd: v.number(),
   startedAt: v.number(),
   updatedAt: v.number(),

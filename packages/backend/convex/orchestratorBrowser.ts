@@ -5,7 +5,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { env, internalMutation, internalQuery } from "./_generated/server";
-import { browserEventText, siteOf } from "./browserModel";
+import { browserEventText, pageSite, siteOf } from "./browserModel";
 import {
   BROWSER_RESULT_MAX,
   ORCHESTRATOR_BROWSER_TOOLS,
@@ -98,7 +98,6 @@ const TRAILING_SLASHES = /\/+$/u;
 const BASE64_PADDING = /[=]+$/u;
 const UNDERSCORES = /_+/gu;
 /** The page a result says the tab is on (`- Page URL: …`). */
-const PAGE_URL = /^- Page URL: (?<url>\S+)/mu;
 
 /** The approval purpose that lets one change through (`approved`). */
 export const BROWSER_APPROVAL_TOOL = "browser";
@@ -529,7 +528,7 @@ export const buildBrowserTools = async (
         activityId: approvalId,
       });
     }
-    const site = siteOf(PAGE_URL.exec(text)?.groups?.url ?? "");
+    const site = pageSite(text);
     if (name === "browser_navigate" && site && !announced.has(site)) {
       announced.add(site);
       await ctx.runMutation(internal.threadOps.addEvent, {
