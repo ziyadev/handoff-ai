@@ -351,6 +351,7 @@ const COVERED = [
   "browserSessions",
   "artifacts",
   "ciFailures",
+  "contextSummaries",
   "deletedApps",
   "inboxItems",
   "orchestratorEvents",

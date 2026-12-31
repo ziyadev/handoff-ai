@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
+import { ORCHESTRATOR_BROWSER_TOOLS } from "../convex/browserToolNames";
 import {
   accessOf,
   BROWSER_CALL_MAX_MS,
@@ -13,7 +14,6 @@ import {
   eitherSignal,
   forOrchestrator,
   NO_TIME_TEXT,
-  ORCHESTRATOR_BROWSER_TOOLS,
   rpcOf,
 } from "../convex/orchestratorBrowser";
 import { MODEL_SILENCE_MS, TURN_BUDGET_MS } from "../convex/orchestratorLive";

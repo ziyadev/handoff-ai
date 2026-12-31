@@ -290,7 +290,7 @@ const useLeadStop = (threadId: Id<"threads"> | undefined) => {
 
 /** What the ring says once the lead's history reaches its budget. */
 const HISTORY_NOTE =
-  "Past this budget the oldest turns are left out of what the orchestrator sees. Its input also carries instructions, tools and the task state.";
+  "Past this budget the oldest turns are summarized: the orchestrator keeps the summary and the recent turns. Its input also carries instructions, tools and the task state.";
 
 /** The lead's history budget on its latest turn (orchestratorStats.contextUsage). */
 const useLeadContextUsage = (

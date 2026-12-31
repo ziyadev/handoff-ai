@@ -22,6 +22,7 @@ export const MIN_STEP_OUTPUT_TOKENS = 4096;
 export const MAX_STEP_OUTPUT_TOKENS = 32_768;
 
 interface CatalogModel {
+  readonly contextWindow: number;
   readonly maxTokens: number;
 }
 
@@ -39,25 +40,23 @@ const OPENROUTER_CATALOG: Catalog = OPENROUTER_MODELS;
 
 const DOT = /\./gu;
 
-const maxTokensOf = (model: CatalogModel | undefined): number | undefined => {
-  const max = model?.maxTokens;
-  return typeof max === "number" && Number.isFinite(max) && max > 0
-    ? max
+const positive = (value: number | undefined): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
     : undefined;
-};
 
 /**
- * The model's own max output tokens from pi-ai's registry, or undefined when
- * it doesn't know the model. On OpenRouter the slug is the registry id; on
- * the gateway it is "<provider>/<model id>", and an OpenRouter-style Claude
- * version ("claude-opus-5.5") is looked up dashed too, as the gateway does.
+ * The model's entry in pi-ai's registry, or undefined when it doesn't know
+ * the model. On OpenRouter the slug is the registry id; on the gateway it is
+ * "<provider>/<model id>", and an OpenRouter-style Claude version
+ * ("claude-opus-5.5") is looked up dashed too, as the gateway does.
  */
-export const modelMaxOutputTokens = (
+const catalogModel = (
   slug: string,
   gateway: boolean
-): number | undefined => {
+): CatalogModel | undefined => {
   if (!gateway) {
-    return maxTokensOf(OPENROUTER_CATALOG[slug]);
+    return OPENROUTER_CATALOG[slug];
   }
   const cut = slug.indexOf("/");
   const catalog = cut > 0 ? GATEWAY_CATALOGS[slug.slice(0, cut)] : undefined;
@@ -65,8 +64,23 @@ export const modelMaxOutputTokens = (
     return;
   }
   const id = slug.slice(cut + 1);
-  return maxTokensOf(catalog[id] ?? catalog[id.replace(DOT, "-")]);
+  return catalog[id] ?? catalog[id.replace(DOT, "-")];
 };
+
+/** The model's own max output tokens from pi-ai's registry, if it knows it. */
+export const modelMaxOutputTokens = (
+  slug: string,
+  gateway: boolean
+): number | undefined => positive(catalogModel(slug, gateway)?.maxTokens);
+
+/**
+ * The model's context window (tokens) from pi-ai's registry, if it knows
+ * it: what the history budget is worked out from (contextCompaction.ts).
+ */
+export const modelContextWindow = (
+  slug: string,
+  gateway: boolean
+): number | undefined => positive(catalogModel(slug, gateway)?.contextWindow);
 
 /** A step's cap for a model whose max output is `modelMax` (unknown: floor). */
 export const stepOutputCap = (modelMax: number | undefined): number => {

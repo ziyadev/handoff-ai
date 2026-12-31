@@ -8,6 +8,10 @@ import type {
 } from "ai";
 import { asSchema, zodSchema } from "ai";
 import { v } from "convex/values";
+import {
+  BROWSER_RESULT_MAX,
+  ORCHESTRATOR_BROWSER_TOOLS,
+} from "./browserToolNames";
 import type { ReasoningEffort } from "./threadModel";
 import { DEFAULT_REASONING_EFFORT } from "./threadModel";
 import type { ToolCallCutOffs } from "./toolCallCutOff";
@@ -23,9 +27,14 @@ import { cutOffToolCallText } from "./toolCallCutOff";
 // - "Invalid input for tool X: <the whole raw input>" errors become one line,
 // - reasoning parts and OpenRouter `reasoning_details` are dropped from past
 //   turns (the current turn keeps them, providers may need them mid-loop),
-// - past turns are bounded by count (RECENT_MESSAGES) and size
-//   (HISTORY_CHAR_BUDGET), oldest dropped first; the per-turn thread state
-//   (buildTurnState) carries the thread's timeline for older context,
+// - past turns are compacted (historyMemory.ts, Pi's compaction ported in
+//   contextCompaction.ts): past a token threshold from the model's context
+//   window the older part is summarized and only the summary plus the
+//   recent turns are sent; older big tool results become one-line stubs.
+//   Without that (a dry preview, a failed summary) they are bounded by count
+//   (RECENT_MESSAGES) and size (HISTORY_CHAR_BUDGET), oldest dropped first;
+//   the per-turn thread state (buildTurnState) carries the thread's
+//   timeline for older context,
 // - that thread state goes in front of the turn's prompt as sent, after the
 //   history: the system prompt stays static (prompt cache) and the state is
 //   never stored, so old states don't pile up in the agent thread,
@@ -45,11 +54,22 @@ export const HISTORY_PART_MAX = 3000;
 /** Per-tool overrides of HISTORY_PART_MAX (tool name -> max chars). */
 export const HISTORY_PART_MAX_BY_TOOL: Readonly<Record<string, number>> = {};
 /**
+ * A browser result in the turn that called it: the page as the tool
+ * returned it (BROWSER_RESULT_MAX of text), with room for its JSON wrapper's
+ * escapes, so the turn reads the whole page it opened.
+ */
+export const BROWSER_TURN_PART_MAX = 2 * BROWSER_RESULT_MAX;
+
+/**
  * Larger clips for the read tools' results in the turn that called them:
  * the lead sees what it asked for whole, while past turns' copies (sent
- * again every turn) stay at the history clip.
+ * again every turn) stay at the history clip, or become a one-line stub
+ * once older than the kept recent history (historyMemory.ts).
  */
 export const TURN_PART_MAX_BY_TOOL: Readonly<Record<string, number>> = {
+  ...Object.fromEntries(
+    ORCHESTRATOR_BROWSER_TOOLS.map((name) => [name, BROWSER_TURN_PART_MAX])
+  ),
   read_diff: 12_000,
   read_worker_transcript: 10_000,
   read_file: 8000,
@@ -435,10 +455,16 @@ export const alternateTurns = <Message extends { role: string }>(
 };
 
 export interface HistoryStats {
+  /** The older history was summarized this turn (historyMemory.ts). */
+  compacted?: boolean;
+  /** A summary failed and the clipped history went instead. */
+  fellBack?: boolean;
   /** Chars of agent-thread history sent with the turn's first step. */
   historyChars: number;
   /** Messages of history sent. */
   historyMessages: number;
+  /** pi-ai's estimate of the history's tokens as sent. */
+  tokensSent?: number;
   /** Chars dropped or clipped from the fetched history. */
   trimmedChars: number;
 }
@@ -469,14 +495,36 @@ export const withTurnState = (
 };
 
 /**
+ * An agent thread's history as it is replayed, with compaction
+ * (historyMemory.ts): the summary of what came before the cut point, then
+ * the messages since. `fetchedChars` is what was read before shaping.
+ */
+export type HistoryMemory = () => Promise<{
+  fetchedChars: number;
+  history: ModelMessage[];
+}>;
+
+/**
  * The agent's context hook: sanitized, budgeted history + this call's
  * prompt, with the turn's state (`state()`) put in front of the prompt.
+ * With `memory` the history is the thread's compacted memory (the agent
+ * fetches none itself); without, the fetched recent messages clipped.
  * Fills `stats` for the turn log.
  */
 export const createHistoryContextHandler =
-  (stats?: HistoryStats, state?: () => string | undefined): ContextHandler =>
-  (_ctx, args) => {
-    const history = prepareHistory([...args.search, ...args.recent]);
+  (
+    stats?: HistoryStats,
+    state?: () => string | undefined,
+    memory?: HistoryMemory
+  ): ContextHandler =>
+  async (_ctx, args) => {
+    const replayed = memory
+      ? await memory()
+      : {
+          history: prepareHistory([...args.search, ...args.recent]),
+          fetchedChars: messagesChars(args.recent),
+        };
+    const { history } = replayed;
     const rest = sanitizeMessages(
       [
         ...args.inputMessages,
@@ -490,10 +538,10 @@ export const createHistoryContextHandler =
       stats.historyMessages = history.length;
       stats.trimmedChars = Math.max(
         0,
-        messagesChars(args.recent) - stats.historyChars
+        replayed.fetchedChars - stats.historyChars
       );
     }
-    return Promise.resolve(alternateTurns([...history, ...rest]));
+    return alternateTurns([...history, ...rest]);
   };
 
 /**

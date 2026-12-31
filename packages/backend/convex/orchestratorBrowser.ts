@@ -6,6 +6,10 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { env, internalMutation, internalQuery } from "./_generated/server";
 import { browserEventText, siteOf } from "./browserModel";
+import {
+  BROWSER_RESULT_MAX,
+  ORCHESTRATOR_BROWSER_TOOLS,
+} from "./browserToolNames";
 import { isDesktop } from "./harnessFallback";
 import { workerConfigured } from "./harnessWorker";
 import { matchApproval } from "./orchestratorContext";
@@ -89,35 +93,12 @@ export const browserTimeoutText = (label: string, ms: number): string =>
 export const NO_TIME_TEXT =
   "No time is left in this turn for another browser call. Nothing was done; it goes on in your next turn.";
 const LIST_TIMEOUT_MS = 15_000;
-/** Page snapshots are what the agent reads: more room than other MCP results. */
-const RESULT_MAX = 16_000;
 const ERROR_MAX = 1200;
 const TRAILING_SLASHES = /\/+$/u;
 const BASE64_PADDING = /[=]+$/u;
 const UNDERSCORES = /_+/gu;
 /** The page a result says the tab is on (`- Page URL: …`). */
 const PAGE_URL = /^- Page URL: (?<url>\S+)/mu;
-
-/**
- * The tools an orchestrator gets: looking, tabs, and acting on a page.
- * Not the sign-in request (it waits on a helper run's card; an
- * orchestrator asks the person with request_human instead), nor code.
- */
-export const ORCHESTRATOR_BROWSER_TOOLS: readonly string[] = [
-  "browser_navigate",
-  "browser_navigate_back",
-  "browser_snapshot",
-  "browser_take_screenshot",
-  "browser_tabs",
-  "browser_wait_for",
-  "browser_click",
-  "browser_type",
-  "browser_fill_form",
-  "browser_select_option",
-  "browser_press_key",
-  "browser_hover",
-  "browser_handle_dialog",
-];
 
 /** The approval purpose that lets one change through (`approved`). */
 export const BROWSER_APPROVAL_TOOL = "browser";
@@ -591,8 +572,8 @@ export const buildBrowserTools = async (
       await afterCall(name, input, text, gated.approvalId);
       return {
         ok: true,
-        result: clipText(text || "(no output)", RESULT_MAX),
-        ...(text.length > RESULT_MAX ? { truncated: true } : {}),
+        result: clipText(text || "(no output)", BROWSER_RESULT_MAX),
+        ...(text.length > BROWSER_RESULT_MAX ? { truncated: true } : {}),
       };
     } catch (error) {
       const message = isTimeout(error)
