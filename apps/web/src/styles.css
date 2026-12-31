@@ -1572,6 +1572,47 @@
   background-image: none;
 }
 
+/* Flow map (components/flow): a card whose agent is working breathes a soft
+   amber ring, and the arrow carrying live work runs toward it. Both stop
+   under reduced motion; the colour alone still says "working". */
+@keyframes flow-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--st-progress) 0%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px
+      color-mix(in oklch, var(--st-progress) 18%, transparent);
+  }
+}
+
+@keyframes flow-edge-run {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+.flow-pulse {
+  animation: flow-pulse 2.2s ease-in-out infinite;
+}
+
+.flow-edge-active {
+  stroke-dasharray: 6 4;
+  animation: flow-edge-run 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-pulse,
+  .flow-edge-active {
+    animation: none !important;
+  }
+}
+
+[data-motion="reduce"] .flow-pulse,
+[data-motion="reduce"] .flow-edge-active {
+  animation: none !important;
+}
+
 /* Streaming reply (thread timeline draft): a soft caret after the last line.
    It holds still under reduced motion. */
 @keyframes draft-caret {

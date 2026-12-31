@@ -611,6 +611,12 @@ export const workStepValidator = v.object({
   /** A call in the step returned an error. */
   failed: v.optional(v.boolean()),
   /**
+   * The tool a tool step ran ("browser_navigate", "create_app"), for the
+   * flow map's tool chips (flowMapModel.ts). Absent on thinking and
+   * writing steps, and on steps saved before it was kept.
+   */
+  tool: v.optional(v.string()),
+  /**
    * The model's own reasoning streamed during the step (Claude thinking,
    * OpenAI/Codex reasoning summaries, Gemini thoughts), bounded
    * (orchestratorProgress.ts REASONING_STEP_MAX / REASONING_TURN_MAX).

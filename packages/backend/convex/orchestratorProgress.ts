@@ -459,6 +459,7 @@ export const createTurnProgress = (options: {
             ...(step.endedAt === undefined ? {} : { endedAt: step.endedAt }),
             ...(step.count === undefined ? {} : { count: step.count }),
             ...(step.failed ? { failed: true } : {}),
+            ...(step.tool ? { tool: step.tool } : {}),
             ...(text ? { reasoning: text } : {}),
           };
         }),

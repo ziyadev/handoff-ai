@@ -5,14 +5,18 @@ import { EmptyState } from "#/components/empty-state.tsx";
 import { ThreadView } from "#/components/thread/thread-page.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { useActivityAnchor } from "#/hooks/use-activity-anchor.ts";
-import { searchParams, textParam } from "#/lib/search-params.ts";
+import { choiceParam, searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import { prefetchThread } from "#/lib/thread-prefetch.ts";
 import { keyFromParam } from "#/lib/threads.ts";
 
+const THREAD_VIEWS = ["flow"] as const;
+
 const searchSchema = searchParams({
   session: textParam,
   run: textParam,
+  // `?view=flow`: the Flow tab (who handed what to whom) instead of the chat.
+  view: choiceParam(THREAD_VIEWS),
 });
 
 // `$threadId` is the lowercased thread key (`hnd-12`); the thread itself is a
@@ -51,18 +55,33 @@ const NotFound = () => (
 function ThreadDetailRoute() {
   useActivityAnchor(); // inbox: `#activity-<id>` deep links
   const { threadId: param } = Route.useParams();
-  const { session, run } = Route.useSearch();
+  const { session, run, view } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const openSession = useCallback(
     (agentId: string, runId?: string) =>
       navigate({
-        search: { session: agentId, run: runId },
+        search: (prev) => ({ view: prev.view, session: agentId, run: runId }),
         resetScroll: false,
       }),
     [navigate]
   );
   const closeSession = useCallback(
-    () => navigate({ search: {}, resetScroll: false }),
+    () =>
+      navigate({
+        search: (prev) => ({ view: prev.view }),
+        resetScroll: false,
+      }),
+    [navigate]
+  );
+  const changeView = useCallback(
+    (next: "chat" | "flow") =>
+      navigate({
+        search: (prev) => ({
+          ...prev,
+          view: next === "flow" ? "flow" : undefined,
+        }),
+        resetScroll: false,
+      }),
     [navigate]
   );
 
@@ -76,11 +95,13 @@ function ThreadDetailRoute() {
       // Remount per thread so scroll pinning and panel state start fresh.
       key={key}
       missing={<NotFound />}
+      onChangeView={changeView}
       onCloseSession={closeSession}
       onOpenSession={openSession}
       runId={run}
       sessionId={session}
       threadKey={key}
+      view={view === "flow" ? "flow" : "chat"}
     />
   );
 }
