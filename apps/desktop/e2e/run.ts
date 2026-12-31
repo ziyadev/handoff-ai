@@ -129,6 +129,8 @@ const FAKE_LLM_PORT = 14_999;
 const TASK_URL = /\/threads\/hnd-\d+/u;
 const FAKE_SKILLS_PORT = 14_998;
 const ROLE = process.env.E2E_ROLE ?? "fixer";
+/** Any folder control (a chip "Folder: …", or "Choose a folder"). */
+const FOLDER_CONTROL = /folder/iu;
 /** The role's name as people see it (teamSeed.ts: the `fixer` slug is the Builder). */
 const ROLE_NAME = process.env.E2E_ROLE_NAME ?? "Builder";
 /** The avatar saves in the background; a reload checks it was kept. */
@@ -1131,7 +1133,7 @@ try {
     await page
       .locator("form")
       .filter({ has: page.getByLabel("Message Handoff") })
-      .getByRole("button", { name: /folder/iu })
+      .getByRole("button", { name: FOLDER_CONTROL })
       .count();
   if ((await composerFolders()) > 0) {
     throw new Error("a chat's composer shows a folder control");

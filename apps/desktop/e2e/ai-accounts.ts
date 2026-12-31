@@ -124,25 +124,26 @@ const rowSays = async (page: Page, providerId: string, text: string) => {
 /** The Settings dot's words (apps/web lib/nav-counts.ts SIGN_IN_ATTENTION). */
 const SIGN_IN_ATTENTION = "An AI account needs you to sign in again";
 const DOT_POLL_MS = 500;
+const AI_ACCOUNTS_LINK = /AI accounts/u;
 
 /** Whether the Settings nav's AI accounts row carries the dot. */
 const hasDot = async (page: Page): Promise<boolean> =>
   (await page
     .getByRole("navigation", { name: "Settings" })
-    .getByRole("link", { name: /AI accounts/u })
+    .getByRole("link", { name: AI_ACCOUNTS_LINK })
     .getByText(SIGN_IN_ATTENTION)
     .count()) > 0;
 
 /** Waits until the dot is `on` (or off), from live state (nav.counts). */
 const dotIs = async (page: Page, on: boolean, what: string) => {
   const until = Date.now() + STEP_TIMEOUT_MS;
+  // biome-ignore lint/performance/noAwaitInLoops: polling one page.
   while ((await hasDot(page)) !== on) {
     if (Date.now() > until) {
       throw new Error(
         `expected: ${what} (the dot stayed ${on ? "off" : "on"})`
       );
     }
-    // biome-ignore lint/performance/noAwaitInLoops: polling one page.
     await page.waitForTimeout(DOT_POLL_MS);
   }
   // It stays that way (not a blink while a check runs).

@@ -281,6 +281,7 @@ const startProbe = async (tab: Page, reply: string, sent: string) => {
         ids.set(element, id);
         return id;
       };
+      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: runs in the page, so it can't share helpers with this file; one frame's sample.
       const look = () => {
         const found = find();
         const node = found ? idOf(found.element) : 0;
@@ -440,7 +441,7 @@ const drawStrip = async (
   title: string,
   path: string
 ) => {
-  const landedAt = judge(frames).landedAt;
+  const { landedAt } = judge(frames);
   const cells = frames
     .map((frame) => {
       const color = frame.replied ? "#a3a3a3" : COLORS[frame.what];

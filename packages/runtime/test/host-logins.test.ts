@@ -498,7 +498,11 @@ describe("Google logins", () => {
     expect((await logins.status("antigravity")).connected).toBe(true);
     logins.markRejected?.("antigravity");
     // One reconnect, not a loop: new runs fail fast without starting agy.
-    expect(await logins.status("antigravity")).toEqual({ connected: false });
+    // Expired: the Settings dot asks to sign in again.
+    expect(await logins.status("antigravity")).toEqual({
+      connected: false,
+      expired: true,
+    });
     await expect(logins.runCredential("antigravity")).rejects.toThrow(
       "Google sign-in needed"
     );
