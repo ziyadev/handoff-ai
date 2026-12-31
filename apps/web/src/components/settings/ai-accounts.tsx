@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useAction, useMutation } from "convex/react";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
-import { useCallback, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { HarnessTile } from "#/components/harnesses/harness-badges.tsx";
 import { HarnessSheet } from "#/components/harnesses/harness-sheet.tsx";
@@ -482,6 +482,23 @@ export const AiAccountsSettings = ({
     refresh().catch(() => undefined);
     refreshLogins().catch(() => undefined);
   }, [refresh, refreshLogins]);
+  // A sign-in that changed while the page is open (read again by
+  // useGatewayStatus) re-checks the agents' logins too, so the Settings
+  // dot (nav.ts, from those checks) follows it without a reload.
+  const signIns = (gateway.status?.providers ?? [])
+    .map((row) => `${row.id}:${row.signedIn}:${row.expired === true}`)
+    .join(",");
+  const seenSignIns = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!signIns) {
+      return;
+    }
+    const before = seenSignIns.current;
+    seenSignIns.current = signIns;
+    if (before !== undefined && before !== signIns) {
+      refreshLogins().catch(() => undefined);
+    }
+  }, [refreshLogins, signIns]);
   const harnessOf = (account: AiAccount) =>
     harnesses.find((harness) => harness.id === account.harnessId);
   const current = AI_ACCOUNTS.find(

@@ -56,27 +56,83 @@ export interface Gateway {
   status: GatewayStatus | null;
 }
 
-/** The runtime's sign-ins, read once on mount and on `refresh`. */
+/** While the page is open, the sign-ins are read again this often. */
+const STATUS_EVERY_MS = 10_000;
+/** A read that failed is tried again this soon. */
+const STATUS_RETRY_MS = 2000;
+
+/**
+ * The runtime's sign-ins, as they are now: read on mount, on `refresh`,
+ * every STATUS_EVERY_MS while the window is in view, and again as soon as
+ * it comes back into view. A sign-in or sign-out made anywhere (another
+ * window, a CLI, a failed renewal) shows without a reload, and a read that
+ * failed is retried instead of leaving the rows on "Checking…". Only the
+ * newest read counts: an older answer that lands late can't bring back a
+ * sign-in that is gone.
+ */
 export const useGatewayStatus = (): Gateway => {
   const load = useAction(api.llmGateway.status);
   const [status, setStatus] = useState<GatewayStatus | null>(null);
   const [loading, setLoading] = useState(true);
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    try {
-      const next = await load({});
-      setStatus(next);
-      return next;
-    } catch (error) {
-      toast.error(errorMessage(error, "Couldn't read the sign-in status."));
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  }, [load]);
+  const latest = useRef(0);
+  const failing = useRef(false);
+  /** Counts failed reads in a row: each re-arms a quick retry. */
+  const [failures, setFailures] = useState(0);
+  const read = useCallback(
+    async (quiet: boolean) => {
+      latest.current += 1;
+      const call = latest.current;
+      if (!quiet) {
+        setLoading(true);
+      }
+      try {
+        const next = await load({});
+        if (call === latest.current) {
+          failing.current = false;
+          setFailures(0);
+          setStatus(next);
+        }
+        return next;
+      } catch (error) {
+        // One toast per run of failures; the retry keeps trying quietly.
+        if (call === latest.current && !(quiet && failing.current)) {
+          toast.error(errorMessage(error, "Couldn't read the sign-in status."));
+        }
+        if (call === latest.current) {
+          failing.current = true;
+          setFailures((count) => count + 1);
+        }
+        return null;
+      } finally {
+        if (call === latest.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [load]
+  );
+  const refresh = useCallback(() => read(false), [read]);
   useEffect(() => {
-    refresh().catch(() => undefined);
-  }, [refresh]);
+    read(false).catch(() => undefined);
+  }, [read]);
+  useEffect(() => {
+    const again = () => {
+      if (document.visibilityState === "visible") {
+        read(true).catch(() => undefined);
+      }
+    };
+    const timer = window.setInterval(again, STATUS_EVERY_MS);
+    const soon =
+      failures > 0 ? window.setTimeout(again, STATUS_RETRY_MS) : undefined;
+    document.addEventListener("visibilitychange", again);
+    window.addEventListener("focus", again);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(soon);
+      document.removeEventListener("visibilitychange", again);
+      window.removeEventListener("focus", again);
+    };
+  }, [failures, read]);
   return { status, loading, refresh };
 };
 

@@ -13,6 +13,7 @@
  * - when the sign-in expires and can't be renewed, the row (and the agent
  *   sheet) say "Sign in again" in that one place, which starts Claude's
  *   own sign-in in the browser (pi-ai OAuth);
+ * - the list follows the real sign-ins while it is open (no reload);
  * - Sign out of Claude stops agents and Handoff using it, and the Claude
  *   Code login still on the computer is not picked up again;
  * - the Settings dot (sidebar Settings, and AI accounts in Settings' nav)
@@ -115,10 +116,23 @@ const row = (page: Page, providerId: string): Locator =>
   page.locator(`li[data-account="${providerId}"]`);
 
 const rowSays = async (page: Page, providerId: string, text: string) => {
-  await row(page, providerId)
-    .getByText(text, { exact: true })
-    .first()
-    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  try {
+    await row(page, providerId)
+      .getByText(text, { exact: true })
+      .first()
+      .waitFor({ timeout: STEP_TIMEOUT_MS });
+  } catch (error) {
+    // What the row said instead, so a failure in CI says why.
+    const said = await row(page, providerId)
+      .first()
+      .textContent({ timeout: 1000 })
+      .then((text) => text ?? "")
+      .catch(() => "(no row)");
+    throw new Error(
+      `the ${providerId} row never said "${text}"; it says: ${said}`,
+      { cause: error }
+    );
+  }
 };
 
 /** The Settings dot's words (apps/web lib/nav-counts.ts SIGN_IN_ATTENTION). */
@@ -305,10 +319,13 @@ const expiryChecks = async (page: Page, data: string) => {
   await row(page, "anthropic").getByRole("button", { name: "Cancel" }).click();
 
   // As if the browser sign-in finished: the store has a fresh credential.
+  // The page stays open: it shows the change without a reload.
   writeFileSync(authFile(data), JSON.stringify(saved));
-  await page.goto(`${WEB}${ACCOUNTS}`);
   await rowSays(page, "anthropic", "Signed in");
-  expect(true, "signed in again for agents and Handoff");
+  expect(
+    true,
+    "signed in again for agents and Handoff, shown on the open page"
+  );
   await dotIs(page, false, "signed in again: the Settings dot is gone");
 };
 
