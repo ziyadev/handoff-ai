@@ -11,6 +11,8 @@ export const OAUTH_CALLBACK_PATH = "/integrations/oauth/callback";
 export const GITHUB_SETUP_PATH = "/github/setup";
 /** Runtime callbacks: logins, repo prep and runs (harnessCallback.ts). */
 export const HARNESS_CALLBACK_PATH = "/harness/callback";
+/** The desktop runtime's Browser reports: tabs, not connected (browserTabs.ts). */
+export const BROWSER_REPORT_PATH = "/browser/report";
 /** Per-source signal webhooks: `/signals/in/<publicId>` (signalIngest.ts). */
 export const SIGNALS_IN_PREFIX = "/signals/in/";
 /** The GitHub App webhook (signalIngest.ts). */

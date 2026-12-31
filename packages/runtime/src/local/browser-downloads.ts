@@ -1,18 +1,16 @@
 /**
- * Files the browser downloads (docs/browser.md "Downloads"). Playwright MCP
- * attached over CDP leaves downloads to the browser, which saves them in
- * the person's Downloads folder where no agent learns of them. The request
- * check's DevTools connection (browser-network.ts) therefore tells the
- * browser to save every download under Handoff's own folder
- * (`Browser.setDownloadBehavior`, as a file named by its id) and reports
- * each one here:
+ * Files agents download in the Browser (docs/browser.md "Downloads"). The
+ * Browser is the person's own Chrome, reached through Handoff's extension,
+ * which can't tell Chrome where to save (that takes a browser-level
+ * DevTools connection). So an agent tab's download is followed instead:
  *
- * - An agent's (it started in an agent's tab, or during an agent's call)
- *   is renamed to its own name in `<dataDir>/presented/browser/downloads`
- *   and its path given to the agent with its next answer; a PDF's text is
- *   read too (`readPdf`), into a `.txt` beside it.
- * - The person's (their own tab in the Handoff window) is moved on to
- *   their Downloads folder, where the browser would have put it.
+ * - Its `Page.downloadWillBegin` names it (`begin`); only agent tabs are
+ *   watched, so every download here is an agent's.
+ * - Once Chrome saved it in its own folder, the extension says where
+ *   (`saved`): the file is copied under its own name to
+ *   `<dataDir>/presented/browser/downloads`, its path given to the agent
+ *   with its next answer (a PDF's text is read too, `readPdf`, into a
+ *   `.txt` beside it), and Chrome's copy and entry are removed.
  */
 import {
   closeSync,
@@ -20,11 +18,8 @@ import {
   existsSync,
   mkdirSync,
   openSync,
-  readdirSync,
   readFileSync,
   readSync,
-  renameSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { extname, join } from "node:path";
@@ -143,7 +138,6 @@ export const readPdf = async (
 };
 
 interface Download {
-  agent: boolean;
   bytes: number;
   /** Settles once the file is in place (or failed). */
   done: Promise<void>;
@@ -170,67 +164,42 @@ export interface DownloadProgress {
   state?: string;
 }
 
-/**
- * A name Chrome gives a download while it saves it (`allowAndName`): its id,
- * a UUID, with or without `.crdownload`, whatever the build.
- */
-const CHROME_TEMP_NAME =
-  /^(?<guid>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.crdownload)?$/iu;
-
 export class BrowserDownloads {
-  /** Where the browser saves every download, and agents find theirs. */
+  /** Where agents find their downloads. */
   readonly dir: string;
-  /** Where the person's own downloads go (their Downloads folder). */
-  private readonly personDir: string;
   private readonly log: (message: string) => void;
   private readonly downloads = new Map<string, Download>();
   /** Final paths promised to downloads still under way. */
   private readonly reserved = new Set<string>();
 
-  constructor(options: {
-    dir: string;
-    log: (message: string) => void;
-    personDir: string;
-  }) {
+  constructor(options: { dir: string; log: (message: string) => void }) {
     this.dir = options.dir;
-    this.personDir = options.personDir;
     this.log = options.log;
   }
 
-  /** `Browser.setDownloadBehavior`'s parameters: every download here. */
-  behavior(): Record<string, unknown> {
-    mkdirSync(this.dir, { recursive: true });
-    return {
-      behavior: "allowAndName",
-      downloadPath: this.dir,
-      eventsEnabled: true,
-    };
-  }
-
-  /** `Browser.downloadWillBegin`; `agent`: it started for an agent. */
-  begin(event: DownloadBegin, agent: boolean): void {
+  /** An agent tab's `Page.downloadWillBegin`. */
+  begin(event: DownloadBegin): void {
     if (this.downloads.has(event.guid)) {
       return;
     }
-    const dir = agent ? this.dir : this.personDir;
     const fallback = safeFileName(
       new URL(event.url ?? "http://x/download").pathname.split("/").at(-1) ??
         "",
       "download"
     );
+    mkdirSync(this.dir, { recursive: true });
     const name = freeName(
-      dir,
+      this.dir,
       safeFileName(event.suggestedFilename ?? "", fallback),
       this.reserved
     );
-    const path = join(dir, name);
+    const path = join(this.dir, name);
     this.reserved.add(path);
     let finish: () => void = () => undefined;
     const done = new Promise<void>((resolve) => {
       finish = resolve;
     });
     this.downloads.set(event.guid, {
-      agent,
       bytes: 0,
       done,
       finish,
@@ -241,104 +210,60 @@ export class BrowserDownloads {
       state: "downloading",
       url: event.url ?? "",
     });
-    this.log(
-      `browser: downloading ${name} for ${agent ? "an agent" : "the person"}`
-    );
+    this.log(`browser: an agent is downloading ${name}`);
     this.forget();
   }
 
-  /** `Browser.downloadProgress`. */
+  /** `Page.downloadProgress`: its size, or that it was cancelled. */
   progress(event: DownloadProgress): void {
     const download = this.downloads.get(event.guid);
     if (download?.state !== "downloading") {
       return;
     }
     download.bytes = event.receivedBytes ?? download.bytes;
-    if (event.state === "completed") {
-      this.complete(download).catch((error: unknown) => {
-        this.log(
-          `browser: couldn't keep ${download.name}: ${error instanceof Error ? error.message : String(error)}`
-        );
-        download.state = "failed";
-        this.reserved.delete(download.path);
-        download.finish();
-      });
-    } else if (event.state === "canceled") {
+    if (event.state === "canceled") {
       download.state = "failed";
       this.reserved.delete(download.path);
-      rmSync(join(this.dir, download.guid), { force: true });
-      this.sweep();
       download.finish();
     }
   }
 
-  /** Puts a finished file under its own name (and reads a PDF's text). */
-  private async complete(download: Download): Promise<void> {
-    const saved = join(this.dir, download.guid);
-    if (download.agent) {
-      renameSync(saved, download.path);
+  /**
+   * Chrome saved it at `from`: copied under its own name (a PDF's text
+   * read). True when the copy is here (Chrome's may go).
+   */
+  async saved(guid: string, from: string): Promise<boolean> {
+    const download = this.downloads.get(guid);
+    if (download?.state !== "downloading") {
+      return false;
+    }
+    try {
+      copyFileSync(from, download.path);
       if (startsWithPdf(download.path)) {
         download.pdf = await readPdf(
           new Uint8Array(readFileSync(download.path)),
           `${download.path}.txt`
         );
       }
-    } else {
-      mkdirSync(this.personDir, { recursive: true });
-      try {
-        renameSync(saved, download.path);
-      } catch {
-        // Another disk: copy, then remove.
-        copyFileSync(saved, download.path);
-        rmSync(saved, { force: true });
-      }
+      download.state = "done";
+      this.log(`browser: downloaded ${download.path}`);
+      return true;
+    } catch (error) {
+      this.log(
+        `browser: couldn't keep ${download.name}: ${error instanceof Error ? error.message : String(error)}`
+      );
+      download.state = "failed";
+      return false;
+    } finally {
+      this.reserved.delete(download.path);
+      download.finish();
     }
-    download.state = "done";
-    this.reserved.delete(download.path);
-    this.log(`browser: downloaded ${download.path}`);
-    this.sweep();
-    download.finish();
-  }
-
-  /**
-   * Removes Chrome's temporary download files that no download in progress
-   * owns: some builds leave one behind (a second copy, a partial file), and
-   * the folder is the person's to read.
-   */
-  private sweep(): void {
-    let names: string[];
-    try {
-      names = readdirSync(this.dir);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      const guid = CHROME_TEMP_NAME.exec(name)?.groups?.guid;
-      if (guid && this.downloads.get(guid)?.state !== "downloading") {
-        rmSync(join(this.dir, name), { force: true });
-      }
-    }
-  }
-
-  /**
-   * Keeps a file an agent's tab showed (a PDF in the viewer) with the
-   * downloads, under a free name: its path.
-   */
-  keep(name: string, bytes: Uint8Array): string {
-    mkdirSync(this.dir, { recursive: true });
-    const path = join(
-      this.dir,
-      freeName(this.dir, safeFileName(name), this.reserved)
-    );
-    writeFileSync(path, bytes);
-    this.sweep();
-    return path;
   }
 
   /** Waits for the agents' downloads under way, up to `ms`. */
   async settle(ms: number): Promise<void> {
     const going = [...this.downloads.values()].filter(
-      (item) => item.agent && item.state === "downloading"
+      (item) => item.state === "downloading"
     );
     if (going.length === 0) {
       return;
@@ -355,24 +280,21 @@ export class BrowserDownloads {
 
   /** Whether `take` has something for the agents. */
   hasNews(): boolean {
-    return [...this.downloads.values()].some(
-      (item) =>
-        item.agent &&
-        (item.state === "downloading"
-          ? item.reported === "nothing"
-          : item.reported !== "final")
+    return [...this.downloads.values()].some((item) =>
+      item.state === "downloading"
+        ? item.reported === "nothing"
+        : item.reported !== "final"
     );
   }
 
   /** What the agents weren't told yet: new downloads, and ones that ended. */
   take(): DownloadReport[] {
-    this.sweep();
     const reports: DownloadReport[] = [];
     for (const item of this.downloads.values()) {
       const final = item.state !== "downloading";
-      const tell =
-        item.agent &&
-        (final ? item.reported !== "final" : item.reported === "nothing");
+      const tell = final
+        ? item.reported !== "final"
+        : item.reported === "nothing";
       if (!tell) {
         continue;
       }

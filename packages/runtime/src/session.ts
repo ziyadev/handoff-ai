@@ -3459,7 +3459,7 @@ export class RunSession {
     };
     await writeSkills(container, state.harnessId, this.loadSkills());
     const plan = state.permissionMode === "plan";
-    // The Handoff browser (desktop): one more MCP server, or Claude in
+    // The Browser (desktop): one more MCP server, or Claude in
     // Chrome's flag. A read-only role's agents may only look.
     const browser = this.browserTurn(state, plan, prompt, secretList);
     const desktop = this.desktopTurn(state, plan, prompt, secretList);

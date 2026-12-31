@@ -91,7 +91,9 @@ const NON_ADMIN_MODULES: Record<string, string> = {
     "A person answers an agent's form of questions as their own reply (like typing it in the thread).",
   avatars: "The signed-in user's own profile picture.",
   browser:
-    "The desktop app's web browser window on this computer (open it to log in); agents browse through their own browser MCP server, not Handoff tools.",
+    "Settings > Browser on this computer: install, connect and check the extension in the person's Chrome; agents browse through their own browser MCP server, not Handoff tools.",
+  browserTabs:
+    "A person's click on a tab in a thread's Tabs strip, bringing it to the front in their Chrome; agents drive their tabs through the browser MCP server.",
   desktopApps:
     "Stop, turn back on and the computer's permission settings for agents using apps on this computer: a person's clicks, never an agent's.",
   computerActions:

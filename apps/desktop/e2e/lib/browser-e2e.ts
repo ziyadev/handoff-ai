@@ -1,15 +1,9 @@
 /**
- * What the browser e2e tests (browser-real.ts, browser-jobs.ts) share: the
- * person's way through onboarding and New task, and a look at the Handoff
- * window the agents drive (its DevTools port is in the runtime's
- * state.json), with 2x screenshots of its tabs.
+ * What the desktop e2e tests share: the person's way through onboarding and
+ * New task. The Browser itself is in person-browser.ts.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
-import type { Browser, Page } from "playwright";
-// biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
-import { chromium } from "playwright";
+import type { Page } from "playwright";
 import { WEB } from "./host.ts";
 
 export const STEP_TIMEOUT_MS = 240_000;
@@ -31,39 +25,6 @@ export const waitFor = async (
     await new Promise((done) => setTimeout(done, POLL_MS));
   }
   throw new Error(`timed out waiting for ${what}`);
-};
-
-/** The Handoff window's DevTools port (the runtime's state.json). */
-export const windowPort = (dataDir: string): number => {
-  const state = JSON.parse(
-    readFileSync(join(dataDir, "browser", "state.json"), "utf8")
-  ) as { cdpPort?: number };
-  if (!state.cdpPort) {
-    throw new Error("the Handoff browser has no port yet");
-  }
-  return state.cdpPort;
-};
-
-/** Attaches to the Handoff window (the one the person sees) for a look. */
-export const handoffWindow = async (dataDir: string): Promise<Browser> =>
-  await chromium.connectOverCDP(`http://127.0.0.1:${windowPort(dataDir)}`);
-
-export const windowPages = (window: Browser): Page[] =>
-  window.contexts().flatMap((context) => context.pages());
-
-/** A 2x screenshot of a tab in the Handoff window. */
-export const shootTab = async (page: Page, path: string): Promise<void> => {
-  const session = await page.context().newCDPSession(page);
-  const size = page.viewportSize() ?? WINDOW;
-  await session.send("Emulation.setDeviceMetricsOverride", {
-    width: size.width,
-    height: size.height,
-    deviceScaleFactor: 2,
-    mobile: false,
-  });
-  await page.screenshot({ path });
-  await session.send("Emulation.clearDeviceMetricsOverride");
-  await session.detach();
 };
 
 /** Through onboarding as a newcomer: name, skip, Claude, open Handoff. */

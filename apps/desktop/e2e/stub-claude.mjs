@@ -28,7 +28,7 @@
 // `NEWCOMER-RESULT:<name>` (newcomers.ts) writes <name> with the text of
 // `result-<name>` next to this script (the e2e writes it), links it by absolute path in the reply (so
 // Handoff presents it) and reports the result's first line as the summary.
-// `BROWSER-DRIVE:<plan>:<url>` (browser-real.ts) drives the Handoff browser
+// `BROWSER-DRIVE:<plan>:<url>` (browser-real.ts) drives the Browser
 // through its real Playwright MCP server: `local` types and clicks on the
 // e2e's page (holding mid-drive until the `browser-drive` cue, and trying a
 // Post click that Handoff must stop), `real` signs-in-page, search and news
@@ -623,13 +623,18 @@ const shotLink = (text, name) => {
 };
 
 /**
- * BROWSER-VISIT:<url> (e2e/browser-use.ts): drives the Handoff browser the
- * way Claude Code does with its `browser` MCP server — navigate, snapshot,
- * screenshot — and streams the tool calls as Claude Code names them.
+ * BROWSER-VISIT:<url> (e2e/browser-use.ts): drives the Browser the way
+ * Claude Code does with its `browser` MCP server — navigate, snapshot,
+ * screenshot — and streams the tool calls as Claude Code names them. When
+ * the Browser isn't connected the first call says so, and it stops there.
  */
 const visitWithBrowser = async (url) => {
   const step = await browserSession();
-  await step("browser_navigate", { url });
+  const opened = await step("browser_navigate", { url });
+  if (opened.includes("The Browser isn't connected")) {
+    note("browser visit: not connected");
+    return " The Browser isn't connected, so I couldn't open the page.";
+  }
   await step("browser_snapshot", {});
   const shot = await step("browser_take_screenshot", {
     type: "png",

@@ -67,6 +67,8 @@ import type * as baseHealth from "../baseHealth.js";
 import type * as browser from "../browser.js";
 import type * as browserModel from "../browserModel.js";
 import type * as browserSigninModel from "../browserSigninModel.js";
+import type * as browserTabs from "../browserTabs.js";
+import type * as browserTabsModel from "../browserTabsModel.js";
 import type * as browserToolNames from "../browserToolNames.js";
 import type * as budgetModel from "../budgetModel.js";
 import type * as businessManagerModel from "../businessManagerModel.js";
@@ -414,6 +416,8 @@ declare const fullApi: ApiFromModules<{
   browser: typeof browser;
   browserModel: typeof browserModel;
   browserSigninModel: typeof browserSigninModel;
+  browserTabs: typeof browserTabs;
+  browserTabsModel: typeof browserTabsModel;
   browserToolNames: typeof browserToolNames;
   budgetModel: typeof budgetModel;
   businessManagerModel: typeof businessManagerModel;

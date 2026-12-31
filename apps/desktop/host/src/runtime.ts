@@ -51,7 +51,7 @@ export const startLocalRuntime = async (opts: {
   }
   const { onRunFailure, startRuntime } = await import("@handoff/runtime/local");
   onRunFailure(opts.onRunFailure);
-  // The Handoff browser's MCP server, shipped in the bundle
+  // The Browser's MCP server (Playwright MCP), shipped in the bundle
   // (build-resources.ts copyBrowserTools); from source, node_modules.
   const mcpCli = opts.resourcesDir
     ? join(opts.resourcesDir, BROWSER_MCP_CLI)

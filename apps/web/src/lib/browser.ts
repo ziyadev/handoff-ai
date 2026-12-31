@@ -7,16 +7,16 @@ import { toast } from "sonner";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { errorMessage } from "#/lib/repositories.ts";
 
-// The web browser on this computer (desktop app, docs/browser.md):
-// Settings > Connections > Web browser reads it through the local runtime.
-// Every agent can browse; Handoff picks the browser itself.
+// The Browser on this computer (desktop app, docs/browser.md): the
+// person's own Chrome with Handoff's extension, the one browser agents use.
+// Settings > Connections > Browser reads it through the local runtime.
 
 export type BrowserStatus = FunctionReturnType<typeof api.browser.status>;
 
 const STATUS_KEY = ["handoff-browser-status"] as const;
 const STATUS_REFRESH_MS = 5000;
 
-/** The browser's status, kept fresh while shown (the window can be closed). */
+/** The Browser's status, kept fresh while shown (Chrome can be closed or the extension turned off). */
 export const useBrowserStatus = (enabled = true) => {
   const status = useAction(api.browser.status);
   return useQuery({
@@ -28,41 +28,7 @@ export const useBrowserStatus = (enabled = true) => {
   });
 };
 
-/** Open / install, each updating the shown status. */
-export const useBrowserActions = () => {
-  const client = useQueryClient();
-  const openAction = useAction(api.browser.open);
-  const installAction = useAction(api.browser.install);
-  const [pending, setPending] = useState<"install" | "open" | undefined>();
-  const run = useCallback(
-    async (kind: "install" | "open", call: () => Promise<BrowserStatus>) => {
-      setPending(kind);
-      try {
-        const next = await call();
-        client.setQueryData(STATUS_KEY, next);
-        if (next.error) {
-          toast.error(next.error);
-        }
-      } catch (error) {
-        toast.error(errorMessage(error, "The browser didn't respond."));
-      } finally {
-        setPending(undefined);
-      }
-    },
-    [client]
-  );
-  const open = useCallback(
-    (url?: string) => run("open", () => openAction(url ? { url } : {})),
-    [openAction, run]
-  );
-  const install = useCallback(
-    () => run("install", () => installAction({})),
-    [installAction, run]
-  );
-  return { install, open, pending };
-};
-
-// ---- Your own browser, through Handoff's extension (docs/browser.md) ----
+// ---- The extension: install, connect, check (docs/browser.md) ----
 
 export type ExtensionCheck = FunctionReturnType<
   typeof api.browser.checkExtension
@@ -78,7 +44,7 @@ const sleep = (ms: number) =>
   });
 
 /**
- * Install, Connect, Check and Disconnect for the person's own browser.
+ * Install, Connect, Check and Disconnect for the Browser.
  * Connect waits for the extension to connect, then runs the check.
  */
 export const useExtensionActions = () => {
@@ -144,7 +110,7 @@ export const useExtensionActions = () => {
           // biome-ignore lint/performance/noAwaitInLoops: waiting for the extension
           const now = await statusAction({});
           client.setQueryData(STATUS_KEY, now);
-          if (now.extension.connected) {
+          if (now.connected) {
             break;
           }
           await sleep(CONNECT_POLL_MS);

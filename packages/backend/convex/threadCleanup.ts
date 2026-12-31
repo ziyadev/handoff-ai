@@ -220,6 +220,7 @@ const deleteThreadChildren = async (
     presence,
     viewers,
     browserSessions,
+    browserTabs,
     contextSummaries,
     notifications,
   ] = await Promise.all([
@@ -314,6 +315,10 @@ const deleteThreadChildren = async (
       .withIndex("by_threadId_and_agentKey", (q) => q.eq("threadId", threadId))
       .take(budget),
     ctx.db
+      .query("browserTabs")
+      .withIndex("by_threadId_and_tabId", (q) => q.eq("threadId", threadId))
+      .take(budget),
+    ctx.db
       .query("contextSummaries")
       .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
       .take(budget),
@@ -360,6 +365,7 @@ const deleteThreadChildren = async (
     ...deletesOf(ctx, "threadPresence", presence),
     ...deletesOf(ctx, "threadViewers", viewers),
     ...deletesOf(ctx, "browserSessions", browserSessions),
+    ...deletesOf(ctx, "browserTabs", browserTabs),
     ...deletesOf(ctx, "contextSummaries", contextSummaries),
     ...deletesOf(ctx, "desktopNotifications", notifications),
     // The file goes too, so its download URL stops working.

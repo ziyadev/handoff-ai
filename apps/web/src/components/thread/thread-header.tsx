@@ -14,6 +14,7 @@ import { RepoKindIcon } from "#/components/repositories/repo-kind-icon.tsx";
 import { StatusIcon, statusLabel } from "#/components/status-icon.tsx";
 import { groupAgents } from "#/components/thread/agents-panel.tsx";
 import { AssigneePicker } from "#/components/thread/assignee-picker.tsx";
+import { BrowserTabs } from "#/components/thread/browser-tabs.tsx";
 import { ThreadCost } from "#/components/thread/thread-cost.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import { useLiveAgents } from "#/components/thread/use-live-agents.ts";
@@ -589,6 +590,7 @@ export const ThreadHeader = ({
           </>
         )}
         <RepoTag hasFolder={thread.hasFolder} repo={thread.repo} />
+        <BrowserTabs threadId={threadId} />
         {trailing}
       </div>
     </header>

@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { refNames } from "../src/browser-guard.ts";
 import {
   BROWSER_MCP_PATH,
+  BROWSER_NOT_CONNECTED,
+  BROWSER_NOT_CONNECTED_TEXT,
   BROWSER_READ_TOOLS,
   BROWSER_SERVER_NAME,
   browserToolOf,
@@ -25,15 +27,10 @@ import {
   BrowserService,
   browserCandidates,
   browserToken,
-  chromeArgs,
-  chromeEnv,
-  devToolsActivePort,
   envValue,
-  findOwnBrowser,
-  ownBrowserDirs,
+  notConnectedError,
   safeOpenUrl,
 } from "../src/local/browser.ts";
-import { startRuntime } from "../src/local/index.ts";
 import {
   ANTIGRAVITY_MCP_FILE,
   CLAUDE_MCP_FILE,
@@ -44,6 +41,7 @@ import {
 } from "../src/mcp.ts";
 import { parseRunMessage, parseRunStart } from "../src/run-spec.ts";
 import type { RunHarnessId } from "../src/types.ts";
+import { SECRET, startWithBrowser } from "./support/person-chrome.ts";
 
 const URL_ = "http://127.0.0.1:14337/browser/mcp";
 const TOKEN = "browser-token-for-tests";
@@ -212,7 +210,7 @@ describe("browser activity", () => {
     expect(siteOf("example.org/path")).toBe("example.org");
   });
 
-  test("Open Handoff browser opens only web addresses", () => {
+  test("a sign-in opens only web addresses", () => {
     expect(safeOpenUrl("instagram.com")).toBe("https://instagram.com/");
     expect(safeOpenUrl("file:///etc/passwd")).toBeUndefined();
     expect(safeOpenUrl("javascript:alert(1)")).toBeUndefined();
@@ -239,7 +237,7 @@ describe("browser activity", () => {
   });
 });
 
-describe("the Handoff browser on Windows", () => {
+describe("finding Chrome on Windows", () => {
   test("Chrome and Edge are found from Windows' own variable names", () => {
     // What a Windows process environment holds (mixed case), passed on as a
     // plain object: lookups ignore case.
@@ -262,175 +260,148 @@ describe("the Handoff browser on Windows", () => {
     expect(envValue({ Path: "C:\\bin" }, "PATH")).toBe("C:\\bin");
     expect(envValue({ PATH: "" }, "PATH")).toBeUndefined();
   });
-
-  test("a profile path with spaces stays one unquoted argument", () => {
-    const profileDir =
-      "C:\\Users\\Dana Smith\\AppData\\Roaming\\Handoff\\browser\\profile";
-    const args = chromeArgs({
-      headless: false,
-      port: 19_222,
-      profileDir,
-      root: false,
-      url: "https://example.com/a b",
-    });
-    expect(args[0]).toBe(`--user-data-dir=${profileDir}`);
-    expect(args).toContain("--remote-debugging-port=19222");
-    expect(args.some((arg) => arg.includes('"'))).toBe(false);
-    expect(args).not.toContain("--headless=new");
-    expect(args).not.toContain("--no-sandbox");
-    expect(args.at(-1)).toBe("https://example.com/a b");
-    const headless = chromeArgs({
-      headless: true,
-      port: 1,
-      profileDir,
-      root: true,
-    });
-    expect(headless).toContain("--headless=new");
-    expect(headless).toContain("--no-sandbox");
-    expect(headless.at(-1)).toBe("about:blank");
-  });
-
-  test("Chrome gets the user profile its LOCALAPPDATA belongs to", () => {
-    // Handoff's environment may point USERPROFILE at a home without
-    // AppData\\Local: Chrome would then take --user-data-dir for its default
-    // profile and refuse remote debugging.
-    const env = {
-      Path: "C:\\Windows",
-      USERPROFILE: "D:\\sandbox\\home",
-      LOCALAPPDATA: "C:\\Users\\Dana Smith\\AppData\\Local",
-    };
-    const out = chromeEnv("win32", env);
-    expect(out.USERPROFILE).toBe("C:\\Users\\Dana Smith");
-    expect(out.Path).toBe("C:\\Windows");
-    expect(out.LOCALAPPDATA).toBe(env.LOCALAPPDATA);
-    const mixed = chromeEnv("win32", {
-      UserProfile: "D:\\x",
-      LocalAppData: "C:\\Users\\me\\AppData\\Local\\",
-    });
-    expect(mixed).toEqual({
-      LocalAppData: "C:\\Users\\me\\AppData\\Local\\",
-      USERPROFILE: "C:\\Users\\me",
-    });
-    // A LOCALAPPDATA of another shape, or another OS: left as it is.
-    const odd = { USERPROFILE: "D:\\x", LOCALAPPDATA: "E:\\Local" };
-    expect(chromeEnv("win32", odd)).toBe(odd);
-    const linux = { HOME: "/home/me" };
-    expect(chromeEnv("linux", linux)).toBe(linux);
-  });
-
-  test("DevToolsActivePort is read with either line ending", () => {
-    expect(devToolsActivePort("19222\n/devtools/browser/abc")).toBe(19_222);
-    expect(devToolsActivePort("19223\r\n/devtools/browser/abc\r\n")).toBe(
-      19_223
-    );
-    expect(devToolsActivePort("")).toBeUndefined();
-    expect(devToolsActivePort("0\n")).toBeUndefined();
-    expect(devToolsActivePort("not a port")).toBeUndefined();
-  });
 });
 
-describe("Handoff picks the browser", () => {
-  const listen = async (): Promise<{ port: number; server: Server }> => {
-    const server = createServer();
-    await new Promise<void>((resolve) => {
-      server.listen(0, "127.0.0.1", resolve);
-    });
-    const address = server.address();
+describe("the Browser service", () => {
+  const serviceWith = () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "handoff-browser-service-"));
     return {
-      server,
-      port: typeof address === "object" && address ? address.port : 0,
+      dataDir,
+      service: new BrowserService({
+        dataDir,
+        serviceSecret: "s",
+        extensionPorts: [],
+      }),
     };
   };
-
-  test("the person's Chrome profile folders are known on every OS", () => {
-    expect(ownBrowserDirs("darwin", {}, "/Users/dana")[0]).toEqual({
-      name: "Google Chrome",
-      channel: "chrome",
-      dir: "/Users/dana/Library/Application Support/Google/Chrome",
-    });
-    expect(
-      ownBrowserDirs(
-        "win32",
-        { LocalAppData: "C:\\Users\\dana\\AppData\\Local" },
-        "C:\\Users\\dana"
-      ).map((item) => item.channel)
-    ).toEqual(["chrome", "msedge"]);
-    expect(ownBrowserDirs("linux", {}, "/home/dana")[0]?.dir).toBe(
-      "/home/dana/.config/google-chrome"
+  const post = (service: BrowserService, token: string, body: unknown) =>
+    service.handle(
+      new Request(`http://127.0.0.1:1${BROWSER_MCP_PATH}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify(body),
+      })
     );
-  });
+  const click = {
+    jsonrpc: "2.0",
+    id: 4,
+    method: "tools/call",
+    params: {
+      name: "browser_click",
+      arguments: {
+        element: "Continue",
+        effect: "change",
+        summary: "pay for the order",
+        ask_first: "Paying for anything",
+      },
+    },
+  };
 
-  test("their own Chrome when it allows remote debugging, else the Handoff window", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "handoff-own-chrome-"));
-    const edge = mkdtempSync(join(tmpdir(), "handoff-own-edge-"));
-    const { port, server } = await listen();
-    try {
-      const chrome = { name: "Google Chrome", channel: "chrome" as const, dir };
-      const msedge = {
-        name: "Microsoft Edge",
-        channel: "msedge" as const,
-        dir: edge,
-      };
-      // No DevToolsActivePort: remote debugging is off.
-      expect(await findOwnBrowser([chrome, msedge])).toBeUndefined();
-      // Edge allows it (its port answers): Edge.
-      writeFileSync(
-        join(edge, "DevToolsActivePort"),
-        `${port}\n/devtools/browser/x`
-      );
-      expect((await findOwnBrowser([chrome, msedge]))?.channel).toBe("msedge");
-      // A stale file whose port is closed doesn't count.
-      writeFileSync(join(dir, "DevToolsActivePort"), "1\n/devtools/browser/y");
-      expect((await findOwnBrowser([chrome, msedge]))?.channel).toBe("msedge");
-
-      const dataDir = mkdtempSync(join(tmpdir(), "handoff-pick-"));
-      const service = new BrowserService({
-        dataDir,
-        serviceSecret: "s",
-        executablePath: null,
-        ownBrowsers: [chrome, msedge],
-      });
-      const status = await service.status();
-      expect(status).toMatchObject({ using: "yours", yours: "Microsoft Edge" });
-      // Agents still get the one browser server, whichever browser it drives.
-      expect(service.turn("act").server?.name).toBe(BROWSER_SERVER_NAME);
-
-      server.close();
-      const later = new BrowserService({
-        dataDir,
-        serviceSecret: "s",
-        executablePath: null,
-        ownBrowsers: [chrome, msedge],
-      });
-      expect(await later.status()).toMatchObject({
-        using: "handoff",
-        yours: null,
-      });
-      rmSync(dataDir, { recursive: true, force: true });
-    } finally {
-      server.close();
-      rmSync(dir, { recursive: true, force: true });
-      rmSync(edge, { recursive: true, force: true });
-    }
-  });
-
-  test("the retired 'Agents use' setting is cleared on start", () => {
+  test("the separate window of before is gone: its settings, state and profile", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "handoff-migrate-"));
-    mkdirSync(join(dataDir, "browser"), { recursive: true });
-    const settings = join(dataDir, "browser", "settings.json");
-    writeFileSync(settings, JSON.stringify({ mode: "claude-chrome" }));
+    const dir = join(dataDir, "browser");
+    mkdirSync(join(dir, "profile", "Default"), { recursive: true });
+    writeFileSync(join(dir, "settings.json"), '{"mode":"claude-chrome"}');
+    writeFileSync(join(dir, "state.json"), '{"cdpPort":19222}');
+    writeFileSync(join(dir, "extension.json"), '{"token":"kept"}');
     const service = new BrowserService({
       dataDir,
       serviceSecret: "s",
-      executablePath: null,
+      extensionPorts: [],
     });
-    expect(service).toBeDefined();
-    expect(existsSync(settings)).toBe(false);
+    expect(service.status()).toEqual({ connected: false, paired: false });
+    expect(existsSync(join(dir, "settings.json"))).toBe(false);
+    expect(existsSync(join(dir, "state.json"))).toBe(false);
+    // The profile goes in the background (it can be large).
+    for (
+      let tries = 0;
+      tries < 50 && existsSync(join(dir, "profile"));
+      tries += 1
+    ) {
+      // biome-ignore lint/performance/noAwaitInLoops: polling
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(existsSync(join(dir, "profile"))).toBe(false);
+    // The pairing with the person's Chrome stays.
+    expect(existsSync(join(dir, "extension.json"))).toBe(true);
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  test("refuses unknown tokens; a call the gate refuses is refused first", async () => {
+    const { dataDir, service } = serviceWith();
+    expect((await post(service, "nope", click))?.status).toBe(401);
+    const look = await post(service, browserToken("s", "look"), click);
+    const refusal = (await look?.json()) as {
+      id: number;
+      result: { content: { text: string }[]; isError: boolean };
+    };
+    expect(refusal.id).toBe(4);
+    expect(refusal.result.isError).toBe(true);
+    expect(refusal.result.content[0]?.text).toContain("may only look");
+    const act = await post(service, browserToken("s", "act"), click);
+    const asked = (await act?.json()) as {
+      result: { content: { text: string }[] };
+    };
+    expect(asked.result.content[0]?.text).toContain("Ask me first");
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  test("with no Browser connected, a call is refused and said so; nothing else opens", async () => {
+    const { dataDir, service } = serviceWith();
+    const navigate = await post(service, browserToken("s"), {
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: {
+        name: "browser_navigate",
+        arguments: { url: "https://example.com" },
+      },
+    });
+    const body = (await navigate?.json()) as {
+      id: number;
+      result: {
+        _meta: Record<string, unknown>;
+        content: { text: string }[];
+        isError: boolean;
+      };
+    };
+    expect(body.id).toBe(7);
+    expect(body.result.isError).toBe(true);
+    expect(body.result.content[0]?.text).toContain(BROWSER_NOT_CONNECTED_TEXT);
+    expect(body.result._meta[BROWSER_NOT_CONNECTED]).toBe(true);
+    expect(notConnectedError(7)).toBe(JSON.stringify(body));
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  test("each access level has its own token; the default is the old one", () => {
+    const tokens = new Set(
+      (["look", "act", "approved"] as const).map((access) =>
+        browserToken("s", access)
+      )
+    );
+    expect(tokens.size).toBe(3);
+    expect(browserToken("s")).toBe(browserToken("s", "act"));
+  });
+
+  test("the Settings check's page answers only on loopback names", async () => {
+    const { dataDir, service } = serviceWith();
+    const page = await service.handle(
+      new Request("http://127.0.0.1:1/browser/extension/check-page")
+    );
+    expect(page?.status).toBe(200);
+    const rebound = await service.handle(
+      new Request("http://evil.example:1/browser/extension/check-page")
+    );
+    expect(rebound?.status).toBe(403);
     rmSync(dataDir, { recursive: true, force: true });
   });
 });
 
-// ---- A real Playwright MCP server driving a real Chrome (no internet) -------
+// ---- The Browser: real Chrome with the extension, Playwright MCP (no internet)
 
 const PAGE_TITLE = "Handoff Shop";
 const PAGE = `<!doctype html><html><head><title>${PAGE_TITLE}</title></head><body><h1>Spring sale</h1><a href="/about">About us</a>
@@ -482,18 +453,6 @@ const servePage = async (): Promise<string> => {
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
   return `http://127.0.0.1:${port}/`;
-};
-
-const findChrome = (): string => {
-  const found = browserCandidates(process.platform, process.env).find(
-    (candidate) => existsSync(candidate.path)
-  );
-  if (!found) {
-    throw new Error(
-      "This test needs Chrome, Edge or Chromium installed (CI's ubuntu-latest has Chrome)."
-    );
-  }
-  return found.path;
 };
 
 /** A tiny streamable-HTTP MCP client (what the CLIs speak). */
@@ -565,35 +524,18 @@ const textOf = (response: Record<string, unknown>): string => {
   return (content ?? []).map((item) => item.text ?? "").join("\n");
 };
 
-describe("the Handoff browser (real Chrome + Playwright MCP)", () => {
+describe("the Browser (real Chrome + extension + Playwright MCP)", () => {
   test(
-    "an agent's MCP calls open the window lazily, navigate a local page and save a screenshot",
+    "an agent's MCP calls navigate a local page in the person's Chrome, gated, and save a screenshot",
     async () => {
       const page = await servePage();
       const dataDir = join(root, "data");
-      const secret = "service-secret-for-tests";
-      const runtime = await startRuntime({
-        port: 0,
+      const browser = await startWithBrowser({
         dataDir,
-        serviceSecret: secret,
-        credKey: Buffer.alloc(32, 7).toString("base64"),
-        convexSiteUrl: "http://127.0.0.1:9",
-        skipToolInstall: true,
-        hostLogins: false,
-        llmGateway: { handle: () => Promise.resolve(undefined) },
-        log: (message) => process.env.BROWSER_TEST_LOG && console.log(message),
-        browser: {
-          executablePath: findChrome(),
-          headless: true,
-          ownBrowsers: [
-            {
-              name: "Google Chrome",
-              channel: "chrome",
-              dir: join(root, "no-user-chrome"),
-            },
-          ],
-        },
+        profileDir: join(root, "person-profile"),
       });
+      const { runtime } = browser;
+      const secret = SECRET;
       try {
         const admin = (path: string, body: Record<string, unknown> = {}) =>
           fetch(`${runtime.url}${path}`, {
@@ -608,14 +550,13 @@ describe("the Handoff browser (real Chrome + Playwright MCP)", () => {
           );
 
         const before = await admin("/browser/status");
-        // No browser of the person's allows remote debugging here: the
-        // Handoff window it is.
+        // One browser: the person's Chrome, connected. Nothing to pick.
         expect(before).toMatchObject({
           ok: true,
-          using: "handoff",
-          yours: null,
-          running: false,
+          connected: true,
+          paired: true,
         });
+        expect(before).not.toHaveProperty("using");
         expect(before).not.toHaveProperty("mode");
 
         // Without the browser token: refused.
@@ -647,14 +588,10 @@ describe("the Handoff browser (real Chrome + Playwright MCP)", () => {
           (tool) => tool.name === "browser_navigate"
         );
         expect(navigate?.inputSchema.properties).not.toHaveProperty("effect");
-        // Listing tools doesn't open a window; the first tool call does.
-        expect((await admin("/browser/status")).running).toBe(false);
-
         const navigated = textOf(
           await client.call("browser_navigate", { url: page })
         );
         expect(navigated).toContain(`Page Title: ${PAGE_TITLE}`);
-        expect((await admin("/browser/status")).running).toBe(true);
 
         const snapshot = textOf(await client.call("browser_snapshot", {}));
         expect(snapshot).toContain("Spring sale");
@@ -750,27 +687,19 @@ describe("the Handoff browser (real Chrome + Playwright MCP)", () => {
         expect(shot).toContain(saved);
         expect(statSync(saved).size).toBeGreaterThan(0);
 
-        // "Open Handoff browser" with the window open: a new tab.
-        const opened = await admin("/browser/open", { url: page });
-        expect(opened).toMatchObject({ ok: true, running: true });
-
-        // The login profile lives in Handoff's data dir.
-        expect(existsSync(join(dataDir, "browser", "profile"))).toBe(true);
-
-        // The "Agents use" setting is gone: nothing to pick.
-        const retired = await fetch(`${runtime.url}/browser/settings`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${secret}` },
-          body: JSON.stringify({ mode: "my-chrome" }),
-        });
-        expect(retired.status).toBe(404);
+        // The window's routes and the "Agents use" setting are gone.
+        for (const path of ["/browser/open", "/browser/settings"]) {
+          // biome-ignore lint/performance/noAwaitInLoops: one route at a time
+          const retired = await fetch(`${runtime.url}${path}`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${secret}` },
+            body: JSON.stringify({ mode: "my-chrome" }),
+          });
+          expect(retired.status).toBe(404);
+        }
+        expect(existsSync(join(dataDir, "browser", "profile"))).toBe(false);
       } finally {
-        await runtime.stop();
-        const service = new BrowserService({
-          dataDir,
-          serviceSecret: secret,
-        });
-        await service.closeWindow();
+        await browser.stop();
       }
     },
     { timeout: 120_000 }

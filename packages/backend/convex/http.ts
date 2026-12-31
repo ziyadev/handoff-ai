@@ -3,6 +3,7 @@ import { httpAction } from "./_generated/server";
 import { handleHarnessCallback } from "./harnessCallback";
 import {
   AUTH_BASE_PATH,
+  BROWSER_REPORT_PATH,
   GITHUB_SETUP_PATH,
   HARNESS_CALLBACK_PATH,
   MCP_PATH,
@@ -63,6 +64,17 @@ http.route({
   path: HARNESS_CALLBACK_PATH,
   method: "POST",
   handler: httpAction(handleHarnessCallback),
+});
+
+// The desktop runtime's Browser reports: a thread's tabs, a call refused
+// for no Browser (bearer SERVICE_SECRET).
+http.route({
+  path: BROWSER_REPORT_PATH,
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const { handleBrowserReport } = await import("./browserTabs");
+    return await handleBrowserReport(ctx, request);
+  }),
 });
 
 // Signal deliveries (docs/signals-design.md): per-source webhooks at

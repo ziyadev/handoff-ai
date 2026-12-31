@@ -10,7 +10,7 @@
 
 /** The one harness prompt line for the browser. */
 export const BROWSER_PROMPT_LINE =
-  "Web browser: the browser_* tools drive a real browser on the user's computer, with their logins. At a sign-in, call browser_request_signin; never type or ask for a password. Say each action's effect honestly.";
+  "Web browser: the browser_* tools drive the Browser, the person's own Chrome, with their logins. At a sign-in, call browser_request_signin; never type or ask for a password. Say each action's effect honestly.";
 
 /**
  * The line a worker's next turn carries when a person said yes to its own
@@ -104,6 +104,19 @@ export const openedSite = (
     }
   }
   return siteOf(URL_IN_TEXT.exec(trimmed)?.[0] ?? trimmed);
+};
+
+/** Playwright MCP's own line for the page a call left the tab on. */
+const PAGE_URL_LINE = /^- Page URL: (?<url>\S+)/mu;
+
+/**
+ * The site a browser call's answer says the tab is on (Playwright MCP's
+ * "- Page URL:" line); undefined when it has none, as a refused call's
+ * answer (the Browser not connected, a gate's no) never has.
+ */
+export const pageSite = (output: string): string | undefined => {
+  const url = PAGE_URL_LINE.exec(output)?.groups?.url;
+  return url ? siteOf(url) : undefined;
 };
 
 /** How the thread line starts (the web shows it with a browser icon). */

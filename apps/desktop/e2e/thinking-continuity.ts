@@ -74,7 +74,7 @@ const OUT =
   process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-continuity-"));
 const SHOTS = process.env.E2E_SHOTS ?? join(OUT, "shots");
 mkdirSync(SHOTS, { recursive: true });
-const SCENARIOS = (process.env.E2E_SCENARIOS ?? "fresh,reduced,settings")
+const SCENARIOS = (process.env.E2E_SCENARIOS || "fresh,reduced,settings")
   .split(",")
   .map((name) => name.trim())
   .filter(Boolean);

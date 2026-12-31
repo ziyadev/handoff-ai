@@ -830,6 +830,8 @@ export const EVENT_KINDS = [
   "team-created",
   // An agent's browser hit a sign-in: the person signs in (browserSigninModel.ts).
   "browser-signin",
+  // An agent's browser call found the Browser not connected (browserTabs.ts).
+  "browser-connect",
 ] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 export const eventKindValidator = v.union(
@@ -849,7 +851,8 @@ export const eventKindValidator = v.union(
   v.literal("self-update"),
   v.literal("memory"),
   v.literal("team-created"),
-  v.literal("browser-signin")
+  v.literal("browser-signin"),
+  v.literal("browser-connect")
 );
 
 /** A `team-created` event's card: the team and the agents just added. */
@@ -1487,6 +1490,12 @@ export const sessionFields = {
    * about ("used the browser · opened <site>", browserModel.ts), newest last.
    */
   browserSites: v.optional(v.array(v.string())),
+  /**
+   * The session's last browser_navigate call has no answer yet: the thread
+   * line waits for the answer to say the page opened (a refused call, the
+   * Browser not connected, opens nothing).
+   */
+  browserNavigating: v.optional(v.boolean()),
   costUsd: v.number(),
   startedAt: v.number(),
   updatedAt: v.number(),

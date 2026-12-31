@@ -38,6 +38,7 @@ export type Method =
   | "debugger.attach"
   | "debugger.detach"
   | "debugger.send"
+  | "download.forget"
   | "group.get"
   | "group.tidy"
   | "ping"
@@ -69,10 +70,30 @@ export type ExtensionEvent =
   | { reason: string; tabId: number; type: "detached" }
   | { key: string; openerTabId: number; tabId: number; type: "tabOpened" }
   | { tabId: number; type: "tabRemoved" }
-  | { tabId: number; title?: string; type: "tabUpdated"; url?: string };
+  | {
+      favIconUrl?: string;
+      tabId: number;
+      title?: string;
+      type: "tabUpdated";
+      url?: string;
+    }
+  /**
+   * A download an agent's tab started (its `Page.downloadWillBegin`) is in
+   * the browser's own folder now: the app takes it (`path`) and then asks
+   * for it to go (`download.forget`).
+   */
+  | {
+      bytes: number;
+      downloadId: number;
+      guid: string;
+      path: string;
+      tabId: number;
+      type: "downloaded";
+    };
 
 /** What a tab of an agent's is, as `tabs.list` and `tab.create` say. */
 export interface AgentTab {
+  favIconUrl?: string;
   groupId: number;
   key: string;
   tabId: number;

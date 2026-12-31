@@ -2,16 +2,15 @@
  * The built-in "Browser" capability (docs/browser.md), the pure part (tests
  * import it).
  *
- * The desktop runtime runs one Playwright MCP server (`@playwright/mcp`,
- * bundled) on loopback. Handoff picks the browser itself (local/browser.ts):
- * the user's own Chrome when it already allows remote debugging, else a
- * Chrome / Edge / Chromium window it starts with Handoff's own profile
- * (`<dataDir>/browser/profile`), so a login the user makes once stays.
- * Every agent's runs on the desktop get it as one more remote MCP server
- * (`browser`), through the existing per-harness
- * MCP config (mcp.ts): every CLI that takes a streamable-HTTP server gets it
- * the same way. The runtime serves it at `/browser/mcp` behind a bearer token
- * (HMAC of the service secret) and starts the window on the first tool call.
+ * There is one browser: the person's own Chrome (or another Chromium) with
+ * Handoff's extension, set up in Settings > Connections > Browser. The
+ * desktop runtime drives it through the extension (local/browser.ts), one
+ * Playwright MCP server (`@playwright/mcp`, bundled) per thread's tab
+ * group. Every agent's runs on the desktop get it as one more remote MCP
+ * server (`browser`), through the existing per-harness MCP config (mcp.ts).
+ * The runtime serves it at `/browser/mcp` behind a bearer token (HMAC of
+ * the service secret). While the Browser isn't connected, every tool call
+ * is refused with `BROWSER_NOT_CONNECTED_TEXT`: nothing opens elsewhere.
  */
 import type { McpServer } from "./mcp.ts";
 
@@ -59,6 +58,15 @@ export const browserGroupHeaders = (
         [BROWSER_GROUP_TITLE_HEADER]: encodeURIComponent(group.title),
       }
     : {};
+
+/**
+ * The `_meta` key of a tool error made while the Browser isn't connected
+ * (code reads it; the agent reads the text).
+ */
+export const BROWSER_NOT_CONNECTED = "handoff/browserNotConnected";
+/** What an agent is told when it calls a browser tool with no Browser. */
+export const BROWSER_NOT_CONNECTED_TEXT =
+  "The Browser isn't connected, so nothing was opened. Tell the person to connect it: the card in the chat opens Settings › Connections › Browser (Handoff's extension in their Chrome). Don't try another way to reach the site. Once it's connected, try again.";
 
 /** How long a sign-in request waits for the person before it gives up. */
 export const BROWSER_SIGNIN_WAIT_MS = 10 * 60_000;

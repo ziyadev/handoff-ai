@@ -668,7 +668,6 @@ describe("checklists: the few steps only the person can do", () => {
         {
           title: "Log in to Netlify",
           link: "https://app.netlify.com",
-          in_handoff_browser: true,
         },
         { title: "Confirm your email" },
       ],
@@ -682,7 +681,7 @@ describe("checklists: the few steps only the person can do", () => {
           key: "create_your_netlify_account",
           action: { kind: "open_url" },
         },
-        { key: "log_in_to_netlify", action: { kind: "open_browser" } },
+        { key: "log_in_to_netlify", action: { kind: "open_url" } },
         { key: "confirm_your_email" },
       ],
     });

@@ -12,7 +12,7 @@
  *   request_approval; the turn a person's yes starts (`approved`) does it.
  * - While a call that said "look" runs, the page may not send anything
  *   that changes state (`requestVerdict`, enforced over CDP in
- *   local/browser-network.ts): a "Continue" button that places an order is
+ *   local/browser-request-check.ts): a "Continue" button that places an order is
  *   stopped whatever it is called, and so is a click made from a script;
  *   the call's answer gets a note saying what was held back.
  */
@@ -207,7 +207,7 @@ export const gateToolCall = (
   context: GateContext
 ): GateVerdict => {
   if (BROWSER_DENIED_TOOLS.includes(call.name)) {
-    return { refusal: `${call.name} is not available in Handoff's browser.` };
+    return { refusal: `${call.name} is not available in the Browser.` };
   }
   if (context.access === "look") {
     return BROWSER_READ_TOOLS.includes(call.name)

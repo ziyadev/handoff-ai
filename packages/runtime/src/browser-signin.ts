@@ -8,11 +8,10 @@
  *   into a page that shows a password field is refused.
  * - That call waits: Handoff shows the person a card, brings the agent's tab
  *   to the front, and the person signs in there (2FA included). The call
- *   answers when the person says they're signed in, when Handoff sees the
- *   sign-in finish (`signinFinished`: the site's session cookies changed and
- *   the page no longer asks for a password or a code), when the person says
- *   not now, or after `BROWSER_SIGNIN_WAIT_MS`.
- * - The window's profile keeps the sign-in for later runs.
+ *   answers when the person says they're signed in (Handoff never reads a
+ *   cookie to find out), when the person says not now, or after
+ *   `BROWSER_SIGNIN_WAIT_MS`.
+ * - The person's own Chrome keeps the sign-in for later runs.
  */
 import { BROWSER_SIGNIN_TOOL, siteOf } from "./browser-spec.ts";
 
@@ -92,8 +91,6 @@ export type SigninState = (typeof SIGNIN_STATES)[number];
 
 /** What the runtime tells Convex about a sign-in request (its card). */
 export interface SigninEvent {
-  /** `signed-in` only: Handoff saw it finish (the person didn't say). */
-  detected?: boolean;
   id: string;
   reason: string;
   site: string;
@@ -102,13 +99,13 @@ export interface SigninEvent {
 
 /** The answer the agent reads when its request ends. */
 export const signinAnswerText = (
-  event: Pick<SigninEvent, "detected" | "site" | "state">,
+  event: Pick<SigninEvent, "site" | "state">,
   waitMs: number
 ): string => {
   const { site } = event;
   switch (event.state) {
     case "signed-in":
-      return `${event.detected ? `Handoff saw the sign-in to ${site} finish` : `The person says they're signed in to ${site}`}. Go on in the same tab: take a snapshot (or open the page you needed again) and carry on. The sign-in stays in the browser for later runs. If the page still asks to sign in, call browser_request_signin again; never type a password or a code yourself.`;
+      return `The person says they're signed in to ${site}. Go on in the same tab: take a snapshot (or open the page you needed again) and carry on. The sign-in stays in the browser for later runs. If the page still asks to sign in, call browser_request_signin again; never type a password or a code yourself.`;
     case "declined":
       return `The person chose not to sign in to ${site} now. Stop using ${site}: don't type a password, don't ask for one in chat and don't look for another way in. Finish what you can without it, then end your turn and say in one line that it needs a sign-in to ${site}.`;
     case "timed-out":
@@ -135,17 +132,6 @@ export const signinResult = (
     },
   });
 
-/** What a page shows, read over CDP (`PAGE_FIELDS_SCRIPT`, cookies). */
-export interface PageProbe {
-  /** A visible field for a short numeric code (2FA, a texted code). */
-  code: boolean;
-  /** The site's HttpOnly cookies, `name=value` sorted (session cookies). */
-  cookies: string;
-  /** A visible password field, or a one-time-code one. */
-  secret: boolean;
-  url: string;
-}
-
 const CODE_MIN = 4;
 const CODE_MAX = 8;
 
@@ -170,19 +156,6 @@ export const PAGE_FIELDS_SCRIPT = `(() => {
   }
   return { secret, code };
 })()`;
-
-const withoutHash = (url: string): string => url.split("#")[0] ?? url;
-
-/**
- * Whether the person finished signing in, from the agent's tab before the
- * request and now: the site's session cookies changed, the page asks for no
- * password or code any more, and it moved on (or it asked for one before).
- * Checked twice in a row before the call answers.
- */
-export const signinFinished = (before: PageProbe, now: PageProbe): boolean =>
-  now.cookies !== before.cookies &&
-  !(now.secret || now.code) &&
-  (withoutHash(now.url) !== withoutHash(before.url) || before.secret);
 
 /**
  * Ends after which the same run doesn't ask again for that site: the person
