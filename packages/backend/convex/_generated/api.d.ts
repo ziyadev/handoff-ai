@@ -77,6 +77,7 @@ import type * as ciRules from "../ciRules.js";
 import type * as computerActions from "../computerActions.js";
 import type * as computerCommandModel from "../computerCommandModel.js";
 import type * as containerSizes from "../containerSizes.js";
+import type * as contextBreakdown from "../contextBreakdown.js";
 import type * as contextCompaction from "../contextCompaction.js";
 import type * as contextSummaries from "../contextSummaries.js";
 import type * as contextSummaryModel from "../contextSummaryModel.js";
@@ -421,6 +422,7 @@ declare const fullApi: ApiFromModules<{
   computerActions: typeof computerActions;
   computerCommandModel: typeof computerCommandModel;
   containerSizes: typeof containerSizes;
+  contextBreakdown: typeof contextBreakdown;
   contextCompaction: typeof contextCompaction;
   contextSummaries: typeof contextSummaries;
   contextSummaryModel: typeof contextSummaryModel;

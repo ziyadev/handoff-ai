@@ -8,7 +8,13 @@ import type { ActionCtx } from "./_generated/server";
 import { buildFileTools } from "./agentFileTools";
 import { buildArtifactTools } from "./artifactTools";
 import { withAttachments } from "./attachments";
-import { historyBudget } from "./contextCompaction";
+import type { ContextBreakdown, ModelRequest } from "./contextBreakdown";
+import {
+  contextBreakdown,
+  measureRequest,
+  requestCaptureMiddleware,
+} from "./contextBreakdown";
+import { DEFAULT_CONTEXT_WINDOW, historyBudget } from "./contextCompaction";
 import { isDesktop } from "./harnessFallback";
 import type { MemoryDeps } from "./historyMemory";
 import {
@@ -544,12 +550,17 @@ const languageModel = (
   endpoint: ModelEndpoint,
   slug: string,
   effort: ReasoningEffort | undefined,
-  cutOffs: ToolCallCutOffs
+  cutOffs: ToolCallCutOffs,
+  onRequest: (request: ModelRequest) => void
 ) =>
   wrapLanguageModel({
     model: openRouterModel(endpoint, slug, effort),
-    // A tool call cut off by the output cap becomes a tool error.
-    middleware: toolCallCutOffMiddleware(cutOffs),
+    middleware: [
+      // A tool call cut off by the output cap becomes a tool error.
+      toolCallCutOffMiddleware(cutOffs),
+      // Each request as sent, for the context card (contextBreakdown.ts).
+      requestCaptureMiddleware(onRequest),
+    ],
   });
 
 /** OpenRouter's billed cost for the steps (usage accounting), in USD. */
@@ -930,6 +941,40 @@ const postActionNote = async (post: PostReply, scope: ToolScope) => {
 };
 
 /**
+ * What the turn's last model request carried, by kind (contextBreakdown.ts);
+ * undefined when no request was made or it can't be measured.
+ */
+const requestBreakdown = (
+  last: { inputTokens?: number; request?: ModelRequest },
+  options: {
+    gateway: boolean;
+    outputReserve: number;
+    slug: string;
+    state: string | undefined;
+  }
+): ContextBreakdown | undefined => {
+  if (!last.request) {
+    return;
+  }
+  try {
+    const window = modelContextWindow(options.slug, options.gateway);
+    return contextBreakdown(
+      measureRequest(last.request, { state: options.state }),
+      {
+        contextWindow: window ?? DEFAULT_CONTEXT_WINDOW,
+        compactThreshold: historyBudget(window).threshold,
+        inputTokens: last.inputTokens,
+        outputReserve: options.outputReserve,
+      }
+    );
+  } catch (error) {
+    console.warn(
+      `context breakdown not measured: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+};
+
+/**
  * [token cost] Records a turn's usage (orchestratorTurnStats) from every step
  * it finished and returns its cost; nothing when no step finished.
  */
@@ -943,9 +988,10 @@ const recordTurnStats = async (
     steps: readonly StepResult<ToolSet>[];
     history: HistoryStats;
     failed: boolean;
+    context: ContextBreakdown | undefined;
   }
 ): Promise<number> => {
-  const { steps, history, failed, ...rest } = args;
+  const { steps, history, failed, context, ...rest } = args;
   if (steps.length === 0) {
     return 0;
   }
@@ -957,6 +1003,7 @@ const recordTurnStats = async (
     historyChars: history.historyChars,
     historyMessages: history.historyMessages,
     ...(failed ? { failed } : {}),
+    ...(context ? { context } : {}),
   });
   return costUsd;
 };
@@ -1608,6 +1655,9 @@ const runTurn = async (
   );
   // Every finished step, also of a turn that fails later (cost + usage).
   const doneSteps: StepResult<ToolSet>[] = [];
+  // The turn's latest model request as sent and, once its step finished,
+  // the provider's input tokens for it (the context card).
+  const lastRequest: { inputTokens?: number; request?: ModelRequest } = {};
   // [memory] past turns as the agent's compacted memory (historyMemory.ts):
   // past the model's threshold the older part is summarized by this same
   // model, shown as a step; any failure sends today's clipped history.
@@ -1653,7 +1703,11 @@ const runTurn = async (
       endpoint,
       slug,
       setup.reasoningEffort,
-      cutOffs
+      cutOffs,
+      (request) => {
+        lastRequest.request = request;
+        lastRequest.inputTokens = undefined;
+      }
     ),
     // The memory reads the thread itself (since its cut point).
     contextOptions: { recentMessages: 0 },
@@ -1748,6 +1802,7 @@ const runTurn = async (
           abortSignal: clock.signal,
           onStepFinish: (step) => {
             doneSteps.push(step);
+            lastRequest.inputTokens = step.usage?.inputTokens;
             clock.step();
             progress.stepDone();
             showProgress();
@@ -1843,6 +1898,12 @@ const runTurn = async (
       steps: doneSteps,
       history,
       failed: !finished,
+      context: requestBreakdown(lastRequest, {
+        state,
+        slug,
+        gateway: endpoint.mode === "gateway",
+        outputReserve: maxOutputTokens,
+      }),
     });
     await recordTurnUsage(ctx, {
       costUsd,
