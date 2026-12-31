@@ -28,7 +28,7 @@ import {
   workerConfigured,
 } from "./harnessWorker";
 import { ownsThread, threadReader } from "./threadAccess";
-import { postEvent } from "./threadCore";
+import { leadKey, postEvent } from "./threadCore";
 
 // The Browser in a thread (browserTabsModel.ts): what the desktop runtime
 // reports on `/browser/report`, the thread's tabs for its header, and a
@@ -79,11 +79,13 @@ const threadOfKey = async (
 /** The agent whose call it was, from the runtime's session header. */
 const actorOfSession = async (
   ctx: MutationCtx,
+  thread: Doc<"threads">,
   session: string | undefined
 ): Promise<string | undefined> => {
   const orchestrator = orchestratorAgentOf(session);
   if (orchestrator !== undefined) {
-    return orchestrator || undefined;
+    // A specialist's key, else the thread's lead (as its messages are).
+    return orchestrator || (await leadKey(ctx, thread));
   }
   const sessionId = session ? ctx.db.normalizeId("sessions", session) : null;
   const row = sessionId ? await ctx.db.get("sessions", sessionId) : null;
@@ -185,7 +187,7 @@ const postConnectCard = async (
   if (posted) {
     return;
   }
-  const actorId = await actorOfSession(ctx, session);
+  const actorId = await actorOfSession(ctx, thread, session);
   await postEvent(ctx, thread, {
     ...(actorId ? { actorId } : {}),
     kind: "browser-connect",

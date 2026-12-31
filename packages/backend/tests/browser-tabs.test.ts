@@ -161,6 +161,17 @@ describe("the runtime's report", () => {
   });
 });
 
+test("a lead's refused call is the lead's card, named like its messages", async () => {
+  const threadId = await seedThread();
+  await report({
+    kind: "not-connected",
+    key: threadId,
+    // Convex ids have no colon (the fake db's do).
+    session: "orchestrator:k57thread:",
+  });
+  expect(cards()[0]?.actorId).toBe("handoff");
+});
+
 describe("the strip's now-on marker", () => {
   const tab = (over: Partial<BrowserTabView>): BrowserTabView => ({
     id: "browserTabs:1" as BrowserTabView["id"],
