@@ -1,6 +1,7 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import type { MentionInput } from "@handoff/backend/convex/mentionModel";
 import type { ParsedLink } from "@handoff/backend/convex/threadLinkParse";
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import { memberHandles } from "@handoff/backend/convex/threadModel";
@@ -8,7 +9,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useMutation } from "convex/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useEntityMentionables } from "#/components/composer/entity-mentions.tsx";
 import { useTimeline } from "#/components/thread/use-timeline.ts";
+import { mentionsArg } from "#/lib/entity-mentions.ts";
 import {
   createMessageOutbox,
   newClientId,
@@ -140,12 +143,21 @@ const reportError = (error: unknown, fallback: string) => {
   toast.error(threadErrorMessage(error, fallback));
 };
 
+/** One message as the outbox hands it to `threads.sendMessages`. */
+interface OutboxThreadMessage {
+  body: string;
+  clientId: string;
+  /** The apps it @mentions (lib/entity-mentions.ts). */
+  mentions?: MentionInput[];
+}
+
 const useThreadWrites = (
   threadId: Id<"threads"> | undefined,
   sessionOf: (agentId: string) => Id<"sessions"> | undefined,
   parked: boolean
 ) => {
   const sendMessages = useMutation(api.threads.sendMessages);
+  const mentionables = useEntityMentionables();
   const setThreadStatus = useMutation(api.threads.setStatus);
   const addLinkMutation = useMutation(api.threads.addLink);
   const removeLink = useMutation(api.threads.removeLink);
@@ -178,11 +190,8 @@ const useThreadWrites = (
       return;
     }
     return createMessageOutbox({
-      ...outboxPersistence<{ body: string; clientId: string }>(
-        "thread",
-        threadId
-      ),
-      send: (messages: { body: string; clientId: string }[]) =>
+      ...outboxPersistence<OutboxThreadMessage>("thread", threadId),
+      send: (messages: OutboxThreadMessage[]) =>
         sendMessages({ threadId, messages }),
     });
   }, [sendMessages, threadId]);
@@ -192,7 +201,11 @@ const useThreadWrites = (
       if (!outbox) {
         return;
       }
-      const result = await outbox.push({ body, clientId: newClientId() });
+      const result = await outbox.push({
+        body,
+        clientId: newClientId(),
+        ...mentionsArg(body, mentionables),
+      });
       if (!result.ok) {
         reportError(result.error, "Couldn't send the message. Try again.");
         return;
@@ -203,7 +216,7 @@ const useThreadWrites = (
       }
       return activityId;
     },
-    [outbox, parked]
+    [mentionables, outbox, parked]
   );
   const setStatus = useCallback(
     (status: ThreadStatus) => {

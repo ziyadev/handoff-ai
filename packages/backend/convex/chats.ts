@@ -12,6 +12,7 @@ import {
   storedTarget,
 } from "./chatTargets";
 import { scheduleChatTitle } from "./chatTitles";
+import { mentionInputValidator } from "./mentionModel";
 import { PINS_MAX, setThreadPinned } from "./navRecent";
 import { isCatalogModel } from "./orchestratorModels";
 import {
@@ -460,11 +461,21 @@ export const create = mutation({
      * = the workspace's business manager when it has one, else the lead.
      */
     talkTo: v.optional(chatTargetValidator),
+    /** What the first message @mentions (apps...). */
+    mentions: v.optional(v.array(mentionInputValidator)),
   },
   returns: v.object({ chatId: v.id("threads") }),
   handler: async (
     ctx,
-    { text, repositoryId, attachmentIds, permissionMode, modelId, talkTo }
+    {
+      text,
+      repositoryId,
+      attachmentIds,
+      permissionMode,
+      modelId,
+      talkTo,
+      mentions,
+    }
   ) => {
     const actor = await requireThreadWriter(ctx, "threadCreate");
     if (text.trim().length === 0 && (attachmentIds ?? []).length === 0) {
@@ -498,6 +509,7 @@ export const create = mutation({
       permissionMode: permissionMode ?? CHAT_PERMISSION_MODE,
       ...(modelId === undefined ? {} : { modelId: checkChatModel(modelId) }),
       attachmentIds,
+      mentions,
       source: { kind: "manual", label: "Chat" },
       onCreated: async (chat) => {
         if (chatWith) {
@@ -524,6 +536,8 @@ const chatMessageValidator = v.object({
   attachmentIds: v.optional(v.array(v.id("threadAttachments"))),
   /** The composer's id for it: a retried send stores it once. */
   clientId: v.optional(v.string()),
+  /** What it @mentions (apps...): each `@handle` with what it names. */
+  mentions: v.optional(v.array(mentionInputValidator)),
 });
 type ChatMessage = Infer<typeof chatMessageValidator>;
 
@@ -532,7 +546,7 @@ const postChatMessage = async (
   ctx: MutationCtx,
   actor: ThreadActor,
   chat: Doc<"threads">,
-  { text, attachmentIds, clientId }: ChatMessage
+  { text, attachmentIds, clientId, mentions }: ChatMessage
 ): Promise<Doc<"threads">> => {
   // An @mentioned orchestrator or agent answers this message; otherwise
   // whoever the chat talks to by default (back from a one-off mention).
@@ -552,7 +566,8 @@ const postChatMessage = async (
     text,
     attachmentIds,
     undefined,
-    clientId
+    clientId,
+    mentions
   );
   return current;
 };

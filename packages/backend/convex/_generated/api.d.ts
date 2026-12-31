@@ -180,6 +180,8 @@ import type * as memberProfileModel from "../memberProfileModel.js";
 import type * as memberProfiles from "../memberProfiles.js";
 import type * as memberSpend from "../memberSpend.js";
 import type * as memoryModel from "../memoryModel.js";
+import type * as mentionModel from "../mentionModel.js";
+import type * as mentions from "../mentions.js";
 import type * as mergeSafety from "../mergeSafety.js";
 import type * as messagePartModel from "../messagePartModel.js";
 import type * as messageParts from "../messageParts.js";
@@ -525,6 +527,8 @@ declare const fullApi: ApiFromModules<{
   memberProfiles: typeof memberProfiles;
   memberSpend: typeof memberSpend;
   memoryModel: typeof memoryModel;
+  mentionModel: typeof mentionModel;
+  mentions: typeof mentions;
   mergeSafety: typeof mergeSafety;
   messagePartModel: typeof messagePartModel;
   messageParts: typeof messageParts;

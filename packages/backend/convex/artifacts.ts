@@ -579,7 +579,7 @@ const appReadText = async (
   ].join("\n");
 };
 
-const rowsCsv = (
+export const rowsCsv = (
   fields: readonly ArtifactField[],
   rows: readonly Doc<"artifactRows">[],
   withId = false
