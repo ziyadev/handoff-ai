@@ -511,6 +511,8 @@ interface ThreadHeaderProps {
   participants: Participant[];
   thread: ThreadDetail;
   threadId?: Id<"threads">;
+  /** At the end of the status row: the Chat / Flow switch. */
+  trailing?: ReactNode;
 }
 
 /**
@@ -523,6 +525,7 @@ export const ThreadHeader = ({
   onOpenPanel,
   onSetStatus,
   threadId,
+  trailing,
 }: ThreadHeaderProps) => {
   const attention = threadAttention(thread, participants);
   const live = participants.some(
@@ -586,6 +589,7 @@ export const ThreadHeader = ({
           </>
         )}
         <RepoTag hasFolder={thread.hasFolder} repo={thread.repo} />
+        {trailing}
       </div>
     </header>
   );

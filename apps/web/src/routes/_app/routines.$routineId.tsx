@@ -10,6 +10,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
+import { RoutineFlowCard } from "#/components/flow/routine-flow.tsx";
 import {
   ActivityCard,
   TriggerCard,
@@ -336,6 +337,7 @@ const RoutineView = ({
               </p>
             </CardContent>
           </Card>
+          <RoutineFlowCard routineId={routine._id} />
           {routine.trigger?.kind === "folder" ? (
             <ActivityCard now={now} routineId={routine._id} />
           ) : null}

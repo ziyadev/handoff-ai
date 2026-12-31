@@ -14,6 +14,12 @@ import {
 } from "react";
 import { AskFormDock } from "#/components/ask/ask-form-dock.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
+import type { ThreadViewName } from "#/components/flow/thread-view-switch.tsx";
+import {
+  ThreadFlowPane,
+  ThreadViewSwitch,
+  threadViewOf,
+} from "#/components/flow/thread-view-switch.tsx";
 import type {
   SessionRunOption,
   SessionSheetData,
@@ -237,12 +243,16 @@ const toSessionData = (
 };
 
 interface ThreadPageProps {
+  /** Switches between the chat and the Flow map (`?view=flow`); unset: chat only. */
+  onChangeView?: (view: ThreadViewName) => void;
   onCloseSession: () => void;
   onOpenSession: OpenSession;
   /** From `?run=`: which of the agent's runs the sheet shows (default: latest). */
   runId?: string;
   /** From `?session=`: the agent (key) whose session sheet is open, or a session id. */
   sessionId: string | undefined;
+  /** From `?view=`: the chat, or the Flow map. */
+  view?: ThreadViewName;
 }
 
 const TIMELINE_SKELETON = ["a", "b", "c"] as const;
@@ -371,7 +381,14 @@ export const ThreadPage = ({
   sessionId,
   onOpenSession,
   onCloseSession,
+  onChangeView,
+  view: requestedView,
 }: ThreadPageProps & { state: ReadyState }) => {
+  const { chatHidden, flowShown, switchView, view } = threadViewOf(
+    state.threadId,
+    onChangeView,
+    requestedView
+  );
   const [sheetOpen, setSheetOpen] = useState(false);
   const { activities, threadId, timelineWindow, viewerId } = state;
   const ready = !state.timelinePending;
@@ -763,9 +780,18 @@ export const ThreadPage = ({
         participants={state.participants}
         thread={state.thread}
         threadId={state.threadId}
+        trailing={<ThreadViewSwitch onChange={switchView} view={view} />}
       />
       <div className="flex min-h-0 flex-1">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <ThreadFlowPane
+          activities={state.activities}
+          authors={state.byId}
+          mapId={state.mapId}
+          shown={flowShown}
+          threadId={state.threadId}
+          threadKey={state.thread.key}
+        />
+        <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", chatHidden)}>
           <div className="relative flex min-h-0 flex-1 flex-col">
             <div
               className="relative min-h-0 flex-1 overflow-y-auto outline-none"
