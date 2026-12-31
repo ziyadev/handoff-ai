@@ -639,6 +639,7 @@ describe("one sign-in per AI account", () => {
     });
     expect(await fakeRow(gateway)).toMatchObject({ signedIn: false });
     expect(await fakeRow(gateway)).not.toHaveProperty("expired");
+    expect(await gateway.signInExpired("fake-sub")).toBe(false);
   });
 
   test("an expired sign-in that can't be renewed asks to sign in again", async () => {
@@ -663,6 +664,8 @@ describe("one sign-in per AI account", () => {
       expired: true,
     });
     expect(await gateway.signedIn("fake-sub")).toBeUndefined();
+    // Agents' connection status says the same (the Settings dot).
+    expect(await gateway.signInExpired("fake-sub")).toBe(true);
   });
 
   test("a run gets a token renewed early when it would expire during it", async () => {

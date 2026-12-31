@@ -65,7 +65,11 @@ import { artifactIdOfPath, useArtifactPlace } from "#/lib/artifacts.ts";
 import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
 import { badgeText } from "#/lib/inbox.ts";
 import type { NavCounts } from "#/lib/nav-counts.ts";
-import { inboxBadgeOf, useNavCounts } from "#/lib/nav-counts.ts";
+import {
+  inboxBadgeOf,
+  SIGN_IN_ATTENTION,
+  useNavCounts,
+} from "#/lib/nav-counts.ts";
 
 interface AppSidebarProps extends UserMenuProps {
   onNewThread: () => void;
@@ -85,7 +89,6 @@ type Badges = Partial<Record<NavItem["to"], Badge>>;
 
 /** Where a dead AI sign-in is fixed: AI accounts in the desktop app. */
 const SIGN_IN_FIX_PATH = IS_DESKTOP ? AI_ACCOUNTS_PATH : CONNECTIONS_PATH;
-const CLAUDE_ATTENTION = "Claude sign-in needs attention";
 
 const badgeOf = (
   kind: "count" | "live" | "needsYou" | "unread",
@@ -107,7 +110,7 @@ const toBadges = (counts: NavCounts | undefined): Badges => {
     "/signals": badgeOf("count", counts.openSignals),
     "/sessions": badgeOf("live", counts.workingNow),
     "/settings": counts.needsReconnect
-      ? { kind: "alert", label: CLAUDE_ATTENTION }
+      ? { kind: "alert", label: SIGN_IN_ATTENTION }
       : undefined,
   };
 };

@@ -175,6 +175,12 @@ export const cancelLoginRequest = async (
 export interface ConnectionStatus {
   account?: Account;
   connected: boolean;
+  /**
+   * `host`, not connected: the sign-in stopped working (expired, or a run
+   * was refused), so the person must sign in again. Absent = never signed
+   * in, or signed out on purpose.
+   */
+  expired?: boolean;
   /** Claude only: which kind of login the runtime holds. */
   kind?: "full" | "legacy";
   /** Claude only: the runtime found the login dead. */
@@ -225,19 +231,22 @@ export const connectionStatusRequest = async (
       code: "internal",
     });
   }
-  const { connected, account, kind, needsReconnect, source } = json as {
-    account?: unknown;
-    connected: boolean;
-    kind?: unknown;
-    needsReconnect?: unknown;
-    source?: unknown;
-  };
+  const { connected, account, expired, kind, needsReconnect, source } =
+    json as {
+      account?: unknown;
+      connected: boolean;
+      expired?: unknown;
+      kind?: unknown;
+      needsReconnect?: unknown;
+      source?: unknown;
+    };
   const claudeKind: "full" | "legacy" | undefined =
     kind === "full" || kind === "legacy" ? kind : undefined;
   const claude = {
     ...(claudeKind ? { kind: claudeKind } : {}),
     ...(needsReconnect === true ? { needsReconnect: true } : {}),
     ...(source === "host" ? { source: "host" as const } : {}),
+    ...(expired === true && !connected ? { expired: true } : {}),
   };
   if (typeof account !== "object" || account === null) {
     return { connected, ...claude };

@@ -211,6 +211,23 @@ export const awaitsReply = (
 };
 
 /**
+ * Whether a chat's thinking row holds the slot: the viewer's message waits
+ * for a reply (awaitsReply), and it went to whoever answers the chat
+ * (`answerer`), not to someone else by @mention (that one's own row shows).
+ * A plain follow-up counts: its answerer has no live row until the server
+ * starts the turn, so without this the slot would sit empty for that round
+ * trip and the live row would then fade in as a second start.
+ */
+export const awaitsChatReply = (
+  activities: readonly Activity[],
+  viewerId: string,
+  asked: ReadonlyMap<string, number>,
+  answerer: string | null | undefined
+): boolean =>
+  [...asked.keys()].every((key) => key === answerer) &&
+  awaitsReply(activities, viewerId);
+
+/**
  * Whether the slot's "thinking" row (the message just sent, nobody's live
  * row up yet) shows: wanted, and neither a live row on screen nor a reply
  * streaming in speaks for whoever answers. It stays until one does, so the

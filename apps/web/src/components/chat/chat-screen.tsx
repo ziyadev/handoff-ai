@@ -19,6 +19,7 @@ import { AskFormDock } from "#/components/ask/ask-form-dock.tsx";
 import { ChatConversation } from "#/components/chat/chat-conversation.tsx";
 import type { FlightSnapshot } from "#/components/chat/chat-flight.ts";
 import { playFlight, snapshotFlight } from "#/components/chat/chat-flight.ts";
+import { useRepositories } from "#/components/chat/chat-folder.tsx";
 import { ChatHeader } from "#/components/chat/chat-header.tsx";
 import { ChatHero } from "#/components/chat/chat-hero.tsx";
 import { ChatHomeBoard } from "#/components/chat/chat-home-board.tsx";
@@ -62,8 +63,7 @@ import {
   outboxPersistence,
 } from "#/lib/message-outbox.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
-import { folderTail } from "#/lib/repo-label.ts";
-import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import { repositoryLabel } from "#/lib/repo-label.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 import { sentMessage } from "#/lib/timeline-rows.ts";
 
@@ -91,19 +91,6 @@ const heroLeaving = (
     `[${LEAD_LOGO_ATTRIBUTE}]`
   );
   return [glow, logo ?? null];
-};
-
-/** The folder a chat looks at, by name. */
-const useFolderName = (id: string | undefined): string | undefined => {
-  const { data: overview } = useQuery(repositoriesOverviewQuery);
-  if (!id) {
-    return;
-  }
-  const repo = overview?.repositories.find((item) => item._id === id);
-  if (!repo) {
-    return;
-  }
-  return repo.localPath ? folderTail(repo.localPath) : repo.name;
 };
 
 /** Focuses the composer when the screen opens empty (Home, "New chat"). */
@@ -602,7 +589,11 @@ const ChatSurface = ({
     },
     [focusAtEnd]
   );
-  const folder = useFolderName(chat?.repositoryId);
+
+  const repositories = useRepositories();
+  const pickedFolder = repositoryId
+    ? repositories?.find((repo) => repo._id === repositoryId)
+    : undefined;
 
   const docked = isDocked(phase);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -624,6 +615,10 @@ const ChatSurface = ({
   let placeholder = "Ask anything, or hand off some work…";
   if (docked) {
     placeholder = `Reply to ${answeringName}…`;
+  } else if (pickedFolder) {
+    // "Your folders" picked one: the hint names it (the composer has no
+    // folder chip; the chat header shows it once the chat starts).
+    placeholder = `Ask anything about ${repositoryLabel(pickedFolder)}…`;
   } else if (talk.value && !talk.value.isLead) {
     placeholder = `Ask ${talk.value.name} anything…`;
   }
@@ -665,8 +660,8 @@ const ChatSurface = ({
               <ChatHeader
                 archivedAt={chat?.archivedAt}
                 chatId={chatId}
-                folder={folder}
                 pinned={chat?.pinned}
+                repositoryId={chat?.repositoryId}
                 tasks={chat?.tasks ?? NO_TASKS}
                 title={chat?.title ?? firstText}
                 working={chat?.working}
@@ -711,7 +706,6 @@ const ChatSurface = ({
           onSubmit={submit}
           placeholder={placeholder}
           recallMessage={recallMessage}
-          repositoryId={repositoryId}
           sending={sending}
           settings={settings}
           switcher={switcher}

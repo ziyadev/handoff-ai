@@ -34,6 +34,10 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import {
+  useChatFolderChange,
+  useRepositories,
+} from "#/components/chat/chat-folder.tsx";
 import { ChatModelPicker } from "#/components/chat/composer/chat-model-picker.tsx";
 import type {
   SlashCommand,
@@ -67,11 +71,7 @@ import {
   ComposerMenu,
   menuOptionId,
 } from "#/components/chat/composer/composer-menu.tsx";
-import {
-  AUTO_FOLDER,
-  FolderPicker,
-  useFolderActions,
-} from "#/components/chat/composer/folder-picker.tsx";
+import { useFolderActions } from "#/components/chat/composer/folder-picker.tsx";
 import type { Talkable } from "#/components/chat/composer/talk-to.ts";
 import {
   TalkableAvatar,
@@ -104,9 +104,6 @@ import {
 } from "#/lib/entity-mentions.ts";
 import { onboardingSavedQuery, savedWorks } from "#/lib/onboarding.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
-import { repositoryLabel } from "#/lib/repo-label.ts";
-import type { Repository } from "#/lib/repositories.ts";
-import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import { openNewAgent, openNewTeam } from "#/lib/team-create.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 import { useViewer } from "#/lib/viewer.ts";
@@ -126,7 +123,11 @@ export interface ChatInputProps {
   /** Docked at the bottom of a conversation, or centred on the greeting. */
   docked: boolean;
   onChange: (text: string) => void;
-  /** Picks the folder (repository) a new chat looks at; omitted once it exists. */
+  /**
+   * A new chat's folder (repository), picked with `/folder` or `/browse`;
+   * omitted once it exists (the chat header changes it then). The composer
+   * shows no folder: it lives in the chat header.
+   */
   onRepositoryChange?: (id: string) => void;
   /** A new chat's model and permission mode changed. */
   onSettingsChange?: (settings: ChatSettings) => void;
@@ -135,8 +136,6 @@ export interface ChatInputProps {
   placeholder: string;
   /** The viewer's own message `back` steps from the latest (Up brings it back). */
   recallMessage?: (back: number) => string | undefined;
-  /** `undefined` = Handoff picks (the default folder). */
-  repositoryId?: Id<"repositories">;
   sending: boolean;
   /** A new chat's picks (model, permission mode). */
   settings?: ChatSettings;
@@ -200,7 +199,6 @@ const useChatStop = (
   return { onStop: working ? stop : undefined, stop, working };
 };
 
-const NO_REPOSITORIES: readonly Repository[] = [];
 const PLACEHOLDER_MS = 4000;
 const NO_SETTINGS: ChatSettings = {};
 
@@ -340,44 +338,6 @@ const useRotatingPlaceholder = (
     [docked, first, saved]
   );
   return rotatingPlaceholder(hints, tick);
-};
-
-/**
- * A chat that has started changes its folder from the composer's folder
- * button (chats.setRepository): big jobs (200 CVs, a video) get one at any
- * time. Tasks already started keep theirs.
- */
-const useChatFolderChange = (
-  chatId: Id<"threads"> | undefined,
-  repositories: readonly Repository[] | undefined
-): ((id: string) => void) | undefined => {
-  const setRepository = useMutation(api.chats.setRepository);
-  const change = useCallback(
-    (id: string) => {
-      if (!chatId) {
-        return;
-      }
-      const picked = repositories?.find((repo) => repo._id === id);
-      setRepository({
-        chatId,
-        repositoryId: id ? (id as Id<"repositories">) : null,
-      })
-        .then(() => {
-          toast.success(
-            picked
-              ? `This chat works in ${repositoryLabel(picked)} now`
-              : "This chat works without a folder now"
-          );
-        })
-        .catch((error: unknown) => {
-          toast.error(
-            threadErrorMessage(error, "Couldn't change the folder. Try again.")
-          );
-        });
-    },
-    [chatId, repositories, setRepository]
-  );
-  return chatId ? change : undefined;
 };
 
 /** Keeps the text per chat (and for the new chat) across reloads. */
@@ -559,7 +519,6 @@ export const ChatInput = ({
   onSubmit,
   placeholder,
   recallMessage,
-  repositoryId,
   sending,
   settings = NO_SETTINGS,
   switcher,
@@ -569,15 +528,12 @@ export const ChatInput = ({
   const navigate = useNavigate();
   const listId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { data: overview } = useQuery(repositoriesOverviewQuery);
   const { data: chat } = useQuery(chatQuery(chatId));
   const { data: defaults } = useQuery(composerDefaultsQuery);
   const talkables = useTalkables();
   const mentionables = useEntityMentionables();
   const usage = useChatContextUsage(chatId);
-  const repositories =
-    overview === null ? NO_REPOSITORIES : overview?.repositories;
-  const [folderOpen, setFolderOpen] = useState(false);
+  const repositories = useRepositories();
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   /** The text the "looks like a password" warning was shown for. */
@@ -752,7 +708,7 @@ export const ChatInput = ({
         return;
       }
       if (id === "folder") {
-        setFolderOpen(true);
+        folder.openDialog();
         return;
       }
       folder.browse();
@@ -975,11 +931,6 @@ export const ChatInput = ({
       settings,
     });
 
-  const chatRepository = useMemo(
-    () => repositories?.find((repo) => repo._id === chat?.repositoryId),
-    [chat?.repositoryId, repositories]
-  );
-
   // `@handle`: that orchestrator or agent answers this message (chats.send).
   const mentioned = useMemo(
     () => mentionedIn(text, talkables),
@@ -1001,21 +952,6 @@ export const ChatInput = ({
   const hasHeader =
     attachments.attachments.length > 0 || mentionedApps.length > 0;
 
-  let folderControl: ReactNode = null;
-  if (onFolderChange) {
-    const value = onRepositoryChange ? repositoryId : chatRepository?._id;
-    folderControl = (
-      <FolderPicker
-        actions={folder}
-        onChange={onFolderChange}
-        onOpenChange={setFolderOpen}
-        open={folderOpen}
-        repositories={repositories}
-        value={value ?? AUTO_FOLDER}
-      />
-    );
-  }
-
   return (
     <ChatComposer
       action="send"
@@ -1033,7 +969,6 @@ export const ChatInput = ({
             onChange={changeModel}
             value={modelValue}
           />
-          {folderControl}
           {folder.dialog}
           {switcher}
         </ComposerStrip>

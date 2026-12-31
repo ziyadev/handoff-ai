@@ -21,6 +21,12 @@ export const navCountsQuery = convexQuery(counts, {});
 export const useNavCounts = (): NavCounts | undefined =>
   useQuery(navCountsQuery).data;
 
+/**
+ * The Settings dot (`needsReconnect`): an AI account's sign-in stopped
+ * working. Settings > AI accounts shows that account as "Needs sign-in".
+ */
+export const SIGN_IN_ATTENTION = "An AI account needs you to sign in again";
+
 export interface InboxBadge {
   /** `needsYou`: loud pill; `count`: quiet number. */
   kind: "count" | "needsYou";

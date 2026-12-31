@@ -946,6 +946,7 @@ const checkStatus = async (
     harnessId,
     connected: status.connected,
     account: status.account,
+    ...(status.expired ? { expired: true } : {}),
     ...(status.kind ? { kind: status.kind } : {}),
     ...(status.needsReconnect ? { needsReconnect: true } : {}),
     ...(status.source ? { source: status.source } : {}),
@@ -1347,6 +1348,8 @@ export const recordCheck = internalMutation({
     /** With `connected`: "degraded" only records an inconclusive check. */
     health: v.optional(connectionHealthValidator),
     account: v.optional(accountValidator),
+    /** Not connected: the sign-in stopped working (sign in again). */
+    expired: v.optional(v.boolean()),
     /** Claude: the kind of login the runtime holds. */
     kind: v.optional(v.union(v.literal("full"), v.literal("legacy"))),
     /** Claude: the runtime found the login dead. */
@@ -1357,10 +1360,25 @@ export const recordCheck = internalMutation({
   returns: v.null(),
   handler: async (
     ctx,
-    { connected, health, account, kind, needsReconnect, source, ...key }
+    {
+      connected,
+      health,
+      account,
+      expired,
+      kind,
+      needsReconnect,
+      source,
+      ...key
+    }
   ) => {
     const existing = await findWorkspaceConnection(ctx, key);
-    const write = checkWrite(existing, { connected, health, account });
+    const write = checkWrite(existing, {
+      connected,
+      health,
+      account,
+      ...(expired ? { expired } : {}),
+      ...(source ? { source } : {}),
+    });
     const lastCheckedAt = Date.now();
     const claude =
       key.harnessId === "claude-code" && connected && kind

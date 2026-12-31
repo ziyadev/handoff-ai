@@ -7,19 +7,26 @@
  * the settings").
  *
  * The built host on a fake computer and a scripted model that takes its
- * time before it answers. A probe in the page reads the chat every 50 ms
- * (DOM, not screenshots): is a "thinking" indicator there and visible (the
- * thinking row, or the answerer's live row), which element is it, how
- * opaque. Scenarios:
- * - fresh: a new chat's first message.
- * - reduced: the same with reduced motion.
+ * time before it answers, then streams its words. A probe in the page reads
+ * the chat on every animation frame (DOM, not screenshots): is a "thinking"
+ * indicator there and visible (Handoff's logo flying from the Home hero,
+ * the thinking row it lands in, or the answerer's live row), which element
+ * is it, how opaque its least visible part is (the row's logo, name and
+ * label each), and where the logo is. Scenarios:
+ * - fresh: a new chat's first message, a slow model (6 s).
+ * - quick: the same, a model that answers in under a second.
+ * - reduced: the slow one with reduced motion.
+ * - next / next-quick: a second message in a chat that already has a reply
+ *   (slow, and under a second).
  * - settings: a new chat's first message, then Settings (Ctrl+,) opened
  *   and closed while Handoff works.
  *
- * It fails when, between the first time the indicator shows and the reply:
+ * It fails when, between the send and the reply:
  * - a frame has no visible indicator (a gap) before the reply begins (its
- *   words streaming in), or
- * - the indicator fades in again once it was fully shown (a second intro),
+ *   words streaming in): the flying logo counts until the row has it,
+ * - once the logo has landed, a frame shows the indicator below 0.9
+ *   opacity (it fades out, or fades in again: a second intro),
+ * - the logo is mounted again after it landed (it would jump or replay),
  * - Settings opening or closing replaces the indicator's element (the chat
  *   behind Settings was mounted again and its indicator replays).
  *
@@ -56,17 +63,30 @@ import {
 
 const FAKE_LLM_PORT = 14_996;
 const TITLE_PROMPT_START = "You name chat conversations.";
-const PROBE_MS = 50;
 const REPLY = "Continuity reply";
-/** How long the model thinks before it answers, per scenario mark. */
+/**
+ * How long the model thinks before it answers, per scenario mark. The first
+ * key found in the conversation wins: a follow-up's mark comes before its
+ * chat's first one (CONT-SEED).
+ */
 const THINK_MS: Record<string, number> = {
+  "CONT-NEXT-SLOW": 6000,
+  "CONT-NEXT-QUICK": 600,
   "CONT-FRESH": 6000,
+  "CONT-QUICK": 700,
   "CONT-REDUCED": 6000,
   "CONT-SETTINGS": 16_000,
+  "CONT-SEED": 300,
 };
+/** The reply streams in like a model's: a few words at a time. */
+const STREAM = { ms: 60, words: 3 };
+/** The logo has landed once it stayed put this many frames. */
+const STILL_FRAMES = 4;
 /** Settings stays open this long. */
 const SETTINGS_OPEN_MS = 3000;
-/** An opacity this low, after the indicator was fully shown, is a new intro. */
+/** Thinking shows with the message sent: in its frame, or a few after. */
+const SHOWS_WITHIN_MS = 50;
+/** Below this opacity once the logo landed: the indicator fades (out, or in again). */
 const FADED = 0.9;
 const SHOWN = 0.99;
 
@@ -74,7 +94,9 @@ const OUT =
   process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-continuity-"));
 const SHOTS = process.env.E2E_SHOTS ?? join(OUT, "shots");
 mkdirSync(SHOTS, { recursive: true });
-const SCENARIOS = (process.env.E2E_SCENARIOS || "fresh,reduced,settings")
+const SCENARIOS = (
+  process.env.E2E_SCENARIOS || "fresh,quick,reduced,next,next-quick,settings"
+)
   .split(",")
   .map((name) => name.trim())
   .filter(Boolean);
@@ -103,24 +125,42 @@ const llm = serveChatCompletions(FAKE_LLM_PORT, async (request, signal) => {
   await sleep(THINK_MS[mark] ?? 0, undefined, { signal }).catch(
     () => undefined
   );
-  return stepResponse(request, { text: `${REPLY} (${mark}).` }, signal);
+  return stepResponse(
+    request,
+    {
+      text: `${REPLY} (${mark}). It took a moment to think it through, and here is the rest of the answer.`,
+      slow: STREAM,
+    },
+    signal
+  );
 });
 
 const { dataDir, hostEnvironment } = makeFakeComputer(OUT, "path");
 const hostLog: string[] = [];
 const host = startHost(dataDir, hostEnvironment(), hostLog);
 
-/** One look at the chat. */
+/** One look at the chat (one animation frame). */
 interface Frame {
+  /** What the indicator says ("Handoff Thinking"), for the frames file. */
+  label: string;
+  /** Handoff's logo in the indicator (or flying), numbered like `node`; 0: none. */
+  logo: number;
+  /** Where that logo is (its top-left), to tell when it has landed. */
+  logoAt: string;
   /** The indicator's element, numbered as first seen (a new number: it was mounted again). */
   node: number;
-  /** Its opacity, ancestors included. */
+  /** Its least visible part's opacity (logo, name, label), ancestors included. */
   opacity: number;
   replied: boolean;
+  /** The message just sent is on screen. */
+  sent: boolean;
   settings: boolean;
   /** Since the probe started, in ms. */
   t: number;
-  /** "row": the thinking row; "live": the answerer's live row; "": none. */
+  /**
+   * "flight": Handoff's logo on its way from the Home hero; "row": the
+   * thinking row; "live": the answerer's live row; "": none.
+   */
   what: string;
 }
 
@@ -132,13 +172,13 @@ declare global {
 }
 
 /**
- * Starts the probe in the page: every PROBE_MS it records whether a thinking
- * indicator is there and visible. Screenshots the first gap and the first
- * change of element (exposed binding), so the strip has pictures.
+ * Starts the probe in the page: on every animation frame it records whether
+ * a thinking indicator is there and visible. Screenshots the first gap and
+ * the first change of element (exposed binding), so the strip has pictures.
  */
-const startProbe = async (tab: Page, reply: string) => {
+const startProbe = async (tab: Page, reply: string, sent: string) => {
   await tab.evaluate(
-    ({ every, replyText }) => {
+    ({ replyText, sentText }) => {
       const ids = new WeakMap<Element, number>();
       let next = 1;
       const frames: Frame[] = [];
@@ -147,6 +187,7 @@ const startProbe = async (tab: Page, reply: string) => {
       let seen = false;
       let shotGap = false;
       let shotSwap = false;
+      let running = true;
       const opacityOf = (element: Element): number => {
         let value = 1;
         for (
@@ -175,12 +216,26 @@ const startProbe = async (tab: Page, reply: string) => {
         }
         return opacityOf(element) > 0.05;
       };
-      const find = (): { element: Element; what: string } | undefined => {
+      /** The least visible of the indicator's parts (its direct children). */
+      const faintest = (element: Element): number => {
+        const parts = [...element.children].filter(
+          (part) => part.getBoundingClientRect().width > 0
+        );
+        return Math.min(
+          opacityOf(element),
+          ...parts.map((part) => opacityOf(part))
+        );
+      };
+      const logoIn = (root: ParentNode): Element | undefined =>
+        [...root.querySelectorAll("[data-lead-logo]")].find(visible);
+      const find = ():
+        | { element: Element; logo?: Element; what: string }
+        | undefined => {
         const live = [
           ...document.querySelectorAll('[data-slot="agent-typing"]'),
         ].find(visible);
         if (live) {
-          return { element: live, what: "live" };
+          return { element: live, logo: logoIn(live), what: "live" };
         }
         const row = [
           ...document.querySelectorAll('[role="status"][aria-label]'),
@@ -190,7 +245,14 @@ const startProbe = async (tab: Page, reply: string) => {
               "is thinking"
             ) && visible(element)
         );
-        return row ? { element: row, what: "row" } : undefined;
+        if (row) {
+          return { element: row, logo: logoIn(row), what: "row" };
+        }
+        // Before the row is up: Handoff's logo on its way down from the hero.
+        const flying = logoIn(document);
+        return flying
+          ? { element: flying, logo: flying, what: "flight" }
+          : undefined;
       };
       // The reply has begun (its row is in the timeline, its words on their
       // way), or it is posted.
@@ -200,6 +262,14 @@ const startProbe = async (tab: Page, reply: string) => {
           (element) =>
             element.childElementCount === 0 &&
             (element.textContent ?? "").includes(replyText)
+        );
+      // The message just sent is on screen (a new chat's first message, or
+      // a follow-up's bubble, pending or saved).
+      const isSent = () =>
+        [...document.querySelectorAll("p, div, span")].some(
+          (element) =>
+            element.childElementCount === 0 &&
+            (element.textContent ?? "").trim() === sentText
         );
       const idOf = (element: Element): number => {
         const known = ids.get(element);
@@ -211,13 +281,19 @@ const startProbe = async (tab: Page, reply: string) => {
         ids.set(element, id);
         return id;
       };
+      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: runs in the page, so it can't share helpers with this file; one frame's sample.
       const look = () => {
         const found = find();
         const node = found ? idOf(found.element) : 0;
+        const box = found?.logo?.getBoundingClientRect();
         const frame: Frame = {
+          label: (found?.element.textContent ?? "").trim().slice(0, 60),
+          logo: found?.logo ? idOf(found.logo) : 0,
+          logoAt: box ? `${Math.round(box.left)},${Math.round(box.top)}` : "",
           node,
-          opacity: found ? opacityOf(found.element) : 0,
+          opacity: found ? faintest(found.element) : 0,
           replied: replied(),
+          sent: isSent(),
           settings: document.querySelector("[data-settings-window]") !== null,
           t: Math.round(performance.now() - started),
           what: found?.what ?? "",
@@ -236,13 +312,22 @@ const startProbe = async (tab: Page, reply: string) => {
           lastNode = node;
         }
       };
-      const timer = window.setInterval(look, every);
+      const tick = () => {
+        if (!running) {
+          return;
+        }
+        look();
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
       window.__continuity = {
         frames,
-        stop: () => window.clearInterval(timer),
+        stop: () => {
+          running = false;
+        },
       };
     },
-    { every: PROBE_MS, replyText: reply }
+    { replyText: reply, sentText: sent }
   );
 };
 
@@ -253,25 +338,64 @@ const stopProbe = async (tab: Page): Promise<Frame[]> =>
   });
 
 interface Verdict {
-  /** Frames with no indicator between its first showing and the reply. */
+  /** Frames after the logo landed with the indicator below FADED. */
+  faintFrames: Frame[];
+  /** Frames with no indicator between the send and the reply. */
   gapFrames: Frame[];
   /** Times it faded in again once fully shown. */
   intros: number;
+  /** When the logo landed (stayed put STILL_FRAMES frames), ms after send. */
+  landedAt?: number;
+  /** Logo elements seen once it landed (more than one: it was mounted again). */
+  logosAfterLanding: number;
   /** Distinct indicator elements. */
   nodes: number;
   replied: boolean;
+  /** When the message just sent showed, ms after the send. */
+  sentAt?: number;
   shownAt?: number;
 }
 
+/** Index of the frame where the logo has stayed put STILL_FRAMES frames. */
+const landingIndex = (frames: Frame[], from: number, end: number): number => {
+  let still = 0;
+  for (let index = Math.max(from, 1); index < end; index += 1) {
+    const frame = frames[index];
+    const before = frames[index - 1];
+    const resting =
+      frame !== undefined &&
+      frame.what !== "flight" &&
+      frame.logoAt !== "" &&
+      frame.logoAt === before?.logoAt;
+    still = resting ? still + 1 : 0;
+    if (still >= STILL_FRAMES) {
+      return index - STILL_FRAMES;
+    }
+  }
+  // No logo to follow (someone else answers, or reduced motion): landed
+  // when the row is first there.
+  return frames.findIndex(
+    (frame, index) => index >= from && index < end && frame.what !== "flight"
+  );
+};
+
 const judge = (frames: Frame[]): Verdict => {
   const first = frames.findIndex((frame) => frame.what !== "");
-  const end = frames.findIndex((frame) => frame.replied);
-  const span =
-    first === -1 ? [] : frames.slice(first, end === -1 ? undefined : end);
+  const sentAt = frames.findIndex((frame) => frame.sent);
+  const replyAt = frames.findIndex((frame) => frame.replied);
+  const end = replyAt === -1 ? frames.length : replyAt;
+  // From the send (the probe starts just before Enter) to the reply.
+  const sent = frames.slice(0, end);
+  const span = first === -1 ? [] : frames.slice(first, end);
+  const landed = first === -1 ? -1 : landingIndex(frames, first, end);
+  const afterLanding = landed === -1 ? [] : frames.slice(landed, end);
+  // While the logo flies in, the row's name and label fade in beside it
+  // (chat-flight.ts): that is its arrival. From the landing on, any fade is
+  // the indicator going away or starting over.
   let full = false;
   let intros = 0;
   let faded = false;
-  for (const frame of span) {
+  for (const frame of afterLanding) {
     if (frame.opacity >= SHOWN) {
       full = true;
       faded = false;
@@ -281,15 +405,30 @@ const judge = (frames: Frame[]): Verdict => {
     }
   }
   return {
-    gapFrames: span.filter((frame) => frame.what === ""),
+    // The message is on screen with nothing saying Handoff is on it, or a
+    // hole once the indicator showed.
+    gapFrames: sent.filter(
+      (frame, index) =>
+        frame.what === "" && (first === -1 || frame.sent || index >= first)
+    ),
+    sentAt: frames[sentAt]?.t,
+    faintFrames: afterLanding.filter((frame) => frame.opacity < FADED),
     intros,
+    landedAt: frames[landed]?.t,
+    logosAfterLanding: new Set(
+      afterLanding
+        .filter((frame) => frame.what === "row")
+        .map((frame) => frame.logo)
+        .filter(Boolean)
+    ).size,
     nodes: new Set(span.map((frame) => frame.node).filter(Boolean)).size,
-    replied: end !== -1,
+    replied: replyAt !== -1,
     shownAt: frames[first]?.t,
   };
 };
 
 const COLORS: Record<string, string> = {
+  flight: "#8b5cf6",
   row: "#3b82f6",
   live: "#16a34a",
   "": "#dc2626",
@@ -302,19 +441,21 @@ const drawStrip = async (
   title: string,
   path: string
 ) => {
+  const { landedAt } = judge(frames);
   const cells = frames
     .map((frame) => {
       const color = frame.replied ? "#a3a3a3" : COLORS[frame.what];
       const border = frame.settings ? "border-top:4px solid #f59e0b;" : "";
-      return `<i title="${frame.t}ms" style="background:${color};opacity:${Math.max(0.25, frame.opacity).toFixed(2)};${border}"></i>`;
+      const landing = frame.t === landedAt ? "border-left:2px solid #000;" : "";
+      return `<i title="${frame.t}ms" style="background:${color};opacity:${Math.max(0.25, frame.opacity).toFixed(2)};${border}${landing}"></i>`;
     })
     .join("");
   const page = await context.newPage();
   await page.setViewportSize({ width: 1200, height: 260 });
   await page.setContent(`<!doctype html><html><body style="font:13px system-ui;margin:16px;background:#fff;color:#111">
-<b>${title}</b><div style="margin:6px 0 10px;color:#555">one cell per ${PROBE_MS} ms, from send to reply · blue: thinking row · green: live row · red: nothing shown · grey: replied · amber top: Settings open · faded: fading in</div>
+<b>${title}</b><div style="margin:6px 0 10px;color:#555">one cell per animation frame (~16 ms), from send to reply · violet: logo flying from the hero · blue: thinking row · green: live row · red: nothing shown · grey: replied · amber top: Settings open · faded: below full opacity · black line: the logo landed</div>
 <div style="display:flex;flex-wrap:wrap;gap:1px">${cells}</div>
-<style>i{display:block;width:7px;height:28px;box-sizing:border-box}</style></body></html>`);
+<style>i{display:block;width:3px;height:28px;box-sizing:border-box}</style></body></html>`);
   await page.screenshot({ path, fullPage: true });
   await page.close();
 };
@@ -333,7 +474,7 @@ const sendFirst = async (tab: Page, text: string) => {
     }
   }
   await sleep(500);
-  await startProbe(tab, REPLY);
+  await startProbe(tab, REPLY, text);
   await message.press("Enter");
 };
 
@@ -353,8 +494,9 @@ const report = (name: string, verdict: Verdict, frames: Frame[]) => {
   const gaps = verdict.gapFrames;
   check(verdict.replied, `${name}: the reply landed`);
   check(
-    verdict.shownAt !== undefined && verdict.shownAt < 1000,
-    `${name}: thinking shows at once (${verdict.shownAt ?? "never"} ms after send)`
+    verdict.shownAt !== undefined &&
+      verdict.shownAt <= (verdict.sentAt ?? 0) + SHOWS_WITHIN_MS,
+    `${name}: thinking shows with the message (thinking at ${verdict.shownAt ?? "never"} ms after send, the message at ${verdict.sentAt ?? "?"} ms)`
   );
   check(
     gaps.length === 0,
@@ -363,6 +505,15 @@ const report = (name: string, verdict: Verdict, frames: Frame[]) => {
   check(
     verdict.intros === 0,
     `${name}: no second intro once shown (${verdict.intros} fade-ins)`
+  );
+  const faint = verdict.faintFrames;
+  check(
+    faint.length === 0,
+    `${name}: fully shown once the logo landed at ${verdict.landedAt ?? "?"} ms (${faint.length} frames below ${FADED}${faint.length ? `, at ${faint[0]?.t}-${faint.at(-1)?.t} ms, lowest ${Math.min(...faint.map((frame) => frame.opacity)).toFixed(2)}` : ""})`
+  );
+  check(
+    verdict.logosAfterLanding <= 1,
+    `${name}: the logo that landed stays (${verdict.logosAfterLanding} logo elements after landing)`
   );
 };
 
@@ -379,7 +530,9 @@ const scenarioTab = async (
 };
 
 const fresh = async (context: BrowserContext, name: string, mark: string) => {
-  step(`${name}: a new chat's first message, thinking until the reply`);
+  step(
+    `${name}: a new chat's first message, thinking until the reply (model ${THINK_MS[mark]} ms)`
+  );
   const tab = await scenarioTab(context, name);
   await sendFirst(tab, `Hello there ${mark}`);
   await sleep(400);
@@ -390,13 +543,60 @@ const fresh = async (context: BrowserContext, name: string, mark: string) => {
   const verdict = judge(frames);
   report(name, verdict, frames);
   check(
-    verdict.nodes <= 2,
-    `${name}: the indicator is one element per phase (${verdict.nodes} elements)`
+    verdict.nodes <= 3,
+    `${name}: the indicator is one element per phase: flight, row, live (${verdict.nodes} elements)`
   );
   await drawStrip(
     context,
     frames,
     `${name}: new chat, first message`,
+    join(SHOTS, `${name}-strip.png`)
+  );
+  await tab.close();
+};
+
+/** A second message in a chat that already has a reply. */
+const followUp = async (
+  context: BrowserContext,
+  name: string,
+  mark: string
+) => {
+  step(
+    `${name}: a second message in a chat with a reply (model ${THINK_MS[mark]} ms)`
+  );
+  const tab = await scenarioTab(context, name);
+  await tab.goto(`${WEB}/dashboard`);
+  const message = tab.getByLabel("Message Handoff");
+  await message.waitFor({ timeout: STEP_TIMEOUT_MS });
+  for (let left = 10; left > 0; left -= 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: retried in order.
+    await message.fill("Hello there CONT-SEED");
+    await sleep(300);
+    if ((await message.inputValue()) === "Hello there CONT-SEED") {
+      break;
+    }
+  }
+  await message.press("Enter");
+  await waitForReply(tab, "CONT-SEED");
+  // The first reply has settled (its stream done, the chat idle).
+  await tab
+    .getByText("here is the rest of the answer.")
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await sleep(1500);
+  await message.fill(`And one more ${mark}`);
+  await startProbe(tab, `${REPLY} (${mark})`, `And one more ${mark}`);
+  await message.press("Enter");
+  await sleep(300);
+  await tab.screenshot({ path: join(SHOTS, `${name}-sent.png`) });
+  await waitForReply(tab, mark);
+  const frames = await stopProbe(tab);
+  const verdict = judge(frames);
+  report(name, verdict, frames);
+  await drawStrip(
+    context,
+    frames,
+    `${name}: second message in a chat`,
     join(SHOTS, `${name}-strip.png`)
   );
   await tab.close();
@@ -484,6 +684,9 @@ try {
   if (SCENARIOS.includes("fresh")) {
     await fresh(context, "fresh", "CONT-FRESH");
   }
+  if (SCENARIOS.includes("quick")) {
+    await fresh(context, "quick", "CONT-QUICK");
+  }
   if (SCENARIOS.includes("reduced")) {
     const reduced = await browser.newContext({
       viewport: WINDOW,
@@ -493,6 +696,12 @@ try {
     });
     await fresh(reduced, "reduced", "CONT-REDUCED");
     await reduced.close();
+  }
+  if (SCENARIOS.includes("next")) {
+    await followUp(context, "next", "CONT-NEXT-SLOW");
+  }
+  if (SCENARIOS.includes("next-quick")) {
+    await followUp(context, "next-quick", "CONT-NEXT-QUICK");
   }
   if (SCENARIOS.includes("settings")) {
     await settings(context);

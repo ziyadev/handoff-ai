@@ -1,7 +1,6 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   Archive02Icon,
-  Folder01Icon,
   MoreHorizontalIcon,
   PlusSignIcon,
 } from "@hugeicons/core-free-icons";
@@ -10,6 +9,7 @@ import { useMutation } from "convex/react";
 import type { ChangeEvent, KeyboardEvent } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { ChatFolder } from "#/components/chat/chat-folder.tsx";
 import { useModKey } from "#/components/chat/chat-list.tsx";
 import {
   ChatMenuItems,
@@ -101,9 +101,9 @@ interface ChatHeaderProps {
   /** When the chat was archived; null or undefined when it isn't. */
   archivedAt?: number | null;
   chatId?: Id<"threads">;
-  /** The folder the chat looks at, by name. */
-  folder?: string;
   pinned?: boolean;
+  /** The folder the chat works in (the header names and changes it). */
+  repositoryId?: Id<"repositories">;
   /** Tasks this chat started (the "Tasks · N" list). */
   tasks: readonly ChatTask[];
   /** Undefined while the chat loads. */
@@ -114,7 +114,8 @@ interface ChatHeaderProps {
 
 /**
  * Over the conversation, with no rule under it: the chat's name (click to
- * rename; a new name fades in), its folder and tasks, New chat and a menu
+ * rename; a new name fades in), its folder (pick or change it there) and
+ * tasks, New chat and a menu
  * (Rename, Pin, Archive or Restore, Delete). An archived chat says so, with
  * Restore. The conversation's scroller fades it in once the messages move
  * under it.
@@ -122,8 +123,8 @@ interface ChatHeaderProps {
 export const ChatHeader = ({
   archivedAt,
   chatId,
-  folder,
   pinned = false,
+  repositoryId,
   tasks,
   title,
   working = false,
@@ -215,11 +216,8 @@ export const ChatHeader = ({
             </button>
           </span>
         ) : null}
-        {folder ? (
-          <span className="text-fg-3 bg-surface-2/70 rounded-pill flex h-6 min-w-0 shrink items-center gap-1 px-2 text-xs max-sm:hidden">
-            <Icon className="size-3.5 shrink-0" icon={Folder01Icon} />
-            <span className="truncate">{folder}</span>
-          </span>
+        {chatId && !archived ? (
+          <ChatFolder chatId={chatId} repositoryId={repositoryId} />
         ) : null}
         <ChatTasksMenu tasks={tasks} />
         <BrowserTabs threadId={chatId} />

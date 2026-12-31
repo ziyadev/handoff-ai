@@ -230,6 +230,13 @@ export const errorMessage = (error: unknown): string => {
 export interface HostLoginStatus {
   account?: Account;
   connected: boolean;
+  /**
+   * Not connected because the sign-in stopped working (it expired and can't
+   * be renewed, or a run was refused): Settings > AI accounts says "Sign in
+   * again". Absent when the account was simply never signed in, or signed
+   * out on purpose.
+   */
+  expired?: boolean;
 }
 
 /**

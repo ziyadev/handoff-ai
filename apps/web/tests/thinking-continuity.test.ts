@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { chatStageOf } from "../src/lib/chat-stage";
 import type { Activity, EventKind } from "../src/lib/thread-types";
-import { awaitsReply, showsPendingRow } from "../src/lib/timeline-rows";
+import {
+  awaitsChatReply,
+  awaitsReply,
+  showsPendingRow,
+} from "../src/lib/timeline-rows";
 
 const message = (id: string, authorId: string): Activity => ({
   at: "10:00",
@@ -45,6 +49,31 @@ describe("awaitsReply", () => {
         false
       );
     }
+  });
+});
+
+describe("awaitsChatReply", () => {
+  const sent = [message("a", "me"), message("b", "lead"), message("c", "me")];
+
+  test("a follow-up to the chat's answerer shows thinking at once", () => {
+    // Asked for an answer the moment it is sent (use-asked-agents), before
+    // the server has started its turn: the thinking row holds the slot.
+    expect(awaitsChatReply(sent, "me", new Map([["lead", 1]]), "lead")).toBe(
+      true
+    );
+    expect(awaitsChatReply(sent, "me", new Map(), "lead")).toBe(true);
+  });
+
+  test("an @mention of someone else shows that one's row instead", () => {
+    expect(
+      awaitsChatReply(sent, "me", new Map([["designer", 1]]), "lead")
+    ).toBe(false);
+  });
+
+  test("nothing waits once the reply is in", () => {
+    expect(
+      awaitsChatReply(sent.slice(0, 2), "me", new Map([["lead", 1]]), "lead")
+    ).toBe(false);
   });
 });
 

@@ -348,6 +348,48 @@ describe("checkWrite (reconciling with the Worker)", () => {
     });
   });
 
+  test("a login on the computer that is gone reads signed out, not lost", () => {
+    // Signed out in Settings > AI accounts (or never finished): nothing for
+    // the person to fix, so no Settings dot.
+    expect(
+      checkWrite({ status: "connected", source: "host" }, { connected: false })
+    ).toEqual({
+      kind: "patch",
+      fields: { status: "disconnected", health: "failing" },
+    });
+    // A row an earlier build left as lost heals on the next check.
+    expect(
+      checkWrite({ status: "error", source: "host" }, { connected: false })
+    ).toEqual({
+      kind: "patch",
+      fields: { status: "disconnected", health: "failing" },
+    });
+  });
+
+  test("a row from before host logins, read from the computer now, heals too", () => {
+    // No `source` on the row (an earlier sign-in kind); the check says host.
+    expect(
+      checkWrite({ status: "error" }, { connected: false, source: "host" })
+    ).toEqual({
+      kind: "patch",
+      fields: { status: "disconnected", health: "failing" },
+    });
+  });
+
+  test("an expired sign-in on the computer is lost: sign in again", () => {
+    for (const status of ["connected", "disconnected", "error"] as const) {
+      expect(
+        checkWrite(
+          { status, source: "host" },
+          { connected: false, expired: true }
+        )
+      ).toEqual({
+        kind: "patch",
+        fields: { status: "error", health: "failing" },
+      });
+    }
+  });
+
   test("a failed test result flows through as a reconnect", () => {
     const outcome = healthOfTest({
       ok: false,

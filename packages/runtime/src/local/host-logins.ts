@@ -155,6 +155,11 @@ export interface HostLoginOptions {
     providerId: string,
     minValidMs?: number
   ) => Promise<SignedInCredential | undefined>;
+  /**
+   * Whether the provider's sign-in expired and can't be renewed
+   * (llm-gateway.ts `signInExpired`): "Sign in again", not "Sign in".
+   */
+  signInExpired?: (providerId: string) => Promise<boolean>;
   /** Spawns a Google CLI's sign-in and runs (tests replace it). */
   spawn?: CliLoginSpec["spawn"];
   /** An API key saved in Settings > AI accounts, per gateway provider. */
@@ -1604,13 +1609,18 @@ export const createHostLogins = (
   const status = async (harnessId: HarnessId): Promise<HostLoginStatus> => {
     if (isSignedInHarness(harnessId)) {
       const credential = await signedIn(harnessId);
-      return credential
-        ? connectedAs(await accountOfSignIn(harnessId, credential))
-        : { connected: false };
+      if (credential) {
+        return connectedAs(await accountOfSignIn(harnessId, credential));
+      }
+      const expired = await (options
+        .signInExpired?.(PROVIDER_OF_HARNESS[harnessId])
+        .catch(() => false) ?? Promise.resolve(false));
+      return expired ? { connected: false, expired } : { connected: false };
     }
     const cli = rejectedCli(harnessId);
     if (cli && rejected.has(cli)) {
-      return { connected: false };
+      // A run was refused: Settings asks to sign in again.
+      return { connected: false, expired: true };
     }
     let login: { account?: Account } | undefined;
     if (harnessId === "antigravity") {

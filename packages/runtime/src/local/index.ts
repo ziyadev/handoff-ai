@@ -98,6 +98,8 @@ export interface LlmGatewayHandler {
   handle: (request: Request) => Promise<Response | undefined>;
   /** The one sign-in per AI account, for agents' runs (llm-gateway.ts). */
   signedIn?: LlmGateway["signedIn"];
+  /** Whether an account's sign-in expired for good (llm-gateway.ts). */
+  signInExpired?: LlmGateway["signInExpired"];
 }
 
 export interface RunningRuntime {
@@ -217,6 +219,7 @@ export const startRuntime = async (
   };
   const hostLogins = options.hostLogins !== false;
   let signedIn: LlmGateway["signedIn"] | undefined;
+  let signInExpired: LlmGateway["signInExpired"] | undefined;
   const hostLoginOptions = {
     ...options.hostLoginOptions,
     pathBefore: tools.pathBefore,
@@ -232,6 +235,8 @@ export const startRuntime = async (
         // below): agents run on the same credential as the orchestrator.
         signedIn: (providerId, minValidMs) =>
           signedIn?.(providerId, minValidMs) ?? Promise.resolve(undefined),
+        signInExpired: (providerId) =>
+          signInExpired?.(providerId) ?? Promise.resolve(false),
         codexHome: join(dataDir, "llm", "codex-home"),
         ...hostLoginOptions,
       })
@@ -303,7 +308,7 @@ export const startRuntime = async (
           }
         : {}),
     });
-  ({ signedIn } = gateway);
+  ({ signedIn, signInExpired } = gateway);
   const handler = worker as unknown as {
     fetch: (request: Request, env: unknown) => Promise<Response>;
   };

@@ -30,7 +30,7 @@ import {
   SidebarMenuItem,
 } from "#/components/ui/sidebar.tsx";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
-import { useNavCounts } from "#/lib/nav-counts.ts";
+import { SIGN_IN_ATTENTION, useNavCounts } from "#/lib/nav-counts.ts";
 
 export interface SettingsNavItem {
   icon: AppIcon;
@@ -151,9 +151,6 @@ export const settingsNavItems: SettingsNavItem[] = settingsNavGroups.flatMap(
 export const settingsTitle = (pathname: string) =>
   settingsNavItems.find((item) => item.to === pathname)?.label;
 
-/** Same alert the main sidebar's Settings row shows: a dead Claude login. */
-const CLAUDE_ATTENTION = "Claude sign-in needs attention";
-
 // Same row recipe as the main sidebar (ui/sidebar.tsx `SidebarMenuButton`):
 // 30px tall, 16px icon, 9px gap, 13.5px/450 label, raised chip when active.
 const NavEntry = ({ item }: { item: SettingsNavItem }) => {
@@ -184,9 +181,9 @@ const NavEntry = ({ item }: { item: SettingsNavItem }) => {
           {alert ? (
             <span
               className="bg-red ml-auto size-1.5 shrink-0 rounded-full"
-              title={CLAUDE_ATTENTION}
+              title={SIGN_IN_ATTENTION}
             >
-              <span className="sr-only">{CLAUDE_ATTENTION}</span>
+              <span className="sr-only">{SIGN_IN_ATTENTION}</span>
             </span>
           ) : null}
         </Link>

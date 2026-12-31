@@ -129,6 +129,8 @@ const FAKE_LLM_PORT = 14_999;
 const TASK_URL = /\/threads\/hnd-\d+/u;
 const FAKE_SKILLS_PORT = 14_998;
 const ROLE = process.env.E2E_ROLE ?? "fixer";
+/** Any folder control (a chip "Folder: …", or "Choose a folder"). */
+const FOLDER_CONTROL = /folder/iu;
 /** The role's name as people see it (teamSeed.ts: the `fixer` slug is the Builder). */
 const ROLE_NAME = process.env.E2E_ROLE_NAME ?? "Builder";
 /** The avatar saves in the background; a reload checks it was kept. */
@@ -1120,13 +1122,31 @@ try {
   step("Home chat: a long paste goes alone, and once");
   await sendLongPaste(page, shot);
 
-  step("a new chat's composer starts on No folder");
-  await page.goto(`${WEB}/dashboard`);
+  step("the folder lives in the chat's header, never in the composer");
+  // The long paste left us in its chat: no folder yet, one icon in the header.
   await page
-    .getByRole("button", { name: "Folder: No folder" })
+    .locator("header")
+    .getByRole("button", { name: "Choose a folder" })
     .first()
     .waitFor({ timeout: 30_000 });
-  await shot("23-chat-no-folder");
+  const composerFolders = async () =>
+    await page
+      .locator("form")
+      .filter({ has: page.getByLabel("Message Handoff") })
+      .getByRole("button", { name: FOLDER_CONTROL })
+      .count();
+  if ((await composerFolders()) > 0) {
+    throw new Error("a chat's composer shows a folder control");
+  }
+  await shot("23-chat-folder-in-header");
+  await page.goto(`${WEB}/dashboard`);
+  await page.getByLabel("Message Handoff").waitFor({ timeout: 30_000 });
+  if (
+    (await composerFolders()) > 0 ||
+    (await page.getByText("No folder").count()) > 0
+  ) {
+    throw new Error("Home's composer shows a folder control");
+  }
 
   step("a second team, made with New team on the Team page");
   const SECOND = "Research Lead";
