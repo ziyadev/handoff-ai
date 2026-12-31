@@ -22,6 +22,8 @@ import { harnessName } from "#/lib/threads.ts";
 // button: a click (or Enter) opens its steps and messages beside the map.
 
 const CHIPS_SHOWN = 4;
+/** Statuses whose card says what it is doing (or waiting on). */
+const BUSY_NOTE = new Set<FlowStatus>(["working", "waiting"]);
 
 export const StatusPill = ({
   className,
@@ -108,7 +110,9 @@ const NodeNote = ({ node }: { node: FlowNode }) => {
       </p>
     );
   }
-  if (node.status === "working" && node.activity) {
+  const doing =
+    node.activity && node.activity !== "Working" ? node.activity : undefined;
+  if (BUSY_NOTE.has(node.status) && doing) {
     return (
       <p className="text-foreground line-clamp-1 text-xs" title={node.activity}>
         {node.activity}

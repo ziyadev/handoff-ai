@@ -590,8 +590,7 @@ const findLead = (agents: readonly FlowAgentInput[]) =>
 /** Tools of one orchestrator agent: its finished turns and its browser. */
 const orchestratorTools = (
   key: string,
-  input: ThreadFlowInput,
-  isLead: boolean
+  input: ThreadFlowInput
 ): FlowTool[] => {
   const tally = createToolTally();
   for (const turn of input.turns) {
@@ -602,7 +601,7 @@ const orchestratorTools = (
     }
   }
   const opened = input.browserAgents.some(
-    (agentKey) => agentKey === key || (isLead && agentKey === "")
+    (agentKey) => agentKey === key
   );
   const tools = tally.list();
   if (opened && !tools.some((tool) => tool.kind === "browser")) {
@@ -744,7 +743,7 @@ const agentNode = (
     tools:
       agent.kind === "worker"
         ? helperTools(session)
-        : orchestratorTools(agent.key, input, isLead),
+        : orchestratorTools(agent.key, input),
     agentKey: agent.key,
     agentKind: agent.kind,
     ...OPTIONAL("sessionId", session?._id),
@@ -860,6 +859,33 @@ const leadToolParts = (lead: FlowNode) => {
  * with the tools each used, its status and what it handed back. A task
  * with no helpers shows the tools the lead used as their own nodes.
  */
+const BUSY = new Set<FlowStatus>(["working", "waiting"]);
+
+/**
+ * A lead between turns while its helpers still work is waiting on them,
+ * not done: "Waiting on Builder, Builder 2".
+ */
+const leadWaiting = (lead: FlowNode, nodes: readonly FlowNode[]): FlowNode => {
+  if (lead.status !== "done") {
+    return lead;
+  }
+  const busy = nodes.filter(
+    (node) =>
+      (node.kind === "helper" || node.kind === "team") && BUSY.has(node.status)
+  );
+  if (busy.length === 0) {
+    return lead;
+  }
+  return {
+    ...lead,
+    status: "waiting",
+    activity: clipFlow(
+      `Waiting on ${busy.map((node) => node.name).join(", ")}`,
+      FLOW_LABEL_MAX
+    ),
+  };
+};
+
 export const buildThreadFlow = (input: ThreadFlowInput): FlowGraph => {
   const leadAgent = findLead(input.agents);
   if (!leadAgent) {
@@ -909,10 +935,12 @@ export const buildThreadFlow = (input: ThreadFlowInput): FlowGraph => {
     edges.push(part.edge);
   }
 
-  const lead = nodes.find((node) => node.kind === "lead");
-  if (!lead) {
+  const found = nodes.find((node) => node.kind === "lead");
+  if (!found) {
     return { mode: "live", nodes, edges };
   }
+  const lead = leadWaiting(found, nodes);
+  nodes[nodes.indexOf(found)] = lead;
   const start = startOf(input, lead);
   nodes.unshift(start.node);
   edges.unshift(start.edge);

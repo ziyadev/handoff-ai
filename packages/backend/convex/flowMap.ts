@@ -124,6 +124,11 @@ const firstRequest = async (ctx: QueryCtx, threadId: Id<"threads">) => {
   if (first?.type === "message" && first.authorId.startsWith("user:")) {
     return { at: first.at, text: first.body };
   }
+  // Handed off from New task: the ask is the task's title, not a message.
+  const thread = await ctx.db.get("threads", threadId);
+  if (thread) {
+    return { at: thread._creationTime, text: thread.title };
+  }
 };
 
 const helperSession = async (

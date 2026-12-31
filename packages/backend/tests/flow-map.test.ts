@@ -280,8 +280,30 @@ describe("a task's flow", () => {
       job: "Ships orders",
     });
     expect(node(graph, "agent:ops").tools[0]?.kind).toBe("browser");
-    // The lead's browser tab is stored under "".
-    expect(node(graph, "agent:handoff").tools[0]?.kind).toBe("browser");
+    // The shared tab ("") is anyone's: the lead shows the browser only from
+    // its own browser steps, so a helper's browsing isn't put on it.
+    expect(node(graph, "agent:handoff").tools).toEqual([]);
+  });
+
+  test("a lead between turns waits on the helpers still working", () => {
+    const graph = buildThreadFlow(
+      baseInput({
+        agents: [
+          { ...lead, status: "done" },
+          helper("researcher"),
+          helper("writer", { status: "done" }),
+        ],
+      })
+    );
+    expect(node(graph, "agent:handoff")).toMatchObject({
+      status: "waiting",
+      activity: "Waiting on Researcher",
+    });
+    expect(graph.edges[0]).toMatchObject({
+      from: "you",
+      status: "active",
+      label: "Post our spring menu",
+    });
   });
 
   test("work handed into other teams' tasks, and work that came from one", () => {

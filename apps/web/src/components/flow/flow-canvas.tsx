@@ -30,6 +30,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useState,
 } from "react";
 import { layoutFlow } from "#/components/flow/flow-layout.ts";
 import { FlowNodeCard } from "#/components/flow/flow-node.tsx";
@@ -124,7 +125,6 @@ const ArrowView = ({
         <EdgeLabelRenderer>
           <span
             className="rounded-pill bg-background text-fg-2 nodrag nopan pointer-events-none absolute max-w-[170px] truncate border px-1.5 py-px text-[11.5px] leading-[1.5]"
-            data-flow-edge={edge.id}
             data-status={status}
             style={{
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
@@ -173,10 +173,62 @@ const ArrowHeads = () => (
   </svg>
 );
 
+const EDGE_WORD: Record<FlowEdge["status"], string> = {
+  active: "in progress",
+  done: "done",
+  planned: "planned",
+  failed: "didn't finish",
+};
+
+/**
+ * The arrows in words, for screen readers (the drawing itself is hidden
+ * from them): "Handoff handed Researcher: Check the menu (in progress)".
+ */
+const HandoffList = ({ graph }: { graph: FlowGraph }) => {
+  const names = new Map(graph.nodes.map((node) => [node.id, node.name]));
+  return (
+    <ul aria-label="Who handed what to whom" className="sr-only">
+      {graph.edges.map((edge) => (
+        <li
+          data-flow-edge={edge.id}
+          data-from={edge.from}
+          data-status={edge.status}
+          data-to={edge.to}
+          key={edge.id}
+        >
+          {names.get(edge.from) ?? "Someone"}{" "}
+          {graph.mode === "plan" ? "hands to" : "handed to"}{" "}
+          {names.get(edge.to) ?? "someone"}
+          {edge.label ? `: ${edge.label}` : ""} ({EDGE_WORD[edge.status]})
+        </li>
+      ))}
+    </ul>
+  );
+};
+
 const FIT = { padding: 0.18, maxZoom: 1.05 } as const;
 const FIT_DURATION_MS = 260;
 
-/** Fits the map again when cards come or go (a new helper, a hand-off). */
+/** The pane's size, coarsely: the side panel opening, the window resizing. */
+const usePaneSize = (element: HTMLElement | null): string => {
+  const [size, setSize] = useState("");
+  useEffect(() => {
+    if (!element) {
+      return;
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      const box = entry?.contentRect;
+      if (box) {
+        setSize(`${Math.round(box.width / 40)}x${Math.round(box.height / 40)}`);
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return size;
+};
+
+/** Fits the map again when cards come or go, or the pane changes size. */
 const FitOnChange = ({ signature }: { signature: string }) => {
   const { fitView } = useReactFlow();
   useEffect(() => {
@@ -275,9 +327,11 @@ const FlowCanvasInner = ({
       })),
     [placed]
   );
+  const [pane, setPane] = useState<HTMLElement | null>(null);
+  const size = usePaneSize(pane);
   const signature = useMemo(
-    () => placed.nodes.map((item) => item.node.id).join("|"),
-    [placed]
+    () => `${size}|${placed.nodes.map((item) => item.node.id).join("|")}`,
+    [placed, size]
   );
   const select = useMemo(
     () => ({ onSelect, selectedId }),
@@ -289,8 +343,10 @@ const FlowCanvasInner = ({
         aria-label={label}
         className={cn("bg-sunken relative size-full", className)}
         data-flow-map={graph.mode}
+        ref={setPane}
       >
         <ArrowHeads />
+        <HandoffList graph={graph} />
         <ReactFlow
           edges={edges}
           edgesFocusable={false}

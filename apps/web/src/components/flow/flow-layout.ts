@@ -21,7 +21,7 @@ const SIZE: Record<FlowNode["kind"], { height: number; width: number }> = {
 };
 /** Room for the result line under a card's tools. */
 const RESULT_EXTRA = 26;
-const RANK_GAP = 120;
+const RANK_GAP = 190;
 const NODE_GAP = 28;
 
 export interface PlacedNode {
