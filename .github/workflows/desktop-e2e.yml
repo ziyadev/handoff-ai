@@ -171,6 +171,10 @@ jobs:
           # Sidebar chat management: rename, pin, archive with Undo, the
           # Archived page, multi-select delete; the deleted data is gone.
           - chat-sessions
+          # Handoff thinking never blinks out between the send and the
+          # reply: a new chat's first message, reduced motion, and the
+          # Settings window opened and closed mid-turn (DOM every 50 ms).
+          - thinking-continuity
           - newcomers
           - personas
           - usage-meter

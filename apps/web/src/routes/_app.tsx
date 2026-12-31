@@ -1,6 +1,7 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { useCallback } from "react";
 import { AppShell } from "#/components/app-shell.tsx";
+import { ChatStage } from "#/components/chat/chat-stage.tsx";
 import { SavedOutboxSender } from "#/components/saved-outbox-sender.tsx";
 import { TeamCreateHost } from "#/components/team-create/team-create-host.tsx";
 import { signOut } from "#/lib/auth-client.ts";
@@ -74,6 +75,7 @@ function AppLayout() {
 
   return (
     <AppShell onSignOut={handleSignOut} user={user}>
+      <ChatStage />
       <Outlet />
       <TeamCreateHost />
       <SavedOutboxSender />

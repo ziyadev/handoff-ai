@@ -1,11 +1,14 @@
-import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { useCallback, useEffect } from "react";
-import { ChatHome } from "#/components/chat/chat-screen.tsx";
 import { SettingsNav } from "#/components/settings/settings-nav.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import {
+  appHrefBehindSettings,
+  isSettingsPath,
+  rememberAppHref,
+} from "#/lib/chat-stage.ts";
 
 // Desktop app only (DESIGN.md 10.5): Settings is a Preferences window that
 // floats over the app instead of a page. Its sections are still routes
@@ -14,18 +17,6 @@ import { Icon } from "#/components/ui/icon.tsx";
 
 const SETTINGS_PREFIX = "/settings";
 const FALLBACK_HREF = "/dashboard";
-
-/** The last app page outside Settings: where closing the window returns. */
-let returnHref: string | null = null;
-
-const CHAT_HREF = /^\/chat\/(?<id>[^/?#]+)/u;
-
-/** The chat Settings was opened from, if any (else a new chat shows behind). */
-const chatBehind = (): Id<"threads"> | undefined =>
-  CHAT_HREF.exec(returnHref ?? "")?.groups?.id as Id<"threads"> | undefined;
-
-const isSettingsPath = (pathname: string) =>
-  pathname === SETTINGS_PREFIX || pathname.startsWith(`${SETTINGS_PREFIX}/`);
 
 /**
  * Mounted once by the desktop shell: remembers the page behind Settings and
@@ -36,7 +27,7 @@ export const SettingsWindowHost = () => {
   const navigate = useNavigate();
   useEffect(() => {
     if (!isSettingsPath(pathname)) {
-      returnHref = href;
+      rememberAppHref(href);
     }
   }, [href, pathname]);
   useEffect(() => {
@@ -58,7 +49,7 @@ export const SettingsWindowHost = () => {
 export const SettingsWindow = () => {
   const navigate = useNavigate();
   const close = useCallback(() => {
-    navigate({ href: returnHref ?? FALLBACK_HREF });
+    navigate({ href: appHrefBehindSettings() ?? FALLBACK_HREF });
   }, [navigate]);
   const onOpenChange = useCallback(
     (open: boolean) => {
@@ -76,10 +67,7 @@ export const SettingsWindow = () => {
 
   return (
     <>
-      {/* Behind the window: the Home chat (the one it was opened from), not an empty page. */}
-      <div aria-hidden className="contents" inert>
-        <ChatHome chatId={chatBehind()} />
-      </div>
+      {/* Behind the window: the Home chat it was opened from, drawn by the app layout (chat-stage.tsx). */}
       <DialogPrimitive.Root onOpenChange={onOpenChange} open>
         <DialogPrimitive.Portal>
           <DialogPrimitive.Overlay className="bg-overlay data-[state=open]:animate-in data-[state=open]:fade-in-0 fixed inset-0 z-50 backdrop-blur-[2px] duration-180" />
