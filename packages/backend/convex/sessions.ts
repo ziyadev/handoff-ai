@@ -9,6 +9,7 @@ import {
   browserToolOf,
   MAX_ANNOUNCED_SITES,
   openedSite,
+  pageSite,
 } from "./browserModel";
 import { signinActivity, signinEventText } from "./browserSigninModel";
 import { WORKER_TOOL_NAMES } from "./handoffTools/worker";
@@ -1793,7 +1794,10 @@ const findRunSession = async (
 
 /**
  * One thread line per site a session opens in the web browser ("Marketing
- * used the browser · opened instagram.com"), not one per page.
+ * used the browser · opened instagram.com"), not one per page. A site
+ * counts once a browser_navigate call's answer says the tab is on it (its
+ * call and answer may come in different callbacks): a refused call opened
+ * nothing.
  */
 const announceBrowserSites = async (
   ctx: MutationCtx,
@@ -1803,20 +1807,30 @@ const announceBrowserSites = async (
 ): Promise<void> => {
   const known = session.browserSites ?? [];
   const fresh: string[] = [];
+  let navigating = session.browserNavigating === true;
   for (const item of items) {
-    if (item.type !== "tool-call") {
+    if (item.type === "tool-call") {
+      navigating = browserToolOf(item.tool) === "browser_navigate";
       continue;
     }
-    const site = openedSite(item.tool, item.command);
+    if (item.type !== "tool-result") {
+      continue;
+    }
+    const site = navigating ? pageSite(item.output) : undefined;
+    navigating = false;
     if (site && !known.includes(site) && !fresh.includes(site)) {
       fresh.push(site);
     }
   }
-  if (fresh.length === 0) {
+  const stillNavigating = navigating || undefined;
+  if (fresh.length === 0 && stillNavigating === session.browserNavigating) {
     return;
   }
   await ctx.db.patch("sessions", session._id, {
-    browserSites: [...known, ...fresh].slice(-MAX_ANNOUNCED_SITES),
+    browserNavigating: stillNavigating,
+    ...(fresh.length > 0
+      ? { browserSites: [...known, ...fresh].slice(-MAX_ANNOUNCED_SITES) }
+      : {}),
   });
   for (const site of fresh) {
     // biome-ignore lint/performance/noAwaitInLoops: thread lines in order

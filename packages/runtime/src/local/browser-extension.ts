@@ -1,7 +1,7 @@
 /**
- * The person's own browser, through Handoff's extension (apps/extension,
- * docs/browser.md "Your own browser"): their profile and sign-ins, each
- * task's tabs in a tab group titled after it.
+ * The Browser: the person's own Chrome (or another Chromium) through
+ * Handoff's extension (apps/extension, docs/browser.md): their profile and
+ * sign-ins, each task's tabs in a tab group titled after it.
  *
  * - The bridge listens on 127.0.0.1 only, on the first free port of
  *   EXTENSION_PORTS. `/extension` takes only Handoff's extension (its
@@ -17,6 +17,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { RequestCheck, TAB_MARK } from "./browser-request-check.ts";
 
 /** Same values as apps/extension/src/protocol.ts (its test checks). */
 export const EXTENSION_PORTS = [47_811, 47_812, 47_813, 47_814, 47_815];
@@ -35,10 +36,10 @@ const TAB_SESSION = "tab-";
 const CONTEXT_ID = "handoff-profile";
 const TITLE_MAX = 60;
 const KEY_MAX = 200;
-const COOKIE_REFUSAL =
-  "Handoff never reads or changes the cookies of your browser.";
+const COOKIE_REFUSAL = "Handoff never reads or changes the Browser's cookies.";
 
 export interface ExtensionTab {
+  favIconUrl?: string;
   groupId: number;
   key: string;
   tabId: number;
@@ -124,6 +125,18 @@ interface Group {
   title: string;
 }
 
+/** What the extension tells of an agent tab's download. */
+export type ExtensionDownload =
+  | {
+      guid: string;
+      kind: "begin";
+      suggestedFilename?: string;
+      tabId: number;
+      url?: string;
+    }
+  | { guid: string; kind: "progress"; receivedBytes?: number; state?: string }
+  | { downloadId: number; guid: string; kind: "saved"; path: string };
+
 interface Pending {
   reject: (error: Error) => void;
   resolve: (value: unknown) => void;
@@ -193,9 +206,15 @@ const toExtensionTab = (value: unknown): ExtensionTab | undefined => {
         groupId: Number(tab.groupId ?? -1),
         title: String(tab.title ?? ""),
         url: String(tab.url ?? ""),
+        ...(typeof tab.favIconUrl === "string" && tab.favIconUrl
+          ? { favIconUrl: tab.favIconUrl }
+          : {}),
       }
     : undefined;
 };
+
+const textOrUndefined = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
 
 const broadcast = (group: Group, message: CdpMessage): void => {
   const text = JSON.stringify(message);
@@ -220,21 +239,34 @@ export class ExtensionBridge {
   private nextId = 1;
   private ping: ReturnType<typeof setInterval> | undefined;
   private readonly waiters = new Set<() => void>();
+  /** Holds what an agent tab's page sends while a "look" call runs. */
+  readonly requests: RequestCheck;
   private readonly options: {
     dir: string;
+    /** Requests never held (the runtime's own pages). */
+    exempt?: (url: string) => boolean;
     extensionIds?: readonly string[];
     log: (message: string) => void;
+    /** Agent tabs' downloads (the runtime keeps them in its own folder). */
+    onDownload?: (event: ExtensionDownload) => void;
+    /** A group's tabs changed (opened, closed, moved on, renamed). */
+    onTabs?: (key: string) => void;
     ports?: readonly number[];
   };
 
-  constructor(options: {
-    /** Where the pairing is kept (`<dataDir>/browser`). */
-    dir: string;
-    extensionIds?: readonly string[];
-    log: (message: string) => void;
-    ports?: readonly number[];
-  }) {
+  constructor(options: ExtensionBridge["options"]) {
     this.options = options;
+    this.requests = new RequestCheck({
+      exempt: options.exempt ?? (() => false),
+      log: options.log,
+      send: (tabId, method, params, sessionId) =>
+        this.request("debugger.send", {
+          tabId,
+          method,
+          params,
+          ...(sessionId ? { sessionId } : {}),
+        }),
+    });
   }
 
   private get pairingFile(): string {
@@ -387,7 +419,7 @@ export class ExtensionBridge {
     if (agent.includes("Brave")) {
       return "Brave";
     }
-    return agent.includes("Chrome/") ? "Google Chrome" : "your browser";
+    return agent.includes("Chrome/") ? "Google Chrome" : "Chromium";
   }
 
   /** The DevTools endpoint Playwright MCP connects to for `key`'s group. */
@@ -428,6 +460,110 @@ export class ExtensionBridge {
     return result?.result?.value;
   }
 
+  /** A group's tabs, as the browser last told them. */
+  tabsOf(key: string): ExtensionTab[] {
+    return [...(this.groups.get(key)?.tabs.values() ?? [])].map((tab) => ({
+      ...tab,
+    }));
+  }
+
+  /** The group's tabs on `url` (two agents can be on the same page). */
+  tabsAt(key: string, url: string): ExtensionTab[] {
+    return this.tabsOf(key).filter((tab) => tab.url === url);
+  }
+
+  /**
+   * Which of the group's tabs an agent is on: the one on `url`, or of two
+   * on it, the one carrying `mark` (TAB_MARK, set in the agent's own tab
+   * through Playwright). Undefined when it can't tell.
+   */
+  async agentTab(
+    key: string,
+    url: string,
+    mark: () => Promise<string | undefined>
+  ): Promise<number | undefined> {
+    const candidates = this.tabsAt(key, url);
+    if (candidates.length <= 1) {
+      return candidates[0]?.tabId;
+    }
+    const wanted = await mark();
+    if (!wanted) {
+      return undefined;
+    }
+    const marks = await Promise.all(
+      candidates.map((tab) =>
+        this.evaluateIn(tab.tabId, `window.${TAB_MARK} ?? null`).catch(
+          () => null
+        )
+      )
+    );
+    return candidates.find((_, index) => marks[index] === wanted)?.tabId;
+  }
+
+  private async evaluateIn(
+    tabId: number,
+    expression: string
+  ): Promise<unknown> {
+    const result = (await this.request("debugger.send", {
+      tabId,
+      method: "Runtime.evaluate",
+      params: { expression, returnByValue: true },
+    })) as { result?: { value?: unknown } } | undefined;
+    return result?.result?.value;
+  }
+
+  /** The one tab of the group on the first of `urls` exactly one is on. */
+  private onlyTabAt(key: string, urls: readonly string[]): number | undefined {
+    for (const url of urls) {
+      const found = this.tabsAt(key, url);
+      if (found.length === 1) {
+        return found[0]?.tabId;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Stops a load that never ends in the group's tab on the first of `urls`
+   * (the address being loaded, then the page before). False: can't tell.
+   */
+  async stopLoading(key: string, urls: readonly string[]): Promise<boolean> {
+    const tabId = this.onlyTabAt(key, urls);
+    if (tabId === undefined) {
+      return false;
+    }
+    await this.request("debugger.send", {
+      tabId,
+      method: "Page.stopLoading",
+      params: {},
+    });
+    return true;
+  }
+
+  /** Closes the group's tab on `url` whose page froze. False: can't tell. */
+  async closeTab(key: string, url: string): Promise<boolean> {
+    const tabId = this.onlyTabAt(key, [url]);
+    if (tabId === undefined) {
+      return false;
+    }
+    await this.request("tab.close", { tabId });
+    return true;
+  }
+
+  /** Shows one of the group's tabs to the person, its window in front. */
+  async focus(key: string, tabId: number): Promise<boolean> {
+    if (!this.groups.get(key)?.tabs.has(tabId)) {
+      return false;
+    }
+    await this.request("tab.activate", { tabId, focus: true });
+    return true;
+  }
+
+  /** The runtime kept its copy of an agent's download: the browser's goes. */
+  async forgetDownload(downloadId: number): Promise<void> {
+    await this.request("download.forget", { downloadId });
+  }
+
   /**
    * The Settings check: connected, can open a tab in a named group, can
    * read the page, and the tab is in the person's own profile (their
@@ -449,8 +585,8 @@ export class ExtensionBridge {
       });
       return fail(
         this.paired
-          ? "Turn on the Handoff extension in your browser (Extensions page), then check again."
-          : "Click Connect your browser to pair it with Handoff."
+          ? "Turn on the Handoff extension on Chrome's Extensions page (or open Chrome), then check again."
+          : "Click Connect to pair the Browser with Handoff."
       );
     }
     steps.push({
@@ -491,7 +627,7 @@ export class ExtensionBridge {
     } catch (error) {
       steps.push({ id: "group", ok: false, text: "Couldn't open a tab" });
       return fail(
-        `The extension couldn't open a tab group (${error instanceof Error ? error.message : String(error)}). Update your browser, then check again.`
+        `The extension couldn't open a tab group (${error instanceof Error ? error.message : String(error)}). Update Chrome, then check again.`
       );
     }
     try {
@@ -563,6 +699,7 @@ export class ExtensionBridge {
     const group = this.groupOf(key);
     group.tabs.set(tab.tabId, { ...tab, key });
     this.tabKeys.set(tab.tabId, key);
+    this.options.onTabs?.(key);
     return group;
   }
 
@@ -570,9 +707,11 @@ export class ExtensionBridge {
     const key = this.tabKeys.get(tabId);
     this.tabKeys.delete(tabId);
     const group = key === undefined ? undefined : this.groups.get(key);
+    this.requests.forget(tabId);
     if (!group?.tabs.delete(tabId)) {
       return;
     }
+    this.options.onTabs?.(group.key);
     for (const [child, tab] of group.children) {
       if (tab === tabId) {
         group.children.delete(child);
@@ -589,14 +728,14 @@ export class ExtensionBridge {
   request(method: string, params: Record<string, unknown>): Promise<unknown> {
     const socket = this.extension;
     if (!socket) {
-      return Promise.reject(new Error("Your browser isn't connected."));
+      return Promise.reject(new Error("The Browser isn't connected."));
     }
     const id = this.nextId;
     this.nextId += 1;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`Your browser didn't answer ${method}.`));
+        reject(new Error(`The Browser didn't answer ${method}.`));
       }, REQUEST_MS);
       this.pending.set(id, { resolve, reject, timer });
       socket.send(JSON.stringify({ id, method, params }));
@@ -721,18 +860,105 @@ export class ExtensionBridge {
         const key = this.tabKeys.get(tabId);
         const tab =
           key === undefined ? undefined : this.groups.get(key)?.tabs.get(tabId);
-        if (tab) {
-          tab.url = typeof message.url === "string" ? message.url : tab.url;
-          tab.title =
-            typeof message.title === "string" ? message.title : tab.title;
+        if (tab && key !== undefined) {
+          tab.url = textOrUndefined(message.url) ?? tab.url;
+          tab.title = textOrUndefined(message.title) ?? tab.title;
+          const icon = textOrUndefined(message.favIconUrl);
+          if (icon) {
+            tab.favIconUrl = icon;
+          }
+          this.options.onTabs?.(key);
         }
         return;
       }
+      case "downloaded":
+        this.onDownloaded(message);
+        return;
       case "tabRemoved":
       case "detached":
         this.forget(tabId);
         return;
       default:
+    }
+  }
+
+  /** The browser saved an agent tab's download in its own folder. */
+  private onDownloaded(message: Record<string, unknown>): void {
+    const { downloadId, guid, path } = message;
+    if (
+      typeof downloadId === "number" &&
+      typeof guid === "string" &&
+      typeof path === "string" &&
+      this.tabKeys.has(Number(message.tabId))
+    ) {
+      this.options.onDownload?.({ kind: "saved", downloadId, guid, path });
+    }
+  }
+
+  /** A download an agent tab's page started, or its progress. */
+  private onPageDownload(
+    tabId: number,
+    method: string,
+    params: Record<string, unknown>
+  ): void {
+    const guid = textOrUndefined(params.guid);
+    if (!guid) {
+      return;
+    }
+    if (method === "Page.downloadWillBegin") {
+      const url = textOrUndefined(params.url);
+      const suggestedFilename = textOrUndefined(params.suggestedFilename);
+      this.options.onDownload?.({
+        kind: "begin",
+        guid,
+        tabId,
+        ...(url ? { url } : {}),
+        ...(suggestedFilename ? { suggestedFilename } : {}),
+      });
+      return;
+    }
+    const state = textOrUndefined(params.state);
+    this.options.onDownload?.({
+      kind: "progress",
+      guid,
+      ...(typeof params.receivedBytes === "number"
+        ? { receivedBytes: params.receivedBytes }
+        : {}),
+      ...(state ? { state } : {}),
+    });
+  }
+
+  /** What the bridge itself follows: frames attached, the tab's address. */
+  private trackTargets(
+    group: Group,
+    tabId: number,
+    method: string,
+    params: Record<string, unknown>,
+    childSession: string | undefined
+  ): void {
+    const child = typeof params.sessionId === "string" ? params.sessionId : "";
+    if (method === "Target.attachedToTarget" && child) {
+      group.children.set(child, tabId);
+      const info = params.targetInfo as { type?: string } | undefined;
+      if (info?.type === "iframe") {
+        // A cross-site frame (a payment form) is checked with its tab.
+        this.requests.intercept(tabId, child).catch(() => undefined);
+      }
+      return;
+    }
+    if (method === "Target.detachedFromTarget" && child) {
+      group.children.delete(child);
+      return;
+    }
+    if (method === "Page.frameNavigated" && !childSession) {
+      const frame = params.frame as
+        | { parentId?: string; url?: string }
+        | undefined;
+      const tab = group.tabs.get(tabId);
+      if (tab && frame && !frame.parentId && frame.url) {
+        tab.url = frame.url;
+        this.options.onTabs?.(group.key);
+      }
     }
   }
 
@@ -744,27 +970,23 @@ export class ExtensionBridge {
     }
     const method = String(message.method ?? "");
     const params = (message.params ?? {}) as Record<string, unknown>;
-    if (method === "Target.attachedToTarget") {
-      const child = params.sessionId;
-      if (typeof child === "string") {
-        group.children.set(child, tabId);
-      }
+    const childSession = textOrUndefined(message.sessionId);
+    if (
+      method === "Fetch.requestPaused" &&
+      this.requests.owns(tabId, childSession)
+    ) {
+      // The request check's own: Playwright never asked for these.
+      this.requests.paused(group.key, tabId, childSession, params);
+      return;
     }
-    if (method === "Target.detachedFromTarget") {
-      const child = params.sessionId;
-      if (typeof child === "string") {
-        group.children.delete(child);
-      }
+    if (
+      !childSession &&
+      (method === "Page.downloadWillBegin" ||
+        method === "Page.downloadProgress")
+    ) {
+      this.onPageDownload(tabId, method, params);
     }
-    if (method === "Page.frameNavigated") {
-      const frame = params.frame as
-        | { parentId?: string; url?: string }
-        | undefined;
-      const tab = group.tabs.get(tabId);
-      if (tab && frame && !frame.parentId && frame.url) {
-        tab.url = frame.url;
-      }
-    }
+    this.trackTargets(group, tabId, method, params, childSession);
     broadcast(group, {
       method,
       params,
@@ -788,8 +1010,10 @@ export class ExtensionBridge {
       title: "",
       url: "",
     });
+    const opener = Number(message.openerTabId);
+    this.requests.opened(key, opener, tabId);
     if (group.attaching.size > 0) {
-      await this.attachTab(group, tabId, Number(message.openerTabId));
+      await this.attachTab(group, tabId, opener);
     }
   }
 
@@ -799,6 +1023,7 @@ export class ExtensionBridge {
     openerTabId?: number
   ): Promise<void> {
     await this.request("debugger.attach", { tabId });
+    await this.requests.intercept(tabId).catch(() => undefined);
     const tab = group.tabs.get(tabId);
     if (!tab) {
       return;
@@ -835,7 +1060,7 @@ export class ExtensionBridge {
     this.options.log("extension: disconnected");
     for (const [id, waiting] of this.pending) {
       clearTimeout(waiting.timer);
-      waiting.reject(new Error("Your browser disconnected."));
+      waiting.reject(new Error("The Browser disconnected."));
       this.pending.delete(id);
     }
     for (const group of this.groups.values()) {
@@ -891,12 +1116,25 @@ export class ExtensionBridge {
     if (tabId === undefined || !group.tabs.has(tabId)) {
       throw new Error(`No such session ${sessionId}.`);
     }
-    return await this.request("debugger.send", {
+    const child = tabOfSession(sessionId) === undefined ? sessionId : undefined;
+    const result = await this.request("debugger.send", {
       tabId,
       method,
       params,
-      ...(tabOfSession(sessionId) === undefined ? { sessionId } : {}),
+      ...(child ? { sessionId: child } : {}),
     });
+    if (method === "Fetch.enable" || method === "Fetch.disable") {
+      // Playwright's own routes: its Fetch replaces the check's while on.
+      const again = this.requests.playwrightFetch(
+        tabId,
+        child,
+        method === "Fetch.enable"
+      );
+      if (again) {
+        await this.requests.intercept(tabId, child).catch(() => undefined);
+      }
+    }
+    return result;
   }
 
   /** The browser-level protocol, for the group only. */
@@ -963,7 +1201,7 @@ export class ExtensionBridge {
         // The person's browser: never closed, nor its settings changed.
         return {};
       default:
-        throw new Error(`${method} isn't available in your browser.`);
+        throw new Error(`${method} isn't available in the Browser.`);
     }
   }
 
@@ -983,6 +1221,7 @@ export class ExtensionBridge {
     for (const tabId of group.tabs.keys()) {
       // biome-ignore lint/performance/noAwaitInLoops: one attach at a time
       await this.request("debugger.attach", { tabId });
+      await this.requests.intercept(tabId).catch(() => undefined);
       const tab = group.tabs.get(tabId);
       if (tab) {
         ws.send(
@@ -1013,7 +1252,7 @@ export class ExtensionBridge {
       })
     );
     if (!tab) {
-      throw new Error("Your browser didn't open a tab.");
+      throw new Error("The Browser didn't open a tab.");
     }
     this.adopt(group.key, tab);
     await this.attachTab(group, tab.tabId);

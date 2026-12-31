@@ -9,34 +9,24 @@ import {
   workerConfigured,
 } from "./harnessWorker";
 
-// Settings > Connections > Browser (desktop app, docs/browser.md): which
-// browser agents use now (Handoff picks it: the person's own Chrome when it
-// allows remote debugging, else the Handoff window), "Open Handoff browser"
-// (log into sites once), and Chromium's download when the computer has no
-// Chrome or Edge. Every call goes to the local runtime (browser.ts there).
+// Settings > Connections > Browser (desktop app, docs/browser.md): the one
+// browser agents use, the person's own Chrome (or another Chromium) with
+// Handoff's extension. Install the extension, connect (pair) it, check it.
+// Every call goes to the local runtime (browser.ts there).
 
 const statusValidator = v.object({
   /** False: the runtime isn't reachable or this isn't the desktop app. */
   available: v.boolean(),
-  /** The person's own browser agents use now ("Google Chrome"), or null. */
-  yours: v.union(v.string(), v.null()),
-  /** "Google Chrome", "Microsoft Edge", "Chromium"; null: none found. */
-  browserName: v.union(v.string(), v.null()),
-  running: v.boolean(),
-  installing: v.boolean(),
-  profileDir: v.string(),
-  /**
-   * The person's own browser through Handoff's extension (docs/browser.md
-   * "Your own browser"): paired once in Settings, connected while it's on.
-   */
-  extension: v.object({
-    paired: v.boolean(),
-    connected: v.boolean(),
-    /** "Google Chrome", "Microsoft Edge", "Brave", while connected. */
-    browser: v.optional(v.string()),
-    /** The unpacked extension Settings points to ("Load unpacked"). */
-    folder: v.optional(v.string()),
-  }),
+  /** The extension is on and paired now: agents can use the Browser. */
+  connected: v.boolean(),
+  /** Paired once (Connect), whether or not it's on now. */
+  paired: v.boolean(),
+  /** "Google Chrome", "Microsoft Edge", "Brave", while connected. */
+  browser: v.optional(v.string()),
+  /** The extension's version, while connected. */
+  version: v.optional(v.string()),
+  /** The unpacked extension Settings points to ("Load unpacked"). */
+  folder: v.optional(v.string()),
   /** What went wrong last, in plain words. */
   error: v.optional(v.string()),
 });
@@ -44,48 +34,29 @@ type BrowserStatusView = typeof statusValidator.type;
 
 const unavailable = (error?: string): BrowserStatusView => ({
   available: false,
-  yours: null,
-  browserName: null,
-  running: false,
-  installing: false,
-  profileDir: "",
-  extension: { paired: false, connected: false },
+  connected: false,
+  paired: false,
   ...(error ? { error } : {}),
 });
 
-const extensionOf = (raw: unknown): BrowserStatusView["extension"] => {
-  const record =
-    typeof raw === "object" && raw !== null
-      ? (raw as Record<string, unknown>)
-      : {};
-  return {
-    paired: record.paired === true,
-    connected: record.connected === true,
-    ...(typeof record.browser === "string" ? { browser: record.browser } : {}),
-    ...(typeof record.folder === "string" ? { folder: record.folder } : {}),
-  };
-};
+const textField = (json: Record<string, unknown>, name: string) =>
+  typeof json[name] === "string" ? (json[name] as string) : undefined;
 
 const statusOf = (json: Record<string, unknown>): BrowserStatusView => {
-  const browser =
-    typeof json.browser === "object" && json.browser !== null
-      ? (json.browser as { name?: unknown })
-      : null;
-  const refused =
+  const error =
     json.ok === false && typeof json.message === "string"
       ? json.message
       : undefined;
-  const error =
-    refused ??
-    (typeof json.lastError === "string" ? json.lastError : undefined);
+  const browser = textField(json, "browser");
+  const version = textField(json, "version");
+  const folder = textField(json, "folder");
   return {
     available: true,
-    yours: typeof json.yours === "string" ? json.yours : null,
-    browserName: typeof browser?.name === "string" ? browser.name : null,
-    running: json.running === true,
-    installing: json.installing === true,
-    profileDir: typeof json.profileDir === "string" ? json.profileDir : "",
-    extension: extensionOf(json.extension),
+    connected: json.connected === true,
+    paired: json.paired === true,
+    ...(browser ? { browser } : {}),
+    ...(version ? { version } : {}),
+    ...(folder ? { folder } : {}),
     ...(error ? { error } : {}),
   };
 };
@@ -124,7 +95,7 @@ const call = async (
         error:
           typeof json.message === "string"
             ? json.message
-            : "The browser didn't start.",
+            : "The Browser didn't answer.",
       };
     }
     return statusOf(json);
@@ -133,7 +104,7 @@ const call = async (
   }
 };
 
-/** The Handoff browser's state on this computer. */
+/** The Browser's state on this computer (Settings polls it). */
 export const status = action({
   args: {},
   returns: statusValidator,
@@ -143,33 +114,10 @@ export const status = action({
   },
 });
 
-/**
- * "Open Handoff browser": its window (on `url` when given), where the user
- * logs into the sites agents should use. Any member may; it opens a window.
- */
-export const open = action({
-  args: { url: v.optional(v.string()) },
-  returns: statusValidator,
-  handler: async (ctx, args) => {
-    await requireMember(ctx, false);
-    return await call("open", args.url ? { url: args.url } : {});
-  },
-});
-
-/** Downloads Chromium for the Handoff browser (no Chrome or Edge found). */
-export const install = action({
-  args: {},
-  returns: statusValidator,
-  handler: async (ctx) => {
-    await requireMember(ctx, true);
-    return await call("install");
-  },
-});
-
-// ---- Your own browser, through Handoff's extension ----------------------------------
-// Settings > Connections > Web browser: install the extension, connect
-// (pair) it, and the check (connected, a tab in a named group, reads the
-// page, keeps sign-ins). docs/browser.md "Your own browser".
+// ---- The extension ------------------------------------------------------------------
+// Settings > Connections > Browser: install the extension, connect (pair)
+// it, and the check (connected, a tab in a named group, reads the page,
+// keeps sign-ins).
 
 /** The runtime's answer, or why there is none. */
 const extensionCall = async (
@@ -277,7 +225,7 @@ export const checkExtension = action({
   },
 });
 
-/** Disconnect: the browser is forgotten; agents use the Handoff browser. */
+/** Disconnect: the pairing is forgotten; agents can't use the Browser until it's connected again. */
 export const disconnectExtension = action({
   args: {},
   returns: statusValidator,

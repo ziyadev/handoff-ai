@@ -10,8 +10,8 @@ import {
 
 // Every browser call the proxy answers has a bounded time (docs/browser.md
 // "Pages that hang"): its own deadline for Playwright, and a bound on the
-// whole call (getting the window, the server and the tab ready, the checks
-// after it), in the Handoff window and in the person's own browser alike.
+// whole call (getting the server and the tab ready, the checks
+// after it), in the Browser.
 
 /** Convex's own bound on a call (orchestratorBrowser.ts BROWSER_CALL_MAX_MS). */
 const CONVEX_CALL_MAX_MS = 75_000;

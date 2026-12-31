@@ -40,6 +40,7 @@ import { KnownFilesProvider } from "#/components/files/known-files.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { WorkspaceFileLink } from "#/components/sessions/session-transcript.tsx";
 import { ApprovalCard } from "#/components/thread/approval-card.tsx";
+import { BrowserConnectCard } from "#/components/thread/browser-connect-card.tsx";
 import { BrowserSigninCard } from "#/components/thread/browser-signin-card.tsx";
 import { useChatStyle } from "#/components/thread/chat-style.tsx";
 import { Disclosure } from "#/components/thread/disclosure.tsx";
@@ -130,6 +131,7 @@ const eventIcon: Record<EventKind, AppIcon> = {
   memory: BookmarkCheck01Icon,
   "team-created": UserGroupIcon,
   "browser-signin": ChromeIcon,
+  "browser-connect": ChromeIcon,
 };
 
 /**
@@ -551,7 +553,72 @@ interface TimelineItemProps extends TimelineActions {
   reportedAt?: string;
   /** Reports: the lead has posted since. */
   reviewed?: boolean;
+  /** The thread (a Browser card's "Try again" writes to it). */
+  threadId?: Id<"threads">;
 }
+
+/** A thread event: its card (plan, team, Browser, sign-in) or its line. */
+const EventEntry = ({
+  blockedRun,
+  byId,
+  item,
+  planCard,
+  threadId,
+}: {
+  blockedRun?: BlockedRun;
+  byId: ById;
+  item: EventActivity;
+  planCard?: ReactNode;
+  threadId?: Id<"threads">;
+}) => {
+  if (planCard) {
+    return <div className="py-2.5">{planCard}</div>;
+  }
+  if (item.team) {
+    return (
+      <div className="py-2.5">
+        <TeamCreatedCard team={item.team} />
+      </div>
+    );
+  }
+  if (item.kind === "browser-connect") {
+    return (
+      <div className="py-2.5">
+        <BrowserConnectCard
+          agent={
+            (item.actorId ? byId.get(item.actorId)?.name : undefined) ??
+            "the agent"
+          }
+          threadId={threadId}
+        />
+      </div>
+    );
+  }
+  if (item.signin) {
+    return (
+      <div className="py-2.5">
+        <BrowserSigninCard
+          activityId={item.id}
+          agent={
+            (item.actorId ? byId.get(item.actorId)?.name : undefined) ??
+            "the agent"
+          }
+          signin={item.signin}
+        />
+      </div>
+    );
+  }
+  return (
+    <>
+      <EventLine byId={byId} event={item} />
+      {blockedRun ? (
+        <div className="py-1.5 pl-[34px]">
+          <HarnessBlockedCard run={blockedRun} />
+        </div>
+      ) : null}
+    </>
+  );
+};
 
 /**
  * One entry. Memoised, and given only the cross-item facts that are its own,
@@ -568,6 +635,7 @@ const TimelineItem = memo(
     planCard,
     reportedAt,
     reviewed = false,
+    threadId,
   }: TimelineItemProps) => {
     switch (item.type) {
       case "signal":
@@ -655,39 +723,14 @@ const TimelineItem = memo(
         );
       }
       case "event":
-        if (planCard) {
-          return <div className="py-2.5">{planCard}</div>;
-        }
-        if (item.team) {
-          return (
-            <div className="py-2.5">
-              <TeamCreatedCard team={item.team} />
-            </div>
-          );
-        }
-        if (item.signin) {
-          return (
-            <div className="py-2.5">
-              <BrowserSigninCard
-                activityId={item.id}
-                agent={
-                  (item.actorId ? byId.get(item.actorId)?.name : undefined) ??
-                  "the agent"
-                }
-                signin={item.signin}
-              />
-            </div>
-          );
-        }
         return (
-          <>
-            <EventLine byId={byId} event={item} />
-            {blockedRun ? (
-              <div className="py-1.5 pl-[34px]">
-                <HarnessBlockedCard run={blockedRun} />
-              </div>
-            ) : null}
-          </>
+          <EventEntry
+            blockedRun={blockedRun}
+            byId={byId}
+            item={item}
+            planCard={planCard}
+            threadId={threadId}
+          />
         );
       default:
         return null;
@@ -857,6 +900,7 @@ const RowBody = ({
       planCard={planCard}
       reportedAt={context.reportedAt.get(item.id)}
       reviewed={context.reviewed.has(item.id)}
+      threadId={threadId}
       {...actions}
     />
   );

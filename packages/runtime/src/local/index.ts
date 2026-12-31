@@ -35,23 +35,28 @@ import { windowsToolsInstaller } from "./windows-tools.ts";
 /** The desktop host hears about failed runs (crash reports). */
 export { onRunFailure } from "../run-failure-listener.ts";
 
+/** How long telling Convex about the Browser may take. */
+const BROWSER_REPORT_TIMEOUT_MS = 10_000;
+
 export interface RuntimeOptions {
   /**
-   * The Handoff browser (browser.ts): `mcpCli` is the bundled
-   * `@playwright/mcp` cli.js (desktop host); tests set a browser / headless.
+   * The Browser (browser.ts): `mcpCli` is the bundled `@playwright/mcp`
+   * cli.js and `extensionDir` the unpacked extension (desktop host); tests
+   * set their own extension ids, ports and deadlines.
    */
   browser?: Pick<
     BrowserServiceOptions,
     | "callDeadlineMs"
-    | "executablePath"
     | "extensionDir"
     | "extensionIds"
-    | "headless"
+    | "extensionPorts"
     | "mcpCli"
     | "navigationTimeoutMs"
+    | "notConnectedWaitMs"
     | "openInBrowser"
-    | "ownBrowsers"
-    | "personDownloadsDir"
+    | "report"
+    | "signinPollMs"
+    | "signinWaitMs"
   >;
   convexSiteUrl: string;
   credKey: string;
@@ -231,11 +236,30 @@ export const startRuntime = async (
         ...hostLoginOptions,
       })
     : undefined;
-  // Agents' web browser (`/browser/*`, docs/browser.md).
+  // The Browser agents use (`/browser/*`, docs/browser.md).
   const browser = new BrowserService({
     dataDir,
     serviceSecret: options.serviceSecret,
     log,
+    // The thread's tabs, and a call refused for no Browser (its card).
+    report: async (report) => {
+      const response = await fetch(
+        new URL("/browser/report", options.convexSiteUrl),
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${options.serviceSecret}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(report),
+          signal: AbortSignal.timeout(BROWSER_REPORT_TIMEOUT_MS),
+        }
+      );
+      await response.body?.cancel();
+      if (!response.ok) {
+        throw new Error(`Handoff answered ${response.status}`);
+      }
+    },
     ...options.browser,
   });
   // Agents' use of apps on this computer (`/desktop/*`, docs/desktop.md).

@@ -258,10 +258,9 @@ const onlineTurn = (turn: string[]): Step => {
           link: "https://app.netlify.com/signup",
         },
         {
-          title: "Log in once in the Handoff browser",
+          title: "Log in once to Netlify",
           hint: "I'll carry on from there",
           link: "https://app.netlify.com",
-          in_handoff_browser: true,
         },
         { title: "Confirm your email address" },
       ],
@@ -657,7 +656,8 @@ const checklist = async (page: Page) => {
     .last();
   await list.waitFor({ timeout: UI_TIMEOUT_MS });
   await list
-    .getByRole("button", { name: "Open in Handoff browser" })
+    .getByRole("button", { name: "Open", exact: true })
+    .first()
     .waitFor({ timeout: UI_TIMEOUT_MS });
   await list.getByRole("button", { name: "I did it" }).first().click();
   await list.getByText("1 of 3 done").waitFor({ timeout: UI_TIMEOUT_MS });

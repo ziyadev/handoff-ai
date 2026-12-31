@@ -4,19 +4,21 @@
  * computer, and a scripted model that calls the browser tools the
  * orchestrator is given, so every step runs for real: Convex calls the
  * runtime's browser proxy, which drives the Playwright MCP server attached
- * to the Handoff window, against a local site.
+ * to the Browser (the person's Chromium with Handoff's extension, headed
+ * under Xvfb), against a local site.
  *
  * 1. Home chat: "go to <site>/board and click Show order 4821". The chat
  *    lists browser tools, opens the page, clicks the button (a look), and
  *    answers with what the page then showed; the thread says "used the
- *    browser · opened …"; the tab is in the Handoff window, where the
+ *    browser · opened …"; the tab is in the person's browser, where the
  *    person can watch it. On a build where the chat had no browser it
  *    answered "I can't click around in your browser": this fails there.
  * 2. Task: "Mark order 4821 ready". The task's lead opens the page and
  *    clicks Mark ready (a change, outside the Ask me first list): the site
  *    receives it, and the thread relays what the page said.
  *
- * Run: bun apps/desktop/e2e/browser-chat.ts (after `bun run build:resources`).
+ * Run: xvfb-run -a -s "-screen 0 2600x1800x24" bun apps/desktop/e2e/browser-chat.ts
+ * (after `bun run build:resources`).
  * E2E_SHOTS: where the screenshots go (2x).
  */
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -32,12 +34,9 @@ import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import {
   finishOnboarding,
   handOff,
-  handoffWindow,
   STEP_TIMEOUT_MS,
-  shootTab,
   WINDOW,
   waitFor,
-  windowPages,
 } from "./lib/browser-e2e.ts";
 import { makeFakeComputer } from "./lib/fake-computer.ts";
 import { adminKeyOf, startHost, tableRows, WEB } from "./lib/host.ts";
@@ -52,6 +51,7 @@ import {
   toolCall,
   turnTools,
 } from "./lib/openai-fake.ts";
+import { personBrowser, shootPersonTab } from "./lib/person-browser.ts";
 
 const FAKE_LLM_PORT = 14_996;
 const TITLE_PROMPT_START = "You name chat conversations.";
@@ -217,7 +217,8 @@ const llm = serveChatCompletions(FAKE_LLM_PORT, (request, signal) => {
 });
 
 // ---- host --------------------------------------------------------------------
-const { dataDir, hostEnvironment } = makeFakeComputer(OUT, "path");
+const { bin, dataDir, home, hostEnvironment } = makeFakeComputer(OUT, "path");
+const person = personBrowser({ bin, home });
 const hostLog: string[] = [];
 const host = startHost(dataDir, hostEnvironment(), hostLog);
 
@@ -226,21 +227,13 @@ const shoot = async (page: Page, name: string) => {
   process.stdout.write(`  screenshot ${name}.png\n`);
 };
 
-/** The Handoff window's tab on the board, once it shows `line`. */
+/** The person's tab on the board (in the Browser), once it shows `line`. */
 const watchTab = async (line: string, name: string) => {
-  let window: Awaited<ReturnType<typeof handoffWindow>>;
-  try {
-    window = await handoffWindow(dataDir);
-  } catch {
-    check(false, "the person can watch the tab: no Handoff window opened");
-    return;
-  }
+  const look = await person.look();
   try {
     let tab: Page | undefined;
-    await waitFor("the board in the Handoff window", async () => {
-      const pages = windowPages(window).filter((page) =>
-        page.url().startsWith(siteUrl)
-      );
+    await waitFor("the board in the Browser", async () => {
+      const pages = look.pages.filter((page) => page.url().startsWith(siteUrl));
       // What the tab shows (the page's script holds the line too).
       const shows = await Promise.all(
         pages.map(async (page) => {
@@ -259,11 +252,11 @@ const watchTab = async (line: string, name: string) => {
       `the person can watch the tab: it shows "${line}"`
     );
     if (tab) {
-      await shootTab(tab, join(SHOTS, `${name}.png`));
+      await shootPersonTab(tab, join(SHOTS, `${name}.png`));
       process.stdout.write(`  screenshot ${name}.png\n`);
     }
   } finally {
-    await window.close().catch(() => undefined);
+    await look.done().catch(() => undefined);
   }
 };
 
@@ -355,6 +348,9 @@ try {
   const page = await context.newPage();
   await page.goto(openUrl);
   await finishOnboarding(page);
+  step("The Browser: the person's Chrome, connected in Settings");
+  await person.open();
+  check(await person.connect(page), 'Settings says "Connected · working"');
 
   step("Home chat: go to a page and click a button");
   await homeChat(page);
@@ -384,6 +380,7 @@ try {
   writeFileSync(join(OUT, "model-calls.log"), calls.join("\n"));
   served?.server.close();
   await browser.close();
+  await person.close();
   host.process.kill("SIGTERM");
   await host.exited;
   llm.stop();

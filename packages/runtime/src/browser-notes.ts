@@ -33,9 +33,9 @@ const seconds = (ms: number): string => `${Math.round(ms / 1000)} s`;
 
 /**
  * What a whole proxied call may take past its own deadline: getting the
- * window, the server and the agent's tab ready before it, the checks after
- * it. Past that the agent is answered anyway (unansweredSentence), so no
- * call, in the Handoff window or the person's own browser, waits unbounded.
+ * server and the agent's tab ready before it, the checks after it. Past
+ * that the agent is answered anyway (unansweredSentence), so no call to
+ * the Browser waits unbounded.
  */
 export const PROXY_SLACK_MS = 10_000;
 
@@ -261,11 +261,3 @@ export const downloadsWords = (
   });
   return `### Downloads\n${lines.join("\n")}`;
 };
-
-/** A PDF open in the agent's tab (the browser's viewer has no snapshot). */
-export const pdfPageWords = (
-  url: string,
-  path: string | undefined,
-  pdf: PdfReport
-): string =>
-  `### PDF\nThis tab shows a PDF (${url}); the browser's PDF viewer has nothing to snapshot, so Handoff read it.${path ? ` Saved to ${path}.` : ""}\n${pdfWords(pdf)}`;

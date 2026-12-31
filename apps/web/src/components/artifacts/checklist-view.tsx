@@ -4,14 +4,9 @@ import type {
   ChecklistStep,
   StepAction,
 } from "@handoff/backend/convex/artifactModel";
-import {
-  Globe02Icon,
-  LinkSquare01Icon,
-  Tick02Icon,
-} from "@hugeicons/core-free-icons";
+import { LinkSquare01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { useAction, useMutation } from "convex/react";
-import { makeFunctionReference } from "convex/server";
+import { useMutation } from "convex/react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button.tsx";
@@ -26,57 +21,30 @@ import { openUrl } from "#/lib/ui-actions.ts";
 // and has one button; the person ticks it off, and the agent is woken when
 // they're all done (or at each one). Compact enough to sit in the chat.
 
-/**
- * The Handoff browser (docs/browser.md, the agent-browser work): opened at a
- * page so the person logs in where agents can carry on. Referenced by name:
- * where it isn't there yet, the link opens in the person's own browser.
- */
-const openBrowserRef = makeFunctionReference<
-  "action",
-  { url?: string },
-  unknown
->("browser:open");
-
 const ACTION_LABEL: Record<StepAction["kind"], string> = {
   open_url: "Open",
-  open_browser: "Open in Handoff browser",
+  // Older checklists: the same page, in the person's browser.
+  open_browser: "Open",
   open_file: "Open file",
 };
 
 const ACTION_ICON: Record<StepAction["kind"], AppIcon> = {
   open_url: LinkSquare01Icon,
-  open_browser: Globe02Icon,
+  open_browser: LinkSquare01Icon,
   open_file: LinkSquare01Icon,
 };
 
 /** The step's action as a click handler (never ticks the step by itself). */
-const useStepAction = () => {
-  const openInHandoffBrowser = useAction(openBrowserRef);
-  return useCallback(
-    async (action: StepAction) => {
-      if (action.kind === "open_file") {
-        const result = await openPath(action.path);
-        if (!result.ok) {
-          toast.error(result.message);
-        }
-        return;
-      }
-      if (action.kind === "open_browser") {
-        try {
-          await openInHandoffBrowser({ url: action.url });
-          return;
-        } catch {
-          // No Handoff browser here: the person's own browser instead.
-        }
-      }
-      const result = await openUrl(action.url);
-      if (!result.ok) {
-        toast.error(result.message);
-      }
-    },
-    [openInHandoffBrowser]
-  );
-};
+const useStepAction = () =>
+  useCallback(async (action: StepAction) => {
+    const result =
+      action.kind === "open_file"
+        ? await openPath(action.path)
+        : await openUrl(action.url);
+    if (!result.ok) {
+      toast.error(result.message);
+    }
+  }, []);
 
 const StepRow = ({
   artifactId,

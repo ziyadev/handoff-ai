@@ -20,6 +20,7 @@ import {
   threadAttachmentFields,
 } from "./attachmentModel";
 import { auditLogFields } from "./auditModel";
+import { browserTabFields } from "./browserTabsModel";
 import { memberSpendFields, orchestratorSpendFields } from "./budgetModel";
 import { contextSummaryFields } from "./contextSummaryModel";
 import { databaseKindValidator } from "./databaseModel";
@@ -210,6 +211,11 @@ export default defineSchema({
     mcpSession: v.string(),
     at: v.number(),
   }).index("by_threadId_and_agentKey", ["threadId", "agentKey"]),
+  // The Browser's tabs agents opened for a thread (browserTabs.ts), as the
+  // runtime reports its tab group: the thread header's Tabs strip.
+  browserTabs: defineTable(browserTabFields)
+    .index("by_threadId_and_tabId", ["threadId", "tabId"])
+    .index("by_threadId_and_openedAt", ["threadId", "openedAt"]),
   computerApprovals: defineTable({
     userId: v.string(),
     organizationId: v.string(),

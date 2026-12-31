@@ -1,33 +1,31 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import type { ChildProcess } from "node:child_process";
-import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { refNames } from "../src/browser-guard.ts";
-import { BROWSER_MCP_PATH, browserGroupHeaders } from "../src/browser-spec.ts";
-import { browserCandidates, browserToken } from "../src/local/browser.ts";
+import {
+  BROWSER_NOT_CONNECTED,
+  browserGroupHeaders,
+} from "../src/browser-spec.ts";
 import {
   EXTENSION_IDS,
   EXTENSION_PATH,
   EXTENSION_PORTS,
   WELCOME,
 } from "../src/local/browser-extension.ts";
-import { startRuntime } from "../src/local/index.ts";
+import { EXTENSION_DIR, startWithBrowser } from "./support/person-chrome.ts";
 
-// The person's own browser through Handoff's extension (docs/browser.md
-// "Your own browser"): real Chrome with the unpacked extension, paired with
-// the runtime. The Settings check fails, then passes; an agent's tabs open
-// in a group titled after its task, with the person's sign-ins; it clicks
-// and types there through the same proxy and gate as every agent; it never
-// reaches the person's other tabs nor the browser's cookies.
+// The Browser (docs/browser.md): the person's own Chrome with Handoff's
+// extension, paired with the runtime. Before it is connected an agent's
+// call is refused, said so, and the thread hears of it; once connected the
+// same call works. The Settings check fails, then passes; an agent's tabs
+// open in a group titled after its task, with the person's sign-ins; it
+// clicks and types there through the proxy and gate; the thread's tabs are
+// reported and one can be brought to the front; it never reaches the
+// person's other tabs nor the browser's cookies.
 
-const REPO = join(import.meta.dir, "..", "..", "..");
-const EXTENSION_DIR = join(REPO, "apps", "extension");
 const root = mkdtempSync(join(tmpdir(), "handoff-browser-extension-"));
 const posted: string[] = [];
 
@@ -71,177 +69,10 @@ const site = createServer((request, response) => {
   );
 });
 
-let chrome: ChildProcess | undefined;
-
 afterAll(() => {
-  chrome?.kill();
   site.close();
   rmSync(root, { recursive: true, force: true });
 });
-
-/** Playwright's own Chromium (Chrome for Testing), as `@playwright/mcp` pins it. */
-const playwrightChromium = (): string | undefined => {
-  try {
-    const load = createRequire(
-      import.meta.resolve("@playwright/mcp/package.json")
-    );
-    const core = load("playwright-core") as {
-      chromium: { executablePath: () => string };
-    };
-    return core.chromium.executablePath();
-  } catch {
-    // No Playwright here: the installed browsers below.
-  }
-};
-
-const BRANDED = /^(?:Google Chrome|Microsoft Edge|Brave Browser) \d/u;
-
-/**
- * A Chrome that loads an unpacked extension from the command line. Branded
- * Google Chrome and Edge 137+ ignore `--load-extension` (people still load it
- * from the extensions page, which a test can't click), so: the browser in
- * HANDOFF_TEST_EXTENSION_CHROME, else Playwright's Chrome for Testing, else
- * an installed Chromium or Chrome for Testing. None: the test fails and says
- * how to get one (CI installs it, .github/workflows/ci.yml).
- */
-const findChrome = (): string => {
-  const candidates = [
-    process.env.HANDOFF_TEST_EXTENSION_CHROME,
-    playwrightChromium(),
-    ...browserCandidates(process.platform, process.env).map(
-      (candidate) => candidate.path
-    ),
-  ].filter((path): path is string => Boolean(path) && existsSync(path ?? ""));
-  const found = candidates.find((path) => {
-    const version = spawnSync(path, ["--version"], { encoding: "utf8" });
-    return !BRANDED.test((version.stdout ?? "").trim());
-  });
-  if (!found) {
-    throw new Error(
-      "This test needs a Chrome that loads unpacked extensions (Chromium or Chrome for Testing): run `bun run --filter @handoff/runtime install:test-chrome`, or set HANDOFF_TEST_EXTENSION_CHROME."
-    );
-  }
-  return found;
-};
-
-/** The test's own handle on the person's Chrome (DevTools, not the agent's way). */
-const devtools = (port: number) => ({
-  open: async (url: string) => {
-    await fetch(
-      `http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`,
-      { method: "PUT" }
-    );
-  },
-  /** Runs `expression` in Handoff's extension (its service worker). */
-  inExtension: async (expression: string): Promise<unknown> => {
-    const targets = (await (
-      await fetch(`http://127.0.0.1:${port}/json/list`)
-    ).json()) as { type: string; url: string; webSocketDebuggerUrl: string }[];
-    const worker = targets.find(
-      (target) =>
-        target.type === "service_worker" &&
-        target.url.startsWith(`chrome-extension://${EXTENSION_IDS[0]}/`)
-    );
-    if (!worker) {
-      throw new Error("Handoff's extension isn't running.");
-    }
-    const socket = new WebSocket(worker.webSocketDebuggerUrl);
-    await new Promise((resolve) => socket.addEventListener("open", resolve));
-    const answer = new Promise<unknown>((resolve) => {
-      socket.addEventListener("message", (event) => {
-        const message = JSON.parse(String(event.data)) as {
-          id?: number;
-          result?: { result?: { value?: unknown } };
-        };
-        if (message.id === 1) {
-          resolve(message.result?.result?.value);
-        }
-      });
-    });
-    socket.send(
-      JSON.stringify({
-        id: 1,
-        method: "Runtime.evaluate",
-        params: { expression, awaitPromise: true, returnByValue: true },
-      })
-    );
-    const value = await answer;
-    socket.close();
-    return value;
-  },
-  pages: async () =>
-    (
-      (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as {
-        type: string;
-        url: string;
-      }[]
-    ).filter((target) => target.type === "page"),
-});
-
-const mcpClient = (
-  url: string,
-  token: string,
-  headers: Record<string, string>
-) => {
-  let sessionId: string | undefined;
-  let id = 0;
-  const post = async (body: Record<string, unknown>) => {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        ...headers,
-        ...(sessionId ? { "mcp-session-id": sessionId } : {}),
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", ...body }),
-    });
-    sessionId = response.headers.get("mcp-session-id") ?? sessionId;
-    return await response.text();
-  };
-  const call = async (
-    name: string,
-    args: Record<string, unknown> = {}
-  ): Promise<string> => {
-    id += 1;
-    const text = await post({
-      id,
-      method: "tools/call",
-      params: { name, arguments: args },
-    });
-    const line =
-      text
-        .split("\n")
-        .find((item) => item.startsWith("data: "))
-        ?.slice("data: ".length) ?? text;
-    const { result } = JSON.parse(line) as {
-      result?: { content?: { text?: string }[] };
-    };
-    return (result?.content ?? []).map((item) => item.text ?? "").join("\n");
-  };
-  const refOf = async (name: string) => {
-    const snapshot = await call("browser_snapshot");
-    return [...refNames(snapshot)].find(([, item]) => item === name)?.[0];
-  };
-  return {
-    initialize: async () => {
-      id += 1;
-      await post({
-        id,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-06-18",
-          capabilities: {},
-          clientInfo: { name: "handoff-test", version: "1" },
-        },
-      });
-      await post({ method: "notifications/initialized" });
-    },
-    call,
-    refOf,
-  };
-};
 
 /** A WebSocket's first answer (or its close code). */
 const firstAnswer = (ws: WebSocket): Promise<string> =>
@@ -251,7 +82,7 @@ const firstAnswer = (ws: WebSocket): Promise<string> =>
     ws.addEventListener("error", () => resolve("error"));
   });
 
-describe("Handoff's extension: the person's own browser (real Chrome)", () => {
+describe("the Browser: the person's own Chrome with Handoff's extension (real Chrome)", () => {
   test("the extension's protocol matches the runtime's", () => {
     const protocol = readFileSync(
       join(EXTENSION_DIR, "src", "protocol.ts"),
@@ -278,108 +109,69 @@ describe("Handoff's extension: the person's own browser (real Chrome)", () => {
   });
 
   test(
-    "pairs, checks, and an agent works in a named tab group with the person's sign-ins",
+    "refused until connected, then pairs, checks, and an agent works in a named tab group with the person's sign-ins",
     async () => {
-      const built = spawnSync("bun", ["scripts/build.ts"], {
-        cwd: EXTENSION_DIR,
-        encoding: "utf8",
-      });
-      expect(built.status).toBe(0);
       await new Promise<void>((resolve) => {
         site.listen(0, "127.0.0.1", resolve);
       });
       const { port: sitePort } = site.address() as { port: number };
       const siteUrl = `http://127.0.0.1:${sitePort}`;
-      const debugPort = 19_000 + Math.floor(Math.random() * 500);
-      const person = devtools(debugPort);
-      const secret = "service-secret-for-tests";
-      const runtime = await startRuntime({
-        port: 0,
+      const browser = await startWithBrowser({
         dataDir: join(root, "data"),
-        serviceSecret: secret,
-        credKey: Buffer.alloc(32, 7).toString("base64"),
-        convexSiteUrl: "http://127.0.0.1:9",
-        skipToolInstall: true,
-        hostLogins: false,
-        llmGateway: { handle: () => Promise.resolve(undefined) },
-        log: (message) => process.env.BROWSER_TEST_LOG && console.log(message),
-        browser: {
-          // The Handoff window must not be needed: no browser for it.
-          executablePath: null,
-          headless: true,
-          ownBrowsers: [],
-          openInBrowser: async (url) => {
-            await person.open(url);
-            return true;
-          },
-        },
+        profileDir: join(root, "person-profile"),
+        paired: false,
+        browser: { notConnectedWaitMs: 500 },
       });
-      const route = async (path: string, body: Record<string, unknown> = {}) =>
-        (await (
-          await fetch(`${runtime.url}${path}`, {
-            method: "POST",
-            headers: {
-              authorization: `Bearer ${secret}`,
-              "content-type": "application/json",
-            },
-            body: JSON.stringify(body),
-          })
-        ).json()) as Record<string, unknown>;
+      const { route, person, reports } = browser;
+      const group = browserGroupHeaders({
+        key: "thread-12",
+        title: "HND-12 Post on X",
+      });
       try {
-        // 1. Before the person connects their browser: the check says what to do.
+        // 1. Before the person connects the Browser: Settings says so, the
+        // check says what to do, and an agent's call is refused (tools are
+        // still listed), with the thread told (its card).
+        expect(await route("/browser/status")).toMatchObject({
+          connected: false,
+          paired: false,
+        });
         const before = (await route("/browser/extension/check")).check as {
           ok: boolean;
           problem: string;
         };
         expect(before.ok).toBe(false);
-        expect(before.problem).toContain("Connect your browser");
+        expect(before.problem).toContain("Click Connect");
+        const early = browser.agent({
+          ...group,
+          "x-handoff-session": "session-12",
+        });
+        await early.initialize();
+        expect(await early.list()).toContain("browser_navigate");
+        const refused = await early.call("browser_navigate", {
+          url: `${siteUrl}/composer`,
+        });
+        expect(refused.isError).toBe(true);
+        expect(refused.text).toContain("The Browser isn't connected");
+        expect(refused.meta?.[BROWSER_NOT_CONNECTED]).toBe(true);
+        expect(reports).toContainEqual({
+          kind: "not-connected",
+          key: "thread-12",
+          session: "session-12",
+        });
 
         // The person's Chrome, with the extension loaded unpacked, and a
         // site they're signed in to.
-        const dist = join(EXTENSION_DIR, "dist");
-        chrome = spawn(
-          findChrome(),
-          [
-            "--headless=new",
-            `--user-data-dir=${join(root, "person-profile")}`,
-            `--load-extension=${dist}`,
-            `--disable-extensions-except=${dist}`,
-            `--remote-debugging-port=${debugPort}`,
-            "--no-first-run",
-            "--no-default-browser-check",
-            // As Playwright launches Chromium: CI runners (Ubuntu 24.04) and
-            // root in dev containers leave Chrome for Testing no sandbox.
-            "--no-sandbox",
-            "about:blank",
-          ],
-          { stdio: "ignore" }
-        );
-        for (let tries = 0; tries < 50; tries += 1) {
-          // biome-ignore lint/performance/noAwaitInLoops: waiting for Chrome
-          const ready = await person.pages().catch(() => undefined);
-          if (ready) {
-            break;
-          }
-          await sleep(200);
-        }
+        await browser.startChrome();
         await person.open(`${siteUrl}/login`);
         await sleep(1000);
 
-        // 2. Connect your browser: the pairing page opens there, the
-        // extension connects, the check passes.
-        const paired = await route("/browser/extension/pair");
-        expect(paired.opened).toBe(true);
-        let status: { extension?: { connected?: boolean } } = {};
-        for (
-          let tries = 0;
-          tries < 50 && !status.extension?.connected;
-          tries += 1
-        ) {
-          // biome-ignore lint/performance/noAwaitInLoops: waiting for the extension
-          await sleep(200);
-          status = await route("/browser/status");
-        }
-        expect(status.extension?.connected).toBe(true);
+        // 2. Connect: the pairing page opens there, the extension
+        // connects, the check passes.
+        expect(await browser.connect()).toBe(true);
+        expect(await route("/browser/status")).toMatchObject({
+          connected: true,
+          paired: true,
+        });
         const check = (await route("/browser/extension/check")).check as {
           ok: boolean;
           steps: { id: string; ok: boolean }[];
@@ -409,20 +201,16 @@ describe("Handoff's extension: the person's own browser (real Chrome)", () => {
         );
         expect(await firstAnswer(stranger)).toBe("closed 4003");
 
-        // 3. An agent of task HND-12: its tab opens in a group titled after
-        // the task, signed in as the person, and it posts there.
-        const agent = mcpClient(
-          `${runtime.url}${BROWSER_MCP_PATH}`,
-          browserToken(secret),
-          browserGroupHeaders({ key: "thread-12", title: "HND-12 Post on X" })
-        );
-        await agent.initialize();
+        // 3. The same agent tries again: its tab opens in a group titled
+        // after the task, signed in as the person, and it posts there.
+        const agent = early;
         const opened = await agent.call("browser_navigate", {
           url: `${siteUrl}/composer`,
         });
-        expect(opened).toContain("Composer");
+        expect(opened.isError).toBe(false);
+        expect(opened.text).toContain("Composer");
         const shown = await agent.call("browser_snapshot");
-        expect(shown).toContain("Signed in as Ana");
+        expect(shown.text).toContain("Signed in as Ana");
         await agent.call("browser_type", {
           element: "Message",
           target: await agent.refOf("Message"),
@@ -438,10 +226,10 @@ describe("Handoff's extension: the person's own browser (real Chrome)", () => {
           summary: "Post the message",
           ask_first: "none",
         });
-        expect(clicked).not.toContain("### Error");
+        expect(clicked.text).not.toContain("### Error");
         await sleep(500);
         expect(posted).toEqual(["ana: message=Fresh croissants at 9\r\n"]);
-        expect(await agent.call("browser_snapshot")).toContain(
+        expect((await agent.call("browser_snapshot")).text).toContain(
           "Your post is live"
         );
 
@@ -456,8 +244,8 @@ describe("Handoff's extension: the person's own browser (real Chrome)", () => {
         ).toBe(true);
         // The agent sees its own group's tabs only, never the person's.
         const listed = await agent.call("browser_tabs", { action: "list" });
-        expect(listed).toContain("/composer");
-        expect(listed).not.toContain("/login");
+        expect(listed.text).toContain("/composer");
+        expect(listed.text).not.toContain("/login");
         // The tab group, as the browser shows it: titled after the task,
         // holding the agent's tab; the person's tab is in no group.
         const groups = (await person.inExtension(`(async () => {
@@ -479,9 +267,43 @@ describe("Handoff's extension: the person's own browser (real Chrome)", () => {
         ]);
         expect(groups.login).toBe(-1);
 
-        // 4. The check fails, with what to fix, once the extension is gone.
-        chrome.kill();
-        chrome = undefined;
+        // 4. The thread's tabs, as Convex hears of them: the agent's tab,
+        // its title and address, and the one it acted on last.
+        await sleep(1000);
+        const tabsReports = reports.filter(
+          (report) => report.kind === "tabs" && report.key === "thread-12"
+        );
+        const latest = tabsReports.at(-1);
+        if (latest?.kind !== "tabs") {
+          throw new Error("No tabs report for the thread.");
+        }
+        expect(latest.tabs).toHaveLength(1);
+        expect(latest.tabs[0]).toMatchObject({
+          title: "Composer",
+          url: `${siteUrl}/composer?posted=1`,
+        });
+        expect(latest.acted?.tabId).toBe(latest.tabs[0]?.tabId);
+        // Clicking it in the thread brings it to the front.
+        const focused = await route("/browser/tab/focus", {
+          key: "thread-12",
+          tabId: latest.tabs[0]?.tabId,
+        });
+        expect(focused).toMatchObject({ ok: true, found: true });
+        const active = (await person.inExtension(
+          "chrome.tabs.query({ active: true }).then((tabs) => tabs.map((tab) => tab.url))"
+        )) as string[];
+        expect(active).toContain(`${siteUrl}/composer?posted=1`);
+        // Another thread's key can't reach it.
+        expect(
+          await route("/browser/tab/focus", {
+            key: "thread-other",
+            tabId: latest.tabs[0]?.tabId,
+          })
+        ).toMatchObject({ ok: true, found: false });
+
+        // 5. The check fails, with what to fix, once the extension is gone;
+        // an agent's call is refused again.
+        browser.stopChrome();
         await sleep(1000);
         const after = (await route("/browser/extension/check")).check as {
           ok: boolean;
@@ -489,8 +311,10 @@ describe("Handoff's extension: the person's own browser (real Chrome)", () => {
         };
         expect(after.ok).toBe(false);
         expect(after.problem).toContain("Turn on the Handoff extension");
+        const gone = await agent.call("browser_snapshot");
+        expect(gone.meta?.[BROWSER_NOT_CONNECTED]).toBe(true);
       } finally {
-        await runtime.stop();
+        await browser.stop();
       }
     },
     { timeout: 180_000 }

@@ -246,7 +246,7 @@ export const BROWSER_ASK = "Check the spring menu on our website";
 /** The worker's brief: stub-claude.mjs opens this URL with the browser. */
 export const BROWSER_VISIT_MARK = "BROWSER-VISIT:";
 export const BROWSER_REPLY =
-  "Checked the spring menu on the website: it lists the new drinks.";
+  "The fixer looked at the spring menu: see its report.";
 const PAGE_URL = /https?:\/\/127\.0\.0\.1:\d+\/\S*/u;
 
 export const QUEUE_ASK = "Queue test: add QUEUE.md slowly";

@@ -134,9 +134,8 @@ export const imageItemValidator = v.object({
 export type ImageItem = Infer<typeof imageItemValidator>;
 
 /**
- * What a checklist step's button does: open a web page (in the person's
- * browser, or in the Handoff browser, where agents can carry on from their
- * logins), or open a file. No action: the step's button is "I did it".
+ * What a checklist step's button does: open a web page in the person's
+ * browser (`open_browser`: older checklists, the same), or open a file. No action: the step's button is "I did it".
  */
 export const stepActionValidator = v.union(
   v.object({ kind: v.literal("open_url"), url: v.string() }),
