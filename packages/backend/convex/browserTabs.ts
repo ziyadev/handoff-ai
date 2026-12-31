@@ -180,9 +180,7 @@ const postConnectCard = async (
   const since = Date.now() - CONNECT_CARD_MS;
   const posted = recent.some(
     (row) =>
-      row.type === "event" &&
-      row.kind === "browser-connect" &&
-      row.at > since
+      row.type === "event" && row.kind === "browser-connect" && row.at > since
   );
   if (posted) {
     return;

@@ -299,14 +299,14 @@ describe("what the browser proxy lets through", () => {
     expect(toolCallsOf("not json")).toBeUndefined();
     expect(
       tabsOf(
-        "### Result\n- 0: [Handoff browser](http://127.0.0.1:1/browser/start)\n- 1: (current) [](about:blank)"
+        "### Result\n- 0: [Fern Coffee](http://127.0.0.1:1/menu)\n- 1: (current) [](about:blank)"
       )
     ).toEqual([
       {
         index: 0,
         current: false,
-        title: "Handoff browser",
-        url: "http://127.0.0.1:1/browser/start",
+        title: "Fern Coffee",
+        url: "http://127.0.0.1:1/menu",
       },
       { index: 1, current: true, title: "", url: "about:blank" },
     ]);

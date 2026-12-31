@@ -118,8 +118,8 @@ declare namespace chrome {
   }
   namespace downloads {
     interface DownloadItem {
-      fileSize: number;
       filename: string;
+      fileSize: number;
       finalUrl?: string;
       id: number;
       mime?: string;
