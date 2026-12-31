@@ -677,7 +677,27 @@ describe("context usage", () => {
       modelId: "z-ai/glm-5.3",
       modelLabel: "GLM 5.3",
       at: 2,
+      breakdown: null,
     });
+    // A turn measured by kind (contextBreakdown.ts) brings its breakdown.
+    const context = {
+      categories: [{ key: "system", tokens: 900, chars: 3000 }],
+      toolGroups: [],
+      topToolResults: [],
+      totalTokens: 900,
+      estimated: true,
+      requestChars: 3000,
+      messageCount: 1,
+      toolCount: 0,
+      summarized: false,
+      contextWindow: 1_000_000,
+      outputReserve: 32_768,
+      compactAtTokens: 50_900,
+    };
+    await stat(threadId, 4, { context });
+    expect(
+      (await run(orchestratorStats.contextUsage, { threadId }))?.breakdown
+    ).toEqual(context);
     orgId = "org_other";
     expect(await run(orchestratorStats.contextUsage, { threadId })).toBeNull();
   });

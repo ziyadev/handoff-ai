@@ -292,7 +292,7 @@ const useLeadStop = (threadId: Id<"threads"> | undefined) => {
 const HISTORY_NOTE =
   "Past this budget the oldest turns are summarized: the orchestrator keeps the summary and the recent turns. Its input also carries instructions, tools and the task state.";
 
-/** The lead's history budget on its latest turn (orchestratorStats.contextUsage). */
+/** The lead's context on its latest turn (orchestratorStats.contextUsage). */
 const useLeadContextUsage = (
   threadId: Id<"threads"> | undefined
 ): ContextUsage | undefined => {
@@ -307,6 +307,8 @@ const useLeadContextUsage = (
       data
         ? {
             breakdown: { conversation: 0, files: 0, system: 0 },
+            // The last request by kind (contextBreakdown.ts), when measured.
+            detail: data.breakdown ?? undefined,
             facts: [
               { label: "Messages kept", value: String(data.historyMessages) },
               {

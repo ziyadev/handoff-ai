@@ -8,6 +8,7 @@ import { z } from "zod";
 import { components, internal } from "./_generated/api";
 import type { ActionCtx } from "./_generated/server";
 import { internalAction, internalMutation, query } from "./_generated/server";
+import { contextBreakdownValidator } from "./contextBreakdown";
 import { historyBudget, PI_CHARS_PER_TOKEN } from "./contextCompaction";
 import { isGatewayMode } from "./llmGateway";
 import type { TurnSetup } from "./orchestratorContext";
@@ -78,12 +79,18 @@ const contextUsageValidator = v.object({
   modelId: v.string(),
   modelLabel: v.string(),
   at: v.number(),
+  /**
+   * What that turn's last model request carried, by kind; null for turns
+   * recorded before it was measured.
+   */
+  breakdown: v.union(contextBreakdownValidator, v.null()),
 });
 
 /**
  * The thread lead's context on its latest recorded turn, for the composer's
  * context ring: how much of the history budget it used (past the budget
- * the oldest turns are left out) and the turn's real input tokens. Null when
+ * the oldest turns are left out), the turn's real input tokens and what its
+ * last request carried, by kind (contextBreakdown.ts). Null when
  * the thread isn't readable or no turn ran yet.
  */
 export const contextUsage = query({
@@ -120,6 +127,7 @@ export const contextUsage = query({
         ORCHESTRATOR_MODELS.find((model) => model.id === latest.modelId)
           ?.label ?? latest.modelId,
       at: latest.at,
+      breakdown: latest.context ?? null,
     };
   },
 });
