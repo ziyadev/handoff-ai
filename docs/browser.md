@@ -142,7 +142,9 @@ thread's group). The query is bounded and reactive.
   agent's. When two tabs are on the same page, the proxy tells them apart by
   a mark it sets in the agent's tab through Playwright (`TAB_MARK`).
 - **In the thread:** one line per site and session, for example "Marketing
-  used the browser · opened instagram.com". Screenshots are saved under
+  used the browser · opened instagram.com", once a call's answer says the
+  tab is on that site (Playwright MCP's "Page URL" line): a refused call
+  (not connected, a gate's no) opened nothing and gets no line. Screenshots are saved under
   `<dataDir>/presented/browser/` and the agent links them, so they show as
   presented files.
 - **Safety is in code, not the prompt.** Each turn gets a bearer token for
