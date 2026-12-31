@@ -172,6 +172,24 @@ describe("agents run on the sign-in made in Handoff", () => {
     }
   });
 
+  test("an expired sign-in says so; one never made doesn't", async () => {
+    // Settings' dot follows this: "Sign in again" is something to act on,
+    // "Not signed in" (never, or signed out on purpose) is not.
+    const logins = createHostLogins({
+      home: tempHome(),
+      env: {},
+      run: noCommands,
+      signedIn: signedInWith({}),
+      signInExpired: (providerId) =>
+        Promise.resolve(providerId === "anthropic"),
+    });
+    expect(await logins.status("claude-code")).toEqual({
+      connected: false,
+      expired: true,
+    });
+    expect(await logins.status("codex")).toEqual({ connected: false });
+  });
+
   test("the Codex home's auth.json is rewritten from the sign-in each turn", () => {
     const codexHome = join(tempHome(), "codex");
     writeCodexHome(codexHome, {

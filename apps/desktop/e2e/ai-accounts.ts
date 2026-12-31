@@ -14,7 +14,12 @@
  *   sheet) say "Sign in again" in that one place, which starts Claude's
  *   own sign-in in the browser (pi-ai OAuth);
  * - Sign out of Claude stops agents and Handoff using it, and the Claude
- *   Code login still on the computer is not picked up again.
+ *   Code login still on the computer is not picked up again;
+ * - the Settings dot (sidebar Settings, and AI accounts in Settings' nav)
+ *   shows only while a sign-in needs the person: on with the expired
+ *   sign-in, off once it is signed in again, and off after signing out on
+ *   purpose (a person's report: "always a red dot on AI accounts, nothing
+ *   there to act on"); accounts never signed in don't light it.
  *
  * Run: `bun apps/desktop/e2e/ai-accounts.ts` (after build:resources), with
  * E2E_OUT for the data and screenshots (`accounts-*.png`, dark, 2x; also
@@ -116,6 +121,35 @@ const rowSays = async (page: Page, providerId: string, text: string) => {
     .waitFor({ timeout: STEP_TIMEOUT_MS });
 };
 
+/** The Settings dot's words (apps/web lib/nav-counts.ts SIGN_IN_ATTENTION). */
+const SIGN_IN_ATTENTION = "An AI account needs you to sign in again";
+const DOT_POLL_MS = 500;
+
+/** Whether the Settings nav's AI accounts row carries the dot. */
+const hasDot = async (page: Page): Promise<boolean> =>
+  (await page
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("link", { name: /AI accounts/u })
+    .getByText(SIGN_IN_ATTENTION)
+    .count()) > 0;
+
+/** Waits until the dot is `on` (or off), from live state (nav.counts). */
+const dotIs = async (page: Page, on: boolean, what: string) => {
+  const until = Date.now() + STEP_TIMEOUT_MS;
+  while ((await hasDot(page)) !== on) {
+    if (Date.now() > until) {
+      throw new Error(
+        `expected: ${what} (the dot stayed ${on ? "off" : "on"})`
+      );
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: polling one page.
+    await page.waitForTimeout(DOT_POLL_MS);
+  }
+  // It stays that way (not a blink while a check runs).
+  await page.waitForTimeout(SETTLE_MS * 3);
+  expect((await hasDot(page)) === on, what);
+};
+
 const shot = async (page: Page, name: string) => {
   await page.waitForTimeout(SETTLE_MS);
   await page.screenshot({ path: join(SHOTS, `${name}.png`) });
@@ -155,6 +189,11 @@ const listChecks = async (page: Page) => {
     .waitFor({ timeout: UI_TIMEOUT_MS });
   await rowSays(page, "google-gemini-cli", "Signed in");
   expect(true, "Claude and Gemini CLI signed in; Handoff thinks with Claude");
+  await dotIs(
+    page,
+    false,
+    "no Settings dot: the accounts not signed in (ChatGPT, Google AI Pro) are nothing to act on"
+  );
   await shot(page, "accounts-after-1");
 
   await page.goto(`${WEB}/settings/connections`);
@@ -229,6 +268,11 @@ const expiryChecks = async (page: Page, data: string) => {
     name: "Sign in again",
   });
   await again.waitFor({ timeout: UI_TIMEOUT_MS });
+  await dotIs(
+    page,
+    true,
+    "the Settings dot is on: Claude's sign-in expired, and its row says Sign in again"
+  );
   await shot(page, "accounts-after-3-expired");
   await page.goto(`${WEB}${ACCOUNTS}?harness=claude-code`);
   await sheetSignedOut(page).first().waitFor({ timeout: STEP_TIMEOUT_MS });
@@ -264,6 +308,7 @@ const expiryChecks = async (page: Page, data: string) => {
   await page.goto(`${WEB}${ACCOUNTS}`);
   await rowSays(page, "anthropic", "Signed in");
   expect(true, "signed in again for agents and Handoff");
+  await dotIs(page, false, "signed in again: the Settings dot is gone");
 };
 
 const signOutChecks = async (page: Page, data: string) => {
@@ -279,6 +324,11 @@ const signOutChecks = async (page: Page, data: string) => {
     .waitFor({ timeout: UI_TIMEOUT_MS });
   await dialog.getByRole("button", { name: "Sign out" }).click();
   await rowSays(page, "anthropic", "Not signed in");
+  await dotIs(
+    page,
+    false,
+    "signed out on purpose: no Settings dot (nothing to act on)"
+  );
   await shot(page, "accounts-after-5-signed-out");
   expect(
     readAuth(data).anthropic === undefined,
@@ -293,6 +343,12 @@ const signOutChecks = async (page: Page, data: string) => {
   await page.reload();
   await rowSays(page, "anthropic", "Not signed in");
   expect(true, "the computer's Claude Code login doesn't count by itself");
+  await page.goto(`${WEB}/dashboard`);
+  await page.waitForTimeout(SETTLE_MS * 3);
+  expect(
+    (await page.getByText(SIGN_IN_ATTENTION).count()) === 0,
+    "no dot on the sidebar's Settings either, away from the page"
+  );
 };
 
 const { dataDir, hostEnvironment } = makeFakeComputer(OUT, "path");

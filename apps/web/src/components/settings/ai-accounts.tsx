@@ -469,7 +469,9 @@ export const AiAccountsSettings = ({
   harnessId: string | undefined;
   onClose: () => void;
 }) => {
-  useReconcileConnections();
+  // A visit reads the logins as they are now: a sign-in that works again
+  // (or was only signed out) clears the Settings dot (nav.ts).
+  useReconcileConnections({ fresh: true });
   const canManage = useCan("harness:manage");
   const gateway = useGatewayStatus();
   const harnesses = useHarnesses();

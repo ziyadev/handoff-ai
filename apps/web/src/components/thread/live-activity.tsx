@@ -351,16 +351,28 @@ const HumanTypingRow = ({ typer }: { typer: Typer }) => (
 
 /**
  * The agents whose reply is streaming in, or just stopped (lingeringWriters):
- * one row speaks for each, the reply's own.
+ * one row speaks for each, the reply's own. Only a turn that is on counts
+ * (liveOf): a finished reply's draft left on the agent's live row is posted
+ * already. And an agent asked again since it last wrote (`asked`, a
+ * follow-up) speaks with its new turn's row, not the old reply's.
  */
-const useWriters = (agents: readonly AgentParticipant[]): Set<string> => {
+const useWriters = (
+  agents: readonly AgentParticipant[],
+  asked: ReadonlyMap<string, number>
+): Set<string> => {
   const lastWriting = useRef(new Map<string, number>());
   const [, recheck] = useState(0);
-  const writers = lingeringWriters(
-    lastWriting.current,
-    agents.filter((agent) => agent.live?.draft).map((agent) => agent.id),
-    Date.now()
-  );
+  const writingNow = agents
+    .filter((agent) => liveOf(agent)?.draft)
+    .map((agent) => agent.id);
+  const writers = lingeringWriters(lastWriting.current, writingNow, Date.now());
+  for (const [id, askedAt] of asked) {
+    const wrote = lastWriting.current.get(id);
+    if (!writingNow.includes(id) && wrote !== undefined && wrote < askedAt) {
+      lastWriting.current.delete(id);
+      writers.delete(id);
+    }
+  }
   const lingering = writers.size > 0;
   useEffect(() => {
     if (!lingering) {
@@ -459,7 +471,7 @@ export const TypingRows = ({
   /** Other members typing now (never the viewer). */
   typers?: readonly Typer[];
 }) => {
-  const writing = useWriters(agents);
+  const writing = useWriters(agents, asked);
   const liveItems = agentItems(agents, asked, writing);
   const agentRows = usePresenceTransition(
     liveItems,

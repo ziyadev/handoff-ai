@@ -204,23 +204,29 @@ const createHarnessClient = (convex: ConvexReactClient): HarnessClient => ({
  * "Authorization expired" instead of "Connected". In the desktop app this
  * also picks up the logins on the computer, and runs again whenever the
  * window gets focus (the user may have just signed in in a terminal).
- * Best effort.
+ * Best effort. `fresh`: the first check skips the throttle (a page that
+ * shows sign-in state, so a visit always reads the logins as they are now).
  */
-export const useReconcileConnections = (): void => {
+export const useReconcileConnections = ({
+  fresh = false,
+}: {
+  fresh?: boolean;
+} = {}): void => {
   const convex = useConvex();
   useEffect(() => {
-    const reconcile = () => {
+    const check = (force: boolean) => {
       convex
-        .action(api.harnesses.refreshConnections, {})
+        .action(api.harnesses.refreshConnections, force ? { force } : {})
         .catch(() => undefined);
     };
-    reconcile();
+    const reconcile = () => check(false);
+    check(fresh);
     if (!IS_DESKTOP) {
       return;
     }
     window.addEventListener("focus", reconcile);
     return () => window.removeEventListener("focus", reconcile);
-  }, [convex]);
+  }, [convex, fresh]);
 };
 
 /**

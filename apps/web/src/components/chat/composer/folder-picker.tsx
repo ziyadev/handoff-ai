@@ -1,6 +1,7 @@
 import {
   ArrowDown01Icon,
   BubbleChatSearchIcon,
+  Folder01Icon,
   FolderOpenIcon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
@@ -36,18 +37,23 @@ import type { Repository } from "#/lib/repositories.ts";
 import { NO_FOLDER_LABEL } from "#/lib/thread-kind.ts";
 import { useCan } from "#/lib/workspace.ts";
 
-// The composer's folder picker (in its docked footer strip): which folder (repository) this chat's work is
-// about. "No folder" first (the default: research and discussion need none,
-// and a folder named in the message is still found), the added folders,
-// "Find a folder…" (type
-// or browse a path) and, in the desktop app, "Browse…" straight to the
-// computer's own folder picker.
+// A chat's folder picker, in the chat header (chat-folder.tsx): which folder
+// (repository) this chat's work is about. The chip names the folder; a chat
+// without one shows only a quiet folder button (never a "No folder" label).
+// The menu: "No folder" first (research and discussion need none, and a
+// folder named in the message is still found), the added folders, "Find a
+// folder…" (type or browse a path) and, in the desktop app, "Browse…"
+// straight to the computer's own folder picker.
 
 /** Radio value for "No folder" (Handoff still finds one named in the ask). */
 export const AUTO_FOLDER = "";
 
-const TRIGGER =
-  "text-fg-2 hover:text-foreground hover:bg-surface-2 data-[state=open]:bg-surface-2 inline-flex h-6 max-w-[200px] min-w-0 items-center gap-1 rounded-md px-1.5 text-xs outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]";
+/** The folder's chip (DESIGN.md: the header's pill tag). */
+const CHIP =
+  "text-fg-3 bg-surface-2/70 hover:bg-surface-2 hover:text-foreground data-[state=open]:bg-surface-2 rounded-pill inline-flex h-6 max-w-[220px] min-w-0 shrink items-center gap-1 px-2 text-xs outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]";
+/** No folder yet: a ghost icon button, like the header's other actions. */
+const EMPTY =
+  "text-fg-4 hover:text-foreground hover:bg-surface-2 data-[state=open]:bg-surface-2 inline-grid size-7 shrink-0 place-items-center rounded-md outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]";
 
 const repoLabel = (repo: Repository) => repositoryLabel(repo);
 
@@ -127,40 +133,44 @@ export const FolderPicker = ({
   const label = selected ? repoLabel(selected) : NO_FOLDER_LABEL;
   const where = selected
     ? repoWhere(selected)
-    : `Research and discussion need no ${noun}; name one and Handoff finds it`;
+    : `Choose a ${noun} for this chat. Research and discussion need none; name one and Handoff finds it`;
+  const trigger = selected ? (
+    <button
+      aria-label={`Folder: ${label}`}
+      className={CHIP}
+      data-slot="chat-folder"
+      type="button"
+    >
+      <RepoTile
+        className="rounded-[4px]"
+        local={selected.kind === "local"}
+        size={13}
+      />
+      <span className="truncate">{label}</span>
+      <Icon className="text-fg-4 size-3 shrink-0" icon={ArrowDown01Icon} />
+    </button>
+  ) : (
+    <button
+      aria-label={`Choose a ${noun}`}
+      className={EMPTY}
+      data-slot="chat-folder"
+      type="button"
+    >
+      <Icon className="size-4" icon={Folder01Icon} />
+    </button>
+  );
 
   return (
     <DropdownMenu onOpenChange={onOpenChange} open={open}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <DropdownMenuTrigger asChild>
-            <button
-              aria-label={`Folder: ${label}`}
-              className={TRIGGER}
-              data-slot="composer-folder"
-              type="button"
-            >
-              {selected ? (
-                <RepoTile
-                  className="rounded-[4px]"
-                  local={selected.kind === "local"}
-                  size={13}
-                />
-              ) : (
-                <Icon
-                  className="size-3.5 shrink-0"
-                  icon={BubbleChatSearchIcon}
-                />
-              )}
-              <span className="truncate">{label}</span>
-              <Icon
-                className="text-fg-4 size-3 shrink-0"
-                icon={ArrowDown01Icon}
-              />
-            </button>
-          </DropdownMenuTrigger>
+          <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent className="max-w-80 font-mono text-xs break-all">
+        <TooltipContent
+          className={
+            selected ? "max-w-80 font-mono text-xs break-all" : "max-w-80"
+          }
+        >
           {where}
         </TooltipContent>
       </Tooltip>
@@ -168,7 +178,7 @@ export const FolderPicker = ({
         align="start"
         className="w-[300px] max-w-[calc(100vw-16px)]"
         collisionPadding={8}
-        side="top"
+        side="bottom"
       >
         <DropdownMenuLabel>Work in</DropdownMenuLabel>
         <DropdownMenuRadioGroup onValueChange={onChange} value={value}>

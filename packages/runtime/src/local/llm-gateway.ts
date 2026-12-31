@@ -134,6 +134,11 @@ export interface LlmGateway {
     providerId: string,
     minValidMs?: number
   ) => Promise<OAuthCredential | undefined>;
+  /**
+   * Whether `providerId` holds an OAuth sign-in that can't be used or
+   * renewed any more (Settings > AI accounts: "Sign in again").
+   */
+  signInExpired: (providerId: string) => Promise<boolean>;
 }
 
 const PREFIX = "/llm/";
@@ -1315,6 +1320,14 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     return after?.type === "oauth" ? after : undefined;
   };
 
+  const signInExpired = async (providerId: string): Promise<boolean> => {
+    await ready;
+    if (await authOf(providerId)) {
+      return false;
+    }
+    return (await credentials.read(providerId))?.type === "oauth";
+  };
+
   /** A Google CLI: one real request exactly as an agent run makes it. */
   const verify = async (request: Request): Promise<Response> => {
     const body = await readBody(request);
@@ -1356,6 +1369,7 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
 
   return {
     signedIn,
+    signInExpired,
     handle: async (request) => {
       const path = new URL(request.url).pathname;
       if (!path.startsWith(PREFIX)) {

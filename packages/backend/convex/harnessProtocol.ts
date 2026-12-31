@@ -439,8 +439,15 @@ export interface CheckOutcome {
   account?: Account;
   /** False = the Worker says the CLI is not logged in. */
   connected: boolean;
+  /**
+   * Not connected because the sign-in stopped working (the runtime says so
+   * for logins on the user's computer): the person must sign in again.
+   */
+  expired?: boolean;
   /** With `connected`: "degraded" = inconclusive check (status kept). */
   health?: ConnectionHealth;
+  /** `host`: the check read the login on the user's computer (desktop app). */
+  source?: "host";
 }
 
 export type CheckWrite =
@@ -469,8 +476,32 @@ export type CheckWrite =
  * `error` + `failing`, which the web shows as "Authorization expired" with
  * Reconnect; an inconclusive check only marks it degraded.
  */
+/**
+ * What a "not connected" check means for the row. `error` (a lost login,
+ * which Settings and the sidebar flag for the person to fix) only when a
+ * login that worked stopped working. A login on the user's computer
+ * (`source: "host"`) that is simply gone was signed out there or never
+ * finished, which Settings > AI accounts already shows as "Not signed in"
+ * (or a Google CLI that isn't installed shows as such): it reads
+ * `disconnected`, unless the runtime says it expired.
+ */
+const lostStatus = (
+  existing: { source?: "host"; status: ConnectionStatus },
+  outcome: CheckOutcome
+): ConnectionStatus => {
+  if (outcome.expired === true) {
+    return "error";
+  }
+  // The check's own source counts too: a row from before host logins (no
+  // source) is read from the computer now, like every desktop check.
+  if (outcome.source === "host" || existing.source === "host") {
+    return "disconnected";
+  }
+  return existing.status === "connected" ? "error" : existing.status;
+};
+
 export const checkWrite = (
-  existing: { status: ConnectionStatus } | null,
+  existing: { source?: "host"; status: ConnectionStatus } | null,
   outcome: CheckOutcome
 ): CheckWrite => {
   if (outcome.connected && outcome.health && outcome.health !== "ok") {
@@ -497,7 +528,7 @@ export const checkWrite = (
   return {
     kind: "patch",
     fields: {
-      status: existing.status === "connected" ? "error" : existing.status,
+      status: lostStatus(existing, outcome),
       health: "failing",
     },
   };

@@ -57,11 +57,12 @@ import type { ChatOverview, TaskCardData } from "#/lib/task-cards.ts";
 import { asksWhereWeAre, taskCardsQuery } from "#/lib/task-cards.ts";
 import type {
   Activity,
+  AgentParticipant,
   MessageActivity,
   Participant,
 } from "#/lib/thread-types.ts";
 import { formatClock, threadParam } from "#/lib/threads.ts";
-import { awaitsReply, chatTypingKeys } from "#/lib/timeline-rows.ts";
+import { awaitsChatReply, chatTypingKeys } from "#/lib/timeline-rows.ts";
 
 const SCROLLED_PX = 4;
 
@@ -237,19 +238,25 @@ const IDLE_SETTLE_MS = 3000;
 /**
  * True once `working` has been false for IDLE_SETTLE_MS: no turn runs, is
  * held or will retry (chats.get `working`), so nothing should show as
- * thinking, also after a reload or coming back to the chat.
+ * thinking, also after a reload or coming back to the chat. `sent` is the
+ * viewer's latest message: a new one starts the wait over, so a follow-up in
+ * a chat that went quiet shows thinking at once instead of after the server
+ * has started its turn.
  */
-const useSettledIdle = (working: boolean | undefined): boolean => {
-  const [idle, setIdle] = useState(false);
+const useSettledIdle = (
+  working: boolean | undefined,
+  sent: string | undefined
+): boolean => {
+  const [idleFor, setIdleFor] = useState<{ sent?: string } | null>(null);
   useEffect(() => {
     if (working !== false) {
-      setIdle(false);
+      setIdleFor(null);
       return;
     }
-    const timer = setTimeout(() => setIdle(true), IDLE_SETTLE_MS);
+    const timer = setTimeout(() => setIdleFor({ sent }), IDLE_SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [working]);
-  return idle && working === false;
+  }, [working, sent]);
+  return idleFor !== null && idleFor.sent === sent && working === false;
 };
 
 /** A turn gave up with the person's message unanswered: run it again. */
@@ -296,17 +303,42 @@ const useRetryNote = ({
   );
 };
 
+/** An agent with nothing live on it: no step, no activity line. */
+const atRest = ({
+  activity: _activity,
+  activityStartedAt: _startedAt,
+  live: _live,
+  ...agent
+}: AgentParticipant): AgentParticipant => agent;
+
 /**
- * The viewer's message waits for a reply (awaitsReply) and isn't expecting a
- * particular agent (an @mention, a follow-up: those show their own rows at
- * once). Whether someone is live already doesn't matter: the thinking row
- * holds the slot until that one's row is on screen (TypingRows `pending`).
+ * The chat's agents as the typing rows read them. While the backend says no
+ * turn runs (chats.get `working` false), a step left on an agent belongs to
+ * a turn that is over (its reply is posted): it would show as that old step
+ * ("Writing 7s") under a follow-up, or its finished draft would keep the
+ * thinking row away. They show at rest until a turn starts.
  */
-const awaitingReply = (
+const useAtRestWhenIdle = (
+  agents: AgentParticipant[],
+  working: boolean | undefined
+): AgentParticipant[] =>
+  useMemo(
+    () => (working === false ? agents.map(atRest) : agents),
+    [agents, working]
+  );
+
+/** The viewer's latest message (a pending one too), by id. */
+const lastSentId = (
   activities: readonly Activity[],
-  viewerId: string,
-  askedCount: number
-): boolean => askedCount === 0 && awaitsReply(activities, viewerId);
+  viewerId: string
+): string | undefined => {
+  for (let index = activities.length - 1; index >= 0; index -= 1) {
+    const item = activities[index];
+    if (item?.type === "message" && item.authorId === viewerId) {
+      return item.id;
+    }
+  }
+};
 
 const NO_AGENTS: readonly never[] = [];
 
@@ -456,11 +488,21 @@ export const ChatConversation = ({
   const taskCards = useTaskCards(activities, tasks, viewerId, summary.cards);
   const worked = useTurnSummaries(threadId, activities, viewerId);
   const openId = useOpeningEntry({ activities, ready, threadId, viewerId });
-  const live = useLiveAgents(state.agents, threadId);
+  const live = useAtRestWhenIdle(
+    useLiveAgents(state.agents, threadId),
+    working
+  );
   const answerers = useMemo(
     () => asChatAnswerers(state.agents, replyKey),
     [state.agents, replyKey]
   );
+  // Who a message without an @mention reaches: the one answering now, else
+  // the one the chat talks to, else Handoff (the chat's lead).
+  const answererKey =
+    answeringKey ??
+    replyKey ??
+    answerers.find((agent) => agent.kind === "orchestrator" && agent.isLead)
+      ?.id;
   const { ask, asked, cancel, forget } = useAskedAgents({
     activities,
     agents: answerers,
@@ -542,7 +584,7 @@ export const ChatConversation = ({
       }
     : undefined;
   // The backend says no turn runs or is coming: nothing shows thinking.
-  const idle = useSettledIdle(working);
+  const idle = useSettledIdle(working, lastSentId(activities, viewerId));
   const resend = useCallback(() => {
     followUp.current("Try again").catch(() => undefined);
   }, [followUp]);
@@ -574,7 +616,9 @@ export const ChatConversation = ({
       onRetry={onRetry}
       ready={ready}
       shown={threadId !== undefined}
-      waiting={firstShown || awaitingReply(activities, viewerId, asked.size)}
+      waiting={
+        firstShown || awaitsChatReply(activities, viewerId, asked, answererKey)
+      }
     />
   );
 
